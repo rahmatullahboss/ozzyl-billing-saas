@@ -859,6 +859,7 @@ try{
   const qloc=randomUUID();await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'TMIX','Tracked mixed quarantine','QUARANTINE',$4)",[shop,qloc,branch,owner]));
   const nonstock='/inventory-locations/'+qloc+'/nonstock-serials';
   const damagedMembers=serialProof.rows.filter(u=>badKeys.includes(u.serial_number));
+  const restoreMode=process.env.AGENT_A_TRACKED_NONSTOCK_RESTORE_QA==='YES';
   const packEndpoint='/inventory-locations/'+qloc+'/nonstock-packs';
   if(process.env.AGENT_A_NONSTOCK_PACK_OPEN_QA==='YES'){
    const notYet=await get(packEndpoint+'?rootId='+boxes[1]);assert.equal(notYet.statusCode,200,notYet.body);assert.equal(notYet.json().pack,null);
@@ -867,7 +868,11 @@ try{
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,action:'HOLD',reference:'TRACKED-MIX-HOLD',inspectionEvidence:'Original damaged member physically witnessed in quarantine after mixed receipt',confirmed:true};
     const held=await post(nonstock,hold);assert.equal(held.statusCode,200,held.body);
-    await certifySalvageInspection(nonstock,hold);
+    if(restoreMode&&u.id===damagedMembers[0].id){
+      const inspect=await post(nonstock,{...hold,action:'SALVAGE_INSPECT',reference:'TRACKED-SALVAGE-INSPECT'});assert.equal(inspect.statusCode,200,inspect.body);
+      const blocked=await post(nonstock+'/restore',{unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,destinationLocationId:location,reference:'TRACKED-SALVAGE-RESTORE',inspectionEvidence:'Confirmed physical usability at original saleable shelf',confirmed:true});
+      assert.equal(blocked.statusCode,409,blocked.body);
+    }else await certifySalvageInspection(nonstock,hold);
   }
   if(process.env.AGENT_A_NONSTOCK_PACK_OPEN_QA==='YES'){
    const available=await get(packEndpoint+'?rootId='+boxes[1]);assert.equal(available.statusCode,200,available.body);assert.equal(available.json().pack.id,boxes[1]);assert.equal(available.json().pack.members.length,2);
@@ -892,6 +897,27 @@ try{
   }
   for(const k of goodKeys){const found=await get(nonstock+'?serialNumber='+encodeURIComponent(k));assert.equal(found.statusCode,200,found.body);assert.deepEqual(found.json().units,[]);}
   assert.equal((await post(path,body)).statusCode,409);assert.deepEqual(await facts(),after);
+  if(restoreMode){
+   const unit=damagedMembers[0],other=damagedMembers[1],ep=nonstock+'/restore';
+   const recovery={unitId:unit.id,originalReturnEventId:unit.event_id,serialNumber:unit.serial_number,destinationLocationId:location,reference:'TRACKED-SALVAGE-RESTORE',inspectionEvidence:'Confirmed physical usability at original saleable shelf',confirmed:true};
+   const lookup=await get(nonstock+'?serialNumber='+encodeURIComponent(unit.serial_number));assert.equal(lookup.statusCode,200,lookup.body);assert.equal(lookup.json().units[0].salvageDestinationId,location);
+   const counts=async()=>scope(app,async tx=>(await tx.query("SELECT (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,(SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1) partials,(SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stocks,(SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs",[shop])).rows[0]);
+   const original=await counts();
+   for(const bad of [{...recovery,serialNumber:'WRONG'},{...recovery,originalReturnEventId:randomUUID()},{...recovery,destinationLocationId:qloc},{...recovery,unitId:other.id,serialNumber:other.serial_number,originalReturnEventId:other.event_id}]){
+    const denied=await post(ep,bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await counts(),original);assert.deepEqual(await facts(),after);
+   }
+   const idem=key(),pair=await Promise.all([post(ep,recovery,idem),post(ep,recovery,idem)]);
+   for(const r of pair)assert.equal(r.statusCode,200,r.body);
+   assert.equal(pair[0].json().eventId,pair[1].json().eventId);assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);assert.equal(pair[0].json().recoveredCogsMinor,'100');
+   assert.deepEqual(await counts(),{...original,stocks:original.stocks+1,costs:original.costs+1});
+   const restored=await facts();assert.equal(restored.physical,after.physical+1);assert.equal(restored.available,after.available+1);assert.equal(restored.location,after.location+1);assert.equal(restored.reserved,after.reserved);
+   assert.equal((await post(ep,recovery)).statusCode,409);assert.deepEqual(await facts(),restored);
+   const receipt=await scope(app,tx=>tx.query("SELECT m.delta_pieces::int delta,e.cost_minor::int cost,e.unknown_after::int unknown,ev.event_type,u.state,m.order_partial_return_id FROM stock_movements m JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id JOIN electronics_serial_events ev ON ev.shop_id=m.shop_id AND ev.id=m.nonstock_salvage_event_id JOIN electronics_serial_units u ON u.shop_id=ev.shop_id AND u.id=ev.unit_id WHERE m.shop_id=$1 AND m.id=$2",[shop,pair[0].json().stockMovementId]));
+   assert.deepEqual(receipt.rows,[{delta:1,cost:100,unknown:0,event_type:'NONSTOCK_SALVAGED',state:'AVAILABLE',order_partial_return_id:result.returnId}]);
+   const ready=await get(nonstock+'?serialNumber='+encodeURIComponent(unit.serial_number));assert.deepEqual(ready.json().units,[]);
+   const sibling=await get(nonstock+'?serialNumber='+encodeURIComponent(other.serial_number));assert.equal(sibling.json().units[0].physicalStatus,'SALVAGE_REJECTED');
+   console.log('AGENT_A_TRACKED_NONSTOCK_RESTORE_PASS exact original saleable recovery and historical cost, no cash or second credit');
+  }
  });
  console.log('AGENT_A_SEALED_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(fastify)await fastify.close();await admin.end();await app.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}

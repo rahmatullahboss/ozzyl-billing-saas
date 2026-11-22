@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 89 candidates including exact physical nonstock pack opening",
+  "scope": "QA-only 90 candidates including exact tracked nonstock asset recovery",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -543,6 +543,12 @@
       "order": 89,
       "path": "sql/candidates/agent_a_nonstock_pack_open_UNNUMBERED.sql",
       "sha256": "77a3080ecf05bf36ab4b3fb2f6275cc240fb306b5af56ce247c1a0c43f986754",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 90,
+      "path": "sql/candidates/agent_a_tracked_nonstock_salvage_UNNUMBERED.sql",
+      "sha256": "fd96ddcf0af051b3aecc1ba0723209161f8663871599944225c8df75263f59a5",
       "admission": "NOT_ADMITTED"
     }
   ]

@@ -124,7 +124,7 @@ export async function historicalCustomerReturnProofTx(tx:G16Tx,shop:string,event
       AND m.delta_pieces=x.restocked_pieces AND m.before_pieces+m.delta_pieces=m.after_pieces END),false)
     FROM invoice_order_partial_returns r JOIN invoice_order_partial_return_lines x ON x.shop_id=r.shop_id AND x.partial_return_id=r.id AND x.invoice_id=r.invoice_id
     JOIN invoice_lines l ON l.shop_id=x.shop_id AND l.id=x.invoice_line_id AND l.invoice_id=x.invoice_id
-    LEFT JOIN stock_movements m ON m.shop_id=x.shop_id AND m.order_partial_return_id=r.id AND m.invoice_line_id=l.id
+    LEFT JOIN stock_movements m ON m.shop_id=x.shop_id AND m.order_partial_return_id=r.id AND m.invoice_line_id=l.id AND to_jsonb(m)->>'nonstock_salvage_event_id' IS NULL
     WHERE r.shop_id=$1 AND r.invoice_id=ANY($2::uuid[]) ORDER BY return_id,invoice_line_id,movement_id LIMIT 25001`,[shop,ids])).rows;
   const headers=(await tx.query<Header>(`SELECT r.id,r.invoice_id,'FULL'::text kind,f.id refund_id,r.credit_minor::text credit,r.refund_minor::text refund,
     COALESCE(i.status='REFUNDED' AND r.scope IN('FULL_RETURN','FULL_UNDELIVERED') AND r.credit_minor=i.total_minor AND r.refund_minor=i.paid_minor

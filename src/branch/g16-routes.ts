@@ -18,7 +18,7 @@ import {loadVerifiedMarginPage,loadVerifiedBranchMarginTotals} from '../retail/r
 import {g16StockReconciliationTx} from './g16-stock-reconciliation.js';
 import {g16ProductAvailabilityTx} from './g16-product-availability.js';
 import {g16QuarantinedSerialOptionsTx,g16ReleaseQuarantinedSerialTx,g16DisposeStockedSerialTx,g16QuarantinedPackOptionsTx,g16OpenQuarantinedPackTx,g16ClassifyQuarantinedPackTx} from './g16-serial-inspection.js';
-import {g16NonstockSerialsTx,g16NonstockDispositionTx,g16NonstockPackOptionsTx,g16OpenNonstockPackTx} from './g16-serial-nonstock.js';
+import {g16NonstockSerialsTx,g16NonstockDispositionTx,g16NonstockPackOptionsTx,g16OpenNonstockPackTx,g16RestoreNonstockSerialTx} from './g16-serial-nonstock.js';
 import {g16HistoricalSerialReleaseOptionsTx,g16ReconcileHistoricalSerialReleaseTx} from './g16-historical-serial-reconciliation.js';
 import {g16PrincipalTx,g16BranchTx} from './g16-common.js';
 import {g16RecordOpeningCountTx,g16WitnessOpeningCountTx,g16OpeningPreviewTx}
@@ -202,6 +202,12 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
     const q=z.strictObject({serialNumber:z.string().trim().min(4).max(120).optional()}).parse(request.query);
     return scopedTx(id,tx=>g16NonstockSerialsTx(tx,p,loc,q.serialNumber));
+  });
+  app.post('/api/shops/:shopId/inventory-locations/:locationId/nonstock-serials/restore',async request=>{
+    const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
+    const body=z.strictObject({unitId:uuid,originalReturnEventId:uuid,serialNumber:z.string().trim().min(4).max(120),destinationLocationId:uuid,
+      reference:z.string().trim().min(5).max(120),inspectionEvidence:z.string().trim().min(12).max(400),confirmed:z.literal(true)}).parse(request.body);
+    return scopedTx(id,tx=>g16RestoreNonstockSerialTx(tx,p,loc,body,validKey(request.headers['idempotency-key'])));
   });
   app.post('/api/shops/:shopId/inventory-locations/:locationId/nonstock-serials',async request=>{
     const {shopId:id,locationId:loc}=locationId.parse(request.params),p=await principal(request,id);
