@@ -28,6 +28,7 @@ async function grn(location,qty,expiry,label,manufacturer='Synthetic Manufacture
   // Take original product lock before calculating receipt before/after.
   const before=Number((await tx.query('SELECT stock_on_hand FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shop,product])).rows[0].stock_on_hand);
   const receipt=(await tx.query("INSERT INTO purchase_receipts(shop_id,order_id,received_by,reference,total_minor) VALUES($1,$2,$3,$4,$5) RETURNING id",[shop,order,actor,label,qty*100])).rows[0].id;
+  await tx.query("INSERT INTO purchase_payables(shop_id,receipt_id,order_id,supplier_id,original_amount_minor) VALUES($1,$2,$3,$4,$5)",[shop,receipt,order,supplier,qty*100]);
   const line=(await tx.query("INSERT INTO purchase_receipt_lines(shop_id,receipt_id,order_id,purchase_order_line_id,product_id,received_pack_quantity,received_base_units,received_cost_minor,stock_before,stock_after) VALUES($1,$2,$3,$4,$5,$6::bigint::numeric,$6::bigint,$7,$8,$9) RETURNING id",[shop,receipt,order,purchaseLine,product,String(qty),qty*100,before,before+qty])).rows[0].id;
    const ready=(await tx.query("SELECT to_regclass('public.pharmacy_original_grn_cost_evidence') IS NOT NULL AS ready")).rows[0].ready;
    const batch=(await tx.query("INSERT INTO pharmacy_batches(shop_id,product_id,batch_number,expires_on,evidence_reference,created_by,purchase_receipt_line_id"+(ready?",manufacturer_snapshot":"")+") VALUES($1,$2,$3,$4,$5,$6,$7"+(ready?",$8":"")+") RETURNING id",[shop,product,label,expiry,'GRN-'+randomUUID(),actor,line,...(ready?[manufacturer]:[])])).rows[0].id;
@@ -339,6 +340,34 @@ try{
        assert.equal(reconciled.saleable_pieces,'5');assert.equal(reconciled.in_transit_base,'0');
        assert.deepEqual(Object.fromEntries(reconciled.current_locations.map(l=>[l.locationId,l.physicalBase])),{[locA]:'3',[locB]:'2'});
        pass('PG18 exact transit loss with partial acceptance/reverse return, no location debit, duplicate denial and reconciled report');
+        const srReady=(await owner.query("SELECT to_regprocedure('public.pharmacy_g16_verify_supplier_return()') IS NOT NULL AS ready")).rows[0].ready;
+        if(srReady){
+          const source=(await read(tx=>tx.query("SELECT b.purchase_receipt_line_id,p.id AS payable FROM pharmacy_batches b JOIN purchase_receipt_lines l ON l.shop_id=b.shop_id AND l.id=b.purchase_receipt_line_id JOIN purchase_payables p ON p.shop_id=l.shop_id AND p.receipt_id=l.receipt_id WHERE b.shop_id=$1 AND b.id=$2",[shop,lossLot]))).rows[0];
+          process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+          const endpoint='/api/shops/'+shop+'/purchase-payables/'+source.payable+'/returns';
+          const payload={purchaseReceiptLineId:source.purchase_receipt_line_id,returnBaseUnits:'2',reason:'Synthetic original supplier return',reference:'SYNTHETIC-GRN-RETURN'};
+          const submit=async(body,key=randomUUID())=>httpApp.inject({method:'POST',url:endpoint,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key},payload:body});
+          const beforeReturn=await totals();
+          const denied=await submit({...payload,returnBaseUnits:'4'});assert.equal(denied.statusCode,409,denied.body);
+          assert.deepEqual(await totals(),beforeReturn);
+          const empty=await read(tx=>tx.query("SELECT count(*)::int AS count FROM purchase_supplier_returns WHERE shop_id=$1 AND payable_id=$2",[shop,source.payable]));assert.equal(empty.rows[0].count,0);
+          pass('PG18 supplier return cannot consume sibling location or another lot; AP rollback');
+          const key=randomUUID(),accepted=await submit(payload,key);assert.equal(accepted.statusCode,201,accepted.body);
+          const replay=await submit(payload,key);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().returnId,accepted.json().returnId);
+          assert.equal(accepted.json().returnedLocationId,locA);assert.equal(accepted.json().creditMinor,'200');assert.equal(accepted.json().apOffsetMinor,'200');assert.equal(accepted.json().receivedMoney,false);
+          await read(tx=>tx.query("SELECT pharmacy_post094_hold_lot($1,$2,'RECALL','QA recall before supplier return','QA-RETURN-RECALL',$3)",[shop,lossLot,actor]));
+          const final=await submit({...payload,returnBaseUnits:'1'});assert.equal(final.statusCode,201,final.body);
+          const proof=await read(tx=>tx.query("SELECT e.batch_id,e.from_saleable::int,e.from_quarantine::int,m.location_id,c.physical_base::int FROM pharmacy_supplier_lot_return_evidence e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE e.shop_id=$1 AND e.batch_id=$2 ORDER BY e.from_saleable DESC",[shop,lossLot]));
+          assert.deepEqual(proof.rows,[{batch_id:lossLot,from_saleable:2,from_quarantine:0,location_id:locA,physical_base:-2},{batch_id:lossLot,from_saleable:0,from_quarantine:1,location_id:locA,physical_base:-1}]);
+          const excess=await submit({...payload,returnBaseUnits:'1'});assert.equal(excess.statusCode,409,excess.body);
+          const recent=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/batches?productId='+product,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+          assert.equal(recent.statusCode,200,recent.body);
+          const batch=recent.json().batches.find(b=>b.id===lossLot);
+          assert.equal(batch.quarantined_pieces,'2');assert.deepEqual(Object.fromEntries(batch.current_locations.map(l=>[l.locationId,l.physicalBase])),{[locB]:'2'});
+          assert.deepEqual(await totals(),{...beforeReturn,[locA]:beforeReturn[locA]-3});
+          pass('PG18 authenticated original GRN supplier return, held lot return, AP credit, replay, cost and reconciled location');
+          delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+        }
      }
    }
   }
