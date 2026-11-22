@@ -1496,7 +1496,7 @@ try{
   check('concurrent real authenticated claim opening versus ordinary return serializes exact historical entitlement; only one commits');
   const upgradeSale=await db.scopedTx(shop,tx=>createOrder(tx,shop,ownerId,{
     customer:{name:'Synthetic substitute warranty customer',phone:'+8801712345678'},
-    lines:[{description:'Original for upgrade',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true,serialNumbers:[upgradeOldKey]}],
+    lines:[{description:'SERIAL ORIGINAL',quantity:'1',unitPriceMinor:5000,productId:serialOld,requiresDelivery:true,serialNumbers:[upgradeOldKey]}],
     handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:5000,method:'MANUAL_BANK',receivedOn:verifiedDay}]
   },stockPort));
   const upgradeInvoice=upgradeSale.order.invoiceId,upgradeLine=upgradeSale.order.lineItems[0].id;
