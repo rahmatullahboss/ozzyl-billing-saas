@@ -356,11 +356,17 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
           productId:line.product_id,actorId:principal.actor.id,sourceId:ev,
           sourceKind:effect.kind,physicalDelta:BigInt(effect.qty),reservedDelta:0n
         });
-      if(item.lostBase>0)
-        await postG16RecognizedLossTx(tx,{
+      if(item.lostBase>0){
+        if(item.pharmacyBatchId){
+          const ready=await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.pharmacy_g16_post_transfer_loss(uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL AS ready`);
+          if(!ready.rows[0]?.ready)g16Fail('PHARMACY_G16_LOSS_MIGRATION_REQUIRED');
+          await tx.query('SELECT pharmacy_g16_post_transfer_loss($1,$2,$3,$4,$5,$6)',
+            [principal.actor.shopId,line.product_id,principal.actor.id,principal.sessionHash,String(item.lostBase),ev]);
+        }else await postG16RecognizedLossTx(tx,{
           shopId:principal.actor.shopId,productId:line.product_id,
           actorId:principal.actor.id,quantity:BigInt(item.lostBase),transferEventId:ev
         });
+      }
       line.accepted_base=String(plan.progress.acceptedBase);
       line.quarantined_base=String(plan.progress.quarantinedBase);
       line.lost_base=String(plan.progress.lostBase);
@@ -535,11 +541,12 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
       serialOptions.set(line.id,{tracked:true,dispatch:laneOptions('dispatch'),forward:laneOptions('forward'),reverse:laneOptions('reverse')});
     }
   }
-  const pharmacyOptions=new Map<string,{tracked:true;ready:boolean;quarantineReady:boolean;
+  const pharmacyOptions=new Map<string,{tracked:true;ready:boolean;quarantineReady:boolean;lossReady:boolean;
     boundBatchId:string|null;boundBatchNumber:string|null;dispatch:{id:string;batchNumber:string;expiresOn:string;availableBase:string}[]}>();
-  const pharmacyReady=await tx.query<{ready:boolean;quarantine_ready:boolean}>(`SELECT
+  const pharmacyReady=await tx.query<{ready:boolean;quarantine_ready:boolean;loss_ready:boolean}>(`SELECT
     to_regclass('public.pharmacy_g16_transfer_evidence') IS NOT NULL AS ready,
-    to_regclass('public.pharmacy_g16_quarantine_receipts') IS NOT NULL AS quarantine_ready`);
+    to_regclass('public.pharmacy_g16_quarantine_receipts') IS NOT NULL AS quarantine_ready,
+    to_regprocedure('public.pharmacy_g16_post_transfer_loss(uuid,uuid,uuid,text,bigint,uuid)') IS NOT NULL AS loss_ready`);
   for(const line of info.lines){
     const tracked=await tx.query(`SELECT 1 FROM pharmacy_product_controls WHERE shop_id=$1 AND product_id=$2`,
       [principal.actor.shopId,line.product_id]);
@@ -561,7 +568,7 @@ export async function g16TransferDetailTx(tx:G16Tx,principal:G16Principal,id:str
           AND b.quarantined_pieces=0 AND NOT b.recalled AND b.expires_on>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date
           ORDER BY b.expires_on,b.id LIMIT 250`,[principal.actor.shopId,line.product_id,info.header.source_location_id,boundBatchId])).rows;
     }
-    pharmacyOptions.set(line.id,{tracked:true,ready:state?.ready===true,quarantineReady:state?.quarantine_ready===true,boundBatchId,boundBatchNumber,dispatch});
+    pharmacyOptions.set(line.id,{tracked:true,ready:state?.ready===true,quarantineReady:state?.quarantine_ready===true,lossReady:state?.loss_ready===true,boundBatchId,boundBatchNumber,dispatch});
   }
   const events=await tx.query(`SELECT id,action,actor_user_id AS "actorUserId",
     created_at AS "createdAt",event_detail AS "detail"

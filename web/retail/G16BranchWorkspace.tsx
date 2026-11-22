@@ -16,7 +16,7 @@ type SerialOption={id:string;serialNumber:string;packKind?:'BOX'|'CARTON';member
 type SerialLane='dispatch'|'accepted'|'quarantine'|'lost'|'returned'|'reverse';
 type Line={id:string;productId:string;unitCode:string;progress:Progress;
   serialOptions?:{tracked:boolean;dispatch:SerialOption[];forward:SerialOption[];reverse:SerialOption[]};
-  pharmacyOptions?:{tracked:true;ready:boolean;quarantineReady:boolean;boundBatchId:string|null;boundBatchNumber:string|null;
+  pharmacyOptions?:{tracked:true;ready:boolean;quarantineReady:boolean;lossReady?:boolean;boundBatchId:string|null;boundBatchNumber:string|null;
     dispatch:{id:string;batchNumber:string;expiresOn:string;availableBase:string}[]};
   inTransitBase:number;forwardInTransitBase?:number;returnInTransitBase?:number};
 type TransferDetail={transfer:{id:string;status:string;revision:string;reason:string;destination_location_id?:string};
@@ -398,7 +398,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             {detail.lines.map(l=><tr key={l.id}><td>{products.find(p=>p.id===l.productId)?.name??l.productId}{l.pharmacyOptions&&<small> · Batch: {l.pharmacyOptions.boundBatchNumber??'Not dispatched'}</small>}</td>
               {(['accepted','quarantine','lost','returned'] as const).map(field=><td key={field}>
                 <input aria-label={field+' '+l.id} inputMode="numeric" value={receiptAmount[l.id]?.[field]??'0'}
-                  disabled={(field==='lost'&&(!owner||!!l.pharmacyOptions))||(field==='quarantine'&&!!l.pharmacyOptions&&(!owner||!l.pharmacyOptions.quarantineReady))}
+                  disabled={(field==='lost'&&(!owner||!!l.pharmacyOptions&&!l.pharmacyOptions.lossReady))||(field==='quarantine'&&!!l.pharmacyOptions&&(!owner||!l.pharmacyOptions.quarantineReady))}
                   onChange={e=>setReceiptAmount(s=>({...s,[l.id]:{
                     ...(s[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'}),
                     [field]:e.target.value
@@ -410,8 +410,8 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
               <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
           <label>পরিদর্শন / ক্ষতি প্রমাণ<input value={inspection} onChange={e=>setInspection(e.target.value)}
             placeholder="অনুমোদিত physical inspection evidence"/></label>
-          {detail.lines.some(l=>l.pharmacyOptions)&&<p className="g16-muted">Medicine damage: owner inspection and quarantine location required; damaged receipt holds the entire original lot. Loss posting is not yet admitted.</p>}
-          <button className="primary" disabled={pending||detail.lines.some(l=>{const a=receiptAmount[l.id];if(!l.pharmacyOptions||!a)return false;const q=number(a.quarantine);return (number(a.accepted)+q+number(a.lost)+number(a.returned)>0&&!l.pharmacyOptions.boundBatchId)||number(a.lost)>0||(q>0&&(!owner||!l.pharmacyOptions.quarantineReady||!quarantineLocation||inspection.trim().length<12));})}>Receive / Reconcile</button>
+          {detail.lines.some(l=>l.pharmacyOptions)&&<p className="g16-muted">Medicine damage: owner inspection and quarantine location required; damaged receipt holds the entire original lot. Loss requires verified owner evidence; financial valuation remains under review.</p>}
+          <button className="primary" disabled={pending||detail.lines.some(l=>{const a=receiptAmount[l.id];if(!l.pharmacyOptions||!a)return false;const q=number(a.quarantine);return (number(a.accepted)+q+number(a.lost)+number(a.returned)>0&&!l.pharmacyOptions.boundBatchId)||(number(a.lost)>0&&(!owner||!l.pharmacyOptions.lossReady||inspection.trim().length<12))||(q>0&&(!owner||!l.pharmacyOptions.quarantineReady||!quarantineLocation||inspection.trim().length<12));})}>Receive / Reconcile</button>
         </form>}
         {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
           detail.lines.some(l=>(l.returnInTransitBase??0)>0)&&<form onSubmit={e=>{e.preventDefault();
