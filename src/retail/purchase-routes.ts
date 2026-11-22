@@ -611,7 +611,24 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
         ORDER BY b.name,u.display_name,s.id`,[shopId])).rows:[];
       const damageReady=commerceDeploymentEnabled('SERIAL_TRACKING','server',process.env)&&(await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.purchase_supplier_returns'::regclass AND attname='damaged_quarantine_location_id' AND NOT attisdropped)
         AND EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS ready`,[shopId])).rows[0]?.ready===true;
-      const damageLocations=damageReady?(await tx.query(`SELECT DISTINCT rl.id AS "receiptLineId",l.id,l.name
+      const pharmacyDamageReady=g16RuntimeEnabled()&&(await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.g16_pharmacy_damaged_supplier_return_ready()') IS NOT NULL
+         AND EXISTS(SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS ready`,[shopId])).rows[0]?.ready===true;
+       const pharmacyDamageLocations=pharmacyDamageReady?(await tx.query(`SELECT DISTINCT rl.id AS "receiptLineId",l.id,l.name
+         FROM purchase_payables p JOIN purchase_receipt_lines rl ON rl.shop_id=p.shop_id AND rl.receipt_id=p.receipt_id
+         JOIN pharmacy_batches b ON b.shop_id=rl.shop_id AND b.purchase_receipt_line_id=rl.id AND b.product_id=rl.product_id
+         JOIN g16_pharmacy_lot_location v ON v.shop_id=b.shop_id AND v.batch_id=b.id AND v.product_id=b.product_id
+         JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.source_location_id AND l.active AND l.kind='QUARANTINE'
+         WHERE p.shop_id=$1 AND p.order_id=$2 AND v.location_proven AND v.transit_line_id IS NULL
+         AND b.saleable_pieces=0 AND b.quarantined_pieces>0
+         AND EXISTS(SELECT 1 FROM g16_pharmacy_transfer_lot_receipts h WHERE h.shop_id=b.shop_id AND h.batch_id=b.id AND h.product_id=b.product_id AND h.lane='QUARANTINE' AND h.location_id=l.id)
+         ORDER BY l.name,l.id`,[shopId,orderId])).rows:[];
+       const pharmacySaleableLocations=pharmacyDamageReady?(await tx.query(`SELECT rl.id AS "receiptLineId",l.id,l.name,b.saleable_pieces::text AS "availableBaseUnits"
+          FROM purchase_payables p JOIN purchase_receipt_lines rl ON rl.shop_id=p.shop_id AND rl.receipt_id=p.receipt_id
+          JOIN pharmacy_batches b ON b.shop_id=rl.shop_id AND b.purchase_receipt_line_id=rl.id AND b.product_id=rl.product_id
+          JOIN g16_pharmacy_lot_location v ON v.shop_id=b.shop_id AND v.batch_id=b.id AND v.product_id=b.product_id
+          JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.source_location_id AND l.active AND l.kind IN('SALEABLE','WAREHOUSE')
+          WHERE p.shop_id=$1 AND p.order_id=$2 AND v.location_proven AND v.transit_line_id IS NULL AND b.quarantined_pieces=0 AND b.saleable_pieces>0`,[shopId,orderId])).rows:[];
+       const damageLocations=damageReady?(await tx.query(`SELECT DISTINCT rl.id AS "receiptLineId",l.id,l.name
         FROM purchase_payables p JOIN purchase_receipt_lines rl ON rl.shop_id=p.shop_id AND rl.receipt_id=p.receipt_id
         JOIN electronics_serial_units u ON u.shop_id=rl.shop_id AND u.receipt_line_id=rl.id AND u.product_id=rl.product_id
         JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id
@@ -622,7 +639,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       return {cashSettlementEnabled,drawerEvidenceAvailable:ready,cashShifts,noncashBranchEnabled,noncashBranches,
         settlementHistoryTruncated:history.rows.length>2000,bankSettlementVerified:false,
         payables:r.rows.map(row=>({...row,
-        lines:lines.rows.filter(line=>line.payableId===row.payableId).map(line=>({...line,damagedReturnLocations:damageLocations.filter(d=>d.receiptLineId===line.receiptLineId).map(({receiptLineId:_,...loc})=>loc)})),
+        lines:lines.rows.filter(line=>line.payableId===row.payableId).map(line=>({...line,pharmacyReturnLocation:pharmacySaleableLocations.find(d=>d.receiptLineId===line.receiptLineId)??null,damagedReturnLocations:[...damageLocations,...pharmacyDamageLocations].filter(d=>d.receiptLineId===line.receiptLineId).map(({receiptLineId:_,...loc})=>loc)})),
         returns:events.rows.filter(e=>e.payableId===row.payableId),
         settlementHistory:history.rows.slice(0,2000).filter(e=>e.payableId===row.payableId)}))};
     },{isolation:'REPEATABLE READ',readOnly:true});
@@ -789,9 +806,22 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(tracked&&(!supplierReturnEpoch||!serialPolicy.rows[0]?.ready))fail(409,'G16_SERIAL_SUPPLIER_RETURN_NOT_CERTIFIED','Exact supplier return custody unavailable');
       if(!tracked&&body.serialNumbers?.length)fail(422,'SERIAL_TRACKING_DISABLED','Untracked product cannot accept serial numbers');
       const damagedLocation=body.damagedQuarantineLocationId;
+       const pharmacySource=body.pharmacySourceLocationId;
+       const pharmacyLocatedReady=!!supplierReturnEpoch&&!tracked&&(await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.g16_pharmacy_damaged_supplier_return_ready()') IS NOT NULL
+         AND EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=$1 AND product_id=$2) AS ready`,[shopId,line.rows[0].product_id])).rows[0]?.ready===true;
+       if(pharmacySource&&(!pharmacyLocatedReady||damagedLocation))fail(422,'PHARMACY_SUPPLIER_RETURN_SOURCE_INVALID','Exact medicine return source is unavailable');
+       if(pharmacyLocatedReady&&!damagedLocation){
+         const current=(await tx.query(`SELECT v.source_location_id,v.original_grn_location_id FROM g16_pharmacy_lot_location v
+            JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id AND b.product_id=v.product_id
+            WHERE b.shop_id=$1 AND b.product_id=$2 AND b.purchase_receipt_line_id=$3
+            AND v.location_proven AND v.transit_line_id IS NULL AND b.quarantined_pieces=0 AND b.saleable_pieces>=$4::bigint`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,body.returnBaseUnits])).rows;
+         if(current.length!==1||!current[0].source_location_id||
+           (pharmacySource?pharmacySource!==current[0].source_location_id:current[0].source_location_id!==current[0].original_grn_location_id))
+           fail(409,'PHARMACY_SUPPLIER_RETURN_SOURCE_CHANGED','Select the current verified medicine batch location');
+       }
       if(!!damagedLocation!==!!body.damageInspectionEvidence)fail(422,'G16_SUPPLIER_RETURN_DAMAGE_EVIDENCE_REQUIRED','Location and inspection evidence required together');
       if(damagedLocation){
-        if(!tracked||!supplierReturnEpoch)fail(409,'G16_SUPPLIER_RETURN_QUARANTINE_SERIAL_REQUIRED','Exact quarantine return unavailable');
+        if((!tracked&&!pharmacyLocatedReady)||!supplierReturnEpoch)fail(409,'G16_SUPPLIER_RETURN_QUARANTINE_SERIAL_REQUIRED','Exact quarantine return unavailable');
         const ready=await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.purchase_supplier_returns'::regclass AND attname='damaged_quarantine_location_id' AND NOT attisdropped) AS ready");
         if(!ready.rows[0]?.ready)fail(409,'G16_SUPPLIER_RETURN_DAMAGE_SCHEMA_PENDING','Damaged return writer unavailable');
       }
@@ -817,7 +847,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       const saved=await tx.query(`INSERT INTO purchase_supplier_returns(
         shop_id,payable_id,receipt_id,purchase_receipt_line_id,product_id,
         returned_base_units,credit_minor,stock_before,stock_after,reason,reference,recorded_by${tracked?',serial_keys':''}${selectedPacks.length?',physical_pack_ids':''}${damagedLocation?',damaged_quarantine_location_id,damage_inspection_evidence':''})
-        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${tracked?',$13::text[]':''}${selectedPacks.length?',$14::uuid[]':''}${damagedLocation?selectedPacks.length?',$15::uuid,$16':',$14::uuid,$15':''}) RETURNING id,recorded_at`,
+        VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12${tracked?',$13::text[]':''}${selectedPacks.length?',$14::uuid[]':''}${damagedLocation?selectedPacks.length?',$15::uuid,$16':tracked?',$14::uuid,$15':',$13::uuid,$14':''}) RETURNING id,recorded_at`,
         [shopId,payableId,payable.rows[0].receipt_id,body.purchaseReceiptLineId,line.rows[0].product_id,
           body.returnBaseUnits,plan.creditMinor,before.toString(),after,body.reason,body.reference,actor.id,...(tracked?[serialKeys]:[]),...(selectedPacks.length?[selectedPacks]:[]),...(damagedLocation?[damagedLocation,body.damageInspectionEvidence]:[])]);
       const allocation=await tx.query(`INSERT INTO purchase_supplier_return_allocations
@@ -837,6 +867,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       if(supplierReturnEpoch){
         const sessionHash=request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):null;
         returnedLocationId=await postG16CanonicalSupplierReturnTx(tx,shopId,saved.rows[0].id,actor,sessionHash,supplierReturnEpoch);
+         if(pharmacySource&&returnedLocationId!==pharmacySource)fail(409,'PHARMACY_SUPPLIER_RETURN_SOURCE_CHANGED','Medicine return location changed; retry with current source');
       }else{
       const updated=await tx.query(`UPDATE catalog_products SET stock_on_hand=$3,updated_at=now()
         WHERE shop_id=$1 AND id=$2 AND stock_on_hand=$4 AND stock_on_hand-reserved_pieces >= $5 RETURNING id`,

@@ -37,6 +37,11 @@ test('whole package supplier reply verifies exact pack IDs, all returned serials
  for(const mismatch of [{physicalPackIds:[]},{physicalPackIds:[id(9)]},{serialNumbers:['OTHER','PACKED-ORIGINAL']},{serialNumbers:['LOOSE-ORIGINAL']},{serialNumbers:['LOOSE-ORIGINAL','LOOSE-ORIGINAL']}])
    assert.throws(()=>verifySupplierReturnReply(id(1),input,{...result,...mismatch}),/retry the same request/);
 });
+test('moved pharmacy supplier return acknowledgement must match explicit current saleable source',()=>{
+ const input={...body,pharmacySourceLocationId:id(5)};
+ assert.deepEqual(verifySupplierReturnReply(id(1),input,reply),reply);
+ for(const location of [id(9),undefined])assert.throws(()=>verifySupplierReturnReply(id(1),input,{...reply,returnedLocationId:location}),/retry the same request/);
+});
 test('damaged supplier return acknowledgement must match witnessed quarantine source and evidence',()=>{
  const input={...body,damagedQuarantineLocationId:id(5),damageInspectionEvidence:'Original damage and handover independently confirmed',serialNumbers:['A-001','A-002']};
  const result={...reply,damagedQuarantineLocationId:id(5),damageInspectionEvidence:input.damageInspectionEvidence,serialNumbers:input.serialNumbers};

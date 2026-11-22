@@ -111,6 +111,7 @@ export const supplierReturnInput=z.object({
   serialNumbers:z.array(serialNumberInput).max(500).optional(),
   physicalPackIds:z.array(z.string().uuid()).min(1).max(500).optional(),
   damagedQuarantineLocationId:z.string().uuid().optional(),
+  pharmacySourceLocationId:z.string().uuid().optional(),
   damageInspectionEvidence:z.string().trim().min(12).max(400).optional(),
   reason:z.string().trim().min(5).max(300),
   reference:z.string().trim().min(1).max(120).nullable().default(null)
