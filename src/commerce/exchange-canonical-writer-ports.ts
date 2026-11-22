@@ -20,6 +20,7 @@ import {quantityToBaseUnits} from '../../shared/quantity-units.js';
 import {readTaxPolicy,readInvoiceTaxSnapshot} from '../retail/tax-service.js';
 import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
 import {g10LocationAuthorityActive} from './exchange-g16-authority.js';
+import {readG10SchemaReadiness,requireG10AllocationSchema,requireG10CashSplitSchema} from './exchange-schema-readiness.js';
 import {returnPartialTrackedOrder} from '../order-partial-return-repository.js';
 import {createOrder,recheckOrderActor,type OrderStockPort} from '../order-delivery-repository.js';
 import {reserveTrackedOrderStock,handoverTrackedOrderStock,
@@ -77,6 +78,7 @@ type Context={original:Original;line:Line;replacement:Product;credit:bigint;
 
 /** Only trust the exact restricted LOGIN—not an HTTP body or app-role GUC. */
 export async function assertG10ExecutorTx(tx:PoolClient){
+  requireG10AllocationSchema(await readG10SchemaReadiness(tx));
   const identity=await tx.query<{allowed:boolean}>(`
     SELECT session_user<>'ozzyl_app' AND current_user=session_user
       AND NOT r.rolsuper AND NOT r.rolbypassrls AND NOT r.rolcreaterole
@@ -219,6 +221,7 @@ export function createCanonicalExchangeWriterPorts():ExistingExchangeWriterPorts
       if(proposedCash!==physicalCashDue)
         throw new G10PortError('G10_CASH_REFUND_AMOUNT_MISMATCH');
       if(physicalCashDue>0n){
+        requireG10CashSplitSchema(await readG10SchemaReadiness(tx));
         if(!body.physicalCashShiftId||
            body.ownerConfirmedPhysicalCashHandover!==true||
            !body.physicalCashRefundReference||
@@ -422,6 +425,7 @@ export async function readCommittedG10ReceiptTx(
   await recheckOrderActor(tx,actor,false,true);
   if(!/^[A-Za-z0-9_-]{16,100}$/.test(idempotencyKey))
     throw new G10PortError('G10_INVALID_RECEIPT_KEY',422);
+  requireG10AllocationSchema(await readG10SchemaReadiness(tx));
   const idempotency=await tx.query<{response_json:unknown}>(`
     SELECT response_json FROM idempotency_keys
     WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2`,

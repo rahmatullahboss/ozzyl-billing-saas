@@ -626,13 +626,14 @@ export async function g16TransfersTx(tx:G16Tx,principal:G16Principal){
     JOIN inventory_locations dst ON dst.shop_id=t.shop_id AND dst.id=t.destination_location_id
     LEFT JOIN branch_transfer_lines l ON l.shop_id=t.shop_id AND l.transfer_id=t.id
     WHERE t.shop_id=$1 AND ($3='OWNER' OR
-      (src.branch_id IS NOT NULL AND EXISTS(
-       SELECT 1 FROM branch_memberships m WHERE m.shop_id=t.shop_id
-        AND m.branch_id=src.branch_id AND m.user_id=$2 AND m.active=true)) OR
-      (dst.branch_id IS NOT NULL AND EXISTS(
-       SELECT 1 FROM branch_memberships m WHERE m.shop_id=t.shop_id
-        AND m.branch_id=dst.branch_id AND m.user_id=$2 AND m.active=true)))
-    GROUP BY t.id,src.code,dst.code ORDER BY t.requested_at DESC LIMIT 100`,
+      (src.active AND dst.active AND src.branch_id IS NOT NULL AND dst.branch_id IS NOT NULL
+       AND EXISTS(SELECT 1 FROM branch_memberships m
+         JOIN branches b ON b.shop_id=m.shop_id AND b.id=m.branch_id AND b.active
+         WHERE m.shop_id=t.shop_id AND m.branch_id=src.branch_id AND m.user_id=$2 AND m.active)
+       AND EXISTS(SELECT 1 FROM branch_memberships m
+         JOIN branches b ON b.shop_id=m.shop_id AND b.id=m.branch_id AND b.active
+         WHERE m.shop_id=t.shop_id AND m.branch_id=dst.branch_id AND m.user_id=$2 AND m.active)))
+    GROUP BY t.shop_id,t.id,src.code,dst.code ORDER BY t.requested_at DESC LIMIT 100`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
   return {transfers:r.rows};
 }

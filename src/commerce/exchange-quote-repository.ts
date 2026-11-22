@@ -15,6 +15,7 @@ import {g10LocationAuthorityActive,readG10LocalQuoteStock} from './exchange-g16-
 import {g11CouponLedgerPresent} from '../g11-coupon-aware-financial-tx.js';
 import {readExchangeSerialRequirements} from './exchange-serial-evidence.js';
 import {serialPostingEnabled} from '../electronics-serial-canonical.js';
+import {readG10SchemaReadiness,requireG10AllocationSchema} from './exchange-schema-readiness.js';
 import {
   quoteG10SnapshotExchange,G10SnapshotError
 } from './exchange-sale-snapshot.js';
@@ -158,6 +159,7 @@ export async function readG10ExchangeQuoteTx(
   const total=exact(invoice.total_minor);
   if(gross<=0n||gross-exact(invoice.discount_minor)!==total)
     throw new G10QuoteError('G10_IMMUTABLE_DISCOUNT_MISMATCH');
+  requireG10AllocationSchema(await readG10SchemaReadiness(tx));
   const past=await tx.query<{credit:string;refunded:string;returned:string;
     received:string;line_credit:string;collected:string;existing_exchange:boolean}>(`
     SELECT

@@ -6,6 +6,7 @@
  */
 import pg,{type PoolClient} from 'pg';
 import {config} from '../config.js';
+import {readG10SchemaReadiness,requireG10AllocationSchema} from './exchange-schema-readiness.js';
 import {DB_TRANSACTION_LIMITS,isBrokenDatabaseConnection,
   isConfirmedCommitRejection,uncertainCommitError} from '../db-transaction-policy.js';
 
@@ -55,6 +56,7 @@ export async function scopedG10ExchangeTx<T>(
       [String(DB_TRANSACTION_LIMITS.writeStatementMs)+'ms',
        String(DB_TRANSACTION_LIMITS.lockMs)+'ms',
        String(DB_TRANSACTION_LIMITS.idleInTransactionMs)+'ms']);
+    requireG10AllocationSchema(await readG10SchemaReadiness(tx));
     const proof=await tx.query<{allowed:boolean}>(`
       SELECT session_user=current_user
         AND session_user NOT IN ('ozzyl_app','ozzyl_owner')

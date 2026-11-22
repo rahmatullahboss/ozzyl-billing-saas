@@ -218,7 +218,7 @@ try{
  await db.query("UPDATE invoices SET updated_at=clock_timestamp() WHERE shop_id=$1 AND id=$2",[shop,invId]);
  assert.equal((await send(path,{...staleBody,snapshotDigest:stale.snapshotDigest,reviewOnly:true})).statusCode,409);
  console.log('PASS durable owner-only payment correction review, exact source/amount, stale denial, replay and no financial mutation');
- if(process.env.AGENT_C_G10_ACTIVE_QA==='YES'){
+ if(process.env.AGENT_C_G10_ACTIVE_QA==='YES'||process.env.AGENT_C_G10_SCHEMA_ABSENT_QA==='YES'){
   const original=ok(await send('/orders',{sourceLocationId:location,customer:{name:'Synthetic exchange QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product,requiresDelivery:true}],
    handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:100,method:'MANUAL_BANK',receivedOn:today,branchId:branch}]}));
@@ -230,6 +230,22 @@ try{
   const actor={id:owner,shopId:shop,role:'OWNER',name:'Synthetic owner',email:owner+'@example.invalid',shopName:'QA',activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',subscriptionDisabledAt:null} as const;
   const quote=(body:object)=>scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor as any,body),{isolation:'REPEATABLE READ',readOnly:true});
   process.env.OZZYL_G10_EXCHANGE_ENABLED='true';
+  if(process.env.AGENT_C_G10_SCHEMA_ABSENT_QA==='YES'){
+   assert.equal((await db.query("SELECT to_regclass('public.g10_exchange_allocations') IS NULL AS absent")).rows[0].absent,true);
+   const facts=async()=>(await db.query(`SELECT
+     (SELECT count(*) FROM invoices WHERE shop_id=$1)::text invoices,
+     (SELECT count(*) FROM refund_records WHERE shop_id=$1)::text refunds,
+     (SELECT count(*) FROM invoice_payments WHERE shop_id=$1)::text payments,
+     (SELECT count(*) FROM stock_movements WHERE shop_id=$1)::text movements,
+     (SELECT count(*) FROM location_stock_events WHERE shop_id=$1)::text locations`,[shop])).rows[0];
+   const before=await facts();
+   await assert.rejects(quote(draft),(e:any)=>e.code==='G10_ALLOCATION_SCHEMA_UNAVAILABLE'&&e.statusCode===503);
+   const {readCommittedG10ReceiptTx}=await import('../src/commerce/exchange-canonical-writer-ports.js');
+   await assert.rejects(scopedTx(shop,tx=>readCommittedG10ReceiptTx(tx,actor as any,draft.originalInvoiceId,randomUUID())),(e:any)=>e.code==='G10_ALLOCATION_SCHEMA_UNAVAILABLE'&&e.statusCode===503);
+   await assert.rejects(scopedTx(shop,tx=>createCanonicalExchangeWriterPorts().readLockedEvidence(tx,actor as any,{} as any)),(e:any)=>e.code==='G10_ALLOCATION_SCHEMA_UNAVAILABLE'&&e.statusCode===503);
+   assert.deepEqual(await facts(),before);
+   console.log('PASS G10 missing original allocation evidence returns 503 on quote, receipt and writer without stock or money mutation');
+  }else{
   const q=await quote(draft);assert.equal(q.postingAllowed,false);assert.equal(q.reason,'G10_ACTIVE_LOCATION_WRITER_PENDING');
   assert.equal(q.stockScope,'ORIGINAL_SALEABLE_LOCATION');assert.equal(q.locationStock?.locationId,location);assert.equal(q.locationStock?.availableBase,'3');
   await assert.rejects(quote({...draft,replacementQuantity:'4'}),(e:any)=>e.code==='G10_STOCK_SHORTAGE');
@@ -244,17 +260,20 @@ try{
   }finally{await g10.end();}
   assert.equal((await db.query('SELECT count(*)::int n FROM g10_exchange_allocations WHERE shop_id=$1',[shop])).rows[0].n,0);
   console.log('PASS G10 ACTIVE original location quote, local shortage despite global stock, dedicated legacy executor denied');
+  }
  }
  // Real immediate POS sale/refund must affect original revenue independently
  // of the refund collection channel and the branch recording the return.
  const immediateBeforeA=await period(branch,today),immediateBeforeB=await period(otherBranch,today);
+ const lifetime=async(b:string)=>ok(await send('/reports/branch-summary?branchId='+b)).finance;
+ const lifetimeBefore=await lifetime(branch);
  const immediate=ok(await send('/bills',{sourceLocationId:location,
    customer:{name:'Immediate refund QA',phone:'01712345678'},
    lines:[{description:'Synthetic PCS',quantity:'1',unitPriceMinor:100,productId:product}],
    payments:[{method:'MANUAL_BANK',amountMinor:100}]}));
  const immediateLine=(await db.query('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,immediate.id])).rows[0].id;
  const immediateKey=randomUUID(),immediatePath='/bills/'+immediate.id+'/refund';
- const immediateBody={confirmed:true,reason:'Synthetic original POS return',method:'MANUAL_BANK',expectedAmountMinor:100,
+ const immediateBody={confirmed:true,reason:'Synthetic original POS return',method:'MANUAL_MOBILE',expectedAmountMinor:100,
    branchId:otherBranch,receivedItems:[{invoiceLineId:immediateLine,returnLocationId:location,inspected:true}]};
  const immediateRefund=await send(immediatePath,immediateBody,immediateKey);
  assert.equal(immediateRefund.statusCode,201,immediateRefund.body);
@@ -268,6 +287,18 @@ try{
  assert.equal(delta(immediateAfterA,immediateBeforeA,'MANUAL_NONCASH_REFUND_RECORDED'),0n);
  assert.equal(delta(immediateAfterB,immediateBeforeB,'MANUAL_NONCASH_REFUND_RECORDED'),100n);
  assert.equal(delta(immediateAfterA,immediateBeforeA,'RETURN_CREDIT','shop'),100n);
+ const method=(p:any,d:string,m:string)=>p.paymentMethods.find((x:any)=>x.direction===d&&x.method===m);
+ const methodDelta=(after:any,before:any,d:string,m:string,scope='branch')=>BigInt(method(after,d,m)[scope].minor)-BigInt(method(before,d,m)[scope].minor);
+ assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_BANK'),100n);
+ assert.equal(methodDelta(immediateAfterA,immediateBeforeA,'COLLECTION','MANUAL_MOBILE'),0n);
+ assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_MOBILE'),100n);
+ assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_BANK'),0n);
+ assert.equal(methodDelta(immediateAfterB,immediateBeforeB,'REFUND','MANUAL_MOBILE','shop'),100n);
+ assert.equal(method(immediateAfterB,'REFUND','EXCHANGE_CREDIT').internal,true);
+ assert.equal(method(immediateAfterB,'REFUND','MANUAL_MOBILE').internal,false);
+ const lifetimeAfter=await lifetime(branch);
+ assert.equal(BigInt(lifetimeAfter.originalSaleReturnCreditsMinor)-BigInt(lifetimeBefore.originalSaleReturnCreditsMinor),100n);
+ assert.equal(lifetimeAfter.netSalesMinor,lifetimeBefore.netSalesMinor);
  console.log('PASS real immediate POS refund revenue attribution, cross-branch refund and replay protection');
  console.log('AGENT_C_FINANCE_PERIOD_HTTP PASS (optional G10 ACTIVE denial '+(process.env.AGENT_C_G10_ACTIVE_QA==='YES'?'tested':'not requested')+')');
 }finally{if(app)await app.close();await db.end();}

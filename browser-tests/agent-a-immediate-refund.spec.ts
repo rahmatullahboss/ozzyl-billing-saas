@@ -69,3 +69,42 @@ test('damaged pack requires distinct physically witnessed serials and freezes ex
  expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
  expect(calls[0].body.receivedItems).toEqual([{invoiceLineId:line,returnLocationId:loc,inspected:true,physicalPackIds:[pack],damagedPackSerialNumbers:['PHYSICAL1','PHYSICAL2']}]);
 });
+test('same invoice line mixed pack inspection submits only witnessed damaged serials and freezes retry',async({page})=>{
+ const pack='00000000-0000-4000-8000-000000000001',other='00000000-0000-4000-8000-000000000005',line='00000000-0000-4000-8000-000000000002',loc='00000000-0000-4000-8000-000000000003',branch='00000000-0000-4000-8000-000000000004';
+ const calls:Array<{key:string;body:any}>=[];
+ await page.setViewportSize({width:390,height:844});
+ await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund-context',r=>r.fulfill({json:{active:true,eligible:true,damagedPackAvailable:true,mixedPackAvailable:true,lines:[{invoiceLineId:line,productId:'fixture-product',description:'Original two boxes',quantity:'2',sourceLocationId:loc,locationName:'Original shelf',serialCount:4,packCount:2}]}}));
+ await page.route('**/api/shops/fixture-shop/cash-shifts/current',r=>r.fulfill({json:{g16Active:true,shift:null}}));
+ await page.route('**/api/shops/fixture-shop/branches',r=>r.fulfill({json:{branches:[{id:branch,name:'Actual branch',code:'MAIN',active:true}]}}));
+ await page.route('**/physical-packs/sale-options?*',r=>r.fulfill({json:{tracked:true,units:[{id:pack,serialNumber:pack},{id:other,serialNumber:other}]}}));
+ await page.route('**/api/shops/fixture-shop/bills/ordinary-invoice/refund',r=>{
+  calls.push({key:r.request().headers()['idempotency-key'],body:r.request().postDataJSON()});
+  return r.fulfill(calls.length===1?{status:503,json:{message:'Unknown commit'}}:{json:{id:'refund-fixture',invoiceId:'ordinary-invoice',status:'REFUNDED',amountMinor:10000,method:'MANUAL_BANK',reason:'Original mixed packs',reference:null,recordedAt:'2026-11-22T00:00:00Z',recordedOnly:true,externalReversalExecuted:false,replayed:true}});
+ });
+ await page.goto('/browser-tests/g16-collection-harness.html?ordinary');
+ await page.getByRole('button',{name:'পূর্ণ রিফান্ড খুলুন'}).click();
+ const dialog=page.getByRole('dialog');
+ await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Original mixed packs');
+ await dialog.locator('select').first().selectOption('MANUAL_BANK');
+ await dialog.getByLabel('Refund branch').selectOption(branch);
+ await dialog.getByLabel('প্যাকের অবস্থা').selectOption('MIXED');
+ await dialog.getByLabel(/Original shelf/).check();
+ await dialog.getByLabel(pack,{exact:true}).check();
+ await dialog.getByLabel(other,{exact:true}).check();
+ const witness=dialog.getByLabel(/শুধু ক্ষতিগ্রস্ত প্যাকের সব সিরিয়াল/);
+ const submit=dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন',exact:true});
+ for(const invalid of ['PHYSICAL1','PHYSICAL1 PHYSICAL1','PHYSICAL1 PHYSICAL2 PHYSICAL3 PHYSICAL4']){
+  await witness.fill(invalid);
+  await dialog.locator('label.retail-refund-check input').last().check();
+  await expect(submit).toBeDisabled();
+ }
+ await witness.fill('PHYSICAL1 PHYSICAL2');
+ await dialog.locator('label.retail-refund-check input').last().check();
+ await expect(submit).toBeEnabled();
+ await submit.click();
+ await expect(witness).toBeDisabled();
+ await dialog.getByRole('button',{name:'একই রিফান্ড আবার চেষ্টা করুন'}).click();
+ await expect(dialog).toHaveCount(0);
+ expect(calls).toHaveLength(2);expect(calls[0]).toEqual(calls[1]);
+ expect(calls[0].body.receivedItems).toEqual([{invoiceLineId:line,returnLocationId:loc,inspected:true,physicalPackIds:[pack,other],damagedPackSerialNumbers:['PHYSICAL1','PHYSICAL2'],intactSealsInspected:true}]);
+});
