@@ -129,7 +129,67 @@ try{
    const after=await facts();assert.equal(after.physical,before.physical);
    await assert.rejects(quote(selected),(e:any)=>e.code==='G10_PACK_EXACT_SELECTION_REQUIRED');
    await assert.rejects(quote({...draft,replacementQuantity:'3'}),(e:any)=>e.code==='G10_PACK_EXACT_STOCK_SHORTAGE');
+   await assert.rejects(quote({...draft,replacementQuantity:'251'}),(e:any)=>e.code==='G10_PACK_PHYSICAL_MEMBER_LIMIT');
    const exact=await quote({...selected,replacementPhysicalPackIds:[boxes[2]]});assert.equal(exact.packQuote?.replacement.eligibleCount,2);assert.equal(exact.packQuote?.selectionVerified,true);assert.deepEqual(await facts(),after);
+   if(process.env.AGENT_A_PACK_ATOMIC_CUSTODY_QA==='YES'){
+     // Native composition acceptance for Agent A's physical receipt boundary.
+     // Use ordinary recorded bank refund and bank collection in this synthetic
+     // fixture. This does NOT pretend those are G10 internal exchange credit.
+     const {lockG10PackTransitionTx,proveG10PackTransitionTx}=await import('../src/commerce/exchange-pack-transition.js');
+     const {returnPartialTrackedOrder}=await import('../src/order-partial-return-repository.js');
+     const {createOrder}=await import('../src/order-delivery-repository.js');
+     const {createOrderInput,orderReturnInput}=await import('../src/order-delivery-schema.js');
+     const {resolveTrackedRefundAllocationTx}=await import('../src/branch/g16-tracked-refund-allocation.js');
+     const {reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock}=await import('../src/order-stock-engine.js');
+     const stock={reserveTrackedOrderStock,handoverTrackedOrderStock,releaseUnpaidUndeliveredOrderStock};
+     const principal={actor:actor as any,sessionHash:hash};
+     const currentUnit=(await scope(app,tx=>tx.query("SELECT version FROM product_selling_units WHERE shop_id=$1 AND id=$2",[shop,boxUnit]))).rows[0].version;
+     const restockable=process.env.AGENT_A_PACK_ATOMIC_NONSTOCK_QA!=='YES';
+     const selection={originalInvoiceId:invoice,originalLineId:line,originalPhysicalPackIds:[boxes[0]],replacementProductId:product,replacementSellingUnitId:boxUnit,replacementUnitVersion:currentUnit,replacementPhysicalPackIds:[boxes[2]],restockable};
+     const ledger=async()=>scope(app,async tx=>(await tx.query(`SELECT
+       (SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1) returns,
+       (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
+       (SELECT count(*)::int FROM g16_refund_payment_allocations WHERE shop_id=$1) allocations,
+       (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stock,
+       (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locations,
+       (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) cost,
+       (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serial_events
+     `,[shop])).rows[0]);
+     const start=await ledger(),startFacts=await facts();
+     const run=(fault?:'AFTER_RETURN'|'WRONG_REPLACEMENT'|'WRONG_RECEIPT',override:Partial<typeof selection>={})=>scopedTx(shop,async tx=>{
+       const intent={...selection,...override};
+       const evidence=await lockG10PackTransitionTx(tx,principal,intent);
+       const allocations=await resolveTrackedRefundAllocationTx(tx,shop,invoice,200,undefined,0);
+       assert.ok(allocations?.length===1);
+       const body=orderReturnInput.parse({scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic independent bank refund and physical return',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:200,method:'MANUAL_BANK',branchId:branch,returnLocationId:location,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'1',inspected:true,restockable,physicalPackIds:[boxes[0]],...(restockable?{intactSealsInspected:true}:{damagedPackSerialNumbers:serials.slice(4,6)})}]});
+       if(body.scope!=='PARTIAL_ITEMS')throw Error('Unexpected return schema');
+       const returned=await returnPartialTrackedOrder(tx,principal.actor,invoice,body,undefined,principal);
+       assert.equal(returned.creditMinor,200);assert.ok(returned.refundId);
+       await tx.query('SELECT public.g16_allocate_original_return_payment($1,$2,$3,$4,$5,$6::jsonb)',[shop,invoice,returned.refundId,owner,hash,JSON.stringify(allocations)]);
+       if(fault==='AFTER_RETURN')throw Error('QA_AFTER_ORIGINAL_RETURN');
+       const replacement=await createOrder(tx,shop,owner,createOrderInput.parse({
+         sourceLocationId:location,customer:{name:'Seal QA',phone:'01712345678'},lines:[{...invoiceLine([fault==='WRONG_REPLACEMENT'?boxes[3]:boxes[2]],boxUnit),requiresDelivery:true}],
+         handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:200,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}],deliveryNote:'Synthetic independent bank payment'
+       }),stock,principal.actor,principal);
+       const receipt=await proveG10PackTransitionTx(tx,evidence,{returnId:fault==='WRONG_RECEIPT'?randomUUID():returned.returnId,replacementInvoiceId:replacement.order.invoiceId,replacementLineId:replacement.order.lineItems[0].id});
+       return {receipt,returned,replacement};
+     });
+     for(const fault of ['AFTER_RETURN','WRONG_REPLACEMENT','WRONG_RECEIPT'] as const){
+       await assert.rejects(run(fault),(e:any)=>fault==='AFTER_RETURN'?e.message==='QA_AFTER_ORIGINAL_RETURN':e.code===(fault==='WRONG_REPLACEMENT'?'G10_PACK_TRANSITION_REPLACEMENT_RECEIPT_INVALID':'G10_PACK_TRANSITION_RETURN_RECEIPT_INVALID'));assert.deepEqual(await ledger(),start);assert.deepEqual(await facts(),startFacts);
+     }
+     for(const override of [{replacementPhysicalPackIds:[boxes[1]]},{originalPhysicalPackIds:[boxes[3]]},{replacementUnitVersion:currentUnit+1}]){
+       await assert.rejects(run(undefined,override));assert.deepEqual(await ledger(),start);assert.deepEqual(await facts(),startFacts);
+     }
+     const race=await Promise.allSettled([run(),run()]);
+     const success=race.filter(r=>r.status==='fulfilled');assert.equal(success.length,1,JSON.stringify(race));assert.equal(race.filter(r=>r.status==='rejected').length,1);
+     const {receipt,returned,replacement}=success[0].value;
+     assert.equal(receipt.returned.length,2);assert.equal(receipt.delivered.length,2);assert.equal(receipt.returnMovement?.delta,restockable?2:undefined);assert.equal(receipt.replacementMovement?.delta,-2);assert.equal(receipt.locationId,location);
+     const end=await ledger(),endFacts=await facts();
+     assert.equal(end.returns,start.returns+1);assert.equal(end.refunds,start.refunds+1);assert.equal(end.allocations,start.allocations+1);assert.equal(end.stock,start.stock+(restockable?2:1));assert.equal(end.cost,start.cost+(restockable?2:1));assert.equal(endFacts.physical,startFacts.physical+(restockable?0:-2));assert.equal(endFacts.location,startFacts.location+(restockable?0:-2));assert.equal(endFacts.invoices,startFacts.invoices+1);assert.equal(endFacts.payments,startFacts.payments+1);
+     const money=(await scope(app,tx=>tx.query("SELECT (SELECT amount_minor::text FROM refund_records WHERE shop_id=$1 AND id=$2) refund,(SELECT sum(amount_minor)::text FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$3) collected,(SELECT sum(amount_minor)::text FROM g16_refund_payment_allocations WHERE shop_id=$1 AND refund_id=$2) allocated",[shop,returned.refundId,replacement.order.invoiceId]))).rows[0];
+     assert.deepEqual(money,{refund:'200',collected:'200',allocated:'200'});
+     console.log('AGENT_A_PACK_ATOMIC_CUSTODY_PASS original authenticated return + replacement issue/handover, exact movement/serial receipts, three mid-tx rollback points, competing original lock one commit; synthetic separate bank records, NOT internal credit');
+   }
    if(process.env.AGENT_A_LARGE_PACK_EXCHANGE_QUOTE_QA==='YES'){
      const largerOrder=randomUUID(),largerLine=randomUUID(),largeBoxes=Array.from({length:510},()=>({id:randomUUID(),serialNumbers:[randomUUID(),randomUUID()]}));
      await scope(admin,async tx=>{

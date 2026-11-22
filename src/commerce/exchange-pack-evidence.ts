@@ -17,6 +17,8 @@ export function validateExchangePackSelection(required:boolean,quantity:string,f
  if(!required){if(ids?.length)fail('G10_PACK_SELECTION_NOT_APPLICABLE');return {required:false,eligibleCount:0,requestedCount:0,selected:[],selectionVerified:true};}
  const count=Number(quantity),base=Number(factor);
  if(!/^(?:[1-9][0-9]*)(?:\.0{1,3})?$/.test(quantity)||!Number.isSafeInteger(count)||count<1||count>500||!Number.isSafeInteger(base)||base<=1)fail('G10_PACK_WHOLE_QUANTITY_REQUIRED');
+ // The original pack pin/return writers cap physical serial members, not only roots.
+ if(base>500||count*base>500)fail('G10_PACK_PHYSICAL_MEMBER_LIMIT');
  const options=proof.selected,eligible=proof.eligibleCount;
  if(!Number.isSafeInteger(eligible)||eligible<0||eligible<options.length||
    options.some(o=>!uuid.test(o.physicalId)||o.factor!==base||!['BOX','CARTON'].includes(o.kind))||new Set(options.map(o=>o.physicalId)).size!==options.length)fail('G10_PACK_EVIDENCE_INVALID');
