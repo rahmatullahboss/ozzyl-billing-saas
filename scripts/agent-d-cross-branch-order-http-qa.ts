@@ -6,7 +6,7 @@ import pg from 'pg';
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])
   if(process.env[key])throw Error('EXISTING_TARGET_DENIED '+key);
 const combined=process.env.A00_FINAL_COMBINED_QA==='YES';
-if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||(combined?!/^55\d{3}$/.test(process.env.G16_QA_PORT??''):process.env.G16_QA_PORT!=='55974'))
+if(process.env.NODE_ENV==='production'||process.env.AGENT_D_CROSS_BRANCH_QA!=='YES'||(combined?!/^55\d{3}$/.test(process.env.G16_QA_PORT??''):!['55974','55975'].includes(process.env.G16_QA_PORT??'')))
   throw Error('DISPOSABLE_QA_REQUIRED');
 const target='127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,
@@ -75,7 +75,7 @@ try{
     const denied=await send('/orders',bad,randomUUID(),token);
     assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await balances(),initial);
   }
-  // Direct original definer invocation cannot commit a foreign-only shape.
+  // On the admitted all-remote candidate, the original owner may reserve a remote-only shape; validate deferred constraints then roll back the synthetic order. Earlier schemas must still reject it.
   const direct=new pg.Client({connectionString:process.env.DATABASE_URL});
   await direct.connect();
   try{
@@ -87,7 +87,10 @@ try{
       VALUES($1,$2,1,'Cross branch PCS',1,100,100,$3,'PCS',true) RETURNING id`,[shop,inv,sku])).rows[0].id;
     await direct.query('SELECT public.g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,$7,1,$8,NULL,NULL)',
       [shop,inv,line,shelfB,owner,createHash('sha256').update(ownerToken).digest('hex'),'OWNER','RESERVE']);
-    await assert.rejects(direct.query('COMMIT'),/G16_CROSS_BRANCH_ISSUE_SOURCE_REQUIRED/);
+    if(combined){
+      await direct.query('SET CONSTRAINTS ALL IMMEDIATE');
+      await direct.query('ROLLBACK');
+    }else await assert.rejects(direct.query('COMMIT'),/G16_CROSS_BRANCH_ISSUE_SOURCE_REQUIRED/);
   }finally{await direct.query('ROLLBACK').catch(()=>undefined);await direct.end();}
   assert.deepEqual(await balances(),initial);
   console.log('PASS schema readiness, delegated access, immediate-sale denial, direct invalid commit and insufficient-stock rollback');
@@ -283,4 +286,94 @@ try{
   assert.equal(sameFinal.allReturned,true);assert.deepEqual(await balances(),initial);
   assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
   console.log('AGENT_D_LOGICAL_LINE_SPLIT 1/1 PASS: exact sub-lines, immutable provenance, duplicate/insufficient/rounding denial, concurrent create, cross-branch and same-branch return, COGS conservation');
+  const asCashier=(path:string,body?:object,key=randomUUID())=>send(path,body,key,cashierToken);
+  if(combined){
+    assert.ok((await db.query("SELECT to_regprocedure('public.g16_cashier_remote_pickup_ready()') AS marker")).rows[0].marker);
+  }else{
+    assert.equal((await asCashier('/branch-pickups?branchId='+branchB)).statusCode,409);
+    assert.equal(ok(await asCashier('/inventory-locations')).cashierRemotePickupReady,false);
+    await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_cashier_remote_pickup_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
+  assert.deepEqual(await metadata(),original);
+  assert.equal(ok(await asCashier('/inventory-locations')).cashierRemotePickupReady,true);
+  const pickup=ok(await send('/orders',split)),pickupId=pickup.order.invoiceId;
+  const pickupLines=pickup.order.lineItems;
+  const worklist='/branch-pickups?branchId='+branchB,command='/branch-pickups/'+pickupId+'/handovers';
+  const payload={branchId:branchB,handedOverOn:today,items:[{invoiceLineId:pickupLines[1].id,quantity:'1'}]};
+  const work=ok(await asCashier(worklist));
+  assert.equal(work.items.length,1);
+  assert.deepEqual(work.items[0],{invoiceId:pickupId,invoiceNumber:String(Number(pickup.order.invoiceNumber)),invoiceLineId:pickupLines[1].id,description:'Cross branch PCS',locationName:'PICKUP',remainingQuantity:'2'});
+  assert.equal((await asCashier('/orders/'+pickupId)).statusCode,404,'full invoice not granted');
+  assert.equal((await asCashier('/orders/'+pickupId+'/handovers',{handedOverOn:today,items:payload.items})).statusCode,403,'owner command remains restricted');
+  assert.equal((await asCashier(command,{...payload,items:[{invoiceLineId:pickupLines[0].id,quantity:'1'}]})).statusCode,403);
+  assert.equal((await asCashier(command,{...payload,payment:{amountMinor:100,method:'MANUAL_BANK'}})).statusCode,422);
+  assert.equal((await asCashier(command,{...payload,handedOverOn:'2000-01-01'})).statusCode,422);
+  const initialPickup=await balances();
+  await db.query("UPDATE branch_memberships SET active=false,revoked_at=now() WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchA,cashier]);
+  assert.equal(ok(await asCashier(worklist)).items.length,0);
+  assert.equal((await asCashier(command,payload)).statusCode,403);
+  assert.deepEqual(await balances(),initialPickup);
+  await db.query("UPDATE branch_memberships SET active=true,revoked_at=NULL WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchA,cashier]);
+  const pk=randomUUID(),pr=await Promise.all([asCashier(command,payload,pk),asCashier(command,payload,pk)]);
+  assert.deepEqual(pr.map(x=>x.statusCode).sort(),[200,201]);
+  const receipt=ok(pr[0]);assert.equal(ok(pr[1]).handoverId,receipt.handoverId);
+  assert.deepEqual(Object.keys(receipt).sort(),['branchId','handoverId','invoiceId','items','replayed']);
+  assert.deepEqual((await db.query("SELECT actor_user_id,handover_branch_id FROM invoice_handovers WHERE shop_id=$1 AND id=$2",[shop,receipt.handoverId])).rows[0],{actor_user_id:cashier,handover_branch_id:branchB});
+  assert.equal(ok(await asCashier(worklist)).items[0].remainingQuantity,'1');
+  await db.query("UPDATE branch_memberships SET active=false,revoked_at=now() WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]);
+  assert.equal((await asCashier(command,payload,pk)).statusCode,403,'revocation blocks stored receipt replay');
+  assert.equal((await asCashier(worklist)).statusCode,403);
+  await db.query("UPDATE branch_memberships SET active=true,revoked_at=NULL WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",[shop,branchB,cashier]);
+  assert.equal(ok(await asCashier(command,payload,pk)).handoverId,receipt.handoverId);
+  assert.equal((await db.query("SELECT count(*)::int n FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2",[shop,pickupId])).rows[0].n,0);
+  ok(await asCashier(command,payload));
+  assert.equal(ok(await asCashier(worklist)).items.length,0);
+  const finalReturn={...splitReturn,expectedCreditMinor:200,items:[{invoiceLineId:pickupLines[1].id,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true}]};
+  ok(await send('/orders/'+pickupId+'/returns',finalReturn));
+  ok(await send('/orders/'+pickupId+'/returns',{...finalReturn,expectedCreditBeforeMinor:200,expectedCreditMinor:300,returnLocationId:undefined,items:[{invoiceLineId:pickupLines[0].id,quantity:'3',receivedQuantity:'0',inspected:false,restockable:false}]}));
+  assert.deepEqual(await balances(),initial);
+  console.log('AGENT_D_CASHIER_REMOTE_PICKUP 1/1 PASS: minimal worklist, double grant, wrong line/financial denial, exact concurrent pickup/replay, revoke and original owner return');
+  const allRemote={...draft,lines:[{...draft.lines[0],quantity:'3'}],lineSources:[{lineNo:1,sourceLocationId:shelfB}]};
+  if(!combined){
+    assert.equal(ok(await send('/inventory-locations')).allRemoteIssueReady,false);
+    await reject(allRemote);
+    await db.query(await readFile(new URL('../sql/candidates/agent_d_g16_all_remote_issue_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
+  assert.deepEqual(await metadata(),original);
+  assert.equal(ok(await send('/inventory-locations')).allRemoteIssueReady,true);
+  assert.equal(ok(await asCashier('/inventory-locations')).allRemoteIssueReady,false);
+  await reject(allRemote,cashierToken);
+  await reject({...allRemote,handoverMethod:'TAKE_NOW'});
+  await reject({...allRemote,branchId:branchB});
+  await reject({...allRemote,lines:[{...allRemote.lines[0],quantity:'5'}]});
+  const cancelledRemote=ok(await send('/orders',allRemote));
+  const crid=cancelledRemote.order.invoiceId;
+  assert.equal(ok(await send('/orders/'+crid+'/cancel',{reason:'Original entirely remote unpaid reservation cancel'})).order.status,'VOIDED');
+  assert.deepEqual(await balances(),initial);
+  const paidRemote=ok(await send('/orders',{...allRemote,initialPayments:[payment]})),paidRemoteId=paidRemote.order.invoiceId;
+  const paidRemoteLine=paidRemote.order.lineItems[0];
+  assert.equal(paidRemoteLine.sourceLocationId,shelfB);
+  const remoteDetail=ok(await send('/orders/'+paidRemoteId));
+  assert.equal(remoteDetail.g16FullReturnLineLocations.length,1);assert.equal(remoteDetail.g16PartialReturnEnabled,true);
+  const remoteHand=ok(await asCashier('/branch-pickups/'+paidRemoteId+'/handovers',{branchId:branchB,handedOverOn:today,items:[{invoiceLineId:paidRemoteLine.id,quantity:'1'}]}));
+  assert.equal((await db.query("SELECT handover_branch_id FROM invoice_handovers WHERE shop_id=$1 AND id=$2",[shop,remoteHand.handoverId])).rows[0].handover_branch_id,branchB);
+  const remoteRet={scope:'FULL_RETURN',confirmed:true,reason:'Inspected all-remote original physical return',expectedCreditMinor:300,refundAmountMinor:150,
+    method:'MANUAL_BANK',branchId:branchA,receivedItems:[{invoiceLineId:paidRemoteLine.id,quantity:'1',inspected:true,returnLocationId:shelfB}]};
+  const wrong=await send('/orders/'+paidRemoteId+'/returns',{...remoteRet,receivedItems:[{...remoteRet.receivedItems[0],returnLocationId:shelfA}]});
+  assert.equal(wrong.statusCode,422,wrong.body);
+  const remoteRefund=ok(await send('/orders/'+paidRemoteId+'/returns',remoteRet));
+  assert.equal(remoteRefund.physicalRestockedPieces,1);assert.deepEqual(remoteRefund.releasedByProduct,[{productId:sku,pieces:2}]);
+  assert.equal(remoteRefund.refundBranchId,branchA);assert.deepEqual(await balances(),initial);
+  assert.equal((await db.query("SELECT issue_branch_id FROM invoices WHERE shop_id=$1 AND id=$2",[shop,paidRemoteId])).rows[0].issue_branch_id,branchA);
+  assert.equal((await db.query("SELECT collected_branch_id FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2",[shop,paidRemoteId])).rows[0].collected_branch_id,branchB);
+  const remoteUnhanded=ok(await send('/orders',{...allRemote,initialPayments:[payment]}));
+  assert.equal(ok(await send('/orders/'+remoteUnhanded.order.invoiceId+'/returns',{...remoteRet,receivedItems:[]})).physicalRestockedPieces,0);
+  assert.deepEqual(await balances(),initial);
+  const remotePartial=ok(await send('/orders',allRemote)),rpid=remotePartial.order.invoiceId,rpl=remotePartial.order.lineItems[0];
+  ok(await send('/orders/'+rpid+'/handovers',{handedOverOn:today,items:[{invoiceLineId:rpl.id,quantity:'1'}]}));
+  ok(await send('/orders/'+rpid+'/returns',{...partialBase,items:[{invoiceLineId:rpl.id,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]}));
+  assert.equal(ok(await send('/orders/'+rpid+'/returns',{...partialBase,returnLocationId:undefined,expectedCreditBeforeMinor:100,expectedCreditMinor:200,items:[{invoiceLineId:rpl.id,quantity:'2',receivedQuantity:'0',inspected:false,restockable:false}]})).allReturned,true);
+  assert.deepEqual(await balances(),initial);
+  assert.deepEqual((await db.query("SELECT on_hand_base::int physical,unknown_base::int unknown,known_asset_minor::int asset FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,sku])).rows[0],{physical:10,unknown:0,asset:400});
+  console.log('AGENT_D_ALL_REMOTE_ISSUE 1/1 PASS: marker and role denial, independent issue/collection/pickup/refund branches, single-location full/partial returns, unhanded refund and cancellation, exact COGS');
 }finally{if(app)await app.close();await db.end();}

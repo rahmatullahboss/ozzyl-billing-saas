@@ -22,6 +22,18 @@ try{
  else await db.query(await readFile(new URL('../sql/candidates/g16_original_supplier_cash_settlement_UNNUMBERED.sql',import.meta.url),'utf8'));
  const noncashCandidate=process.env.AGENT_C_SUPPLIER_NONCASH_QA==='YES';
   if(noncashCandidate&&!(await db.query("SELECT to_regprocedure('public.g16_supplier_noncash_branch_guard()') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql',import.meta.url),'utf8'));
+  const returnWac=process.env.AGENT_C_SUPPLIER_RETURN_WAC_QA==='YES';
+  if(returnWac){
+    if(process.env.A00_FINAL_COMBINED_QA==='YES'){
+      const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
+      const file=process.env.AGENT_C_REFUND_COST_PREINSTALLED==='YES'?'agent_c_g16_immediate_refund_cost_UNNUMBERED.sql':'agent_c_g16_supplier_return_wac_UNNUMBERED.sql';
+      const sql=await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8');
+      assert.equal(actual,sql.split(String.fromCharCode(36,36))[1],'combined exact original cost writer required');
+    }else if(process.env.AGENT_C_REFUND_COST_PREINSTALLED==='YES'){
+      const proof=await db.query("SELECT position('NEW.kind=''REFUND'' AND current_user' in pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0 AS ready");
+      assert.equal(proof.rows[0].ready,true,'refund cost successor required');
+    }else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+  }
   // Explicit synthetic initial stock provenance; not a claim of production opening certification.
  const tx=await db.connect();
  try{
@@ -43,6 +55,7 @@ try{
  let seq=0;
  const send=(path:string,body?:object,key=randomUUID())=>http.inject({method:body?'POST':'GET',url:'/api/shops/'+shop+path,remoteAddress:'10.232.0.'+(++seq),headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key},...(body?{payload:body}:{})});
  const ok=(r:{statusCode:number;body:string;json:()=>any})=>{assert.ok(r.statusCode>=200&&r.statusCode<300,r.body);return r.json();};
+ if(returnWac)ok(await send('/retail/cogs/opening-evidence',{productId:product,physicalBaseUnits:'10',approvedAssetMinor:'700',affirmative:true,evidenceReference:'Synthetic verified opening for return WAC'}));
  const supplier=ok(await send('/suppliers',{name:'Return QA Supplier'})).supplier;
  const draft=ok(await send('/purchases',{supplierId:supplier.id,reference:'QA return',lines:[{productId:product,packageLabel:'Box',packQuantity:'5',contentQuantity:'2',unitCostMinor:100}]}));
  const po=draft.orderId;
@@ -164,5 +177,22 @@ try{
    }finally{await c.end();}
    console.log('PASS noncash supplier original posting, exact branch report and receipt replay, no drawer or provider claim, forged and mutable source denied');
  }
- console.log(noncashCandidate?'AGENT_C_SUPPLIER_CASH_AND_NONCASH_HTTP 5/5 PASS':'AGENT_C_SUPPLIER_CASH_HTTP 4/4 PASS');
+ if(returnWac){
+   const report=ok(await send('/reports/branch-summary?branchId='+branch+'&from='+today+'&to='+today)).financePeriod.supplierReturnCost;
+   const n=noncashCandidate?8:6,g=noncashCandidate?3:2;
+   assert.deepEqual(report.branch,{total:String(g),known:String(g),unknown:'0',creditMinor:String(n*50),verifiedCreditMinor:String(n*50),verifiedCarryingCostMinor:String(n*60),exactCarryingCostMinor:String(n*60),verifiedVarianceMinor:String(-n*10),exactVarianceMinor:String(-n*10)});
+   assert.deepEqual(report.shop,report.branch);assert.equal(report.unattributed.total,'0');assert.equal(report.cashIncluded,false);
+   const v=(await db.query("SELECT on_hand_base::text physical,known_asset_minor::text asset,unknown_base::text unknown FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,product])).rows[0];
+   assert.deepEqual(v,{physical:String(20-n),asset:String(1200-n*60),unknown:'0'});
+   const facts=(await db.query("SELECT r.credit_minor::text credit,c.cost_minor::text cost,c.unknown_reason FROM purchase_supplier_returns r JOIN stock_movements m ON m.shop_id=r.shop_id AND m.purchase_supplier_return_id=r.id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE r.shop_id=$1 ORDER BY c.valuation_version",[shop])).rows;
+   assert.deepEqual(facts,noncashCandidate?[{credit:'100',cost:'120',unknown_reason:null},{credit:'200',cost:'240',unknown_reason:null},{credit:'100',cost:'120',unknown_reason:null}]:[{credit:'100',cost:'120',unknown_reason:null},{credit:'200',cost:'240',unknown_reason:null}]);
+   console.log('PASS physical supplier returns consume original WAC separately from GRN credit, AP, receivable and cash; exact signed variance');
+ }else{
+   const report=ok(await send('/reports/branch-summary?branchId='+branch+'&from='+today+'&to='+today)).financePeriod.supplierReturnCost;
+   assert.equal(report.branch.unknown,noncashCandidate?'3':'2');assert.equal(report.branch.exactCarryingCostMinor,null);
+   assert.equal(report.branch.exactVarianceMinor,null);assert.equal(report.branch.verifiedCarryingCostMinor,'0');
+   console.log('PASS missing opening carrying cost remains unknown, supplier credit remains recorded');
+ }
+ const groups=4+(noncashCandidate?1:0)+(returnWac?1:0);
+ console.log('AGENT_C_SUPPLIER_SETTLEMENT_HTTP '+groups+'/'+groups+' PASS');
 }finally{if(app)await app.close();await db.end();}

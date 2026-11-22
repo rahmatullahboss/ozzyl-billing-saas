@@ -9,7 +9,7 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
   source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
   original_grn_location?:{locationId:string;locationName:string;locationCode:string}|null;
-  current_locations?:{locationId:string;locationName:string;locationCode:string;physicalBase:string;revision:string;active:boolean}[]|null;
+  current_locations?:{locationId:string;locationName:string;locationCode:string;physicalBase:string;reservedBase?:string|null;revision:string;active:boolean}[]|null;
   location_disposal_required?:boolean;location_disposal_ready?:boolean;
   in_transit_base?:string|null;original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};

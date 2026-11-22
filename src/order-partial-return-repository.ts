@@ -53,7 +53,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
   if(inv.status!=='POSTED')orderFail('ORDER_CLOSED','আগেই ফেরত বা বাতিল অর্ডার',409);
   const g16=await resolveG16ExistingOrderTx(tx,shop,actor,principal?.sessionHash,id);
   if(g16&&warrantyReturn)orderFail('G10_ACTIVE_LOCATION_WRITER_PENDING','Active warranty exchange requires original location authority',409);
-  const multiSource=Boolean(g16&&new Set(Object.values(g16.originalLineSources??{})).size>1);
+  const multiSource=Boolean(g16&&(g16.crossBranch||new Set(Object.values(g16.originalLineSources??{})).size>1));
   if(g16){
     if(multiSource&&!await g16CrossBranchPartialReturnReadyTx(tx))orderFail('G16_CROSS_BRANCH_PARTIAL_RETURN_NOT_ADMITTED','Use original inspected full return for cross-branch orders',409);
     const special=body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected||x.damagedPackSerialNumbers?.length);
@@ -62,6 +62,7 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Special custody not certified',409);
     if(special&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_exact_serial_partial_return(uuid,uuid,uuid,uuid,uuid,jsonb)') IS NOT NULL AS ready")).rows[0]?.ready)
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Exact partial custody writer unavailable',409);
+    if(body.items.some(x=>x.restockable&&x.damagedPackSerialNumbers?.length)&&!(await tx.query<{ready:boolean}>("SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.invoice_order_partial_return_lines'::regclass AND attname='damaged_unit_ids' AND NOT attisdropped) AS ready")).rows[0]?.ready)orderFail('G16_PARTIAL_MIXED_PACK_SCHEMA_PENDING','Mixed condition return unavailable',409);
     const ready=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS ready");
     if(!ready.rows[0]?.ready)orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Partial return writer unavailable',409);
     if(multiSource){
