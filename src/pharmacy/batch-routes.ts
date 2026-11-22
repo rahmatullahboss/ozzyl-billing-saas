@@ -161,12 +161,47 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
           locations.set(v.batch_id,{locationId:v.location_id,locationName:v.name,locationCode:v.code});
         }
       }
+      const transferView=await tx.query<{ready:boolean}>(`SELECT
+        to_regclass('public.pharmacy_g16_lot_locations') IS NOT NULL AS ready`);
+      const current=new Map<string,{locationId:string;locationName:string;locationCode:string;physicalBase:string}[]>();
+      const transit=new Map<string,string>();
+      let activeLocationProjection=false;
+      if(transferView.rows[0]?.ready){
+        const active=await tx.query<{ready:boolean}>(`SELECT EXISTS(
+          SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE') AS ready`,[shopId]);
+        activeLocationProjection=active.rows[0]?.ready===true;
+        if(activeLocationProjection){
+          const ids=batches.rows.slice(0,250).map(b=>b.id);
+          const rows=await tx.query(`SELECT v.batch_id,v.location_id,l.name,l.code,v.physical_base::text
+            FROM pharmacy_g16_lot_locations v JOIN inventory_locations l ON l.shop_id=v.shop_id AND l.id=v.location_id
+            WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) AND v.physical_base<>0
+            ORDER BY v.batch_id,l.name,l.id`,[shopId,ids]);
+          for(const row of rows.rows){
+            const list=current.get(row.batch_id)??[];
+            list.push({locationId:row.location_id,locationName:row.name,locationCode:row.code,physicalBase:row.physical_base});
+            current.set(row.batch_id,list);
+          }
+          const inTransit=await tx.query(`SELECT v.batch_id,
+            sum(CASE v.action WHEN 'DISPATCH' THEN (v.item->>'dispatchBase')::bigint
+                 WHEN 'RECEIVE' THEN -(v.item->>'acceptedBase')::bigint
+                 ELSE -(v.item->>'receivedBackBase')::bigint END)::text AS physical
+            FROM pharmacy_g16_transfer_evidence v
+            WHERE v.shop_id=$1 AND v.batch_id=ANY($2::uuid[]) GROUP BY v.batch_id`,[shopId,ids]);
+          for(const row of inTransit.rows)transit.set(row.batch_id,row.physical);
+        }
+      }
       return {products:products.rows.slice(0,100).map(p=>({...p,
         low_stock:p.low_stock_enabled===true&&BigInt(p.provenanced_saleable_base)<=BigInt(p.min_stock_pieces)})),
-        batches:batches.rows.slice(0,250).map(b=>({...b,
-          original_grn_location:locations.get(b.id)??null,
-          near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&
-            BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces)>0n})),
+        batches:batches.rows.slice(0,250).map(b=>{
+          const physical=current.get(b.id)??[],inTransit=transit.get(b.id)??'0';
+          const quantity=BigInt(b.saleable_pieces)+BigInt(b.quarantined_pieces);
+          const reconciled=activeLocationProjection&&locations.has(b.id)&&BigInt(inTransit)>=0n&&
+            physical.every(l=>BigInt(l.physicalBase)>0n)&&
+            physical.reduce((n,l)=>n+BigInt(l.physicalBase),BigInt(inTransit))===quantity;
+          return {...b,original_grn_location:locations.get(b.id)??null,
+            current_locations:reconciled?physical:null,in_transit_base:reconciled?inTransit:null,
+            near_expiry:b.days_to_expiry>0&&b.days_to_expiry<=30&&quantity>0n};
+        }),
         truncated:products.rows.length>100||batches.rows.length>250,
         scope:'SHOP_ONLY',nearExpiryDays:30};
     },{isolation:'REPEATABLE READ',readOnly:true});

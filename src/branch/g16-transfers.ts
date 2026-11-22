@@ -17,7 +17,7 @@ export type G16Transfer={id:string;shop_id:string;source_location_id:string;
   status:G16TransferStatus;revision:string;reason:string;requested_at:string};
 export type G16ReceiptLine={lineId:string;acceptedBase:number;quarantinedBase:number;
   lostBase:number;returnedBase:number;acceptedSerialIds?:string[];quarantinedSerialIds?:string[];
-  lostSerialIds?:string[];returnedSerialIds?:string[]};
+  lostSerialIds?:string[];returnedSerialIds?:string[];pharmacyBatchId?:string};
 const n=(raw:string)=>Number(raw);
 const returnPending=(line:G16TransferLine)=>{
   const value=n(line.returned_base)-n(line.return_received_base);
@@ -152,6 +152,11 @@ async function locationBalance(tx:G16Tx,shopId:string,locationId:string,productI
 }
 async function event(tx:G16Tx,principal:G16Principal,id:string,action:string,key:string,
   detail:object):Promise<string>{
+  const eventLines=(detail as {lines?:{pharmacyBatchId?:string}[]}).lines;
+  if(eventLines?.some(l=>l.pharmacyBatchId)){
+    const migration=await tx.query<{ready:boolean}>(`SELECT to_regclass('public.pharmacy_g16_transfer_evidence') IS NOT NULL AS ready`);
+    if(migration.rows[0]?.ready!==true)g16Fail('PHARMACY_G16_TRANSFER_MIGRATION_REQUIRED');
+  }
   const e=await tx.query<{id:string}>(`INSERT INTO branch_transfer_events(
     shop_id,transfer_id,actor_user_id,action,request_key,event_detail)
     VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id`,
@@ -246,7 +251,7 @@ export async function g16ApproveTransferTx(tx:G16Tx,principal:G16Principal,key:s
   });
 }
 export async function g16DispatchTransferTx(tx:G16Tx,principal:G16Principal,key:string,
-  id:string,body:{expectedRevision:number;lines:{lineId:string;dispatchBase:number;dispatchSerialIds?:string[]}[]}){
+  id:string,body:{expectedRevision:number;lines:{lineId:string;dispatchBase:number;dispatchSerialIds?:string[];pharmacyBatchId?:string}[]}){
   await g16PrincipalTx(tx,principal);
   await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');
   return g16Once(tx,principal,'G16_TRANSFER_DISPATCH',key,{id,...body},async()=>{
@@ -382,7 +387,7 @@ export async function g16ReceiveTransferTx(tx:G16Tx,principal:G16Principal,key:s
 export async function g16ReceiveReturnAtOriginTx(
   tx:G16Tx,principal:G16Principal,key:string,id:string,
   body:{expectedRevision:number;inspectionEvidence:string;
-    lines:{lineId:string;receivedBackBase:number;receivedBackSerialIds?:string[]}[]}
+    lines:{lineId:string;receivedBackBase:number;receivedBackSerialIds?:string[];pharmacyBatchId?:string}[]}
 ){
   await g16PrincipalTx(tx,principal);
   await g16AuthorityTx(tx,principal.actor.shopId,'ACTIVE');

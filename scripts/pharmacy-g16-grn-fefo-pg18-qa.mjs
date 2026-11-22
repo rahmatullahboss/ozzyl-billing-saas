@@ -108,11 +108,110 @@ try{
  const foreign=await scoped(app,tx=>tx.query("SELECT * FROM pharmacy_original_grn_locations WHERE shop_id=$1",[shop]),randomUUID());
  assert.equal(foreign.rowCount,0);
  pass('tenant isolation on derived location evidence');
+ const transferQa=process.env.OZZYL_PHARMACY_G16_TRANSFER_QA==='1';
+ if(transferQa){
+  assert.equal(process.env.G16_DATABASE_URL,'postgres://g16_writer@127.0.0.1:55559/pharmacy_post094_qa');
+  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+ }
  const {buildApp}=await import('../src/app.js');httpApp=await buildApp();await httpApp.ready();
  const report=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/batches?productId='+product,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
  assert.equal(report.statusCode,200,report.body);
  assert.equal(report.json().batches.find(x=>x.id===bOld).original_grn_location.locationId,locB);
  assert.equal(report.json().batches.find(x=>x.id===aNew).original_grn_location.locationId,locA);
  pass('authenticated pharmacy report displays original location without inventing current custody');
+ if(transferQa){
+  const transferBatch=await grn(locA,12,day(90),'TRANSFER-LOT');
+  const requestToken=randomBytes(32).toString('base64url');
+  await read(async tx=>{
+   await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,reviewer]);
+   await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '40 minutes')",[createHash('sha256').update(requestToken).digest('hex'),reviewer]);
+   for(const b of [branchA,branchB])await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,b,reviewer,actor]);
+  });
+  const base='/api/shops/'+shop+'/inventory-transfers';
+  const post=(suffix,payload,who=token,key=randomUUID())=>httpApp.inject({method:'POST',url:base+suffix,headers:{cookie:'ozzyl_session='+who,'x-ozzyl-client':'1','idempotency-key':key},payload});
+  const ok=r=>{assert.ok(r.statusCode>=200&&r.statusCode<300,r.body);return r.json();};
+  const req=ok(await post('',{sourceLocationId:locA,destinationLocationId:locB,reason:'Move exact medicine lot',lines:[{productId:product,requestedBase:10}]},requestToken));
+  const tr='/'+req.transferId;
+  const lineId=(await read(tx=>tx.query("SELECT id FROM branch_transfer_lines WHERE shop_id=$1 AND transfer_id=$2",[shop,req.transferId]))).rows[0].id;
+  let rev=ok(await post(tr+'/approve',{expectedRevision:req.revision,lines:[{lineId,approvedBase:10}]})).revision;
+  const reject=async(suffix,payload,code)=>{const res=await post(tr+suffix,payload);assert.equal(res.statusCode,409,res.body);assert.match(res.body,code);};
+  await reject('/dispatch',{expectedRevision:rev,lines:[{lineId,dispatchBase:8}]},/PHARMACY_G16_EXACT_TRANSFER_BATCH_REQUIRED/);
+  await reject('/dispatch',{expectedRevision:rev,lines:[{lineId,dispatchBase:8,pharmacyBatchId:bOld}]},/PHARMACY_G16_TRANSFER_LOCAL_BATCH_INSUFFICIENT_OR_HELD/);
+  const dispatchBody={expectedRevision:rev,lines:[{lineId,dispatchBase:8,pharmacyBatchId:transferBatch}]};
+  const dispatchKey=randomUUID();
+  rev=ok(await post(tr+'/dispatch',dispatchBody,token,dispatchKey)).revision;
+  assert.equal(ok(await post(tr+'/dispatch',dispatchBody,token,dispatchKey)).revision,rev);
+  assert.deepEqual(await totals(),{[locA]:7,[locB]:7});
+  pass('authenticated request approval exact dispatch, wrong batch denial and replay');
+  await reject('/dispatch',{expectedRevision:rev,lines:[{lineId,dispatchBase:2,pharmacyBatchId:bOld}]},/PHARMACY_G16_TRANSFER_BATCH_CHANGED/);
+  rev=ok(await post(tr+'/dispatch',{expectedRevision:rev,lines:[{lineId,dispatchBase:2,pharmacyBatchId:transferBatch}]})).revision;
+  const receipt=(acceptedBase,returnedBase,batch=transferBatch)=>({expectedRevision:rev,inspectionEvidence:'Synthetic inspected medicine batch',lines:[{lineId,acceptedBase,returnedBase,quarantinedBase:0,lostBase:0,pharmacyBatchId:batch}]});
+  await reject('/receipts',receipt(4,2,aNew),/PHARMACY_G16_TRANSFER_BATCH_CHANGED/);
+  rev=ok(await post(tr+'/receipts',receipt(4,2))).revision;
+  assert.deepEqual(await totals(),{[locA]:5,[locB]:11});
+  pass('partial transfer receipt preserves forward and reverse transit');
+  rev=ok(await post(tr+'/return-receipts',{expectedRevision:rev,inspectionEvidence:'Origin inspected exact returned lot',lines:[{lineId,receivedBackBase:1,pharmacyBatchId:transferBatch}]})).revision;
+  rev=ok(await post(tr+'/return-receipts',{expectedRevision:rev,inspectionEvidence:'Origin inspected exact returned lot',lines:[{lineId,receivedBackBase:1,pharmacyBatchId:transferBatch}]})).revision;
+  rev=ok(await post(tr+'/receipts',receipt(4,0))).revision;
+  assert.deepEqual(await totals(),{[locA]:7,[locB]:15});
+  const batchLocations=await read(tx=>tx.query("SELECT location_id,physical_base::int FROM pharmacy_g16_lot_locations WHERE shop_id=$1 AND batch_id=$2 AND physical_base>0",[shop,transferBatch]));
+  assert.deepEqual(Object.fromEntries(batchLocations.rows.map(x=>[x.location_id,x.physical_base])),{[locA]:4,[locB]:8});
+  pass('partial reverse receipts and final acceptance preserve exact batch identity');
+  // Remote oldest existing lot has seven pieces; sale of nine requires two
+  // from the newly transferred lot, not its remaining origin balance.
+  const sold=await sale(locB,branchB,9);
+  const saleLots=await read(tx=>tx.query("SELECT e.batch_id,e.pieces::int FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE'",[shop,sold]));
+  assert.deepEqual(new Map(saleLots.rows.map(x=>[x.batch_id,x.pieces])),new Map([[bOld,7],[transferBatch,2]]));
+  const after=await totals();assert.deepEqual(after,{[locA]:7,[locB]:6});
+  await assert.rejects(sale(locB,branchB,7),/G16_BILL_LOCATION_INSUFFICIENT/);
+  pass('transferred-batch FEFO uses only destination quantity, origin remains unchanged');
+ }
+ // Independent database contract test, not authenticated endpoint acceptance.
+ // It uses the original location repository and synthetic fixture only.
+ const candidate=(await owner.query("SELECT to_regclass('public.pharmacy_g16_transfer_evidence') IS NOT NULL AS ready")).rows[0].ready;
+ if(candidate&&!transferQa){
+  const lot=await grn(locA,10,day(90),'DB-TRANSFER-LOT');
+  const id=randomUUID(),line=randomUUID();
+  await read(async tx=>{
+   await tx.query("INSERT INTO branch_transfers(shop_id,id,source_location_id,destination_location_id,requested_by,approved_by,status,reason,approved_at) VALUES($1,$2,$3,$4,$5,$6,'APPROVED','Synthetic transfer contract',now())",[shop,id,locA,locB,reviewer,actor]);
+   await tx.query("INSERT INTO branch_transfer_lines(shop_id,transfer_id,id,product_id,unit_code_snapshot,requested_base,approved_base) VALUES($1,$2,$3,$4,'PCS',6,6)",[shop,id,line,product]);
+  });
+  const {postG16LocationMovementTx}=await import('../src/stock-repository.js');
+  const postEvent=async(action,item,apply=true)=>read(async tx=>{
+   const ev=(await tx.query("INSERT INTO branch_transfer_events(shop_id,transfer_id,actor_user_id,action,request_key,event_detail) VALUES($1,$2,$3,$4,$5,$6::jsonb) RETURNING id",[shop,id,actor,action,randomUUID(),JSON.stringify({lines:[{lineId:line,...item}],inspectionEvidence:'Synthetic inspection evidence'})])).rows[0].id;
+   if(!apply)return;
+   const delta=action==='DISPATCH'?-item.dispatchBase:action==='RECEIVE'?item.acceptedBase:item.receivedBackBase;
+   if(delta)await postG16LocationMovementTx(tx,{shopId:shop,locationId:action==='RECEIVE'?locB:locA,productId:product,actorId:actor,sourceKind:action==='DISPATCH'?'TRANSFER_DISPATCH':action==='RECEIVE'?'TRANSFER_ACCEPT':'TRANSFER_RETURN',sourceId:ev,physicalDelta:BigInt(delta),reservedDelta:0n});
+   await tx.query("UPDATE branch_transfer_lines SET dispatched_base=dispatched_base+$3,accepted_base=accepted_base+$4,returned_base=returned_base+$5,return_received_base=return_received_base+$6 WHERE shop_id=$1 AND id=$2",[shop,line,item.dispatchBase??0,item.acceptedBase??0,item.returnedBase??0,item.receivedBackBase??0]);
+  });
+  await assert.rejects(postEvent('DISPATCH',{dispatchBase:6}),/PHARMACY_G16_EXACT_TRANSFER_BATCH_REQUIRED/);
+  await assert.rejects(postEvent('DISPATCH',{dispatchBase:6,pharmacyBatchId:bOld}),/PHARMACY_G16_TRANSFER_LOCAL_BATCH_INSUFFICIENT_OR_HELD/);
+  await assert.rejects(postEvent('DISPATCH',{dispatchBase:6,pharmacyBatchId:lot},false),/PHARMACY_G16_TRANSFER_LOCATION_POST_MISSING/);
+  await postEvent('DISPATCH',{dispatchBase:6,pharmacyBatchId:lot});
+  assert.deepEqual(await totals(),{[locA]:7,[locB]:7});
+  pass('PG18 exact transfer event dispatch, wrong-lot and missing-location-post denial');
+  const receipt=(acceptedBase,returnedBase,batch=lot)=>({acceptedBase,returnedBase,quarantinedBase:0,lostBase:0,pharmacyBatchId:batch});
+  await assert.rejects(postEvent('RECEIVE',receipt(2,0,bOld)),/PHARMACY_G16_TRANSFER_BATCH_CHANGED/);
+  await assert.rejects(postEvent('RECEIVE',{...receipt(0,0),lostBase:1}),/PHARMACY_G16_TRANSFER_RECEIPT_DISPOSITION_UNSUPPORTED/);
+  await postEvent('RECEIVE',receipt(2,2));
+  assert.deepEqual(await totals(),{[locA]:7,[locB]:9});
+  const during=await httpApp.inject({method:'GET',url:'/api/shops/'+shop+'/pharmacy/batches?productId='+product,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+  assert.equal(during.statusCode,200,during.body);
+  const snapshot=during.json().batches.find(b=>b.id===lot);
+  assert.equal(snapshot.in_transit_base,'4');
+  assert.deepEqual(Object.fromEntries(snapshot.current_locations.map(l=>[l.locationId,l.physicalBase])),{[locA]:'4',[locB]:'2'});
+  pass('PG18 partial receipt and authenticated physical/transit report');
+  await assert.rejects(postEvent('RETURN_RECEIVE',{receivedBackBase:3,pharmacyBatchId:lot}),/PHARMACY_G16_TRANSFER_REVERSE_OVERFLOW/);
+  await postEvent('RETURN_RECEIVE',{receivedBackBase:1,pharmacyBatchId:lot});
+  await postEvent('RETURN_RECEIVE',{receivedBackBase:1,pharmacyBatchId:lot});
+  await postEvent('RECEIVE',receipt(2,0));
+  assert.deepEqual(await totals(),{[locA]:9,[locB]:11});
+  pass('PG18 two reverse receipts and final acceptance conserve exact lot');
+  const sold=await sale(locB,branchB,9);
+  const soldBatches=await read(tx=>tx.query("SELECT e.batch_id,e.pieces::int FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE'",[shop,sold]));
+  assert.deepEqual(new Map(soldBatches.rows.map(x=>[x.batch_id,x.pieces])),new Map([[bOld,7],[lot,2]]));
+  assert.deepEqual(await totals(),{[locA]:9,[locB]:2});
+  pass('PG18 FEFO after transfer consumes only destination batch pieces');
+ }
  console.log(JSON.stringify({status:'PHARMACY_G16_GRN_FEFO_PG18_PASS',groups,realDb:true,activation:'SYNTHETIC_ONLY'}));
 }catch(e){console.error(e);process.exitCode=1;}finally{await httpApp?.close();await owner.end();await app.end();}
