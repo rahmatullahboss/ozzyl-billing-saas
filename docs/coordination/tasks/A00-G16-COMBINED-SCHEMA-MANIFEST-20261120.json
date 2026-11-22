@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 72 candidates including original whole pharmacy lot transfer and mixed-condition immediate refund; no production admission",
+  "scope": "QA-only 73 candidates including original whole pharmacy lot transfer, mixed-condition immediate refund and least-privilege pharmacy conservation verifier; no production admission",
   "g10": {
     "status": "HOLD",
     "reason": "103 embedded BEGIN/COMMIT breaks runner transaction; 102/103 not included in combined QA. Agent E must reconcile operator and installation lineage.",
@@ -441,6 +441,12 @@
       "order": 72,
       "path": "sql/candidates/agent_a_immediate_mixed_condition_refund_UNNUMBERED.sql",
       "sha256": "6c903a5efb1e6b717fae444bfbe8f003f4eb6ec008387d9e38d8f35381af7a24",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 73,
+      "path": "sql/candidates/a00_g16_pharmacy_verifier_least_privilege_UNNUMBERED.sql",
+      "sha256": "8cd6e581985a811cf6453e339e3ef2d3271d74d0411bec670a29ac1cb7f3173a",
       "admission": "NOT_ADMITTED"
     }
   ]
