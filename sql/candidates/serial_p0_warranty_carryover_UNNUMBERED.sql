@@ -52,6 +52,8 @@ BEGIN
    AND ROW(n.brand,n.model,n.brand_warranty_months,n.shop_warranty_months,n.brand_terms,n.shop_terms,n.started_at,n.brand_expires_at,n.shop_expires_at)
       IS NOT DISTINCT FROM ROW(w.brand,w.model,w.brand_warranty_months,w.shop_warranty_months,w.brand_terms,w.shop_terms,w.started_at,w.brand_expires_at,w.shop_expires_at)
    AND a.xmin::text=pg_current_xact_id()::text
+   AND EXISTS(SELECT 1 FROM public.refund_records r WHERE r.shop_id=a.shop_id AND r.id=a.original_refund_id AND r.invoice_id=a.original_invoice_id AND r.partial_return_id=a.original_return_id AND r.method='EXCHANGE_CREDIT' AND r.amount_minor=a.allocated_minor)
+   AND EXISTS(SELECT 1 FROM public.invoice_payments p WHERE p.shop_id=a.shop_id AND p.id=a.replacement_payment_id AND p.invoice_id=a.replacement_invoice_id AND p.method='EXCHANGE_CREDIT' AND p.amount_minor=a.allocated_minor)
    AND EXISTS(SELECT 1 FROM public.warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.status='REPLACEMENT_APPROVED')
    AND EXISTS(SELECT 1 FROM public.warranty_claim_events e WHERE e.shop_id=c.shop_id AND e.claim_id=c.id AND e.status='RESOLVED' AND e.actor_user_id=a.actor_user_id AND e.xmin::text=pg_current_xact_id()::text)
    AND EXISTS(SELECT 1 FROM public.electronics_serial_events e WHERE e.shop_id=w.shop_id AND e.unit_id=old_u.id AND e.invoice_line_id=w.invoice_line_id AND e.event_type='RETURNED' AND e.xmin::text=pg_current_xact_id()::text)

@@ -1399,6 +1399,15 @@ try{
   await owner.query("UPDATE electronics_product_profiles SET brand_warranty_months=24,shop_warranty_months=18,brand_terms='Changed brand terms',shop_terms='Changed shop terms' WHERE shop_id=$1 AND product_id=$2",[shop,serialOld]);
   const cOriginal=await db.scopedTx(shop,tx=>tx.query("SELECT * FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$2",[shop,wEvidence.replacementWarrantyId]));
   assert.equal(cOriginal.rows[0].brand_warranty_months,12);assert.equal(cOriginal.rows[0].shop_warranty_months,6);
+  // The generic app cannot mint carryover; even the dedicated executor cannot
+  // commit an invented link without the actual old return, new delivery and allocation.
+  const carryUnit=await db.scopedTx(shop,tx=>tx.query("SELECT id FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2",[shop,carryKey]));
+  const forgedCarry=tx=>tx.query(`INSERT INTO electronics_serial_warranties(shop_id,unit_id,invoice_line_id,brand,model,brand_warranty_months,shop_warranty_months,brand_terms,shop_terms,carryover_from_warranty_id,carryover_claim_id)
+     SELECT shop_id,$2,$3,brand,model,brand_warranty_months,shop_warranty_months,brand_terms,shop_terms,id,$5 FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$4`,[shop,carryUnit.rows[0].id,warrantyLine,cOriginal.rows[0].id,cClaim]);
+  await failCode(db.scopedTx(shop,forgedCarry),'42501');
+  await failCode(scopedG10ExchangeTx(shop,forgedCarry),'23514');
+  const cQuote=await db.scopedTx(shop,tx=>readG10ExchangeQuoteTx(tx,actor,{...quoteInput(wReceipt.replacementInvoiceId,cUnit.rows[0].invoice_line_id),replacementProductId:serialOld,returnRestockable:false}),{isolation:'REPEATABLE READ',readOnly:true});
+  assert.equal(cQuote.warrantyCarryoverReady,true);
   const cKey=serialRequestKey(),cResult=await httpPost(ownerBearer,cKey,cBody);
   assert.equal(cResult.statusCode,201,cResult.body);
   const cEvidence=cResult.json().serialEvidence.warrantyReplacement;
