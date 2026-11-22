@@ -22,6 +22,7 @@ import {returnUndeliveredOrder} from './order-return-repository.js';
 import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
 import {correctionReviewInput,correctionRecordInput,previewPaymentCorrectionTx,recordPaymentCorrectionReviewTx,listPaymentCorrectionReviewsTx} from './branch/g16-payment-correction-review.js';
+import {resolveTrackedRefundAllocationTx} from './branch/g16-tracked-refund-allocation.js';
 import {previewPartialTrackedReturn} from './order-partial-return-preview.js';
 import {scopedTx} from './db.js';
 import {assertG16OriginalStockFlowSupportedTx} from './branch/g16-stock-compatibility.js';
@@ -149,14 +150,14 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
         if(body.scope==='FULL_RETURN'&&body.returnLocationId&&!body.receivedItems.length)orderFail('G16_FULL_RETURN_RECEIPT_REQUIRED','Return location requires physical receipt',422);
         if(hasSource&&!g16Active)orderFail('G16_FIN_NOT_ACTIVE','Refund source fields require ACTIVE G16',409);
         if(g16Active&&!isSupportedG16Return(body))orderFail('G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED','Delivered-item return custody not certified',409);
+        const allocations=g16Active?await resolveTrackedRefundAllocationTx(tx,shopId,invoiceId,body.refundAmountMinor,body.refundPaymentAllocations):body.refundPaymentAllocations;
         const result=body.scope==='FULL_UNDELIVERED'||(g16Active&&body.scope==='FULL_RETURN'&&body.receivedItems.length===0&&body.refundAmountMinor>0)
           ?await returnUndeliveredOrder(tx,actor,invoiceId,body,originalPrincipal(req,actor))
           :body.scope==='FULL_RETURN'
             ?await returnFullTrackedOrder(tx,actor,invoiceId,body,originalPrincipal(req,actor))
             :await returnPartialTrackedOrder(tx,actor,invoiceId,body,undefined,originalPrincipal(req,actor));
-        // Optional exact original-payment attribution, not a second financial
-        // posting. A failure rolls back the stock, refund and credit together.
-        const allocations=body.refundPaymentAllocations;
+        // Original allocation is mandatory after schema admission. Before that,
+        // preserve the existing explicit allocation contract. No second posting.
         let linked:typeof allocations;
         if(allocations){
           const principal=originalPrincipal(req,actor);

@@ -29,7 +29,8 @@ type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoi
 type HistoricalDueSnapshot={cutoffAt?:string;completeDay?:boolean;branch:HistoricalDueBucket;attributed:HistoricalDueBucket;unattributed:HistoricalDueBucket;shop:HistoricalDueBucket};
 type MethodBucket={count:string;minor:string};
 type PaymentMethodDetail={direction:'COLLECTION'|'REFUND';method:string;internal:boolean;branch:MethodBucket;unattributed:MethodBucket;shop:MethodBucket};
-type FinancePeriodReport={paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
+type DisposalBucket={total:string;known:string;unknown:string;verifiedWriteOffMinor:string;exactWriteOffMinor:string|null};
+type FinancePeriodReport={inventoryDisposal?:{branch:DisposalBucket;attributed:DisposalBucket;unattributed:DisposalBucket;shop:DisposalBucket;basis:string;cashPosted:false}|null;paymentMethods?:PaymentMethodDetail[];historicalDue?:{opening:HistoricalDueSnapshot;closing:HistoricalDueSnapshot};branchId:string;from:string;to:string;events:{kind:string;
   branch:{count:string;minor:string};shop:{count:string;minor:string};unattributed:{count:string;minor:string}}[]};
 const financeEventLabels:Record<string,string>={
   INVOICE_ISSUED:'মূল বিল ইস্যু',INVOICE_VOIDED:'বিল বাতিল',RETURN_CREDIT:'রিটার্ন ক্রেডিট',
@@ -582,6 +583,14 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             </tr>)}</tbody>
           </table>
           <p className="g16-muted">এক্সচেঞ্জ ক্রেডিট প্রকৃত টাকা আদায় বা ফেরত নয়। নগদ রিফান্ড রেকর্ড প্রকৃত ড্রয়ার পেআউট থেকে আলাদা। ব্যাংক ও মোবাইল রেকর্ড provider settlement যাচাই করে না।</p>
+        </section>}
+        {report.financePeriod.inventoryDisposal&&<section>
+          <h3>কোয়ারেন্টাইন পণ্য নিষ্পত্তির মূল্যহ্রাস (Inventory write-off)</h3>
+          <table aria-label="Inventory disposal valuation" style={{width:'100%',textAlign:'left'}}>
+            <thead><tr><th>হিসাব</th><th>নিষ্পত্তি</th><th>যাচাইকৃত খরচ</th><th>সম্পূর্ণ খরচ</th></tr></thead>
+            <tbody>{(['branch','unattributed','shop'] as const).map(scope=>{const d=report.financePeriod!.inventoryDisposal![scope];return <tr key={scope}><th>{scope==='branch'?'এই শাখা':scope==='shop'?'সম্পূর্ণ দোকান':'শাখা অজ্ঞাত'}</th><td>{d.total} (অজানা {d.unknown})</td><td>{money(d.verifiedWriteOffMinor)}</td><td>{d.exactWriteOffMinor===null?'অজানা':money(d.exactWriteOffMinor)}</td></tr>;})}</tbody>
+          </table>
+          <p className="g16-muted">মূল PCS quarantine disposal-এর দোকানভিত্তিক weighted-average cost; নগদ বা ব্যাংক প্রদান নয়, পৃথক শাখার ক্রয়মূল্যও নয়। অন্যান্য inventory loss এতে অন্তর্ভুক্ত নয়।</p>
         </section>}
         {report.financePeriod.historicalDue&&<section>
           <h3>ঐতিহাসিক বকেয়া — রেকর্ডের সময় অনুযায়ী</h3>

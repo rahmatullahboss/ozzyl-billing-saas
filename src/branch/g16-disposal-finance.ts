@@ -1,0 +1,52 @@
+import {g16Fail,type G16Tx} from './g16-common.js';
+type Row={scope:string;total:string;known:string;unknown:string;minor:string};
+/** Only immutable original PCS quarantine disposal receipts. This is shop WAC
+ * expense evidence attributed to the physical disposal location, never a
+ * claim of branch-specific acquisition cost or actual cash/expense payment. */
+export async function g16DisposalFinanceTx(tx:G16Tx,shop:string,branch:string,from:string,to:string){
+ const ready=(await tx.query<{ready:boolean}>(`SELECT to_regclass('public.g16_pcs_quarantine_events') IS NOT NULL
+ AND EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid=to_regclass('public.g16_pcs_quarantine_events')
+ AND attname='stock_movement_id' AND NOT attisdropped
+ AND has_column_privilege(current_user,attrelid,attnum,'SELECT')) AS ready`)).rows[0]?.ready;
+ if(!ready)return null;
+ const {rows}=await tx.query<Row>(`
+ WITH evidence AS (
+ SELECT loc.branch_id AS branch,
+ CASE WHEN m.kind='DAMAGE' AND m.product_id=q.product_id AND m.actor_user_id=q.actor_user_id AND m.location_id=q.source_location_id
+   AND m.delta_pieces=-q.quantity_base AND m.before_pieces+m.delta_pieces=m.after_pieces
+   AND c.kind='DAMAGE' AND c.product_id=m.product_id AND c.physical_base=m.delta_pieces
+   AND c.on_hand_before=m.before_pieces AND c.on_hand_after=m.after_pieces
+   AND c.unknown_before=0 AND c.unknown_after=0 AND c.unknown_reason IS NULL
+   AND c.cost_minor>=0 AND c.asset_before-c.asset_after=c.cost_minor
+   AND jsonb_array_length(c.source_evidence) BETWEEN 1 AND 500
+   AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(c.source_evidence) s
+     WHERE (s->>'kind' IN ('APPROVED_OPENING','VERIFIED_RECEIPT')
+     AND length(s->>'referenceId')>0 AND length(s->>'sourceVersion')>0) IS NOT TRUE)
+   AND (SELECT count(*) FROM g16_pcs_quarantine_events x WHERE x.shop_id=q.shop_id AND x.stock_movement_id=q.stock_movement_id)=1
+ THEN c.cost_minor::numeric ELSE NULL END AS cost
+ FROM g16_pcs_quarantine_events q
+ LEFT JOIN inventory_locations loc ON loc.shop_id=q.shop_id AND loc.id=q.source_location_id
+ LEFT JOIN stock_movements m ON m.shop_id=q.shop_id AND m.id=q.stock_movement_id
+ LEFT JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id
+ WHERE q.shop_id=$1 AND q.action='DISPOSE'
+ AND q.recorded_at>=($3::date::timestamp AT TIME ZONE 'Asia/Dhaka')
+ AND q.recorded_at<(($4::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka')
+ ), scopes AS (SELECT unnest(ARRAY['branch','attributed','unattributed','shop']) AS scope)
+ SELECT s.scope, count(e.cost_present)::text AS total,count(e.cost)::text AS known,
+ (count(e.cost_present)-count(e.cost))::text AS unknown,COALESCE(sum(e.cost),0)::text AS minor
+ FROM scopes s LEFT JOIN (SELECT *,true AS cost_present FROM evidence) e ON
+ (s.scope='shop' OR (s.scope='branch' AND e.branch=$2) OR
+ (s.scope='attributed' AND e.branch IS NOT NULL) OR (s.scope='unattributed' AND e.branch IS NULL))
+ GROUP BY s.scope`,[shop,branch,from,to]);
+ const by=Object.fromEntries(rows.map(r=>[r.scope,r]));
+ if(rows.length!==4||['branch','attributed','unattributed','shop'].some(s=>!by[s])||
+ rows.some(r=>[r.total,r.known,r.unknown,r.minor].some(v=>!/^(0|[1-9]\d*)$/.test(v))||
+ BigInt(r.known)+BigInt(r.unknown)!==BigInt(r.total)))return g16Fail('G16_DISPOSAL_FINANCE_INCOMPLETE');
+ for(const key of ['total','known','unknown','minor'] as const){
+   if(BigInt(by.branch[key])>BigInt(by.attributed[key])||BigInt(by.attributed[key])+BigInt(by.unattributed[key])!==BigInt(by.shop[key]))
+     return g16Fail('G16_DISPOSAL_FINANCE_RECONCILIATION_FAILED');
+ }
+ const bucket=(r:Row)=>({total:r.total,known:r.known,unknown:r.unknown,verifiedWriteOffMinor:r.minor,exactWriteOffMinor:r.unknown==='0'?r.minor:null});
+ return {basis:'ORIGINAL_PCS_QUARANTINE_DISPOSAL_SHOP_WAC' as const,cashPosted:false as const,
+   branch:bucket(by.branch),attributed:bucket(by.attributed),unattributed:bucket(by.unattributed),shop:bucket(by.shop)};
+}

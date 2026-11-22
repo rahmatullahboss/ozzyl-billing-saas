@@ -17,6 +17,9 @@ try{
  assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.handover);
  const immediateAllocation=process.env.AGENT_C_IMMEDIATE_ALLOCATION_QA==='YES';
  if(immediateAllocation&&!(await db.query("SELECT to_regprocedure('public.g16_allocate_original_immediate_refund_payment(uuid,uuid,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0].ready)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_allocation_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const disposalWac=process.env.AGENT_C_DISPOSAL_WAC_QA==='YES';
+ if(disposalWac)await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_pcs_disposal_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const [disposalKnown,disposalUnknown]=[randomUUID(),randomUUID()];
  const tx=await db.connect();
  try{
  await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
@@ -375,6 +378,54 @@ try{
     assert.equal(denied.statusCode,409,denied.body);assert.equal(denied.json().code,'G16_IMMEDIATE_PAYMENT_EVIDENCE_INCOMPLETE');
     assert.equal((await db.query("SELECT count(*)::int AS n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,incomplete])).rows[0].n,0);
     console.log('PASS immediate full refund original split payment allocation, immutable readback, duplicate writer and direct DML denial, rollback and retry, historical missing payment rejected before mutation');
+ }
+ if(disposalWac){
+   const quarantine=randomUUID();
+   const known=disposalKnown,unknown=disposalUnknown;
+   const [lossShop,lossBranch,lossShelf]=[randomUUID(),randomUUID(),randomUUID()];
+   const seed=await db.connect();
+   try{
+     await seed.query('BEGIN');await seed.query("SELECT set_config('app.shop_id',$1,true)",[lossShop]);
+     await seed.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Disposal QA',$3,now()+interval '30 days')",[lossShop,'loss-'+lossShop.slice(0,13),owner]);
+     await seed.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[lossShop,owner]);
+     await seed.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'LOSS','Loss QA',$3)",[lossShop,lossBranch,owner]);
+     await seed.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'LOSS','QA shelf','SALEABLE',$4),($1,$5,$3,'DISPOSAL','QA quarantine','QUARANTINE',$4)",[lossShop,lossShelf,lossBranch,owner,quarantine]);
+     for(const sku of [known,unknown]){
+       await seed.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand) VALUES($1,$2,$3,100,true,true,3)",[lossShop,sku,sku===known?'Disposal known QA':'Disposal unknown QA']);
+       await seed.query("INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,3,0)",[lossShop,lossShelf,sku]);
+       await seed.query("INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id) VALUES($1,$2,$3,'CUTOVER',$4,0,3,3,0,0,0,$5)",[lossShop,lossShelf,sku,randomUUID(),owner]);
+     }
+     await seed.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-loss','qa-loss')",[lossShop]);
+     await seed.query('COMMIT');
+   }catch(e){await seed.query('ROLLBACK');throw e;}finally{seed.release();}
+   const lossSend=(path:string,body:object,key=randomUUID())=>http.inject({method:'POST',url:'/api/shops/'+lossShop+path,remoteAddress:'10.235.0.'+(++seq),headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key},payload:body});
+   ok(await lossSend('/retail/cogs/opening-evidence',{productId:known,physicalBaseUnits:'3',approvedAssetMinor:'100',affirmative:true,evidenceReference:'Verified three units original shop cost'}));
+   const movement=async(sku:string,from:string,to:string,action:string,qty:number,hold?:string)=>{
+     const rev=async(l:string)=>Number((await db.query('SELECT revision FROM location_stock WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',[lossShop,l,sku])).rows[0]?.revision??0);
+     const body={productId:sku,sourceLocationId:from,destinationLocationId:to,action,quantityBase:qty,sourceRevision:await rev(from),destinationRevision:await rev(to),inspectionEvidence:'Actual inspected synthetic damaged custody',...(hold?{originHoldId:hold}:{})};
+     const key=randomUUID(),path='/inventory-quarantine';
+     const a=ok(await lossSend(path,body,key)),b=ok(await lossSend(path,body,key));assert.equal(a.eventId,b.eventId);
+     return a;
+   };
+   const hold=await movement(known,lossShelf,quarantine,'HOLD_DAMAGE',3);
+   const v=async(sku:string)=>(await db.query("SELECT on_hand_base::text physical,known_asset_minor::text asset,unknown_base::text unknown FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[lossShop,sku])).rows[0];
+   assert.deepEqual(await v(known),{physical:'3',asset:'100',unknown:'0'});
+   const first=await movement(known,quarantine,quarantine,'DISPOSE',1,hold.eventId);
+   assert.deepEqual(await v(known),{physical:'2',asset:'67',unknown:'0'});
+   const second=await movement(known,quarantine,quarantine,'DISPOSE',2,hold.eventId);
+   assert.deepEqual(await v(known),{physical:'0',asset:'0',unknown:'0'});
+   const rows=(await db.query("SELECT stock_movement_id,cost_minor::text,asset_before::text,asset_after::text,source_evidence FROM cogs_stock_events WHERE shop_id=$1 AND product_id=$2 AND kind='DAMAGE' ORDER BY valuation_version",[lossShop,known])).rows;
+   assert.deepEqual(rows.map(x=>[x.stock_movement_id,x.cost_minor,x.asset_before,x.asset_after]),[[first.stockMovementId,'33','100','67'],[second.stockMovementId,'67','67','0']]);
+   assert.ok(rows.every(x=>x.source_evidence.length===1&&x.source_evidence[0].kind==='APPROVED_OPENING'));
+   const unknownHold=await movement(unknown,lossShelf,quarantine,'HOLD_DAMAGE',1);
+   const u=await movement(unknown,quarantine,quarantine,'DISPOSE',1,unknownHold.eventId);
+   const unknownCost=(await db.query('SELECT cost_minor,unknown_reason FROM cogs_stock_events WHERE shop_id=$1 AND stock_movement_id=$2',[lossShop,u.stockMovementId])).rows[0];
+   assert.equal(unknownCost.cost_minor,null);assert.ok(unknownCost.unknown_reason);
+   const report=await http.inject({method:'GET',url:'/api/shops/'+lossShop+'/reports/branch-summary?branchId='+lossBranch+'&from='+today+'&to='+today,remoteAddress:'10.235.0.'+(++seq),headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+   const disposal=ok(report).financePeriod.inventoryDisposal;
+   assert.deepEqual(disposal.branch,{total:'3',known:'2',unknown:'1',verifiedWriteOffMinor:'100',exactWriteOffMinor:null});
+   assert.deepEqual(disposal.shop,disposal.branch);assert.equal(disposal.unattributed.total,'0');assert.equal(disposal.cashPosted,false);
+   console.log('PASS original ordinary PCS disposal consumes verified WAC once, exact rounding conservation, unknown costs remain unknown, branch write-off report reconciles');
  }
  console.log('AGENT_C_FINANCE_PERIOD_HTTP PASS (optional G10 ACTIVE denial '+(process.env.AGENT_C_G10_ACTIVE_QA==='YES'?'tested':'not requested')+')');
 }finally{if(app)await app.close();await db.end();}
