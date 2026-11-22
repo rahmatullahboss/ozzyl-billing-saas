@@ -54,7 +54,7 @@ async function activeWarehouse(tx:PoolClient,shop:string){
 }
 const claimKey=z.string().regex(/^[A-Za-z0-9_-]{16,100}$/);
 async function openExactClaim(tx:PoolClient,actor:ShopActor,request:FastifyRequest,unitId:string,complaint:string,coverageId:string|null){
- const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid)') IS NOT NULL AS ready")).rows[0]?.ready;
+ const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_open_exact_warranty_claim(uuid,uuid,uuid,text,text,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready;
  if(!ready)fail(409,'G16_WARRANTY_OPEN_NOT_READY','Exact warranty claim authority is not certified');
  const token=request.cookies[cookieName],key=claimKey.safeParse(request.headers['idempotency-key']);
  if(!token||!key.success)fail(422,'IDEMPOTENCY_REQUIRED','Physical claim requires a durable request key');
@@ -62,9 +62,19 @@ async function openExactClaim(tx:PoolClient,actor:ShopActor,request:FastifyReque
  await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shop,action,key.data,digest]);
  const prior=(await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shop,action,key.data])).rows[0];
  if(prior?.request_hash!==digest)fail(409,'IDEMPOTENCY_MISMATCH','Claim request changed');
- if(prior?.response_json)return {...prior.response_json,replayed:true};
+ const proof=await tx.query<{id:string}>(`SELECT c.id FROM warranty_claim_events e JOIN warranty_claims c ON c.shop_id=e.shop_id AND c.id=e.claim_id
+   WHERE e.shop_id=$1 AND e.status='OPEN' AND e.command_key=$2 AND e.actor_user_id=$3
+   AND c.created_by=$3 AND c.serial_unit_id=$4 AND c.complaint=$5 AND e.note=$5
+   AND c.coverage_id IS NOT DISTINCT FROM $6::uuid`,[shop,key.data,actor.id,unitId,complaint.trim(),coverageId]);
+ if(proof.rows[0]){
+  if(prior?.response_json&&prior.response_json.id!==proof.rows[0].id)fail(409,'G16_WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Committed claim receipt proof does not match');
+  const recovered={id:proof.rows[0].id,status:'OPEN',serialUnitId:unitId};
+  await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[shop,action,key.data,JSON.stringify(recovered)]);
+  return {...recovered,replayed:true};
+ }
+ if(prior?.response_json)fail(409,'G16_WARRANTY_OPEN_RECEIPT_PROOF_REQUIRED','Committed claim receipt proof is unavailable');
  try{
-  const q=await tx.query<{id:string}>('SELECT public.g16_open_exact_warranty_claim($1,$2,$3,$4,$5,$6) AS id',[shop,unitId,actor.id,sessionTokenHash(token),complaint,coverageId]);
+  const q=await tx.query<{id:string}>('SELECT public.g16_open_exact_warranty_claim($1,$2,$3,$4,$5,$6,$7) AS id',[shop,unitId,actor.id,sessionTokenHash(token),complaint,coverageId,key.data]);
   const result={id:q.rows[0].id,status:'OPEN',serialUnitId:unitId};
   await audit(tx,actor,'WARRANTY_SERIAL_CLAIM_OPENED',result.id,{serialUnitId:unitId,coverageId});
   await tx.query('UPDATE idempotency_keys SET response_json=$4::jsonb WHERE shop_id=$1 AND action=$2 AND idem_key=$3',[shop,action,key.data,JSON.stringify(result)]);
