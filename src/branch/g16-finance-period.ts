@@ -120,6 +120,7 @@ export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,
        -- not merely a balanced refund sum.
        OR (i.tracked_order AND EXISTS(
          SELECT 1 FROM refund_records f WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id
+         AND f.recorded_at<b.at
          AND f.amount_minor<>(SELECT COALESCE(SUM(a.amount_minor),0)
            FROM g16_refund_payment_allocations a
            WHERE a.shop_id=f.shop_id AND a.refund_id=f.id)
