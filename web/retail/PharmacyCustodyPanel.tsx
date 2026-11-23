@@ -14,6 +14,9 @@ type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
   location_hold_required?:boolean;location_hold_ready?:boolean;location_hold_kinds?:('RECALL'|'QUARANTINE'|'EXPIRE_HOLD')[];location_disposal_required?:boolean;location_disposal_ready?:boolean;
   in_transit_base?:string|null;original_grn_cost?:{manufacturer:string|null;originalBase:string;originalCostMinor:string;originalMovementId:string}|null};
 type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_movement_id:string;invoice_id:string|null;movement_location_id:string|null};
+type AffectedInvoice={invoiceId:string;invoiceNo:string;invoiceStatus:string;issuedAt:string;
+  customerName:string|null;customerPhone:string|null;firstSoldAt:string;
+  originalSoldBase:string;originalReturnedBase:string;unreturnedBase:string};
 type TransferTrace={transfer_event_id:string;transfer_line_id:string;transfer_id:string;lane:string;pieces:string;location_id:string|null;location_name:string|null;recorded_at:string;actor_user_id:string;inspection_evidence:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
@@ -55,6 +58,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [actions,setActions]=useState<Action[]>([]),[relocations,setRelocations]=useState<RelocationTrace[]>([]);
   const [truncated,setTruncated]=useState(false),[trace,setTrace]=useState<TraceEvent[]>([]),[traceError,setTraceError]=useState(''),[traceOffset,setTraceOffset]=useState(0),[traceNext,setTraceNext]=useState<number|null>(null);
   const [transferTrace,setTransferTrace]=useState<TransferTrace[]>([]),[transferOffset,setTransferOffset]=useState(0),[transferNext,setTransferNext]=useState<number|null>(null);
+  const [affectedInvoices,setAffectedInvoices]=useState<AffectedInvoice[]>([]);
+  const [customerOffset,setCustomerOffset]=useState(0),[customerNext,setCustomerNext]=useState<number|null>(null);
   const [batchId,setBatchId]=useState(''),[kind,setKind]=useState<'RECALL'|'QUARANTINE'|'EXPIRE_HOLD'>('RECALL');
   const [reason,setReason]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
   const [disposePieces,setDisposePieces]=useState(''),[operatorId,setOperatorId]=useState('');
@@ -100,15 +105,17 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       .catch(()=>{if(active)setActions([]);});
     return ()=>{active=false;};
   },[root,batchId,custodyReady]);
-  useEffect(()=>{setTraceOffset(0);setTransferOffset(0);},[root,batchId]);
+  useEffect(()=>{setTraceOffset(0);setTransferOffset(0);setCustomerOffset(0);},[root,batchId]);
   useEffect(()=>{
-    let active=true;setTrace([]);setTransferTrace([]);setTraceError('');setTraceNext(null);setTransferNext(null);
+    let active=true;setTrace([]);setTransferTrace([]);setAffectedInvoices([]);setTraceError('');setTraceNext(null);setTransferNext(null);setCustomerNext(null);
     if(!batchId)return;
-    void api<{events:TraceEvent[];nextOffset:number|null;transfers?:TransferTrace[];transferNextOffset?:number|null}>(root+'/lots/'+encodeURIComponent(batchId)+'/trace?offset='+traceOffset+'&transferOffset='+transferOffset)
-      .then(data=>{if(active){setTrace(data.events);setTraceNext(data.nextOffset);setTransferTrace(data.transfers??[]);setTransferNext(data.transferNextOffset??null);}})
+    void api<{events:TraceEvent[];nextOffset:number|null;transfers?:TransferTrace[];transferNextOffset?:number|null;
+      affectedInvoices?:AffectedInvoice[];customerNextOffset?:number|null}>(root+'/lots/'+encodeURIComponent(batchId)+'/trace?offset='+traceOffset+'&transferOffset='+transferOffset+'&customerOffset='+customerOffset)
+      .then(data=>{if(active){setTrace(data.events);setTraceNext(data.nextOffset);setTransferTrace(data.transfers??[]);setTransferNext(data.transferNextOffset??null);
+        setAffectedInvoices(data.affectedInvoices??[]);setCustomerNext(data.customerNextOffset??null);}})
       .catch(e=>{if(active)setTraceError((e as Error).message);});
     return ()=>{active=false;};
-  },[root,batchId,traceOffset,transferOffset,lots]);
+  },[root,batchId,traceOffset,transferOffset,customerOffset,lots]);
   const chosen=lots.find(l=>l.id===batchId);
   const allowedHold=chosen?.location_hold_required?chosen.location_hold_kinds??[]:['RECALL','QUARANTINE','EXPIRE_HOLD'];
   const holdKindAllowed=allowedHold.includes(kind);
@@ -278,6 +285,20 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       {operators.find(o=>o.id===v.operator_user_id)?.name??v.operator_user_id}:
       {' '}{v.status} · Dispensing approval: {v.dispensing_approved?'recorded independently':'NO'}
     </li>)}</ul>
+    <section aria-label="Affected customer invoices" className="pharmacy-lot-detail">
+      <h4>Affected customer invoices — recall follow-up</h4>
+      <p>Based on original batch SALE records. This is not proof that a customer was contacted or still possesses the medicine. Customer information is visible only to the shop owner.</p>
+      {!traceError&&affectedInvoices.length===0&&<p>No affected invoice on this page.</p>}
+      <ul>{affectedInvoices.map(invoice=><li key={invoice.invoiceId}>
+        <strong>Invoice #{invoice.invoiceNo}</strong> · {invoice.customerName??'Customer not recorded'}
+        {invoice.customerPhone?' · Phone: '+invoice.customerPhone:' · No customer phone recorded'}
+        {' · '}Sold {invoice.originalSoldBase} pcs · Recorded returns {invoice.originalReturnedBase} pcs ·
+        Not recorded as returned {invoice.unreturnedBase} pcs · First sale {new Date(invoice.firstSoldAt).toLocaleDateString()}
+        {' · '}Status {invoice.invoiceStatus}
+      </li>)}</ul>
+      {customerOffset>0&&<button type="button" onClick={()=>setCustomerOffset(n=>Math.max(0,n-50))}>Previous affected invoices</button>}
+      {customerNext!==null&&<button type="button" onClick={()=>setCustomerOffset(customerNext)}>Next affected invoices</button>}
+    </section>
     <h4>Original lot invoice and movement trace</h4>
     {traceError&&<p role="alert">{traceError}</p>}
     <ul>{trace.map(e=><li key={e.id}>{e.kind} · {e.pieces} pieces · {new Date(e.recorded_at).toLocaleString()} · Movement {e.stock_movement_id}
