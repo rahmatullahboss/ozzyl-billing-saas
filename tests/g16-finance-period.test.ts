@@ -68,6 +68,7 @@ test('historical tracked refund with unlinked original payment is not exact due'
  assert.match(historicalSql,/g16_refund_payment_allocations/);
  assert.match(historicalSql,/i\.tracked_order/);
  assert.match(historicalSql,/f\.recorded_at<b\.at/,'future refunds must not poison an earlier historical snapshot');
+ assert.match(historicalSql,/a\.recorded_at<b\.at/,'late payment-source allocations must not certify an earlier historical snapshot');
  assert.equal(result.opening.shop.exactDueMinor,null);
  assert.equal(result.closing.branch.exactDueMinor,null);
  assert.equal(result.closing.attributed.unknownOriginalMinor,'120');
