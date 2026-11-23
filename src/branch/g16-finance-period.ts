@@ -123,7 +123,8 @@ export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,
          AND f.recorded_at<b.at
          AND f.amount_minor<>(SELECT COALESCE(SUM(a.amount_minor),0)
            FROM g16_refund_payment_allocations a
-           WHERE a.shop_id=f.shop_id AND a.refund_id=f.id)
+           WHERE a.shop_id=f.shop_id AND a.refund_id=f.id
+             AND a.recorded_at<b.at)
        ))
        AS incomplete
       FROM eligible i CROSS JOIN bounds b LEFT JOIN pay p ON p.invoice_id=i.id AND p.cutoff=b.cutoff
