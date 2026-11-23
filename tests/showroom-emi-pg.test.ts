@@ -10,7 +10,7 @@ import {randomUUID} from 'node:crypto';
 import pg, {type PoolClient} from 'pg';
 import {config} from '../src/config.js';
 import {
-  createEmiPlan,readEmiPlan,rescheduleEmiPlan,cancelEmiPlan,invoiceEmiEvidence
+  createEmiPlan,readEmiPlan,rescheduleEmiPlan,cancelEmiPlan,invoiceEmiEvidence,emiAgingReport,requireEmiCollectionAgreementTx
 } from '../src/showroom-emi-repository.js';
 import {collectOrder,orderIdempotent} from '../src/order-delivery-repository.js';
 import {readOwnerEmiMoneyHistory} from '../src/showroom-emi-customer-read.js';
@@ -82,6 +82,7 @@ if(active){
         amount_minor bigint NOT NULL,method text NOT NULL,
         received_on date,received_at timestamptz NOT NULL DEFAULT now(),
         received_by uuid,reference text,
+        g16_correction_source_payment_id uuid,g16_correction_review_id uuid,
         FOREIGN KEY(shop_id,invoice_id) REFERENCES invoices(shop_id,id));
       CREATE TABLE invoice_order_returns(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,credit_minor bigint,recorded_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE invoice_order_partial_returns(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,credit_minor bigint,recorded_at timestamptz NOT NULL DEFAULT now());
@@ -258,4 +259,54 @@ test('PG18: synthetic EXCHANGE_CREDIT payment without approved restricted alloca
     (error:any)=>error.code==='EMI_EXCHANGE_PROVENANCE_REQUIRED');
   // Restore only this disposable fixture to its original financial identity.
   await owner!.query("UPDATE invoice_payments SET method='MANUAL_BANK' WHERE shop_id=$1 AND invoice_id=$2",[shopA,invoice]);
+});
+
+test('PG18: signed manual downpayment correction reopens real due and owner reschedules without rewriting original terms', {skip:!active},async()=>{
+ const id=randomUUID();
+ await seedInvoice(id,shopA,1000,200);
+ const emi=await withShop(shopA,tx=>createEmiPlan(tx,shopA,id,ownerId,terms));
+ const source=(await owner!.query('SELECT id FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[shopA,id])).rows[0].id;
+ const reviewId=randomUUID(),negativeId=randomUUID();
+ await owner!.query("INSERT INTO audit_events(id,shop_id,user_id,action,target_id,detail) VALUES($1,$2,$3,'ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED',$4,$5::jsonb)",
+   [reviewId,shopA,ownerId,id,JSON.stringify({paymentId:source,requestedMinor:75})]);
+ await owner!.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,amount_minor,method,received_on,g16_correction_source_payment_id,g16_correction_review_id) VALUES($1,$2,$3,-75,'MANUAL_BANK','2027-02-02',$4,$5)",
+   [negativeId,shopA,id,source,reviewId]);
+ await owner!.query('UPDATE invoices SET paid_minor=125 WHERE shop_id=$1 AND id=$2',[shopA,id]);
+ await owner!.query("INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'ORDER_PAYMENT_CORRECTION_POSTED',$3,$4::jsonb)",
+   [shopA,ownerId,id,JSON.stringify({sourcePaymentId:source,compensatingPaymentId:negativeId,
+     reviewId,reversedRecordedMinor:75,recordedOnly:true,externalReversalExecuted:false,physicalCashDisbursed:false})]);
+ const evidence=await withShop(shopA,tx=>readOwnerEmiMoneyHistory(tx,shopA,emi.planId));
+ assert.equal(evidence.payments.length,1);
+ assert.equal(evidence.corrections[0].sourcePaymentId,source);
+ assert.equal(evidence.totals.grossPaymentMinor,200);
+ assert.equal(evidence.totals.paymentMinor,125);
+ assert.equal(evidence.totals.recordedCorrectionMinor,75);
+ assert.equal(evidence.totals.netRecordedExternalMinor,125);
+ assert.equal(evidence.totals.remainingDueMinor,875);
+ const suspended=await withShop(shopA,tx=>readEmiPlan(tx,shopA,emi.planId,'2027-02-02'));
+ assert.equal(suspended.effectiveStatus,'REVIEW_REQUIRED');
+ assert.equal(suspended.reminderEligible,false);
+ assert.equal(suspended.remainingMinor,875);
+ assert.ok(suspended.installments.every(x=>x.status==='REVIEW_REQUIRED'&&x.paidMinor===0));
+ await assert.rejects(()=>withShop(shopA,tx=>requireEmiCollectionAgreementTx(tx,shopA,emi.planId)),
+  (e:any)=>e.code==='EMI_OWNER_RESCHEDULE_REQUIRED');
+ const shopReport=await withShop(shopA,tx=>emiAgingReport(tx,shopA,'2027-02-02'));
+ assert.equal(shopReport.reviewRequiredMinor,875);
+ assert.ok(shopReport.receivableMinor>=875);
+ const next=await withShop(shopA,tx=>rescheduleEmiPlan(tx,shopA,emi.planId,ownerId,{
+  frequency:'WEEKLY',firstDueOn:'2027-02-10',installmentCount:5,
+  reason:'Signed owner reschedule after audited correction'
+ }));
+ assert.equal(next.revisionNo,2);
+ assert.equal(next.effectiveStatus,'ACTIVE');
+ assert.equal(next.current.principalMinor,875);
+ assert.equal(next.current.paidBaselineMinor,125);
+ assert.equal(next.remainingMinor,875);
+ assert.equal(next.original.financedMinor,800);
+ const eligible=await withShop(shopA,tx=>requireEmiCollectionAgreementTx(tx,shopA,emi.planId));
+ assert.equal(eligible.effectiveStatus,'ACTIVE');
+ assert.equal(next.installments.reduce((n,x)=>n+x.dueMinor,0),875);
+ assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM showroom_emi_revisions WHERE shop_id=$1 AND plan_id=$2',[shopA,emi.planId]),2);
+ assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[shopA,id]),2);
+ assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',[shopA,id]),0);
 });

@@ -29,7 +29,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
     if(language==='en')return status.replaceAll('_',' ');
     return ({PAID:'পরিশোধিত',PARTIAL:'আংশিক',UNPAID:'অপরিশোধিত',
       OVERDUE:'মেয়াদোত্তীর্ণ',DUE_TODAY:'আজ দিতে হবে',UPCOMING:'আসন্ন',
-      CREDIT_ADJUSTED:'রিটার্ন ক্রেডিট সমন্বয়'} as Record<string,string>)[status]||status;
+      CREDIT_ADJUSTED:'রিটার্ন ক্রেডিট সমন্বয়',REVIEW_REQUIRED:'চুক্তি পুনঃনির্ধারণ প্রয়োজন'} as Record<string,string>)[status]||status;
   };
   const [items,setItems]=useState<EmiDetail[]>([]);
   const [offset,setOffset]=useState(0);
@@ -228,7 +228,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
     }finally{setBusy(false);}
   }
   async function printStatement(){
-    if(!selected||!order||!history?.money||busy||attempt.current)return;
+    if(!selected||!order||!history?.money||busy||attempt.current||selected.effectiveStatus==='REVIEW_REQUIRED')return;
     setBusy(true);setError('');setStatement(false);
     try{
       const [fresh,financial,original]=await Promise.all([
@@ -240,7 +240,8 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
       const recorded=original.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
       if(!money||fresh.invoiceId!==selected.invoiceId||money.invoiceId!==fresh.invoiceId||
         original.order.invoiceId!==fresh.invoiceId||
-        money.totals.paymentMinor.toString()!==recorded.toString()||
+        (money.totals.grossPaymentMinor??money.totals.paymentMinor).toString()!==recorded.toString()||
+        money.totals.paymentMinor!==fresh.finances.paymentsSumMinor||
         money.totals.remainingDueMinor!==fresh.finances.remainingDueMinor||
         money.totals.returnCreditMinor!==fresh.finances.returnCreditMinor||
         money.totals.refundMinor!==fresh.finances.refundMinor)
@@ -286,6 +287,10 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
       ] as const).map(([title,amount])=><div key={title}><small>{title}</small><strong>
         {amount===undefined?'—':formatBDT(amount)}</strong></div>)}
     </div>
+    {(report?.reviewRequiredMinor??0)>0&&<p className="emi-warning" role="status">{tr(
+      'মূল পেমেন্ট সংশোধনের পর কিছু কিস্তির চুক্তি পুনঃনির্ধারণ প্রয়োজন। পরিমাণটি মোট বকেয়ায় ধরা আছে, কিন্তু নির্দিষ্ট overdue হিসাবে নয়।',
+      'Some installment agreements require owner rescheduling after original payment correction. This receivable is included in outstanding, but not attributed to overdue aging.')}
+      {' '}{formatBDT(report!.reviewRequiredMinor!)}</p>}
     {report?.partial&&<p className="emi-warning" role="status">{tr(
       'এই মোট পরিসংখ্যান কেবল প্রথম ১০০টি পরিকল্পনার। সম্পূর্ণ দোকানের হিসাব নয়।',
       'These totals cover only the first 100 plans, not the full shop.')}</p>}
@@ -341,7 +346,11 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
             <span>{tr('পরবর্তী কিস্তি','Next installment')} <b>{
               selected.installments.find(x=>x.remainingMinor>0)?.dueOn||'—'}</b></span></div>
           <small className="emi-muted">{tr('অবস্থা','Status')}: {selected.effectiveStatus} · {tr('সংশোধন','Revision')} {selected.revisionNo}</small>
-          {selected.effectiveStatus!=='ACTIVE'&&selected.effectiveStatus!=='SETTLED'&&
+          {selected.effectiveStatus==='REVIEW_REQUIRED'&&<p className="emi-warning" role="status">{tr(
+            'মূল পেমেন্ট সংশোধনের কারণে পুরোনো কিস্তি সূচি আর বর্তমান বকেয়া মেলাতে পারছে না। মূল চুক্তি সংরক্ষিত; মালিক নতুন শিডিউল অনুমোদন করলে আদায় আবার চালু হবে।',
+            'Original payment correction reopened due beyond the signed schedule. The agreement is preserved; the owner must approve a new schedule before collecting installments.')}
+          </p>}
+          {selected.effectiveStatus!=='ACTIVE'&&selected.effectiveStatus!=='SETTLED'&&selected.effectiveStatus!=='REVIEW_REQUIRED'&&
             <p className="emi-warning" role="status">{tr(
               'এই EMI চুক্তি আর সক্রিয় নয়। মূল কিস্তি ও আদায়ের ইতিহাস সংরক্ষিত; নতুন আদায় এখানে সম্ভব নয়।',
               'This agreement is inactive. Original terms and recorded payments remain visible; no further collection is allowed here.')}</p>}
@@ -375,10 +384,18 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
             <h3>{tr('রিটার্ন ও এক্সচেঞ্জ সমন্বয়','Return and exchange reconciliation')}</h3>
             <p>{tr('এক্সচেঞ্জ ক্রেডিট বাদে নথিভুক্ত আদায়','Recorded collection excluding exchange credit')}: <b>{formatBDT(history.money.totals.physicalCollectedMinor)}</b>
               {' · '}{tr('এক্সচেঞ্জ ক্রেডিট (নগদ নয়)','Exchange credit (not cash)')}: <b>{formatBDT(history.money.totals.noncashExchangeReceivedMinor)}</b></p>
+            {(history.money.totals.recordedCorrectionMinor??0)>0&&<p>
+              {tr('নথিভুক্ত পেমেন্ট সংশোধন (রিফান্ড নয়)','Recorded payment correction (not a refund)')}: <b>{formatBDT(history.money.totals.recordedCorrectionMinor!)}</b>
+              {' · '}{tr('সংশোধনের পর নেট আদায়','Net recorded external collection')}: <b>{formatBDT(history.money.totals.netRecordedExternalMinor!)}</b>
+            </p>}
             <p>{tr('রিটার্ন ক্রেডিট','Return credits')}: <b>{formatBDT(history.money.totals.returnCreditMinor)}</b>
               {' · '}{tr('এক্সচেঞ্জ ক্রেডিট বাদে রিফান্ড রেকর্ড','Recorded refunds excluding exchange credit')}: <b>{formatBDT(history.money.totals.physicalRefundMinor)}</b></p>
             {history.money.originalExchange&&<p role="status">{tr('প্রতিস্থাপন ইনভয়েস','Replacement invoice')}: <code>{history.money.originalExchange.replacementInvoiceId}</code> · {tr('অভ্যন্তরীণ সমন্বয় (নগদ নয়)','Internal settlement (not cash)')}: {formatBDT(history.money.originalExchange.internalCreditMinor)}</p>}
             {history.money.replacementExchange&&<p role="status">{tr('মূল এক্সচেঞ্জ ইনভয়েস','Original exchange invoice')}: <code>{history.money.replacementExchange.originalInvoiceId}</code> · {tr('সমন্বিত ক্রেডিট (নগদ নয়)','Allocated credit (not cash)')}: {formatBDT(history.money.replacementExchange.internalCreditMinor)}</p>}
+            {history.money.corrections?.map(e=><p key={e.id}>
+              {e.on||'—'} · {tr('রেকর্ড সংশোধন','Record correction')} · {e.method} · −{formatBDT(e.adjustmentMinor)}
+              {' · '}{tr('মূল পেমেন্ট','Source payment')} <code>{e.sourcePaymentId.slice(0,8)}</code>
+            </p>)}
             {history.money.returns.map(e=><p key={e.id}>{e.at.slice(0,10)} · {e.kind} · {tr('ফেরত ক্রেডিট','Return credit')} {formatBDT(e.creditMinor)} · <code>{e.id.slice(0,8)}</code></p>)}
             {history.money.refunds.map(e=><p key={e.id}>{e.at.slice(0,10)} · {e.method==='EXCHANGE_CREDIT'?tr('নগদবিহীন সমন্বয়','Noncash exchange credit'):tr('রিফান্ড নথিভুক্ত','Refund recorded')} · {formatBDT(e.amountMinor)}</p>)}
           </section>}
@@ -414,7 +431,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
                   'Press Record payment again to retry the same request safely.')}
               </p>}
             </form>}
-          {active&&selected.effectiveStatus==='ACTIVE'&&<div className="emi-reschedule">
+          {active&&selected.planStatus==='ACTIVE'&&['ACTIVE','REVIEW_REQUIRED'].includes(selected.effectiveStatus)&&<div className="emi-reschedule">
             {!reschedule?<button type="button" className="secondary" disabled={busy}
               onClick={()=>setReschedule({...selected.current.terms})}>
               {tr('মালিকের অনুমতিতে পুনঃনির্ধারণ','Owner-approved reschedule')}</button>:<form onSubmit={performReschedule}>
@@ -440,7 +457,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
               <button type="button" className="secondary" disabled={busy} onClick={()=>{setCancelVisible(false);setCancelChecked(false);setCancelReason('');}}>{tr('ফিরে যান','Back')}</button>
             </form>}
           </section>}
-          <div className="emi-actions"><button type="button" className="secondary" disabled={!order||!history?.money||busy||Boolean(attempt.current)}
+          <div className="emi-actions"><button type="button" className="secondary" disabled={!order||!history?.money||busy||Boolean(attempt.current)||selected.effectiveStatus==='REVIEW_REQUIRED'}
             onClick={printStatement}><Printer size={15}/>{tr('বিবরণী প্রিন্ট / PDF','Print / Save PDF statement')}</button></div>
           {!commerceDeploymentEnabled('TRANSACTIONAL_SMS','web',import.meta.env)&&
             <p className="emi-muted">{tr('এই ইনস্টলেশনে SMS রিমাইন্ডার চালু নেই।',
@@ -466,6 +483,9 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
       {history?.money&&<><h3>{tr('মূল বিলের সমন্বয়','Canonical invoice reconciliation')}</h3>
         <p>{tr('এক্সচেঞ্জ ক্রেডিট বাদে নথিভুক্ত আদায়','Recorded collection excluding exchange credit')}: {formatBDT(history.money.totals.physicalCollectedMinor)}</p>
         <p>{tr('এক্সচেঞ্জ ক্রেডিট—নগদ নয়','Noncash exchange credit')}: {formatBDT(history.money.totals.noncashExchangeReceivedMinor)}</p>
+        {(history.money.totals.recordedCorrectionMinor??0)>0&&<><p>{tr('পেমেন্ট সংশোধন—রিফান্ড নয়','Recorded correction—not a refund')}: −{formatBDT(history.money.totals.recordedCorrectionMinor!)}</p>
+        <p>{tr('নেট নথিভুক্ত আদায়','Net recorded external collection')}: {formatBDT(history.money.totals.netRecordedExternalMinor!)}</p></>}
+
         <p>{tr('রিটার্ন ক্রেডিট','Return credit')}: {formatBDT(history.money.totals.returnCreditMinor)}</p>
         <p>{tr('এক্সচেঞ্জ ক্রেডিট বাদে রিফান্ড রেকর্ড','Recorded refund excluding exchange credit')}: {formatBDT(history.money.totals.physicalRefundMinor)}</p>
         {history.money.originalExchange&&<p>{tr('প্রতিস্থাপন মেমো','Replacement invoice')}: {history.money.originalExchange.replacementInvoiceId} · {formatBDT(history.money.originalExchange.internalCreditMinor)} {tr('নগদবিহীন সমন্বয়','noncash allocated')}</p>}

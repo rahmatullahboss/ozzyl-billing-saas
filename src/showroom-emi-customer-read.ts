@@ -7,6 +7,14 @@ import {readEmiPlan,emiFail,invoiceEmiEvidence} from './showroom-emi-repository.
 export type EmiListQuery={limit?:number;offset?:number;q?:string};
 export type EmiContact={customerId:string|null;name:string;phone:string;invoiceNumber:string};
 export type EmiListItem=EmiDetail&{customer:EmiContact};
+const signedMinor=(v:unknown):bigint=>{
+  if(!/^(0|[1-9]\d*|-[1-9]\d*)$/.test(String(v)))
+    emiFail('EMI_HISTORY_DRIFT','Invalid signed historical amount');
+  const amount=BigInt(String(v));
+  if(amount>BigInt(Number.MAX_SAFE_INTEGER)||amount < -BigInt(Number.MAX_SAFE_INTEGER))
+    emiFail('EMI_HISTORY_DRIFT','Unsafe signed historical amount');
+  return amount;
+};
 const asMinor=(v:unknown):number=>{
   if(!/^(0|[1-9]\d*)$/.test(String(v)))emiFail('EMI_HISTORY_DRIFT','Invalid historical amount');
   const n=BigInt(String(v));
@@ -103,11 +111,13 @@ export async function readOwnerEmiHistory(tx:EmiTx,shopId:string,planId:string):
 export type EmiMoneyHistory={
  invoiceId:string;
  payments:Array<{id:string;on:string|null;method:string;amountMinor:number}>;
+ corrections:Array<{id:string;sourcePaymentId:string;reviewId:string;on:string|null;method:string;adjustmentMinor:number}>;
  returns:Array<{id:string;kind:'FULL'|'PARTIAL';at:string;creditMinor:number}>;
  refunds:Array<{id:string;at:string;method:string;amountMinor:number}>;
  originalExchange:null|{allocationId:string;replacementInvoiceId:string;internalCreditMinor:number};
  replacementExchange:null|{allocationId:string;originalInvoiceId:string;internalCreditMinor:number};
- totals:{paymentMinor:number;physicalCollectedMinor:number;noncashExchangeReceivedMinor:number;
+ totals:{paymentMinor:number;grossPaymentMinor:number;physicalCollectedMinor:number;
+  recordedCorrectionMinor:number;netRecordedExternalMinor:number;noncashExchangeReceivedMinor:number;
   returnCreditMinor:number;refundMinor:number;physicalRefundMinor:number;
   noncashExchangeRefundMinor:number;remainingDueMinor:number};
 };
@@ -122,6 +132,8 @@ export async function readOwnerEmiMoneyHistory(
  // A PoolClient is a single connection. Sequence its statements so the
  // read-only history remains compatible with pg 9 and scoped transactions.
  const payments=await tx.query(`SELECT id,method,amount_minor::text AS amount,
+    to_jsonb(invoice_payments)->>'g16_correction_source_payment_id' AS correction_source,
+    to_jsonb(invoice_payments)->>'g16_correction_review_id' AS correction_review,
     to_char(received_on,'YYYY-MM-DD') AS day
     FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2
     ORDER BY received_on NULLS LAST,received_at NULLS LAST,id`,[shop,invoice]);
@@ -147,7 +159,58 @@ export async function readOwnerEmiMoneyHistory(
  if(allocations.rows.length>1)emiFail('EMI_EXCHANGE_PROVENANCE_CONFLICT','Multiple exchange allocations for invoice');
  const total=(rows:ReadonlyArray<Record<string,unknown>>,predicate:(r:Record<string,unknown>)=>boolean=()=>true)=>
   rows.reduce((v,r)=>v+(predicate(r)?BigInt(asMinor(r.amount)):0n),0n);
- const paymentTotal=total(payments.rows),refundTotal=total(refunds.rows),returnTotal=total(returns.rows);
+ // Agent 3: the canonical invoice_payments journal can append a SIGNED
+ // recorded-only correction. A negative number is not a cash refund, nor may
+ // it be emitted as a receipt or treated as a positive collection. Verify the
+ // exact original payment, immutable review and original posted audit before
+ // reflecting the compensation in the customer's outstanding balance.
+ const corrections=payments.rows.filter(x=>signedMinor(x.amount)<0n);
+ const originalById=new Map(payments.rows.filter(x=>signedMinor(x.amount)>=0n)
+   .map(x=>[String(x.id),x]));
+ const reviewIds=corrections.map(x=>String(x.correction_review??''));
+ const correctionIds=corrections.map(x=>String(x.id));
+ const audited=corrections.length?await tx.query<{id:string;user_id:string;action:string;detail:Record<string,unknown>}>(`
+   SELECT id,user_id,action,detail FROM audit_events
+   WHERE shop_id=$1 AND target_id=$2 AND
+    ((action='ORDER_PAYMENT_CORRECTION_POSTED' AND detail->>'compensatingPaymentId'=ANY($3::text[]))
+     OR (action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED' AND id::text=ANY($4::text[])))
+   ORDER BY created_at,id`,[shop,invoice,correctionIds,reviewIds]) :{rows:[]};
+ const compensatedBySource=new Map<string,bigint>();
+ const correctionHistory:EmiMoneyHistory['corrections']=[];
+ for(const correction of corrections){
+   const sourceId=String(correction.correction_source??''),reviewId=String(correction.correction_review??'');
+   const source=originalById.get(sourceId),amount=-signedMinor(correction.amount);
+   const audit=audited.rows.filter(e=>e.action==='ORDER_PAYMENT_CORRECTION_POSTED'&&
+     e.detail?.compensatingPaymentId===correction.id);
+   const review=audited.rows.filter(e=>e.action==='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED'&&
+     e.id===reviewId);
+   if(!sourceId||!reviewId||!source||source.correction_source||source.correction_review||
+     !['MANUAL_MOBILE','MANUAL_BANK'].includes(String(correction.method))||
+     source.method!==correction.method||amount===0n||audit.length!==1||review.length!==1||
+     audit[0].user_id!==review[0].user_id||
+     audit[0].detail?.sourcePaymentId!==sourceId||
+     audit[0].detail?.reviewId!==reviewId||
+     audit[0].detail?.reversedRecordedMinor!==Number(amount)||
+     audit[0].detail?.recordedOnly!==true||
+     audit[0].detail?.externalReversalExecuted!==false||
+     audit[0].detail?.physicalCashDisbursed!==false||
+     review[0].detail?.paymentId!==sourceId||
+     review[0].detail?.requestedMinor!==Number(amount))
+     emiFail('EMI_CORRECTION_PROVENANCE_REQUIRED','Recorded correction lacks original audited payment evidence');
+   const cumulative=(compensatedBySource.get(sourceId)??0n)+amount;
+   if(cumulative>signedMinor(source.amount))
+     emiFail('EMI_CORRECTION_SOURCE_EXCEEDED','Recorded correction exceeds original payment');
+   compensatedBySource.set(sourceId,cumulative);
+   correctionHistory.push({id:String(correction.id),sourcePaymentId:sourceId,reviewId,
+     on:correction.day??null,method:String(correction.method),adjustmentMinor:Number(amount)});
+ }
+ if(payments.rows.some(x=>signedMinor(x.amount)>=0n&&
+      (x.correction_source||x.correction_review)))
+   emiFail('EMI_CORRECTION_PROVENANCE_REQUIRED','Positive payment cannot carry correction identity');
+ const paymentTotal=payments.rows.reduce((n,x)=>n+signedMinor(x.amount),0n);
+ const grossPayment=payments.rows.reduce((n,x)=>n+(signedMinor(x.amount)>0n?signedMinor(x.amount):0n),0n);
+ const correctionTotal=corrections.reduce((n,x)=>n-signedMinor(x.amount),0n);
+ const refundTotal=total(refunds.rows),returnTotal=total(returns.rows);
  const internalReceived=total(payments.rows,r=>r.method==='EXCHANGE_CREDIT');
  const internalRefund=total(refunds.rows,r=>r.method==='EXCHANGE_CREDIT');
  const a=allocations.rows[0];
@@ -172,14 +235,18 @@ export async function readOwnerEmiMoneyHistory(
    emiFail('EMI_HISTORY_DRIFT','Canonical financial history does not match invoice');
  const safe=(v:bigint)=>asMinor(v.toString());
  return {invoiceId:invoice,
-  payments:payments.rows.map(x=>({id:x.id,on:x.day??null,method:String(x.method),amountMinor:asMinor(x.amount)})),
+  payments:payments.rows.filter(x=>signedMinor(x.amount)>=0n).map(x=>({
+    id:x.id,on:x.day??null,method:String(x.method),amountMinor:asMinor(x.amount)})),
+  corrections:correctionHistory,
   returns:returns.rows.map(x=>({id:x.id,kind:x.kind as 'FULL'|'PARTIAL',
     at:new Date(x.recorded_at).toISOString(),creditMinor:asMinor(x.amount)})),
   refunds:refunds.rows.map(x=>({id:x.id,at:new Date(x.recorded_at).toISOString(),
     method:String(x.method),amountMinor:asMinor(x.amount)})),
   originalExchange,replacementExchange,
-  totals:{paymentMinor:safe(paymentTotal),
-   physicalCollectedMinor:safe(paymentTotal-internalReceived),
+  totals:{paymentMinor:safe(paymentTotal),grossPaymentMinor:safe(grossPayment),
+   physicalCollectedMinor:safe(grossPayment-internalReceived),
+   recordedCorrectionMinor:safe(correctionTotal),
+   netRecordedExternalMinor:safe(grossPayment-internalReceived-correctionTotal),
    noncashExchangeReceivedMinor:safe(internalReceived),
    returnCreditMinor:safe(returnTotal),
    refundMinor:safe(refundTotal),

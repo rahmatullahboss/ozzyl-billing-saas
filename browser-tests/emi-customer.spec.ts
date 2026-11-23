@@ -160,3 +160,68 @@ test('EMI PDF statement refreshes canonical evidence and blocks stale payment mi
  await expect(page.getByRole('alert')).toContainText('প্রিন্ট বন্ধ আছে');
  expect(await page.evaluate(()=>(window as Window&{__emiPrintCount?:number}).__emiPrintCount)).toBe(1);
 });
+test('390px EMI correction review blocks collection and permits owner-signed reschedule',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.addInitScript(()=>{(window as Window&{__emiPrintCount?:number}).__emiPrintCount=0;
+   window.print=()=>{(window as Window&{__emiPrintCount?:number}).__emiPrintCount!++;};});
+ let rescheduled=false;
+ const reviewDetail={...a,revisionNo:1,effectiveStatus:'REVIEW_REQUIRED',
+  current:{...a.current,principalMinor:8000,paidBaselineMinor:2000},
+  finances:{...a.finances,invoicePaidMinor:1250,paymentsSumMinor:1250,returnCreditMinor:0,
+   refundMinor:0,adjustedTotalMinor:10000,netPaidMinor:1250,remainingDueMinor:8750},
+  installments:[{installmentNo:1,dueOn:'2026-12-16',dueMinor:4000,paidMinor:0,
+    remainingMinor:0,status:'REVIEW_REQUIRED',paymentState:'UNPAID',overdueDays:0},
+   {installmentNo:2,dueOn:'2027-01-16',dueMinor:4000,paidMinor:0,
+    remainingMinor:0,status:'REVIEW_REQUIRED',paymentState:'UNPAID',overdueDays:0}],
+  remainingMinor:8750,overdueMinor:0,reminderEligible:false};
+ const approved={...reviewDetail,effectiveStatus:'ACTIVE',revisionNo:2,
+  current:{...reviewDetail.current,principalMinor:8750,paidBaselineMinor:1250},
+  installments:[{installmentNo:1,dueOn:'2026-12-16',dueMinor:4375,paidMinor:0,
+    remainingMinor:4375,status:'UPCOMING',paymentState:'UNPAID',overdueDays:0},
+   {installmentNo:2,dueOn:'2027-01-16',dueMinor:4375,paidMinor:0,
+    remainingMinor:4375,status:'UPCOMING',paymentState:'UNPAID',overdueDays:0}]};
+ const correctedMoney={...history.money,invoiceId:invoiceA,
+  payments:[{id:'00000000-0000-4000-8000-000000000080',on:'2026-11-20',method:'MANUAL_BANK',amountMinor:2000}],
+  corrections:[{id:'00000000-0000-4000-8000-000000000084',sourcePaymentId:'00000000-0000-4000-8000-000000000080',
+   reviewId:'00000000-0000-4000-8000-000000000085',on:'2026-11-23',method:'MANUAL_BANK',adjustmentMinor:750}],
+  returns:[],refunds:[],originalExchange:null,replacementExchange:null,
+  totals:{paymentMinor:1250,grossPaymentMinor:2000,physicalCollectedMinor:2000,recordedCorrectionMinor:750,
+   netRecordedExternalMinor:1250,noncashExchangeReceivedMinor:0,returnCreditMinor:0,refundMinor:0,
+   physicalRefundMinor:0,noncashExchangeRefundMinor:0,remainingDueMinor:8750}};
+ await page.route('**/api/shops/**/showroom-emi/'+planA+'/history',async route=>
+  route.fulfill({json:{...history,money:correctedMoney}}));
+ await page.route('**/api/shops/**/orders/'+invoiceA,async route=>
+  route.fulfill({json:{order:{invoiceId:invoiceA,invoiceNumber:'000150',customerName:'Amina Begum',
+     customerPhone:'01711111111'},payments:[{id:'00000000-0000-4000-8000-000000000080',
+     receivedOn:'2026-11-20',method:'MANUAL_BANK',amountMinor:2000}],handovers:[]}}));
+ await page.route('**/api/shops/**/showroom-emi/'+planA,async route=>
+  route.fulfill({json:rescheduled?approved:reviewDetail}));
+ await page.route('**/api/shops/**/showroom-emi/report',async route=>
+  route.fulfill({json:{...report,receivableMinor:13750,reviewRequiredMinor:rescheduled?0:8750}}));
+ await page.route('**/api/shops/**/showroom-emi/'+planA+'/reschedule',async route=>{
+  expect(route.request().method()).toBe('POST');
+  const body=route.request().postDataJSON();
+  expect(body.reason).toBe('Owner-approved schedule after correction');
+  expect(route.request().headers()['idempotency-key']).toMatch(/^[A-Za-z0-9_-]{16,100}$/);
+  rescheduled=true;
+  await route.fulfill({json:{...approved,replayed:false}});
+ });
+ await page.goto(pageUrl());
+ await expect(page.getByText(/কিছু কিস্তির চুক্তি পুনঃনির্ধারণ প্রয়োজন/)).toBeVisible();
+ await page.locator('.emi-list-item').first().click();
+ await expect(page.getByText(/পুরোনো কিস্তি সূচি আর বর্তমান বকেয়া/)).toBeVisible();
+ await expect(page.locator('.emi-totals')).toContainText('৳87.50');
+ await expect(page.locator('.emi-collect')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'বিবরণী প্রিন্ট / PDF'})).toBeDisabled();
+ await page.getByRole('button',{name:'মালিকের অনুমতিতে পুনঃনির্ধারণ'}).click();
+ await page.locator('.emi-reschedule textarea').fill('Owner-approved schedule after correction');
+ await page.getByRole('button',{name:'পরিবর্তন নিশ্চিত করুন'}).click();
+ await expect(page.getByText('সার্ভারে নতুন শিডিউল সেভ হয়েছে, পুরোনো শর্ত সংরক্ষিত।')).toBeVisible();
+ await expect(page.locator('.emi-collect')).toHaveCount(1);
+ await page.getByRole('button',{name:'বিবরণী প্রিন্ট / PDF'}).click();
+ await page.waitForFunction(()=>(window as Window&{__emiPrintCount?:number}).__emiPrintCount===1);
+ await expect(page.locator('.emi-statement-print')).toContainText('পেমেন্ট সংশোধন');
+ await expect(page.locator('.emi-statement-print')).toContainText('৳12.50');
+ expect(rescheduled).toBe(true);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});

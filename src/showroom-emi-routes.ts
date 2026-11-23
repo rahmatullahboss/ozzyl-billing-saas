@@ -13,7 +13,7 @@ import {orderIdempotent,recheckOrderActor,collectOrder} from './order-delivery-r
 import {laterPaymentInput,orderDate} from './order-delivery-schema.js';
 import {
   previewEmiPlan,createEmiPlan,rescheduleEmiPlan,cancelEmiPlan,
-  readEmiPlan,emiAgingReport,getEmiInvoiceId,invoiceEmiEvidence,emiFail
+  readEmiPlan,emiAgingReport,getEmiInvoiceId,invoiceEmiEvidence,requireEmiCollectionAgreementTx,emiFail
 } from './showroom-emi-repository.js';
 import {findOwnerEmiPlans,findInvoiceEmiPlans,readOwnerEmiHistory,readOwnerEmiMoneyHistory} from './showroom-emi-customer-read.js';
 
@@ -149,6 +149,7 @@ export function registerShowroomEmiRoutes(app:FastifyInstance,deps:ShowroomEmiRo
       await invoiceEmiEvidence(tx,shopId,invoiceId,true);
       // Cancellation/reschedule also lock invoice first; check plan again after lock.
       await getEmiInvoiceId(tx,shopId,planId);
+      await requireEmiCollectionAgreementTx(tx,shopId,planId);
       const canonical=await collectOrder(tx,shopId,actor.id,invoiceId,data);
       // Exactly once in the verified canonical collection transaction.
       if(await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS')&&canonical.newPaymentId)

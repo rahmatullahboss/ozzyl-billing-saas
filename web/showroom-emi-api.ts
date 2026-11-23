@@ -25,11 +25,13 @@ export type EmiDetail={
 export type EmiList={items:EmiDetail[];limit:number;offset:number;total:number;hasNext:boolean;query:string};
 export type EmiMoneyHistory={invoiceId:string;
   payments:Array<{id:string;on:string|null;method:string;amountMinor:number}>;
+  corrections?:Array<{id:string;sourcePaymentId:string;reviewId:string;on:string|null;method:string;adjustmentMinor:number}>;
   returns:Array<{id:string;kind:'FULL'|'PARTIAL';at:string;creditMinor:number}>;
   refunds:Array<{id:string;at:string;method:string;amountMinor:number}>;
   originalExchange:null|{allocationId:string;replacementInvoiceId:string;internalCreditMinor:number};
   replacementExchange:null|{allocationId:string;originalInvoiceId:string;internalCreditMinor:number};
-  totals:{paymentMinor:number;physicalCollectedMinor:number;noncashExchangeReceivedMinor:number;
+  totals:{paymentMinor:number;grossPaymentMinor?:number;physicalCollectedMinor:number;
+    recordedCorrectionMinor?:number;netRecordedExternalMinor?:number;noncashExchangeReceivedMinor:number;
     returnCreditMinor:number;refundMinor:number;physicalRefundMinor:number;noncashExchangeRefundMinor:number;
     remainingDueMinor:number};
 };
@@ -41,6 +43,7 @@ export type EmiHistory={planId:string;money?:EmiMoneyHistory;revisions:Array<{
 export type EmiReport={
   asOf:string;scope:'ALL_PLANS'|'FIRST_100_PLANS';totalPlans:number;planCount:number;partial:boolean;
   dueTodayMinor:number;overdueMinor:number;upcoming30Minor:number;receivableMinor:number;
+  reviewRequiredMinor?:number;
   aging:{days1To7Minor:number;days8To30Minor:number;days31To60Minor:number;days61PlusMinor:number};
 };
 export type EmiPreview={
