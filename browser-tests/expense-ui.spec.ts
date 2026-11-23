@@ -171,3 +171,35 @@ test('unpaid void requires a reason and records audit-safe mutation',async({page
   await expect(drawer.getByText('বাতিল',{exact:true}).first()).toBeVisible();
   expect(body?.reason).toBe('ভুল এন্ট্রি সংশোধন');
 });
+
+test('Dhaka today/week/month/year presets update real expense filters without changing money or breaking mobile layout',async({page})=>{
+  await page.clock.setFixedTime(new Date('2026-11-23T01:00:00.000Z'));
+  await gotoExpense(page);
+  const group=page.getByRole('group',{name:'খরচের রিপোর্টের সময়কাল'});
+  const dates=page.locator('.expense-dates input[type="date"]');
+  for(const [label,from,to] of [
+    ['আজ','2026-11-23','2026-11-23'],
+    ['এই সপ্তাহ','2026-11-23','2026-11-23'],
+    ['এই মাস','2026-11-01','2026-11-23'],
+    ['এই বছর','2026-01-01','2026-11-23']
+  ] as const){
+    const button=group.getByRole('button',{name:label});
+    if(label==='এই মাস'||label==='এই বছর'){
+      const requested=page.waitForRequest(request=>{
+        const url=new URL(request.url());
+        return url.pathname==='/api/shops/fixture-shop/expense-reports'&&
+          url.searchParams.get('from')===from&&url.searchParams.get('to')===to;
+      });
+      await button.click();await requested;
+    }else await button.click();
+    await expect(button).toHaveAttribute('aria-pressed','true');
+    await expect(dates.nth(0)).toHaveValue(from);
+    await expect(dates.nth(1)).toHaveValue(to);
+  }
+  await dates.nth(0).fill('2026-05-12');
+  await expect(group.getByRole('button',{name:'এই বছর'})).toHaveAttribute('aria-pressed','false');
+  await page.setViewportSize({width:320,height:844});
+  const measured=await page.evaluate(()=>({content:document.documentElement.scrollWidth,screen:document.documentElement.clientWidth}));
+  expect(measured.content).toBeLessThanOrEqual(measured.screen+1);
+  await expect(group.getByRole('button',{name:'এই সপ্তাহ'})).toBeVisible();
+});
