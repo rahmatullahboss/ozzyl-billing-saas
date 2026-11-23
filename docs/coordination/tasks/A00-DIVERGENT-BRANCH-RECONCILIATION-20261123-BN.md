@@ -42,3 +42,14 @@ A **non-force two-parent Git commit** was created using the *unchanged integrati
 5. Android PR #113 needs explicit shared-source conflict, authentication/network security, native build and real-device signoff; do not reuse its debug APK as a signed release.
 
 **Status: SOURCE_REVIEW_IN_PROGRESS / RELEASE_HOLD.** This audit records GitHub file/ancestry evidence, **not** new executable PG18/browser/hardware tests. Historical branch commit counts do not establish missing functional code. Do not merge old unadmitted migrations into the current manifest, rewrite existing 87 registered migrations, modify any live database, or move current unfinished features to V2. A00 must keep the main release gate closed until actual ACTIVE business posting and independent final-SHA acceptance pass.
+
+## Additional focused local source tests (same-day)
+
+On the existing local A00 checkout at `/data/pos/ozzyl-a00-final-complete-20261122` (source checkout at `e160bbb2` before the ancestry/doc-only commits), the following commands executed successfully:
+
+- `node --test tests/sec-p0-serial-pack-acl.test.mjs` — **3/3 PASS**, 0 failed.
+- `node --import tsx --test tests/serial-physical-pack-plan.test.ts` — **10/10 PASS**, 0 failed. Covers exact sealed carton/box opening, repack, duplicate IMEI, wrong GRN/location/batch, loss/return history, and no phantom stock in planner.
+
+**Limitations:** The checkout has an unrelated pre-existing uncommitted change in `src/retail/purchase-routes.ts` that was not touched. These tests are local **source/contract checks only**, not final clean-SHA certification, database transaction proof, Android device acceptance or production release evidence. The checks do not establish that current A00 SQL #65/#37/#90 exactly supersedes every historical pack-loss/mixed-return behavior.
+
+The 2026-11-23 owner policy was additionally moved to the top of `AGENTS.md` on main and integration with identical file blob `45b5f070b2ba6911c81d624f1e30d9ae96908a18`; a no-tree-change ancestry merge brought that main documentation commit back to A00 at `96915d3b8741dcf98c844240add86d7853e37931`. No production changes.
