@@ -116,6 +116,14 @@ export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,
          OR (NOT i.tracked_order AND (COALESCE(r.n,0)<>1 OR COALESCE(c.total_credit,0)<>0))))
        OR COALESCE(c.before_refund,0)>COALESCE(r.before,0)
        OR COALESCE(r.before,0)>COALESCE(p.before,0)
+       -- Exact historical due requires original payment-source attribution,
+       -- not merely a balanced refund sum.
+       OR (i.tracked_order AND EXISTS(
+         SELECT 1 FROM refund_records f WHERE f.shop_id=i.shop_id AND f.invoice_id=i.id
+         AND f.amount_minor<>(SELECT COALESCE(SUM(a.amount_minor),0)
+           FROM g16_refund_payment_allocations a
+           WHERE a.shop_id=f.shop_id AND a.refund_id=f.id)
+       ))
        AS incomplete
       FROM eligible i CROSS JOIN bounds b LEFT JOIN pay p ON p.invoice_id=i.id AND p.cutoff=b.cutoff
        LEFT JOIN credits c ON c.invoice_id=i.id AND c.cutoff=b.cutoff LEFT JOIN refunds r ON r.invoice_id=i.id AND r.cutoff=b.cutoff
