@@ -30,12 +30,17 @@ function isoDay(value:string):number{
 export function createEmiAgingAccumulator(asOf:string){
   const today=isoDay(asOf);
   let count=0;
-  let dueToday=0n,overdue=0n,receivable=0n,upcoming30=0n;
+  let dueToday=0n,overdue=0n,receivable=0n,reviewRequired=0n,upcoming30=0n;
   let days1To7=0n,days8To30=0n,days31To60=0n,days61Plus=0n;
   return {
     add(plan:EmiAgingInput){
       count++;
       if(!Number.isSafeInteger(count))throw new RangeError('Unsafe EMI plan count');
+      if(plan.effectiveStatus==='REVIEW_REQUIRED'){
+        const actual=minor(plan.remainingMinor);
+        receivable+=actual;reviewRequired+=actual;
+        return; // Signed agreement cannot determine aging until owner reschedules.
+      }
       if(plan.effectiveStatus!=='ACTIVE')return;
       receivable+=minor(plan.remainingMinor);
       overdue+=minor(plan.overdueMinor);
@@ -59,6 +64,7 @@ export function createEmiAgingAccumulator(asOf:string){
         asOf,scope:'ALL_PLANS' as const,totalPlans:count,planCount:count,partial:false as const,
         dueTodayMinor:toSafe(dueToday),overdueMinor:toSafe(overdue),
         upcoming30Minor:toSafe(upcoming30),receivableMinor:toSafe(receivable),
+        reviewRequiredMinor:toSafe(reviewRequired),
         aging:{
           days1To7Minor:toSafe(days1To7),days8To30Minor:toSafe(days8To30),
           days31To60Minor:toSafe(days31To60),days61PlusMinor:toSafe(days61Plus)

@@ -185,18 +185,31 @@ export async function readEmiPlan(tx:EmiTx,shop:string,planId:string,asOf=dhakaT
     initialRows.reduce((sum,x)=>sum+BigInt(x.dueMinor),0n)!==BigInt(principal))
     emiFail('EMI_SCHEDULE_DRIFT','Stored EMI schedule does not reconcile');
   // Allocation uses only canonical financial evidence, never mutable paid flags.
-  let reconciliation:ReturnType<typeof reconcileShowroomEmi>;
+  // A signed original payment correction may reopen a due *larger* than the
+  // immutable financed principal. Do NOT silently extend the signed schedule:
+  // the owner must explicitly reschedule from the actual canonical receivable.
+  let reconciliation:ReturnType<typeof reconcileShowroomEmi>|null=null;
+  let reviewRequired=false;
   try{reconciliation=reconcileShowroomEmi(initialRows,{
     principalMinor:principal,baselinePaidMinor:base,
     netPaidMinor:f.netPaidMinor,remainingDueMinor:f.remainingDueMinor
   },asOf);}
-  catch(e){if(e instanceof RangeError)emiFail('EMI_REVIEW_REQUIRED',e.message,409);throw e;}
-  const rows:EmiRow[]=reconciliation.installments;
-  const remaining=reconciliation.remainingMinor;
-  const overdue=reconciliation.overdueMinor;
+  catch(e){
+    if(!(e instanceof RangeError))throw e;
+    if(f.netPaidMinor<base&&f.remainingDueMinor>principal&&
+        f.invoiceStatus==='POSTED'&&plan.status==='ACTIVE')reviewRequired=true;
+    else emiFail('EMI_REVIEW_REQUIRED',e.message,409);
+  }
+  // No falsely allocated installment, overdue notice or invented paid flag
+  // while the signed agreement cannot represent the original invoice balance.
+  const rows:EmiRow[]=reviewRequired?initialRows.map(x=>({...x,paidMinor:0,
+    remainingMinor:0,status:'REVIEW_REQUIRED',paymentState:'UNPAID' as const,
+    overdueDays:0})):reconciliation!.installments;
+  const remaining=reviewRequired?f.remainingDueMinor:reconciliation!.remainingMinor;
+  const overdue=reviewRequired?0:reconciliation!.overdueMinor;
   const status:EmiDetail['effectiveStatus']=plan.status==='CANCELLED'?'CANCELLED':
     f.invoiceStatus==='VOIDED'?'VOIDED':f.invoiceStatus==='REFUNDED'||f.adjustedTotalMinor===0?'RETURNED':
-    f.remainingDueMinor===0?'SETTLED':'ACTIVE';
+    reviewRequired?'REVIEW_REQUIRED':f.remainingDueMinor===0?'SETTLED':'ACTIVE';
   return {
     planId,invoiceId:plan.invoice_id,revisionNo:Number(plan.current_revision),
     original:{invoiceTotalMinor:minor(plan.original_total_minor,'original total'),
@@ -209,9 +222,19 @@ export async function readEmiPlan(tx:EmiTx,shop:string,planId:string,asOf=dhakaT
       principalMinor:principal,paidBaselineMinor:base},
     planStatus:plan.status,effectiveStatus:status,finances:f,installments:rows,
     overdueMinor:status==='ACTIVE'?overdue:0,
-    remainingMinor:status==='ACTIVE'?remaining:0,
+    remainingMinor:status==='ACTIVE'||status==='REVIEW_REQUIRED'?remaining:0,
     reminderEligible:status==='ACTIVE'&&remaining>0
   };
+}
+/** An original signed correction may reopen a larger due than the owner-signed
+ * installment schedule. No collection can bypass the mandatory new approval. */
+export async function requireEmiCollectionAgreementTx(tx:EmiTx,shop:string,planId:string){
+  const plan=await readEmiPlan(tx,shop,planId);
+  if(plan.effectiveStatus==='REVIEW_REQUIRED')
+    emiFail('EMI_OWNER_RESCHEDULE_REQUIRED','Owner must approve a new signed installment schedule before collecting');
+  if(plan.effectiveStatus!=='ACTIVE')
+    emiFail('EMI_INACTIVE','Installment agreement is not collectible');
+  return plan;
 }
 export async function rescheduleEmiPlan(tx:EmiTx,shop:string,planId:string,actor:string,input:RescheduleEmiInput){
   if(input.reason.trim().length<8||input.reason.trim().length>300)
