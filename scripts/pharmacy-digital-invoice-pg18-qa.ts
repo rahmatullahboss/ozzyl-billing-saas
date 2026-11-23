@@ -153,6 +153,42 @@ try{
   assert.equal(held.location_disposal_ready,false);assert.deepEqual(held.location_hold_kinds,['RECALL']);
   const recall=await send('POST',endpoint,{...payload,kind:'RECALL'});assert.equal(recall.statusCode,201,recall.body);
   const recalled=(await read()).batches.find((v:any)=>v.id===b.id);assert.equal(recalled.recalled,true);assert.equal(recalled.location_hold_ready,false);assert.deepEqual(recalled.location_hold_kinds,[]);
+  if(process.env.AGENT4_MANUAL_CONTACT_QA==='YES'){
+   const route='/pharmacy/lots/'+b.id+'/manual-contact';
+   const body={invoiceId:invoice,contactMethod:'PHONE',contactOutcome:'FOLLOW_UP_NEEDED',evidenceReference:'Synthetic manual follow-up reported by owner; no delivery claim'};
+   const beforeContact=await facts();
+   const other=before.batches.find((v:any)=>v.batch_number==='DIGITAL-LOT-A');
+   assert.ok(other);
+   const nonRecalled=await send('POST','/pharmacy/lots/'+other.id+'/manual-contact',body);
+   assert.equal(nonRecalled.statusCode,409,nonRecalled.body);
+   const wrongInvoice=await send('POST',route,{...body,invoiceId:randomUUID()});
+   assert.equal(wrongInvoice.statusCode,409,wrongInvoice.body);
+   const cashierDenied=await app!.inject({method:'POST',url:'/api/shops/'+shop+route,
+      headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':randomUUID()},payload:body});
+   assert.equal(cashierDenied.statusCode,403,cashierDenied.body);
+   const k=randomUUID(),firstContact=await send('POST',route,body,k);
+   assert.equal(firstContact.statusCode,201,firstContact.body);
+   assert.equal(firstContact.json().recorded,true);
+   assert.equal(firstContact.json().notificationSent,false);
+   assert.equal(firstContact.json().providerVerified,false);
+   const sameContact=await send('POST',route,body,k);
+   assert.equal(sameContact.statusCode,200,sameContact.body);
+   assert.equal(sameContact.json().contactId,firstContact.json().contactId);
+   assert.equal((await send('POST',route,body)).statusCode,201);
+   const trace=await send('GET','/pharmacy/lots/'+b.id+'/trace?limit=1&contactOffset=0');
+   assert.equal(trace.statusCode,200,trace.body);
+   assert.equal(trace.json().manualContactReady,true);
+   assert.equal(trace.json().manualContacts.length,1);
+   assert.equal(trace.json().contactNextOffset,1);
+   assert.equal(trace.json().manualContacts[0].contactOutcome,'FOLLOW_UP_NEEDED');
+   const next=await send('GET','/pharmacy/lots/'+b.id+'/trace?limit=1&contactOffset=1');
+   assert.equal(next.statusCode,200,next.body);
+   assert.equal(next.json().manualContacts.length,1);
+   assert.equal(next.json().contactNextOffset,null);
+   assert.deepEqual(await facts(),beforeContact);
+   await assert.rejects(scope(async tx=>{await tx.query('UPDATE pharmacy_recall_manual_contacts SET contact_outcome=$1 WHERE shop_id=$2 AND id=$3',['REACHED_REPORTED',shop,firstContact.json().contactId]);}),/PHARMACY_CONTACT_IMMUTABLE/);
+   console.log('PHARMACY_MANUAL_CONTACT_PG18_PASS original recalled sold invoice, immutable receipt, owner denial, replay and pagination, no notification/stock/money');
+  }
   assert.equal((await send('POST',endpoint,{...payload,kind:'RECALL'})).statusCode,409);
   assert.deepEqual(await facts(),{...original,actions:original.actions+2});
   const bill=(quantity:string)=>({sourceLocationId:loc,customer:{name:'Synthetic customer',phone:'01700000000'},lines:[{description:'Synthetic medicine',quantity,unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:Number(quantity)*100}]});

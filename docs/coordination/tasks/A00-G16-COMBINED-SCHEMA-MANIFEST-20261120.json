@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 107 candidates; original A00 105, original D reverse-origin 106, additive owner recall index 107; all NOT_ADMITTED, original 87 historical SQL unchanged; no production admission.",
+  "scope": "QA-only 109 ordered candidates: preserved exact 107 original prefix, append Agent 3 narrowly scoped canonical noncash payment correction #108 and Agent 4 manual pharmacy recall contact receipt #109. No original 87 migration changes or production admission.",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -651,6 +651,18 @@
       "order": 107,
       "path": "sql/candidates/agent_e_pharmacy_recall_trace_index_UNNUMBERED.sql",
       "sha256": "39161968a56b1a897970ecff50d82d66951ea1684ca4eb18638580aaa7998300",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 108,
+      "path": "sql/candidates/g16_payment_correction_non_cash_posting_UNNUMBERED.sql",
+      "sha256": "7fbf53fa3c4357651a88fc216c5a257c2c9fbf435384bb35af74fb47ce236ccc",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 109,
+      "path": "sql/candidates/agent4_pharmacy_recall_manual_contact_UNNUMBERED.sql",
+      "sha256": "08059aedc222b05aa15d5daff2ee4a44442f3901d2fea0fbb57bf0f887824437",
       "admission": "NOT_ADMITTED"
     }
   ]

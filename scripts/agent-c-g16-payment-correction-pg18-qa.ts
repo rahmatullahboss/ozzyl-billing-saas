@@ -9,9 +9,9 @@ import pg from 'pg';
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','GITHUB_ACTIONS','PGHOST','PGPORT','PGDATABASE']){
  if(process.env[k])throw Error('EXISTING_TARGET_DENIED '+k);
 }
-if(process.env.NODE_ENV==='production'||process.env.AGENT_C_CORRECTION_DISPOSABLE_QA!=='YES'||process.env.G16_QA_PORT!=='55581')
+if(process.env.NODE_ENV==='production'||process.env.AGENT_C_CORRECTION_DISPOSABLE_QA!=='YES'||!/^55\d{3}$/.test(process.env.G16_QA_PORT??''))
  throw Error('AGENT_C_CORRECTION_DISPOSABLE_ONLY');
-const base='127.0.0.1:55581/g16qa';
+const base='127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa';
 const db=new pg.Client({connectionString:'postgres://postgres@'+base});
 const [shop,foreignShop,owner,cashier,foreignOwner,branch,invoice,payment]=Array.from({length:8},()=>randomUUID());
 const ownerToken=randomUUID()+randomUUID(),cashierToken=randomUUID()+randomUUID(),foreignToken=randomUUID()+randomUUID();
@@ -21,10 +21,17 @@ try{
  await db.connect();
  const verified=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regprocedure('public.g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)') IS NOT NULL AS ready")).rows[0];
  assert.deepEqual([verified.db,Math.floor(verified.v/10000),verified.ledger,verified.ready],['g16qa',18,87,true]);
- const ddl=await readFile(new URL('../sql/candidates/g16_payment_correction_non_cash_posting_UNNUMBERED.sql',import.meta.url),'utf8');
- await db.query('BEGIN');
- try{await db.query(ddl);await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
- console.log('PASS PG18 schema: candidate applied only to isolated QA; 87 canonical migrations unchanged');
+ const preinstalled=(await db.query("SELECT to_regprocedure('public.g16_post_original_non_cash_payment_correction(uuid,uuid,uuid,uuid,uuid,text,bigint,text)') IS NOT NULL AS ready")).rows[0].ready;
+ if(preinstalled){
+   assert.equal(process.env.AGENT_C_CORRECTION_PREINSTALLED_QA,'YES','preinstalled combined candidate requires explicit opt-in');
+   const acl=(await db.query("SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef AS definer FROM pg_proc p WHERE p.oid='public.g16_post_original_non_cash_payment_correction(uuid,uuid,uuid,uuid,uuid,text,bigint,text)'::regprocedure")).rows[0];
+   assert.equal(acl.owner,'ozzyl_g16_correction_writer');assert.equal(acl.definer,true);
+ }else{
+   const ddl=await readFile(new URL('../sql/candidates/g16_payment_correction_non_cash_posting_UNNUMBERED.sql',import.meta.url),'utf8');
+   await db.query('BEGIN');
+   try{await db.query(ddl);await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
+ }
+ console.log('PASS PG18 correction candidate: installed on isolated QA only; registered 87 unchanged');
  for(const [u,t] of [[owner,ownerToken],[cashier,cashierToken],[foreignOwner,foreignToken]]){
   await db.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Correction fixture','qa-only',now())",[u,u+'@example.invalid']);
   await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '2 days')",[createHash('sha256').update(t).digest('hex'),u]);
