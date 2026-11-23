@@ -39,8 +39,8 @@ try{
  await db.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'parity-qa','parity-qa')",[shop]);
  await db.query(`INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,issue_branch_id,status)
  VALUES($1,$2,980099,$3,100,100,true,$4,'POSTED')`,[invoice,shop,cashier,branch]);
- await db.query(`INSERT INTO invoice_payments(id,shop_id,invoice_id,method,amount_minor,collected_branch_id,received_by,reference)
- VALUES($1,$2,$3,'MANUAL_BANK',100,$4,$5,'PARITY_IMMUTABLE_SOURCE')`,[payment,shop,invoice,branch,cashier]);
+ await db.query(`INSERT INTO invoice_payments(id,shop_id,invoice_id,method,amount_minor,collected_branch_id,received_by,reference,received_at,received_on)
+ VALUES($1,$2,$3,'MANUAL_BANK',100,$4,$5,'PARITY_IMMUTABLE_SOURCE',clock_timestamp(),$6::date)`,[payment,shop,invoice,branch,cashier,today]);
 
  // Deliberately bypass ORIGINAL write guards for a malformed *historical*
  // row. This probes readers, not business-writer permission or posting.
