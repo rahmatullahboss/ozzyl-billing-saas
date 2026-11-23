@@ -80,7 +80,7 @@ Changes on this task branch, **no duplicate money writer, stock writer, SQL migr
 
 All executed on isolated source checkout `/data/pos/ozzyl-agent3-finance-20261123`, a detached worktree created from this branch; older dirty A00 checkout at `/data/pos/ozzyl-a00-final-complete-20261122` (`src/retail/purchase-routes.ts` locally modified) was **not edited**.
 
-- `node --import tsx --test tests/g16-finance-period.test.ts tests/g16-finance-report.test.ts tests/g16-recorded-operating-result.test.ts` — **10/10 PASS**, 0 fail, 0 skip (before final cutoff assertion; rerun after final test-only change required).
+- `node --import tsx --test tests/g16-finance-period.test.ts tests/g16-finance-report.test.ts tests/g16-recorded-operating-result.test.ts` — **10/10 PASS**, 0 fail, 0 skip (repeated on the final code + cutoff assertion, after doc handoff commit `10d3b823`).
 - `npm run typecheck` — **PASS**, source after PG fixture timestamp fix.
 - `npm run build` — **PASS** (Web/Vite + Fastify/esbuild; only existing chunk-size/comment warnings).
 - Disposable PostgreSQL `postgres:18-alpine`, loopback `127.0.0.1:55691`, database `g16qa`, label `ozzyl-agent3-refund-parity-20261123` (stopped and auto-removed after testing):
