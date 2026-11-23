@@ -201,7 +201,7 @@ async function invoiceLines(tx:OrderTx,shop:string,id:string){
 }
 export async function orderDetail(tx:OrderTx,shop:string,id:string):Promise<TrackedOrderDetailResponse>{
   const invoice=await requiredInvoice(tx,shop,id),lines=await invoiceLines(tx,shop,id);
-  const pays=await tx.query("SELECT id,invoice_id,amount_minor,method,to_char(received_on,'YYYY-MM-DD') AS day,received_at,received_by,reference FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2 ORDER BY received_at,id",[shop,id]);
+  const pays=await tx.query("SELECT id,invoice_id,amount_minor,method,to_char(received_on,'YYYY-MM-DD') AS day,received_at,received_by,reference FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2 AND amount_minor>=0 ORDER BY received_at,id",[shop,id]);
   const handovers=await tx.query("SELECT id,invoice_id,to_char(handed_over_on,'YYYY-MM-DD') AS day,recorded_at,actor_user_id,recipient_name,note FROM invoice_handovers WHERE shop_id=$1 AND invoice_id=$2 ORDER BY recorded_at,id",[shop,id]);
   const handLines=await tx.query('SELECT handover_id,invoice_line_id,quantity::text AS quantity FROM invoice_handover_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,id]);
   const audits=await tx.query("SELECT id,action,user_id,created_at,detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action LIKE 'ORDER_%' ORDER BY created_at,id",[shop,id]);
@@ -254,9 +254,9 @@ export async function orderDetailForActor(actor:ShopActor,id:string):Promise<Tra
         FROM refund_records f LEFT JOIN LATERAL(SELECT sum(amount_minor::numeric) linked FROM g16_refund_payment_allocations
          WHERE shop_id=f.shop_id AND refund_id=f.id) a ON true WHERE f.shop_id=$1 AND f.invoice_id=$2`,scope);
       const sources=await tx.query<{paymentId:string;method:string;collectedBranchId:string;receivedAt:Date;remainingMinor:string}>(`SELECT p.id AS "paymentId",p.method,p.collected_branch_id AS "collectedBranchId",p.received_at AS "receivedAt",
-        (p.amount_minor-COALESCE(a.linked,0))::text AS "remainingMinor" FROM invoice_payments p
+        (p.amount_minor-COALESCE(a.linked,0)-COALESCE((SELECT SUM(-c.amount_minor) FROM invoice_payments c WHERE c.shop_id=p.shop_id AND (to_jsonb(c)->>'g16_correction_source_payment_id')=p.id::text),0))::text AS "remainingMinor" FROM invoice_payments p
         LEFT JOIN LATERAL(SELECT sum(amount_minor::numeric) linked FROM g16_refund_payment_allocations WHERE shop_id=p.shop_id AND payment_id=p.id) a ON true
-        WHERE p.shop_id=$1 AND p.invoice_id=$2 AND p.method IN('CASH','MANUAL_BANK','MANUAL_MOBILE')
+        WHERE p.shop_id=$1 AND p.invoice_id=$2 AND p.amount_minor>=0 AND p.method IN('CASH','MANUAL_BANK','MANUAL_MOBILE')
           AND p.collected_branch_id IS NOT NULL AND p.received_at IS NOT NULL AND p.received_by IS NOT NULL ORDER BY p.received_at,p.id`,scope);
       const history=await tx.query<{refundId:string;paymentId:string;amountMinor:string;actorUserId:string;recordedAt:Date}>(`SELECT refund_id AS "refundId",payment_id AS "paymentId",amount_minor::text AS "amountMinor",actor_user_id AS "actorUserId",recorded_at AS "recordedAt"
         FROM g16_refund_payment_allocations WHERE shop_id=$1 AND invoice_id=$2 ORDER BY recorded_at,refund_id,payment_id`,scope);

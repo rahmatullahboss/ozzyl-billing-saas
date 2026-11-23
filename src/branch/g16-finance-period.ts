@@ -36,6 +36,11 @@ const exact=(v:string)=>{
   if(typeof v!=='string'||!/^(0|[1-9]\d*)$/.test(v))return g16Fail('G16_FIN_PERIOD_INVALID_TOTAL');
   return BigInt(v);
 };
+/** Signed recorded manual-payment corrections are legal; counts and due remain unsigned. */
+const signed=(v:string)=>{
+ if(typeof v!=='string'||! /^-?(0|[1-9]\d*)$/.test(v)||v==='-0')return g16Fail('G16_FIN_PERIOD_INVALID_TOTAL');
+ return BigInt(v);
+};
 export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSupplier=false,includeSupplierNoncash=false){
   const kinds:readonly EventKind[]=[...FINANCE_EVENT_KINDS,...(includeSupplier?SUPPLIER_CASH_EVENT_KINDS:[]),...(includeSupplierNoncash?SUPPLIER_NONCASH_EVENT_KINDS:[])];
   if(rows.length!==kinds.length)return g16Fail('G16_FIN_PERIOD_INCOMPLETE');
@@ -49,8 +54,9 @@ export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSuppl
     const unattributed:Bucket={count:r.unknownCount,minor:r.unknownMinor};
     const shop:Bucket={count:r.shopCount,minor:r.shopMinor};
     for(const key of ['count','minor'] as const){
-      if(exact(branch[key])>exact(attributed[key])||
-         exact(attributed[key])+exact(unattributed[key])!==exact(shop[key]))
+      if((key==='count'&&exact(branch[key])>exact(attributed[key]))||
+          (key==='count'?exact(attributed[key])+exact(unattributed[key])!==exact(shop[key]):
+           signed(attributed[key])+signed(unattributed[key])!==signed(shop[key])))
         return g16Fail('G16_FIN_PERIOD_RECONCILIATION_FAILED');
     }
     return {kind:r.kind,branch,attributed,unattributed,shop};
@@ -169,7 +175,9 @@ export function reconcilePaymentMethods(rows:readonly MethodDetailRow[],events:R
     const branch={count:r.branchCount,minor:r.branchMinor},attributed={count:r.attributedCount,minor:r.attributedMinor},
       unattributed={count:r.unknownCount,minor:r.unknownMinor},shop={count:r.shopCount,minor:r.shopMinor};
     for(const key of ['count','minor'] as const)
-      if(exact(branch[key])>exact(attributed[key])||exact(attributed[key])+exact(unattributed[key])!==exact(shop[key]))
+      if((key==='count'&&exact(branch[key])>exact(attributed[key]))||
+          (key==='count'?exact(attributed[key])+exact(unattributed[key])!==exact(shop[key]):
+           signed(attributed[key])+signed(unattributed[key])!==signed(shop[key])))
         g16Fail('G16_FIN_METHODS_RECONCILIATION_FAILED');
     return {direction:r.direction,method:r.method,internal:r.method==='EXCHANGE_CREDIT',branch,attributed,unattributed,shop};
   });
@@ -185,7 +193,7 @@ export function reconcilePaymentMethods(rows:readonly MethodDetailRow[],events:R
       const matching=details.filter(d=>d.direction===direction&&group.methods.includes(d.method));
       for(const scope of ['branch','attributed','unattributed','shop'] as const)
         for(const key of ['count','minor'] as const)
-          if(matching.reduce((n,d)=>n+exact(d[scope][key]),0n)!==exact(source[scope][key]))
+          if(matching.reduce((n,d)=>n+(key==='count'?exact(d[scope][key]):signed(d[scope][key])),0n)!==(key==='count'?exact(source[scope][key]):signed(source[scope][key])))
             g16Fail('G16_FIN_METHODS_RECONCILIATION_FAILED');
     }
   }
