@@ -67,6 +67,7 @@ test('historical tracked refund with unlinked original payment is not exact due'
    '22222222-2222-4222-8222-222222222222',{from:'2026-11-21',to:'2026-11-22'});
  assert.match(historicalSql,/g16_refund_payment_allocations/);
  assert.match(historicalSql,/i\.tracked_order/);
+ assert.match(historicalSql,/f\.recorded_at<b\.at/,'future refunds must not poison an earlier historical snapshot');
  assert.equal(result.opening.shop.exactDueMinor,null);
  assert.equal(result.closing.branch.exactDueMinor,null);
  assert.equal(result.closing.attributed.unknownOriginalMinor,'120');
