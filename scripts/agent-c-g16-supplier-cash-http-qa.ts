@@ -29,7 +29,14 @@ try{
       const file=process.env.AGENT_C_REFUND_COST_PREINSTALLED==='YES'?'agent_c_g16_immediate_refund_cost_UNNUMBERED.sql':'agent_c_g16_supplier_return_wac_UNNUMBERED.sql';
       const sql=await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8');
       const successors=await Promise.all(['agent_c_g16_original_transfer_loss_wac_UNNUMBERED.sql','agent_c_g16_pharmacy_whole_lot_loss_wac_UNNUMBERED.sql','agent_c_g16_pharmacy_located_disposal_wac_UNNUMBERED.sql','agent_a_immediate_nonstock_salvage_UNNUMBERED.sql','agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql','agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql','agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql'].map(x=>readFile(new URL('../sql/candidates/'+x,import.meta.url),'utf8')));
-       assert.ok(actual===sql.split(String.fromCharCode(36,36))[1]||successors.some(s=>actual===s.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1]),'combined exact original cost writer required');
+       const relocate=await readFile(new URL('../sql/candidates/a00_pharmacy_relocated_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8');
+       const transforms=[...relocate.matchAll(/needle text:=\$needle\$([^\n]+)\$needle\$;\n replacement text:=\$replacement\$([^\n]+)\$replacement\$;/g)];
+       assert.equal(transforms.length,3);
+       const exactBody=(s:string)=>s.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
+       const damaged=exactBody(successors[5]);
+       assert.equal(damaged.split(transforms[2][1]).length,3);
+       const latest=damaged.replaceAll(transforms[2][1],transforms[2][2]);
+       assert.ok(actual===sql.split(String.fromCharCode(36,36))[1]||successors.some(s=>actual===exactBody(s))||actual===latest,'combined exact original cost writer required');
     }else if(process.env.AGENT_C_REFUND_COST_PREINSTALLED==='YES'){
       const proof=await db.query("SELECT position('NEW.kind=''REFUND'' AND current_user' in pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0 AS ready");
       assert.equal(proof.rows[0].ready,true,'refund cost successor required');

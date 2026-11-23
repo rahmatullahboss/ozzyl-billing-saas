@@ -16,6 +16,11 @@ const holdBody=z.strictObject({
   kind:z.enum(['RECALL','EXPIRE_HOLD','QUARANTINE']),locationId:uuid.optional(),
   reason:z.string().trim().min(8).max(300),evidenceReference:evidence
 });
+const bulkHoldBody=z.strictObject({
+  kind:z.enum(['RECALL','QUARANTINE','EXPIRE_HOLD']),
+  reason:z.string().trim().min(8).max(300),evidenceReference:evidence,
+  lots:z.array(z.strictObject({batchId:uuid,locationId:uuid})).min(1).max(25)
+});
 const disposeBody=z.strictObject({
   pieces:z.string().regex(/^[1-9][0-9]{0,9}$/),
   locationId:uuid.optional(),locationRevision:z.string().regex(/^(0|[1-9][0-9]{0,18})$/).optional(),
@@ -465,6 +470,48 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
       return {replayed:false,response};
     }).catch(custodyDbError);
     return reply.code(result.replayed?200:201).send(result.response);
+  });
+
+  // A single owner-selected set of original located lots, with all-or-none
+  // source authorization. No worker automation, phantom stock or money posting.
+  app.post('/api/shops/:shopId/pharmacy/lots/bulk-hold',async(request,reply)=>{
+    const {shopId}=params.parse(request.params);
+    const actor=await authorize(request,shopId);
+    const body=bulkHoldBody.parse(request.body),key=mutationKey(request);
+    if(new Set(body.lots.map(l=>l.batchId)).size!==body.lots.length)
+      fail(422,'PHARMACY_BULK_HOLD_DUPLICATE_LOT');
+    const action='PHARMACY_BULK_LOT_HOLD';
+    const result=await scopedTx(shopId,async tx=>{
+      await assertOwnerTx(tx,shopId,actor.id);
+      const existing=await claimMutation(tx,shopId,action,key,body);
+      if(existing)return {replayed:true,response:existing};
+      await requireCustodyFunction(tx,'pharmacy_g16_hold_lot','(uuid,uuid,uuid,text,text,text,uuid,text)');
+      const active=await tx.query('SELECT 1 FROM g16_shop_authority WHERE shop_id=$1 AND mode=\'ACTIVE\'',[shopId]);
+      if(active.rowCount!==1)fail(409,'PHARMACY_BULK_ACTIVE_CUSTODY_REQUIRED');
+      const token=request.cookies[cookieName];
+      if(!token)fail(401,'NOT_AUTHENTICATED');
+      const original=await tx.query<{id:string;product_id:string}>(`SELECT id,product_id
+        FROM pharmacy_batches WHERE shop_id=$1 AND id=ANY($2::uuid[])
+        ORDER BY product_id,id`,[shopId,body.lots.map(l=>l.batchId)]);
+      if(original.rows.length!==body.lots.length)fail(409,'PHARMACY_BULK_ORIGINAL_LOT_REQUIRED');
+      const requested=new Map(body.lots.map(l=>[l.batchId,l.locationId]));
+      const session=sessionTokenHash(token!);
+      const held:{batchId:string;locationId:string;actionId:string}[]=[];
+      for(const lot of original.rows){
+        const location=requested.get(lot.id)!;
+        const record=await tx.query<{id:string}>(`SELECT public.pharmacy_g16_hold_lot(
+          $1::uuid,$2::uuid,$3::uuid,$4::text,$5::text,$6::text,$7::uuid,$8::text) AS id`,
+          [shopId,lot.id,location,body.kind,body.reason,body.evidenceReference,actor.id,session]);
+        if(!record.rows[0]?.id)fail(409,'PHARMACY_BULK_HOLD_RECEIPT_MISSING');
+        held.push({batchId:lot.id,locationId:location,actionId:record.rows[0].id});
+      }
+      const response={kind:body.kind,held,heldCount:held.length,
+        physicalStockChanged:false,financialPosting:false,physicalRelocation:false,
+        physicalSegregationStillRequired:true};
+      await finishMutation(tx,shopId,action,key,response);
+      return {replayed:false,response};
+    }).catch(custodyDbError);
+    return reply.code(result.replayed?200:201).send({...result.response,replayed:result.replayed});
   });
 
   app.post('/api/shops/:shopId/pharmacy/lots/:batchId/relocate-held',async(request,reply)=>{

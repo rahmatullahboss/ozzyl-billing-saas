@@ -411,5 +411,40 @@ try{
     }
   }
  }
+ if(process.env.AGENT_C_PHARMACY_BULK_HOLD_QA==='YES'){
+   assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+   await grn(locA,'A-BULK-HOLD-QA',370,3);
+   await grn(locB,'B-BULK-HOLD-QA',371,2);
+   const rows=await scope(appDb,tx=>tx.query("SELECT id,batch_number FROM pharmacy_batches WHERE shop_id=$1 AND batch_number IN('A-BULK-HOLD-QA','B-BULK-HOLD-QA') ORDER BY batch_number",[shop]));
+   assert.equal(rows.rows.length,2);
+   const [a,b]=rows.rows.map(x=>x.id as string);
+   const route='/pharmacy/lots/bulk-hold',payload={kind:'QUARANTINE',reason:'Synthetic original two-lot hold inspection',evidenceReference:'Witnessed synthetic restricted batch record',lots:[{batchId:a,locationId:locA},{batchId:b,locationId:locB}]};
+   const before=await facts();
+   const count=async()=>scope(appDb,tx=>tx.query("SELECT count(*)::int n FROM pharmacy_lot_custody_actions WHERE shop_id=$1 AND batch_id=ANY($2::uuid[]) AND kind='QUARANTINE'",[shop,[a,b]]));
+   for(const invalid of [
+      {...payload,lots:[payload.lots[0],{batchId:b,locationId:locA}]},
+      {...payload,kind:'EXPIRE_HOLD'},
+      {...payload,lots:[payload.lots[0],payload.lots[0]]},
+      {...payload,lots:[payload.lots[0],{batchId:randomUUID(),locationId:locB}]}
+   ]){
+      const res=await send('POST',route,invalid);
+      assert.ok(res.statusCode>=400&&res.statusCode<500,res.body);
+      assert.equal((await count()).rows[0].n,0);assert.deepEqual(await facts(),before);
+   }
+   assert.equal((await send('POST',route,payload,key(),cashierToken)).statusCode,403);
+   const k=key(),duo=await Promise.all([send('POST',route,payload,k),send('POST',route,payload,k)]);
+   assert.deepEqual(duo.map(r=>r.statusCode).sort(),[200,201],duo.map(r=>r.body));
+   const first=duo.find(r=>r.statusCode===201)!.json(),replayed=duo.find(r=>r.statusCode===200)!.json();
+   assert.equal(first.heldCount,2);assert.equal(first.kind,'QUARANTINE');
+   assert.deepEqual([first.physicalStockChanged,first.financialPosting,first.physicalRelocation,first.physicalSegregationStillRequired],[false,false,false,true]);
+   assert.deepEqual(first.held,replayed.held);assert.equal(new Set(first.held.map((x:any)=>x.actionId)).size,2);
+   assert.deepEqual(await facts(),before);assert.equal((await count()).rows[0].n,2);
+   const held=await send('GET','/pharmacy/batches?productId='+product);
+   assert.deepEqual(held.json().batches.filter((x:any)=>[a,b].includes(x.id)).map((x:any)=>[x.batch_number,x.saleable_pieces,x.quarantined_pieces,x.location_proven]),
+     [['A-BULK-HOLD-QA','0','3',true],['B-BULK-HOLD-QA','0','2',true]]);
+   assert.equal((await send('POST',route,payload)).statusCode,409);
+   assert.equal((await count()).rows[0].n,2);assert.deepEqual(await facts(),before);
+   pass('atomic two-lot bulk hold, all-or-none rollback, premature expiry denial, concurrency replay and unchanged financial stock');
+ }
  console.log('PHARMACY_LOCATION_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(app)await app.close();await admin.end();await appDb.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
