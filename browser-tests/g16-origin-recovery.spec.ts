@@ -18,7 +18,7 @@ async function fixture(page:import('@playwright/test').Page){
   if(path.endsWith('/inventory-locations'))return route.fulfill({json:{locations:[{id:'source-shelf',branchId:'source-branch',code:'SOURCE',name:'Source shelf',kind:'SALEABLE',active:true,revision:'1'}]}});
   if(path.endsWith('/inventory-transfers'))return route.fulfill({json:{transfers:[],originRecoveries:completed?[]:[transfer]}});
   if(path.endsWith('/inventory-transfers/original-transfer')&&url.searchParams.get('originRecovery')==='1')
-   return route.fulfill({json:{originRecoveryOnly:true,transfer:{id:transfer.id,revision:'5',status:transfer.status},lines:[line],events:[]}});
+   return route.fulfill({json:{originRecoveryOnly:true,canDispatch:false,canReceive:false,canRecoverOrigin:true,transfer:{id:transfer.id,revision:'5',status:transfer.status},lines:[line],events:[]}});
   if(path.endsWith('/inventory-transfers/original-transfer'))return route.fulfill({status:403,json:{message:'Full transfer inaccessible'}});
   if(path.endsWith('/inventory-locations/source-shelf/stock'))return route.fulfill({json:{stock:[]}});
   if(path.endsWith('/reports/branch-summary'))return route.fulfill({json:{authority:{mode:'ACTIVE',certified:true},stockByKind:[],transfers:{openCount:'1',outboundInTransitBase:'2',inboundInTransitBase:'0'},finance:{issuedMinor:'0',collectedMinor:'0',refundedMinor:'0',cashDrawerCollectedMinor:'0'}}});

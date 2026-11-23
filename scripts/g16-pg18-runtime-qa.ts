@@ -34,7 +34,8 @@ const reports=await import('../src/branch/g16-reports.js');
 const admin=new pg.Pool({connectionString:ownerUrl,max:5});
 const app=new pg.Pool({connectionString:appUrl,max:4});
 const [shopId,shopB]=[randomUUID(),randomUUID()];
-const [ownerId,cashierId,ownerB]=[randomUUID(),randomUUID(),randomUUID()];
+const [ownerId,cashierId,ownerB,sourceOnlyId,destOnlyId]=
+  [randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
 const productId=randomUUID(),foreignProductId=randomUUID();
 const testKey=()=>randomUUID().replaceAll('-','');
 const principal=(shop:string,id:string,role:'OWNER'|'CASHIER')=>({
@@ -45,6 +46,8 @@ const principal=(shop:string,id:string,role:'OWNER'|'CASHIER')=>({
 });
 const owner=principal(shopId,ownerId,'OWNER');
 const cashier=principal(shopId,cashierId,'CASHIER');
+const sourceOnly=principal(shopId,sourceOnlyId,'CASHIER');
+const destOnly=principal(shopId,destOnlyId,'CASHIER');
 const other=principal(shopB,ownerB,'OWNER');
 const hasCode=(code:string)=>(e:unknown)=>e instanceof Error&&e.message.includes(code);
 let count=0;
@@ -166,7 +169,7 @@ try{
       assert.ok(rls.rows.every(r=>r.relrowsecurity&&r.relforcerowsecurity));
     }
   });
-  for(const [i,id] of [ownerId,cashierId,ownerB].entries()){
+  for(const [i,id] of [ownerId,cashierId,ownerB,sourceOnlyId,destOnlyId].entries()){
     await admin.query(`INSERT INTO users(id,email,display_name,password_hash)
       VALUES($1,$2,$3,$4)`,[id,'g16qa'+i+'@example.invalid','QA '+i,'fixture']);
     await admin.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
@@ -177,8 +180,9 @@ try{
           ($2,$5,'Shop B',$6,now()+interval '30 days')`,
     [shopId,shopB,'g16a-'+testKey(),ownerId,'g16b-'+testKey(),ownerB]);
   await admin.query(`INSERT INTO memberships(shop_id,user_id,role,active)
-    VALUES($1,$3,'OWNER',true),($1,$4,'CASHIER',true),($2,$5,'OWNER',true)`,
-    [shopId,shopB,ownerId,cashierId,ownerB]);
+    VALUES($1,$3,'OWNER',true),($1,$4,'CASHIER',true),($2,$5,'OWNER',true),
+      ($1,$6,'CASHIER',true),($1,$7,'CASHIER',true)`,
+    [shopId,shopB,ownerId,cashierId,ownerB,sourceOnlyId,destOnlyId]);
   await admin.query(`INSERT INTO catalog_products(
     shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
     VALUES($1,$2,'QA SKU',100,true,true,100,20),
@@ -275,6 +279,11 @@ try{
         reason:'No authority active',lines:[{productId,requestedBase:1}]})),
       hasCode('G16_AUTHORITY_NOT_ACTIVE'));
   });
+  // Independent custodians intentionally have only one branch grant each.
+  await scopedG16Tx(shopId,tx=>authority.g16GrantTx(tx,owner,testKey(),
+    {branchId:sourceBranch,userId:sourceOnlyId,active:true,expectedRevision:0}));
+  await scopedG16Tx(shopId,tx=>authority.g16GrantTx(tx,owner,testKey(),
+    {branchId:destBranch,userId:destOnlyId,active:true,expectedRevision:0}));
   // Isolated PG18 simulation of independent A00 approval only.
   // There is no production route which performs this operation.
   await scopedAdmin(shopId,async tx=>{
@@ -303,6 +312,30 @@ try{
       FROM catalog_products WHERE shop_id=$1 AND id=$2`,[shopId,productId]);
     assert.equal(String(untouched.rows[0].stock_on_hand),'100');
     assert.equal(String(untouched.rows[0].reserved_pieces),'20');
+  });
+  await pass('source-only cashier can request across branch without destination grant',async()=>{
+    const requested=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
+      tx,sourceOnly,testKey(),{sourceLocationId:source,destinationLocationId:destination,
+        reason:'Independent source branch request',lines:[{productId,requestedBase:1}]}));
+    const listing=await scopedApp(shopId,tx=>transfers.g16TransfersTx(tx,sourceOnly));
+    assert.ok((listing.transfers as {id:string}[]).some(x=>x.id===requested.transferId));
+    const detail=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(
+      tx,sourceOnly,requested.transferId));
+    assert.equal(detail.canDispatch,true);
+    assert.equal(detail.canReceive,false);
+    assert.equal(detail.canRecoverOrigin,true);
+    const directory=await scopedApp(shopId,tx=>authority.g16ListLocationsTx(tx,sourceOnly));
+    assert.equal((directory.locations as {id:string}[]).some(x=>x.id===destination),false,
+      'Other branch must not leak into physical stock location view');
+    assert.ok(directory.transferDestinations.some(x=>x.id===destination),
+      'Minimal transfer destination metadata must support source-only cashier');
+    assert.equal(directory.transferDestinations.some(x=>x.id===quarantine),false,
+      'Quarantine locations must never be offered as transfer destinations');
+    await assert.rejects(scopedApp(shopId,tx=>authority.g16StockByLocationTx(
+      tx,sourceOnly,destination)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    await scopedG16Tx(shopId,tx=>transfers.g16CancelTransferTx(
+      tx,owner,testKey(),requested.transferId,{expectedRevision:requested.revision,
+        reason:'Synthetic standalone request cancelled'}));
   });
   await pass('request, self-approval restriction, approved qty',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
@@ -362,15 +395,29 @@ try{
     const onHand=await admin.query('SELECT stock_on_hand FROM catalog_products WHERE id=$1',[productId]);
     assert.equal(Number(onHand.rows[0].stock_on_hand),100);
   });
+  await pass('destination-only cashier sees incoming receipt, not source dispatch',async()=>{
+    const list=await scopedApp(shopId,tx=>transfers.g16TransfersTx(tx,destOnly));
+    assert.ok((list.transfers as {id:string}[]).some(x=>x.id===transferId));
+    assert.equal((list.originRecoveries as {id:string}[]).some(x=>x.id===transferId),false);
+    const detail=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(tx,destOnly,transferId));
+    assert.equal(detail.canReceive,true);
+    assert.equal(detail.canDispatch,false);
+    assert.equal(detail.canRecoverOrigin,false);
+    await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+      tx,destOnly,testKey(),transferId,{expectedRevision:revision,
+        lines:[{lineId,dispatchBase:1}]})),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    await assert.rejects(scopedApp(shopId,tx=>authority.g16StockByLocationTx(
+      tx,destOnly,source)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+  });
   const receiptReplayKey=testKey();
   const receiptReplayBody={expectedRevision:revision,
     lines:[{lineId,acceptedBase:40,quarantinedBase:10,lostBase:0,returnedBase:5}],
     quarantineLocationId:quarantine,inspectionEvidence:'Synthetic 55 physical units inspected'};
-  await pass('partial receipt, quarantine and return-to-origin',async()=>{
+  await pass('destination-only cashier posts atomic partial receipt and replays once',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
-      tx,cashier,receiptReplayKey,transferId,receiptReplayBody));
+      tx,destOnly,receiptReplayKey,transferId,receiptReplayBody));
     const replay=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
-      tx,cashier,receiptReplayKey,transferId,receiptReplayBody));
+      tx,destOnly,receiptReplayKey,transferId,receiptReplayBody));
     assert.deepEqual(replay,{...r,replayed:true});
     revision=r.revision;
     const d=await scopedApp(shopId,tx=>transfers.g16TransferDetailTx(tx,cashier,transferId));
@@ -425,12 +472,16 @@ try{
         expectedRevision:revision,inspectionEvidence:'After permission revoked',
         lines:[{lineId,acceptedBase:1,quarantinedBase:0,lostBase:0,returnedBase:0}]})),
       hasCode('G16_BRANCH_GRANT_REQUIRED'));
-    // A committed key must not bypass newly revoked branch permission.
+    // Losing the destination grant must not prevent replay of a previously
+    // committed SOURCE dispatch, nor let the recipient bypass its revoked grant.
     const before=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
-    await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
-      tx,cashier,dispatchReplayKey,transferId,dispatchReplayBody)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    const dispatchReplay=await scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+      tx,cashier,dispatchReplayKey,transferId,dispatchReplayBody));
+    assert.equal(dispatchReplay.replayed,true);
+    await scopedG16Tx(shopId,tx=>authority.g16GrantTx(tx,owner,testKey(),
+      {branchId:destBranch,userId:destOnlyId,active:false,expectedRevision:1}));
     await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
-      tx,cashier,receiptReplayKey,transferId,receiptReplayBody)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+      tx,destOnly,receiptReplayKey,transferId,receiptReplayBody)),hasCode('G16_BRANCH_GRANT_REQUIRED'));
     const after=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
     assert.equal(after.rows[0].n,before.rows[0].n);
   });
@@ -1271,18 +1322,27 @@ try{
       assert.equal(denied.status,403,'revoked cashier grant must block branch');
       const visibleTransfers=await read('/api/shops/'+shopId+'/inventory-transfers',cashierToken);
       assert.equal(visibleTransfers.status,200);
-      assert.ok(!(await visibleTransfers.json() as {transfers:{id:string}[]}).transfers.some(t=>t.id===transferId),
-        'List must not disclose a transfer after either required branch grant is revoked');
+      assert.ok((await visibleTransfers.json() as {transfers:{id:string}[]}).transfers.some(t=>t.id===transferId),
+        'Source custodian must retain visibility after losing destination grant');
+      const sourceDetail=await read('/api/shops/'+shopId+'/inventory-transfers/'+transferId,cashierToken);
+      assert.equal(sourceDetail.status,200,await sourceDetail.clone().text());
+      const sourceRights=await sourceDetail.json() as {canDispatch:boolean;canReceive:boolean};
+      assert.equal(sourceRights.canDispatch,true);
+      assert.equal(sourceRights.canReceive,false);
       const ownerTransfers=await read('/api/shops/'+shopId+'/inventory-transfers',ownerToken);
       assert.ok((await ownerTransfers.json() as {transfers:{id:string}[]}).transfers.some(t=>t.id===transferId));
       const replayPost=(suffix:string,key:string,body:object)=>fetch(root+'/api/shops/'+shopId+'/inventory-transfers/'+transferId+'/'+suffix,{
         method:'POST',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1',
           'idempotency-key':key,'content-type':'application/json'},body:JSON.stringify(body)});
       const beforeReplay=await admin.query('SELECT COUNT(*)::int AS n FROM location_stock_events WHERE shop_id=$1',[shopId]);
-      const deniedDispatch=await replayPost('dispatch',dispatchReplayKey,dispatchReplayBody);
-      assert.equal(deniedDispatch.status,403,await deniedDispatch.text());
-      const deniedReceipt=await replayPost('receipts',receiptReplayKey,receiptReplayBody);
-      assert.equal(deniedReceipt.status,403,await deniedReceipt.text());
+      const permittedDispatch=await replayPost('dispatch',dispatchReplayKey,dispatchReplayBody);
+      assert.equal(permittedDispatch.status,200,await permittedDispatch.clone().text());
+      assert.equal((await permittedDispatch.json() as {replayed:boolean}).replayed,true);
+      // This transfer is terminal after independent loss/shortage reconciliation.
+      // A fresh receipt must be rejected on state before any branch mutation.
+      const terminalReceipt=await replayPost('receipts',testKey(),{...receiptReplayBody,expectedRevision:revision});
+      assert.equal(terminalReceipt.status,409,await terminalReceipt.clone().text());
+      assert.equal((await terminalReceipt.json() as {code:string}).code,'G16_NOT_DISPATCHED');
       const originReplay=await replayPost('return-receipts',reverseReplayKey,reverseReplayBody);
       assert.equal(originReplay.status,200,await originReplay.clone().text());
       assert.equal((await originReplay.json() as {replayed:boolean}).replayed,true);

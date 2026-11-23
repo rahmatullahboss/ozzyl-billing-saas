@@ -95,10 +95,18 @@ try{
   assert.ok(source.rowCount);
   location=source.rows[0].id;
 
-  await pass('install unnumbered GRN candidate on disposable PG18 only',async()=>{
+  await pass('stage original order and GRN candidates on disposable PG18 only',async()=>{
+    // The negative tracked-order assertion below requires the original
+    // order stock writer. A bare G16 runtime fixture does not install it.
+    // These are QA proposals, never registered as production migrations.
+    const orderSql=await readFile(new URL('../sql/candidates/g16_tracked_order_UNNUMBERED.sql',
+      import.meta.url),'utf8');
     const sql=await readFile(new URL('../sql/candidates/g16_original_grn_UNNUMBERED.sql',
       import.meta.url),'utf8');
-    await scoped(admin,shop,tx=>tx.query(sql));
+    await scoped(admin,shop,async tx=>{
+      await tx.query(orderSql);
+      await tx.query(sql);
+    });
     const perm=await admin.query(`SELECT
       has_table_privilege('ozzyl_app','location_stock','UPDATE') AS app_update,
       has_function_privilege('ozzyl_app',

@@ -152,6 +152,24 @@ export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
           AND b.user_id=$2 AND b.active=true)))
     ORDER BY l.code LIMIT 500`,
     [principal.actor.shopId,principal.actor.id,principal.actor.role]);
+  // Counterparty discovery is minimal routing metadata, NOT a branch grant or
+  // physical stock listing. Cashiers need an active grant somewhere to plan an
+  // outbound transfer, but cannot inspect another branch's stock through this.
+  const destinations=await tx.query<{id:string;branchId:string|null;code:string;name:string;kind:string}>(`
+    SELECT l.id,l.branch_id AS "branchId",l.code,l.name,l.kind
+    FROM inventory_locations l
+    LEFT JOIN branches b ON b.shop_id=l.shop_id AND b.id=l.branch_id
+    WHERE l.shop_id=$1 AND l.active AND l.kind<>'QUARANTINE'
+      AND (l.branch_id IS NULL OR b.active)
+      AND ($3='OWNER' OR (
+        l.branch_id IS NOT NULL AND EXISTS(
+          SELECT 1 FROM branch_memberships m
+          JOIN branches granted ON granted.shop_id=m.shop_id
+            AND granted.id=m.branch_id AND granted.active
+          WHERE m.shop_id=$1 AND m.user_id=$2 AND m.active
+        )))
+    ORDER BY l.code LIMIT 500`,
+    [principal.actor.shopId,principal.actor.id,principal.actor.role]);
   const capability=await tx.query<{multiLocationOrderReady:boolean;crossBranchOrderReady:boolean;splitOrderReady:boolean;cashierRemotePickupReady:boolean;allRemoteIssueReady:boolean;reservationExpiryReady:boolean;reservationAutoExpiryReady:boolean}>(`SELECT
     ($1='OWNER' AND to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL) AS "crossBranchOrderReady",
     ($1='OWNER' AND to_regprocedure('public.g16_cross_branch_order_admitted()') IS NOT NULL AND to_regprocedure('public.g16_cross_branch_partial_return_ready()') IS NOT NULL) AS "splitOrderReady",
@@ -160,7 +178,7 @@ export async function g16ListLocationsTx(tx:G16Tx,principal:G16Principal){
     to_regprocedure('public.g16_restore_original_multilocation_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS "multiLocationOrderReady",
     to_regprocedure('public.g16_set_original_reservation_expiry(uuid,uuid,uuid,text,date)') IS NOT NULL AS "reservationExpiryReady",
     (to_regprocedure('public.g16_authorize_original_auto_expiry(uuid,uuid,uuid,text)') IS NOT NULL AND to_regprocedure('public.g16_assert_expiry_worker_scope(uuid)') IS NOT NULL) AS "reservationAutoExpiryReady"`,[principal.actor.role]);
-  return {locations:rows.rows,...capability.rows[0],reservationAutoExpiryReady:process.env.OZZYL_G16_AUTO_EXPIRY_ENABLED==='true'&&capability.rows[0]?.reservationAutoExpiryReady===true};
+  return {locations:rows.rows,transferDestinations:destinations.rows,...capability.rows[0],reservationAutoExpiryReady:process.env.OZZYL_G16_AUTO_EXPIRY_ENABLED==='true'&&capability.rows[0]?.reservationAutoExpiryReady===true};
 }
 export async function g16CreateLocationTx(tx:G16Tx,principal:G16Principal,key:string,body:{
   branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE'

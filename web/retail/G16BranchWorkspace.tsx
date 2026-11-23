@@ -12,6 +12,7 @@ import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
 type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean;revision:string};
+type TransferDestination=Pick<Location,'id'|'branchId'|'code'|'name'|'kind'>;
 type Transfer={id:string;status:string;revision:string;sourceCode:string;destinationCode:string|null;originRecoveryOnly?:boolean;
   inTransitBase:string;requestedAt:string};
 type Progress={requestedBase:number;approvedBase:number;dispatchedBase:number;
@@ -23,7 +24,7 @@ type Line={id:string;productId:string;unitCode:string;progress:Progress;
   serialOptions?:{tracked:boolean;dispatch:SerialOption[];forward:SerialOption[];reverse:SerialOption[]};
   batchOptions?:{tracked:boolean;dispatch:BatchOption[];forward:BatchOption[];reverse:BatchOption[];quarantineReady?:boolean;lossReady?:boolean;truncated:boolean};
   inTransitBase:number;forwardInTransitBase?:number;returnInTransitBase?:number};
-type TransferDetail={originRecoveryOnly?:boolean;transfer:{id:string;status:string;revision:string;reason?:string;destination_location_id?:string};
+type TransferDetail={originRecoveryOnly?:boolean;canDispatch:boolean;canReceive:boolean;canRecoverOrigin:boolean;transfer:{id:string;status:string;revision:string;reason?:string;destination_location_id?:string};
   lines:Line[];events:{id:string;action:string;createdAt:string;detail:unknown}[]};
 type Stock={productId:string;productName:string;physicalBase:string;reservedBase:string;availableBase:string};
 type HistoricalDueBucket={knownDueMinor:string;knownInvoices:string;unknownInvoices:string;unknownOriginalMinor:string;exactDueMinor:string|null};
@@ -147,6 +148,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
 }){
   const [branches,setBranches]=useState<Branch[]>([]);
   const [locations,setLocations]=useState<Location[]>([]);
+  const [transferDestinations,setTransferDestinations]=useState<TransferDestination[]>([]);
   const [transfers,setTransfers]=useState<Transfer[]>([]);
   const [selectedBranch,setSelectedBranch]=useState('');
   const [selectedLocation,setSelectedLocation]=useState('');
@@ -214,15 +216,16 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const refresh=useCallback(async()=>{
     const [b,l,t]=await Promise.all([
       requestJson<{branches:Branch[]}>(shopId,'/branches'),
-      requestJson<{locations:Location[]}>(shopId,'/inventory-locations'),
+      requestJson<{locations:Location[];transferDestinations?:TransferDestination[]}>(shopId,'/inventory-locations'),
       requestJson<{transfers:Transfer[];originRecoveries?:Transfer[]}>(shopId,'/inventory-transfers')
     ]);
     const visibleTransfers=[...t.transfers,...(t.originRecoveries??[])];
-    setBranches(b.branches);setLocations(l.locations);setTransfers(visibleTransfers);
+    const destinations=l.transferDestinations??l.locations.filter(x=>x.active&&x.kind!=='QUARANTINE');
+    setBranches(b.branches);setLocations(l.locations);setTransferDestinations(destinations);setTransfers(visibleTransfers);
     setSelectedBranch(old=>b.branches.some(x=>x.id===old)?old:b.branches[0]?.id??'');
     setSelectedLocation(old=>l.locations.some(x=>x.id===old)?old:l.locations[0]?.id??'');
     setSourceLocation(old=>l.locations.some(x=>x.id===old&&x.active&&x.kind!=='QUARANTINE')?old:l.locations.find(x=>x.active&&x.kind!=='QUARANTINE')?.id??'');
-    setDestinationLocation(old=>l.locations.some(x=>x.id===old&&x.active&&x.kind!=='QUARANTINE')?old:l.locations.find(x=>x.active&&x.kind!=='QUARANTINE')?.id??'');
+    setDestinationLocation(old=>destinations.some(x=>x.id===old)?old:destinations[0]?.id??'');
     setSelectedTransfer(old=>visibleTransfers.some(x=>x.id===old)?old:visibleTransfers[0]?.id??'');
   },[shopId]);
   useEffect(()=>{let live=true;void refresh().catch(e=>{if(live)setError((e as Error).message);});
@@ -422,7 +425,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <option value="">নির্বাচন করুন</option>{locations.filter(l=>l.active&&l.kind!=='QUARANTINE').map(l=>
             <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
         <label>গন্তব্য<select required value={destinationLocation} onChange={e=>setDestinationLocation(e.target.value)}>
-          <option value="">নির্বাচন করুন</option>{locations.filter(l=>l.active&&l.kind!=='QUARANTINE').map(l=>
+          <option value="">নির্বাচন করুন</option>{transferDestinations.map(l=>
             <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
         <label>পণ্য<select required value={productId} onChange={e=>setProductId(e.target.value)}>
           <option value="">নির্বাচন করুন</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
@@ -454,7 +457,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
             expectedRevision:number(detail.transfer.revision),
             lines:detail.lines.map(l=>({lineId:l.id,approvedBase:l.progress.requestedBase}))
           }))}>অনুমোদন দিন</button>}
-        {!detail.originRecoveryOnly&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
+        {!detail.originRecoveryOnly&&detail.canDispatch&&['APPROVED','DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
           const lines=detail.lines.filter(l=>number(dispatchAmount[l.id]??'')>0).map(l=>({
             lineId:l.id,dispatchBase:inputNumber(dispatchAmount[l.id]),
             ...(l.serialOptions?.tracked?{dispatchSerialIds:selectedIds(l,'dispatch')}:{}) ,
@@ -471,7 +474,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <button className="secondary" disabled={pending||!detail.lines.some(l=>
             number(dispatchAmount[l.id]??'')>0)}>Dispatch</button>
         </form>}
-        {!detail.originRecoveryOnly&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
+        {!detail.originRecoveryOnly&&detail.canReceive&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<form onSubmit={e=>{e.preventDefault();
           const lines=detail.lines.map(l=>{
             const amount=receiptAmount[l.id]??{accepted:'0',quarantine:'0',lost:'0',returned:'0'};
             return {lineId:l.id,acceptedBase:inputNumber(amount.accepted),
@@ -505,10 +508,10 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
 
           <button className="primary" disabled={pending||detail.lines.some(l=>l.batchOptions?.tracked&&((number(receiptAmount[l.id]?.quarantine??'0')>0&&(!l.batchOptions.quarantineReady||!quarantineLocation||inspection.trim().length<12))||(number(receiptAmount[l.id]?.lost??'0')>0&&(!l.batchOptions.lossReady||inspection.trim().length<12))))}>Receive / Reconcile</button>
         </form>}
-        {owner&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<G16SealedShortage key={shopId+':'+detail.transfer.id+':'+detail.transfer.revision} shopId={shopId} transferId={detail.transfer.id} revision={detail.transfer.revision} disabled={pending}
+        {owner&&detail.canReceive&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&<G16SealedShortage key={shopId+':'+detail.transfer.id+':'+detail.transfer.revision} shopId={shopId} transferId={detail.transfer.id} revision={detail.transfer.revision} disabled={pending}
           roots={detail.lines.flatMap(l=>(l.serialOptions?.forward??[]).flatMap(p=>p.shortageAllowed&&p.packKind&&p.members&&p.members.length>1&&p.members.length===p.memberIds?.length?[{id:p.id,lineId:l.id,packKind:p.packKind,members:p.members}]:[]))}
           locations={locations.filter(l=>l.active&&l.kind==='QUARANTINE'&&l.branchId===locations.find(d=>d.id===detail.transfer.destination_location_id)?.branchId)} onRecorded={refresh}/>}
-        {['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
+        {detail.canRecoverOrigin&&['DISPATCHED','PARTIALLY_RECEIVED'].includes(transferStatus)&&
           detail.lines.some(l=>(l.returnInTransitBase??0)>0)&&<form onSubmit={e=>{e.preventDefault();
             const lines=detail.lines.filter(l=>number(originReturnAmounts[l.id]??'0')>0).map(l=>({
               lineId:l.id,receivedBackBase:inputNumber(originReturnAmounts[l.id]??'0'),
