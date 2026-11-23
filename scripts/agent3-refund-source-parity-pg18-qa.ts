@@ -89,6 +89,42 @@ try{
  assert.equal(good.finance.financeVerification,'SOURCE_EVENT_PARITY');
  assert.equal(good.financePeriod.historicalDue.closing.shop.exactDueMinor,'0');
  assert.ok(!good.financePeriod.shopOperatingResult.blockers.includes('ORIGINAL_REFUND_ALLOCATION_INCOMPLETE'));
+ // A late *source allocation* must not retroactively certify the historical
+ // opening cutoff even when today's current source totals are correct. Model a
+ // legacy refund created yesterday and allocated today, not a normal writer.
+ const oldDate=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+ const pastInvoice=randomUUID(),pastPayment=randomUUID(),pastReturn=randomUUID(),pastRefund=randomUUID();
+ const stamp=(hh:string)=>oldDate+'T'+hh+':00+06:00';
+ await db.query(`INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,issue_branch_id,status,created_at)
+  VALUES($1,$2,980100,$3,100,100,true,$4,'POSTED',$5::timestamptz)`,[pastInvoice,shop,cashier,branch,stamp('09:00')]);
+ await db.query(`INSERT INTO invoice_payments(id,shop_id,invoice_id,method,amount_minor,collected_branch_id,received_by,reference,received_at,received_on)
+  VALUES($1,$2,$3,'MANUAL_BANK',100,$4,$5,'PAST_IMMUTABLE_SOURCE',$6::timestamptz,$7::date)`,
+  [pastPayment,shop,pastInvoice,branch,cashier,stamp('10:00'),oldDate]);
+ await db.query('BEGIN');
+ try{
+  await db.query('SET LOCAL session_replication_role=replica');
+  await db.query(`INSERT INTO invoice_order_partial_returns(id,shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason,return_branch_id,recorded_at)
+   VALUES($1,$2,$3,$4,20,20,'Legacy late allocation source fixture',$5,$6::timestamptz)`,
+   [pastReturn,shop,pastInvoice,owner,branch,stamp('16:00')]);
+  await db.query(`INSERT INTO refund_records(id,shop_id,invoice_id,actor_user_id,original_cashier_user_id,amount_minor,
+   method,reason,partial_return_id,refund_branch_id,recorded_at)
+   VALUES($1,$2,$3,$4,$5,20,'MANUAL_BANK','Legacy late source allocation fixture',$6,$7,$8::timestamptz)`,
+   [pastRefund,shop,pastInvoice,owner,cashier,pastReturn,branch,stamp('17:00')]);
+  await db.query('COMMIT');
+ }catch(e){await db.query('ROLLBACK');throw e;}
+ const beforeLateFix=await report();
+ assert.equal(beforeLateFix.statusCode,200,beforeLateFix.body);
+ assert.equal(beforeLateFix.json().financePeriod.historicalDue.opening.shop.exactDueMinor,null);
+ await db.query(`INSERT INTO g16_refund_payment_allocations
+   (shop_id,invoice_id,refund_id,payment_id,amount_minor,actor_user_id)
+   VALUES($1,$2,$3,$4,20,$5)`,[shop,pastInvoice,pastRefund,pastPayment,owner]);
+ const afterLateFix=await report();
+ assert.equal(afterLateFix.statusCode,200,afterLateFix.body);
+ assert.equal(afterLateFix.json().finance.financeVerification,'SOURCE_EVENT_PARITY');
+ assert.equal(afterLateFix.json().financePeriod.historicalDue.opening.shop.exactDueMinor,null,
+   'A later recorded source allocation must not rewrite an earlier exact-history decision');
+ assert.equal(afterLateFix.json().financePeriod.historicalDue.closing.shop.exactDueMinor,'0');
+ console.log('PASS original refund late allocation: current source repaired; historical opening still UNKNOWN');
  const cash=(await db.query('SELECT count(*)::int n FROM cash_drawer_events WHERE shop_id=$1',[shop])).rows[0].n;
  assert.equal(cash,0);
  console.log('PASS PG18 repaired original refund allocation: source parity and historical due restored; no cash drawer movement');
