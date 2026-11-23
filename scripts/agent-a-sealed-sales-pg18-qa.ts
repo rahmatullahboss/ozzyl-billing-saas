@@ -159,6 +159,12 @@ try{
      const run=(fault?:'AFTER_RETURN'|'WRONG_REPLACEMENT'|'WRONG_RECEIPT',override:Partial<typeof selection>={})=>scopedTx(shop,async tx=>{
        const intent={...selection,...override};
        const evidence=await lockG10PackTransitionTx(tx,principal,intent);
+       assert.equal(Object.isFrozen(evidence),true);
+       assert.equal(Object.isFrozen(evidence.original),true);
+       assert.equal(Object.isFrozen(evidence.original[0].units),true);
+       await assert.rejects(proveG10PackTransitionTx(tx,{...evidence},
+        {returnId:randomUUID(),replacementInvoiceId:randomUUID(),replacementLineId:randomUUID()}),
+        (e:any)=>e.code==='G10_PACK_TRANSITION_TRANSACTION_REQUIRED');
        const allocations=await resolveTrackedRefundAllocationTx(tx,shop,invoice,200,undefined,0);
        assert.ok(allocations?.length===1);
        const body=orderReturnInput.parse({scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic independent bank refund and physical return',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:200,method:'MANUAL_BANK',branchId:branch,returnLocationId:location,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'1',inspected:true,restockable,physicalPackIds:[boxes[0]],...(restockable?{intactSealsInspected:true}:{damagedPackSerialNumbers:serials.slice(4,6)})}]});
@@ -172,7 +178,7 @@ try{
          handoverMethod:'TAKE_NOW',initialPayments:[{amountMinor:200,method:'MANUAL_BANK',receivedOn:'2026-11-21',branchId:branch}],deliveryNote:'Synthetic independent bank payment'
        }),stock,principal.actor,principal);
        const receipt=await proveG10PackTransitionTx(tx,evidence,{returnId:fault==='WRONG_RECEIPT'?randomUUID():returned.returnId,replacementInvoiceId:replacement.order.invoiceId,replacementLineId:replacement.order.lineItems[0].id});
-       return {receipt,returned,replacement};
+       return {receipt,returned,replacement,evidence};
      });
      for(const fault of ['AFTER_RETURN','WRONG_REPLACEMENT','WRONG_RECEIPT'] as const){
        await assert.rejects(run(fault),(e:any)=>fault==='AFTER_RETURN'?e.message==='QA_AFTER_ORIGINAL_RETURN':e.code===(fault==='WRONG_REPLACEMENT'?'G10_PACK_TRANSITION_REPLACEMENT_RECEIPT_INVALID':'G10_PACK_TRANSITION_RETURN_RECEIPT_INVALID'));assert.deepEqual(await ledger(),start);assert.deepEqual(await facts(),startFacts);
@@ -182,8 +188,17 @@ try{
      }
      const race=await Promise.allSettled([run(),run()]);
      const success=race.filter(r=>r.status==='fulfilled');assert.equal(success.length,1,JSON.stringify(race));assert.equal(race.filter(r=>r.status==='rejected').length,1);
-     const {receipt,returned,replacement}=success[0].value;
+     const {receipt,returned,replacement,evidence}=success[0].value;
+     await assert.rejects(scope(app,tx=>proveG10PackTransitionTx(tx,evidence,
+       {returnId:returned.returnId,replacementInvoiceId:replacement.order.invoiceId,
+        replacementLineId:replacement.order.lineItems[0].id})),
+       (e:any)=>e.code==='G10_PACK_TRANSITION_TRANSACTION_REQUIRED');
      assert.equal(receipt.returned.length,2);assert.equal(receipt.delivered.length,2);assert.equal(receipt.returnMovement?.delta,restockable?2:undefined);assert.equal(receipt.replacementMovement?.delta,-2);assert.equal(receipt.locationId,location);
+     assert.equal(receipt.returnCost?.costMinor,restockable?'200':undefined);
+     assert.equal(receipt.replacementCost.costMinor,'200');
+     assert.equal(receipt.originalCostBound.originalSoldCostMinor,'200');
+     assert.equal(receipt.originalCostBound.originalRecoveredCostMinor,restockable?'200':'0');
+     assert.equal(receipt.originalCostBound.originalNetPhysicalCostMinor,restockable?'0':'200');
      const end=await ledger(),endFacts=await facts();
      assert.equal(end.returns,start.returns+1);assert.equal(end.refunds,start.refunds+1);assert.equal(end.allocations,start.allocations+1);assert.equal(end.stock,start.stock+(restockable?2:1));assert.equal(end.cost,start.cost+(restockable?2:1));assert.equal(endFacts.physical,startFacts.physical+(restockable?0:-2));assert.equal(endFacts.location,startFacts.location+(restockable?0:-2));assert.equal(endFacts.invoices,startFacts.invoices+1);assert.equal(endFacts.payments,startFacts.payments+1);
      const money=(await scope(app,tx=>tx.query("SELECT (SELECT amount_minor::text FROM refund_records WHERE shop_id=$1 AND id=$2) refund,(SELECT sum(amount_minor)::text FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$3) collected,(SELECT sum(amount_minor)::text FROM g16_refund_payment_allocations WHERE shop_id=$1 AND refund_id=$2) allocated",[shop,returned.refundId,replacement.order.invoiceId]))).rows[0];
