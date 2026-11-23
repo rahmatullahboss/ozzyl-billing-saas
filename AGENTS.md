@@ -1,4 +1,14 @@
-# Ozzyl Billing — Agent instructions (updated 2026-11-15)
+# Ozzyl Billing — Agent instructions (updated 2026-11-23)
+
+## LATEST OWNER OVERRIDE — finish ALL ongoing V1 functionality before release (2026-11-23)
+
+**This is the authoritative V1 policy for A00 and all Agents; it supersedes conflicting older "lean V1 / defer advanced work" language below.** The single master tracker is `docs/coordination/tasks/OZZYL-BILLING-MASTER-COMPLETION-TRACKER-20261123-BN.md` in `rahmatullahboss/ozzyl-billing-saas`; integration branch `integration/a00-final-complete-20261122`.
+
+- **No silent V2 deferral:** any already-started or in-progress functionality (including G16 branch stock/warehouse/MUS, serial/IMEI/warranty/exchange/EMI, canonical finance/payment correction/refund/COGS, pharmacy FEFO/reservation/handover/return, and other recorded ongoing V1 work) must be executable and acceptance-tested before Version 1 is authorized. Design, quote, read-only preview, guard-only or synthetic-only evidence does **not** establish a completed ACTIVE business posting.
+- **Shared source control:** Agents 1–4 finish their owned functionality on isolated task branches, Agent 5 independently tests the exact final integration SHA, and **A00 exclusively** reconciles conflicts, checks original transaction authority/tenant security, admits migration candidates after review, merges qualified work, and coordinates release. Do not blindly merge divergent legacy branches, replace canonical money/stock ledgers, or overwrite another agent's dirty work.
+- **Migration safety:** preserve the original 87 registered source migration entries and historical installed checksums. The current 110 unnumbered candidate SQL files are **QA_ONLY / NOT_ADMITTED** until all-installation read-only lineage, collision-free forward numbering, scoped PostgreSQL 18 authorization/rollback, and independent review are documented. Never run unadmitted SQL on production.
+- **V1 release is HOLD** until final source, authenticated PostgreSQL/Fastify/browser tests, negative tenant/RLS/idempotency/conservation, Android and applicable real scanner/printer hardware, installation-specific migration approval, and existing automatic DB+private-media backup/recovery evidence all pass. Do not bypass unavailable external/operator/provider evidence, falsely certify PASS, or turn on advanced production flags early.
+- **Risk-based QA still applies:** run the affected exact-SHA checks for each small change; full final integration/release requires its complete relevant acceptance suite. No routine manual development backup or unnecessary re-run of unrelated tests. Docs-only qualified merges can proceed without implying application release.
 
 ## OWNER OVERRIDE — automated backup, no development backup gate (2026-11-15)
 
