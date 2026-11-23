@@ -63,6 +63,9 @@ try{
  const id=o.order.invoiceId,line=o.order.lineItems[0].id;
  ok(await send('/orders/'+id+'/handovers',{items:[{invoiceLineId:line,quantity:'2'}],handedOverOn:today}));
  ok(await send('/orders/'+id+'/payments',{amountMinor:100,method:'MANUAL_BANK',receivedOn:today,branchId:otherBranch}));
+ const paymentEvidence=ok(await send('/orders/'+id)).payments;
+ assert.equal(paymentEvidence.length,2,'Two original sources must remain independently allocated');
+ const [firstPayment,secondPayment]=paymentEvidence;
  const path='/orders/'+id+'/returns';
  const base={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Synthetic inspected partial return',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:0,returnLocationId:location,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'1',inspected:true,restockable:true}]};
  assert.equal(ok(await send('/orders/'+id)).g16PartialReturnEnabled,true);
@@ -72,9 +75,11 @@ try{
  const a=ok(pair[0]);assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201]);assert.equal(a.returnId,ok(pair[1]).returnId);
  assert.equal(a.dueMinor,0);assert.equal(a.effects[0].restockedPieces,1);
  assert.equal((await send(path,base)).statusCode,409);
- const cancel={...base,expectedCreditBeforeMinor:100,expectedCreditMinor:100,refundAmountMinor:100,method:'MANUAL_BANK',branchId:otherBranch,items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]};
+ const cancel={...base,expectedCreditBeforeMinor:100,expectedCreditMinor:100,refundAmountMinor:100,method:'MANUAL_BANK',branchId:otherBranch,
+  refundPaymentAllocations:[{paymentId:firstPayment.id,amountMinor:100}],items:[{invoiceLineId:line,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]};
  const b=ok(await send(path,cancel));assert.equal(b.effects[0].releasedPieces,1);assert.equal(b.refundBranchId,otherBranch);
- const last={...cancel,expectedCreditBeforeMinor:200,expectedCreditMinor:200,refundAmountMinor:200,items:[{invoiceLineId:line,quantity:'2',receivedQuantity:'1',inspected:true,restockable:true}]};
+ const last={...cancel,expectedCreditBeforeMinor:200,expectedCreditMinor:200,refundAmountMinor:200,
+  refundPaymentAllocations:[{paymentId:firstPayment.id,amountMinor:100},{paymentId:secondPayment.id,amountMinor:100}],items:[{invoiceLineId:line,quantity:'2',receivedQuantity:'1',inspected:true,restockable:true}]};
  const c=ok(await send(path,last));assert.equal(c.status,'REFUNDED');assert.equal(c.allReturned,true);assert.equal(c.cumulativeRefundMinor,300);assert.equal(c.dueMinor,0);
  const stock=(await db.query("SELECT p.stock_on_hand::int physical,p.reserved_pieces::int reserved,l.physical_base::int local,l.reserved_base::int local_reserved FROM catalog_products p JOIN location_stock l ON l.shop_id=p.shop_id AND l.product_id=p.id WHERE p.shop_id=$1 AND p.id=$2",[shop,product])).rows[0];
  assert.deepEqual(stock,{physical:10,reserved:0,local:10,local_reserved:0});
@@ -96,7 +101,8 @@ try{
    await assert.rejects(c.query("SELECT public.g16_apply_original_partial_return($1,$2,$3,$4,$5,1,NULL,'[]'::jsonb)",[shop,id, a.returnId,owner,createHash('sha256').update(token).digest('hex')]),/G16_PARTIAL_RETURN_INVOICE_INVALID/);
    await c.query('ROLLBACK');
  }finally{c.release();}}finally{await bearer.end();}
- const cashReturn={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Cancel reserved paid items',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:100,method:'CASH',branchId:otherBranch,cashShiftId:shift,items:[{invoiceLineId:line2,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]};
+ const cashReturn={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Cancel reserved paid items',expectedCreditBeforeMinor:0,expectedCreditMinor:100,refundAmountMinor:100,method:'CASH',branchId:otherBranch,cashShiftId:shift,
+  refundPaymentAllocations:[{paymentId:o2.payments[0].id,amountMinor:100}],items:[{invoiceLineId:line2,quantity:'1',receivedQuantity:'0',inspected:false,restockable:false}]};
  const cash=ok(await send('/orders/'+id2+'/returns',cashReturn));
  assert.equal(ok(await send('/cash-shifts/'+shift)).shift.expectedCashMinor,'700');
  const payoutPath='/cash-shifts/'+shift+'/refund-payouts',payout={refundRecordId:cash.refundId,amountMinor:'100',confirmed:true,reason:'Actual cash returned',reference:'QA cash receipt'};

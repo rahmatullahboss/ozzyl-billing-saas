@@ -59,3 +59,18 @@ Disposable postgresql:18-alpine on loopback 127.0.0.1:55693, database g16qa. Fre
 ## A00 action
 
 Fetch this branch, parent PR #126, latest main and A00. Review existing original trigger and role grants; rerun fresh 87+110+111 disposable schema, original CASH and original Manual PostgreSQL acceptance, 3 Chrome tests, unit, typecheck and build on exact integrated SHA. Register no SQL automatically; migration candidate requires explicit A00 independent security/data/governance approval and safe installation rollout. Coordinate with Agent2 ACTIVE G10 and Agent1 WAC/physical stock: do not duplicate their writers. Keep V1 HOLD until all active features and real end-to-end acceptance are completed.
+
+## Additional fresh integrated PG18 acceptance after task branch PR creation
+
+The same disposable PostgreSQL18 database contains the fully exact original 87+110+111 candidate schema. Each scenario created distinct tenant-specific fixture records; no live sources modified.
+
+- agent-c-g16-supplier-cash-http-qa.ts with A00_COMBINED_DISPOSABLE_QA=YES, A00_FINAL_COMBINED_QA=YES, AGENT_C_SUPPLIER_NONCASH_QA=YES, AGENT_C_SUPPLIER_RETURN_WAC_QA=YES, AGENT_C_REFUND_COST_PREINSTALLED=YES — 6/6 PASS: supplier original cash payment and refund receipt, noncash branch, cross-branch AP/receipt source, concurrent shift close, forged writer denial and physical supplier WAC versus GRN value separated. Merchant opening carrying cost without proof remains UNKNOWN.
+- a00-g16-supplier-return-http-qa.ts with A00_FINAL_COMBINED_QA=YES — PASS source-linked original supplier return, AP offset, refund receivable, over-return rollback and inventory conservation; no broad stock grant.
+- agent-c-g16-finance-period-http-qa.ts with A00_FINAL_COMBINED_QA=YES — PASS original branch and historical event-date attribution, signed return/source income, original COGS and gross margin, original payments, due, product WAC, two branches, backdated time proof, cursor paging, rate limits, owner/cashier/foreign denial.
+- agent-c-g16-refund-allocation-http-qa.ts with AGENT_C_REQUIRED_ALLOCATION_QA=YES and AGENT_C_PAYOUT_GUARD_QA=YES — 10/10 PASS original partial/terminal refund source allocation, exact unique source caps, physical CASH payout with separate dedicated original executor, OPEN shift/membership and original refund branch difference, shift handover and close, replay, rollback and forged source.
+- Historical agent-c-g16-partial-return-http-qa.ts originally attempted CASH/Bank partial refunds without explicit source allocations; latest original mandatory allocation correctly rejected it. Fixed the outdated **fixture only**, adding exact original payment IDs + amounts for each 100/200 refund from already-observed original payments. Existing original business writer unchanged. With strict final schema the fixture now returns 4/4 PASS, including source and WAC conservation and physical refund shift handover.
+- Historical refund source parity real PG18 separate suite — PASS malformed source unknown, later allocation does not rewrite opening cutoff, exact current verified after recorded correction.
+
+The original legacy separate 55492 cash API integration tests remain 2 SKIP, not a failure and not claimed as green. New strict real PG18 refund allocation suite provides overlapping actual original physical payout/shift evidence instead.
+
+**Important:** These are TESTS of current synthetic disposable source writers, not evidence of actual merchant's witnessed opening WAC, ACTIVE G10 serial replacement, or final audited net profit. Keep those rows OPEN and V1 HOLD until A00/Agent1/Agent2 and external evidence complete.
