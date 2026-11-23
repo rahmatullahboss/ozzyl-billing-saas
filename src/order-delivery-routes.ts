@@ -22,7 +22,7 @@ import {
 import {returnUndeliveredOrder} from './order-return-repository.js';
 import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
-import {correctionReviewInput,correctionRecordInput,correctionWithdrawInput,previewPaymentCorrectionTx,recordPaymentCorrectionReviewTx,listPaymentCorrectionReviewsTx,withdrawPaymentCorrectionReviewTx,postOriginalNonCashPaymentCorrectionTx} from './branch/g16-payment-correction-review.js';
+import {correctionReviewInput,correctionRecordInput,correctionWithdrawInput,previewPaymentCorrectionTx,recordPaymentCorrectionReviewTx,listPaymentCorrectionReviewsTx,withdrawPaymentCorrectionReviewTx,postOriginalNonCashPaymentCorrectionTx,postOriginalManualMethodReclassificationTx} from './branch/g16-payment-correction-review.js';
 import {resolveTrackedRefundAllocationTx} from './branch/g16-tracked-refund-allocation.js';
 import {previewPartialTrackedReturn} from './order-partial-return-preview.js';
 import {scopedTx} from './db.js';
@@ -140,6 +140,17 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
    const result=await orderWrite(actor,true,tx=>orderIdempotent(tx,shopId,actor.id,key,
     'order_payment_correction_post:'+invoiceId+':'+reviewId,body,
     ()=>postOriginalNonCashPaymentCorrectionTx(tx,principal,invoiceId,reviewId,body.snapshotDigest)));
+   return reply.header('cache-control','private, no-store').code(result.replayed?200:201).send(result);
+  });
+  app.post('/api/shops/:shopId/orders/:invoiceId/payment-correction-review/:reviewId/post-method',async(req,reply)=>{
+   const {shopId,invoiceId,reviewId}=invoiceParams.extend({reviewId:orderUuid}).parse(req.params);
+   const actor=await authenticate(req,shopId,deps,true,true),principal=originalPrincipal(req,actor);
+   if(!principal||!g16RuntimeEnabled())return orderFail('G16_RECLASS_NOT_READY','Method reclassification unavailable',409);
+   const body=z.strictObject({snapshotDigest:z.string().regex(/^[a-f0-9]{64}$/)}).parse(req.body);
+   const key=keyFrom(req);
+   const result=await orderWrite(actor,true,tx=>orderIdempotent(tx,shopId,actor.id,key,
+    'order_payment_method_reclassification:'+invoiceId+':'+reviewId,body,
+    ()=>postOriginalManualMethodReclassificationTx(tx,principal,invoiceId,reviewId,body.snapshotDigest)));
    return reply.header('cache-control','private, no-store').code(result.replayed?200:201).send(result);
   });
   app.get('/api/shops/:shopId/orders/:invoiceId/payment-correction-review',async(req,reply)=>{
