@@ -18,6 +18,8 @@ type TraceEvent={id:string;kind:string;pieces:string;recorded_at:string;stock_mo
 type AffectedInvoice={invoiceId:string;invoiceNo:string;invoiceStatus:string;issuedAt:string;
   customerName:string|null;customerPhone:string|null;firstSoldAt:string;
   originalSoldBase:string;originalReturnedBase:string;unreturnedBase:string};
+type ManualContactReceipt={id:string;invoiceId:string;contactMethod:string;
+  contactOutcome:string;evidenceReference:string;actorUserId:string;recordedAt:string};
 type TransferTrace={transfer_event_id:string;transfer_line_id:string;transfer_id:string;lane:string;pieces:string;location_id:string|null;location_name:string|null;recorded_at:string;actor_user_id:string;inspection_evidence:string|null};
 type Operator={id:string;name:string;role:'OWNER'|'CASHIER';operator_approved:boolean};
 type Verification={id:string;operator_user_id:string;status:string;
@@ -60,6 +62,13 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [truncated,setTruncated]=useState(false),[trace,setTrace]=useState<TraceEvent[]>([]),[traceError,setTraceError]=useState(''),[traceOffset,setTraceOffset]=useState(0),[traceNext,setTraceNext]=useState<number|null>(null);
   const [transferTrace,setTransferTrace]=useState<TransferTrace[]>([]),[transferOffset,setTransferOffset]=useState(0),[transferNext,setTransferNext]=useState<number|null>(null);
   const [affectedInvoices,setAffectedInvoices]=useState<AffectedInvoice[]>([]);
+  const [manualContacts,setManualContacts]=useState<ManualContactReceipt[]>([]);
+  const [manualContactReady,setManualContactReady]=useState(false);
+  const [contactOffset,setContactOffset]=useState(0),[contactNext,setContactNext]=useState<number|null>(null);
+  const [contactInvoice,setContactInvoice]=useState('');
+  const [contactMethod,setContactMethod]=useState<'PHONE'|'IN_PERSON'|'OTHER'>('PHONE');
+  const [contactOutcome,setContactOutcome]=useState<'REACHED_REPORTED'|'NO_ANSWER'|'INVALID_CONTACT'|'FOLLOW_UP_NEEDED'>('NO_ANSWER');
+  const [contactEvidence,setContactEvidence]=useState('');
   const [customerOffset,setCustomerOffset]=useState(0),[customerNext,setCustomerNext]=useState<number|null>(null);
   const [batchId,setBatchId]=useState(''),[kind,setKind]=useState<'RECALL'|'QUARANTINE'|'EXPIRE_HOLD'>('RECALL');
   const [reason,setReason]=useState(''),[evidenceReference,setEvidenceReference]=useState('');
@@ -110,17 +119,22 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       .catch(()=>{if(active)setActions([]);});
     return ()=>{active=false;};
   },[root,batchId,custodyReady]);
-  useEffect(()=>{setTraceOffset(0);setTransferOffset(0);setCustomerOffset(0);},[root,batchId]);
+  useEffect(()=>{setTraceOffset(0);setTransferOffset(0);setCustomerOffset(0);setContactOffset(0);
+    setContactInvoice('');setContactEvidence('');},[root,batchId]);
   useEffect(()=>{
-    let active=true;setTrace([]);setTransferTrace([]);setAffectedInvoices([]);setTraceError('');setTraceNext(null);setTransferNext(null);setCustomerNext(null);
+    let active=true;setTrace([]);setTransferTrace([]);setAffectedInvoices([]);setManualContacts([]);
+    setManualContactReady(false);setContactNext(null);setTraceError('');setTraceNext(null);setTransferNext(null);setCustomerNext(null);
     if(!batchId)return;
     void api<{events:TraceEvent[];nextOffset:number|null;transfers?:TransferTrace[];transferNextOffset?:number|null;
-      affectedInvoices?:AffectedInvoice[];customerNextOffset?:number|null}>(root+'/lots/'+encodeURIComponent(batchId)+'/trace?offset='+traceOffset+'&transferOffset='+transferOffset+'&customerOffset='+customerOffset)
+      affectedInvoices?:AffectedInvoice[];customerNextOffset?:number|null;
+      manualContactReady?:boolean;manualContacts?:ManualContactReceipt[];contactNextOffset?:number|null}>(root+'/lots/'+encodeURIComponent(batchId)+'/trace?offset='+traceOffset+'&transferOffset='+transferOffset+'&customerOffset='+customerOffset+'&contactOffset='+contactOffset)
       .then(data=>{if(active){setTrace(data.events);setTraceNext(data.nextOffset);setTransferTrace(data.transfers??[]);setTransferNext(data.transferNextOffset??null);
-        setAffectedInvoices(data.affectedInvoices??[]);setCustomerNext(data.customerNextOffset??null);}})
+        setAffectedInvoices(data.affectedInvoices??[]);setCustomerNext(data.customerNextOffset??null);
+        setManualContactReady(data.manualContactReady===true);setManualContacts(data.manualContacts??[]);
+        setContactNext(data.contactNextOffset??null);}})
       .catch(e=>{if(active)setTraceError((e as Error).message);});
     return ()=>{active=false;};
-  },[root,batchId,traceOffset,transferOffset,customerOffset,lots]);
+  },[root,batchId,traceOffset,transferOffset,customerOffset,contactOffset,lots]);
   const chosen=lots.find(l=>l.id===batchId);
   const allowedHold=chosen?.location_hold_required?chosen.location_hold_kinds??[]:['RECALL','QUARANTINE','EXPIRE_HOLD'];
   const holdKindAllowed=allowedHold.includes(kind);
@@ -354,6 +368,56 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       </li>)}</ul>
       {customerOffset>0&&<button type="button" onClick={()=>setCustomerOffset(n=>Math.max(0,n-50))}>Previous affected invoices</button>}
       {customerNext!==null&&<button type="button" onClick={()=>setCustomerOffset(customerNext)}>Next affected invoices</button>}
+      <h5>Manual recall follow-up receipt (owner only)</h5>
+      <p>This records an operator-reported attempt. It never calls, texts, emails or verifies customer receipt.</p>
+      <form onSubmit={event=>{
+        event.preventDefault();
+        if(!chosen?.recalled||!manualContactReady||!contactInvoice||contactEvidence.trim().length<8||busy)return;
+        void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/manual-contact',
+          {invoiceId:contactInvoice,contactMethod,contactOutcome,
+            evidenceReference:contactEvidence.trim()},
+          'Manual recall contact attempt recorded. No external message was sent.');
+      }}>
+        <label>Affected original invoice
+          <select required value={contactInvoice} onChange={event=>setContactInvoice(event.target.value)}>
+            <option value="">Select an affected invoice on this page</option>
+            {affectedInvoices.map(i=><option key={i.invoiceId} value={i.invoiceId}>#{i.invoiceNo} — {i.customerName??'Customer not recorded'}</option>)}
+          </select>
+        </label>
+        <label>Actual manual method
+          <select value={contactMethod} onChange={event=>setContactMethod(event.target.value as typeof contactMethod)}>
+            <option value="PHONE">Phone</option><option value="IN_PERSON">In person</option>
+            <option value="OTHER">Other offline method</option>
+          </select>
+        </label>
+        <label>Reported outcome
+          <select value={contactOutcome} onChange={event=>setContactOutcome(event.target.value as typeof contactOutcome)}>
+            <option value="NO_ANSWER">No answer</option>
+            <option value="REACHED_REPORTED">Reached (operator reported)</option>
+            <option value="INVALID_CONTACT">Invalid contact detail</option>
+            <option value="FOLLOW_UP_NEEDED">Follow-up needed</option>
+          </select>
+        </label>
+        <label>Manual evidence reference (no customer medical notes)
+          <input required minLength={8} maxLength={200} value={contactEvidence}
+            onChange={event=>setContactEvidence(event.target.value)} />
+        </label>
+        <button type="submit" disabled={!chosen?.recalled||!manualContactReady||!custodyReady||!contactInvoice||contactEvidence.trim().length<8||busy}>
+          Record manual follow-up
+        </button>
+        {!manualContactReady&&<p>Contact posting is unavailable until A00 admits the forward-only schema.</p>}
+        {chosen&&!chosen.recalled&&<p>Only recalled original lots can have recall-contact receipts.</p>}
+      </form>
+      <h5>Immutable reported-contact history</h5>
+      <ul>{manualContacts.map(c=><li key={c.id}>
+        Invoice {affectedInvoices.find(i=>i.invoiceId===c.invoiceId)?.invoiceNo??c.invoiceId}
+        {' · '}{c.contactMethod} · {c.contactOutcome}
+        {' · '}{c.evidenceReference} · {new Date(c.recordedAt).toLocaleString()} · Unverified operator report
+      </li>)}</ul>
+      {contactOffset>0&&<button type="button" disabled={busy}
+        onClick={()=>setContactOffset(n=>Math.max(0,n-50))}>Previous contact receipts</button>}
+      {contactNext!==null&&<button type="button" disabled={busy}
+        onClick={()=>setContactOffset(contactNext)}>Next contact receipts</button>}
     </section>
     <h4>Original lot invoice and movement trace</h4>
     {traceError&&<p role="alert">{traceError}</p>}
