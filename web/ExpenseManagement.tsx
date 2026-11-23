@@ -6,6 +6,7 @@ import {
   Search,ShieldCheck,Trash2,Wallet,X
 } from 'lucide-react';
 import {formatBDT,takaToMinor} from '../src/money.js';
+import {reportPeriodWindowAtInstant,type ReportPeriodPreset} from '../src/retail/report-period-presets.js';
 import type {
   CreateExpenseInput,ExpenseCategoryDto,ExpenseDetailResponse,ExpenseDto,
   ExpenseListResponse,ExpensePaymentMethod,ExpensePaymentStatus,ExpenseLifecycle,
@@ -90,7 +91,12 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
   const today=useMemo(localToday,[]);
   const [section,setSection]=useState<Section>('overview');
   const [from,setFrom]=useState(()=>shiftDate(localToday(),-29));
+  const [periodPreset,setPeriodPreset]=useState<ReportPeriodPreset|null>(null);
   const [to,setTo]=useState(today);
+  const choosePeriod=(preset:ReportPeriodPreset)=>{
+    const period=reportPeriodWindowAtInstant(preset,new Date());
+    setFrom(period.from);setTo(period.to);setPage(1);setPeriodPreset(preset);
+  };
   const [categoryId,setCategoryId]=useState('');
   const [paymentFilter,setPaymentFilter]=useState<ExpensePaymentStatus|''>('');
   const [lifecycle,setLifecycle]=useState<ExpenseLifecycle|''>('ACTIVE');
@@ -320,10 +326,19 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
     {section!=='categories'&&<section className="expense-datebar" aria-label={t('expense.period')}>
       <div className="expense-period-title"><CalendarDays size={18}/><div><strong>{t('expense.period')}</strong><small>{t('expense.dateNote')}</small></div></div>
       <div className="expense-dates">
-        <label>{t('expense.from')} <input aria-label={t('expense.fromDate')} type="date" value={from} onChange={e=>{setFrom(e.target.value);setPage(1);}}/></label>
+        <label>{t('expense.from')} <input aria-label={t('expense.fromDate')} type="date" value={from} onChange={e=>{setFrom(e.target.value);setPage(1);setPeriodPreset(null);}}/></label>
         <span aria-hidden="true">—</span>
-        <label>{t('expense.to')} <input aria-label={t('expense.toDate')} type="date" value={to} onChange={e=>{setTo(e.target.value);setPage(1);}}/></label>
-        <button type="button" onClick={()=>{setFrom(shiftDate(localToday(),-29));setTo(localToday());setPage(1);}}>{t('expense.last30')}</button>
+        <label>{t('expense.to')} <input aria-label={t('expense.toDate')} type="date" value={to} onChange={e=>{setTo(e.target.value);setPage(1);setPeriodPreset(null);}}/></label>
+        <button type="button" onClick={()=>{setFrom(shiftDate(localToday(),-29));setTo(localToday());setPage(1);setPeriodPreset(null);}}>{t('expense.last30')}</button>
+        <div className="expense-period-presets" role="group" aria-label={language==='bn'?'খরচের রিপোর্টের সময়কাল':'Expense report periods'}>
+          {([
+            ['TODAY',language==='bn'?'আজ':'Today'],
+            ['THIS_WEEK',language==='bn'?'এই সপ্তাহ':'This week'],
+            ['THIS_MONTH',language==='bn'?'এই মাস':'This month'],
+            ['THIS_YEAR',language==='bn'?'এই বছর':'This year']
+          ] as const).map(([id,label])=><button type="button" key={id} aria-pressed={periodPreset===id}
+            onClick={()=>choosePeriod(id)}>{label}</button>)}
+        </div>
       </div>
       {!dateOk&&<p className="expense-date-error" role="alert">{t('expense.invalidPeriod')}</p>}
     </section>}
