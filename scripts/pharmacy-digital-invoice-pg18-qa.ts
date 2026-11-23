@@ -36,10 +36,11 @@ try{
  const {buildApp}=await import('../src/app.js');app=await buildApp();await app.ready();
  const send=(method:'GET'|'POST',path:string,payload?:object,idem=randomUUID())=>app!.inject({method,url:'/api/shops/'+shop+path,headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':idem},...(payload?{payload}:{})});
  const expectBatch=[];
+ let heldPurchaseOrder='';
  const lots:Array<[string,number,number]>=[['DIGITAL-LOT-A',3,90],['DIGITAL-LOT-B',5,180]];
  if(process.env.AGENT_E_LOCATED_HOLD_QA==='YES')lots.push(['DIGITAL-LOT-C',2,270]);
  for(const [batch,pieces,days] of lots){
-  const order=randomUUID(),line=randomUUID(),expiresOn=new Date(Date.now()+days*86400000).toISOString().slice(0,10);
+  const order=randomUUID(),line=randomUUID();if(batch==='DIGITAL-LOT-B')heldPurchaseOrder=order;const expiresOn=new Date(Date.now()+days*86400000).toISOString().slice(0,10);
   await scope(async tx=>{
    await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',$4,$5,$5,now())",[shop,order,supplier,pieces*75,owner]);
    await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,'Synthetic medicine','PCS','Piece',1,$5::bigint,$5::bigint,75,$6)",[shop,line,order,product,pieces,pieces*75]);
@@ -145,6 +146,36 @@ try{
    const dispose=await send('POST','/pharmacy/lots/'+b.id+'/dispose',{locationId:quarantine,locationRevision:moved.current_locations[0].revision,pieces:'1',reason:'Synthetic witnessed disposal after relocation',evidenceReference:'Synthetic disposal reference'});
    assert.equal(dispose.statusCode,201,dispose.body);
    const afterDispose=(await read()).batches.find((v:any)=>v.id===b.id);assert.equal(afterDispose.quarantined_pieces,'3');assert.equal(afterDispose.source_location_id,quarantine);assert.equal(afterDispose.location_proven,true);
+   if(process.env.A00_PHARMACY_HELD_SUPPLIER_QA==='YES'){
+    const payables=await send('GET','/purchases/'+heldPurchaseOrder+'/payables');assert.equal(payables.statusCode,200,payables.body);
+    const payable=payables.json().payables[0];const receiptLine=payable.lines[0].receiptLineId;
+    const returnPath='/purchase-payables/'+payable.payableId+'/returns';
+    const request={purchaseReceiptLineId:receiptLine,returnBaseUnits:'1',reason:'Original held medicine returned after physical segregation',damagedQuarantineLocationId:quarantine,damageInspectionEvidence:'Witnessed inspected held medicine physically accepted by supplier'};
+    const denied=await send('POST',returnPath,{...request,damagedQuarantineLocationId:loc});assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+    const returnIdem=randomUUID(),samePair=await Promise.all([send('POST',returnPath,request,returnIdem),send('POST',returnPath,request,returnIdem)]);
+    assert.ok(samePair.every(r=>r.statusCode>=200&&r.statusCode<300),samePair.map(r=>r.body).join(' '));
+    const same=samePair[0];assert.equal(same.json().returnId,samePair[1].json().returnId);
+    assert.equal(same.json().receivedMoney,false);assert.equal(same.json().bankRefundRecorded,false);
+    assert.equal(same.json().apOffsetMinor,'75');assert.equal(same.json().refundReceivableMinor,'0');
+    const record=(await read()).batches.find((v:any)=>v.id===b.id);
+    assert.deepEqual([record.source_location_id,record.saleable_pieces,record.quarantined_pieces,record.location_proven],[quarantine,'0','2',true]);
+    const proof=(await admin.query('SELECT from_quarantine::text,from_saleable::text,credit_minor::text FROM pharmacy_supplier_lot_return_evidence WHERE shop_id=$1 AND batch_id=$2',[shop,b.id])).rows;
+    assert.deepEqual(proof,[{from_quarantine:'1',from_saleable:'0',credit_minor:'75'}]);
+    let finance:any;await scope(async tx=>{
+      const result=await tx.query(`SELECT r.returned_pieces::text,r.from_quarantine::text,c.cost_minor::text,c.unknown_reason,
+       a.ap_offset_minor::text,a.receivable_minor::text
+       FROM pharmacy_supplier_lot_return_evidence r
+       JOIN cogs_stock_events c ON c.shop_id=r.shop_id AND c.stock_movement_id=r.stock_movement_id
+       JOIN purchase_supplier_return_allocations a ON a.shop_id=r.shop_id AND a.return_id=r.supplier_return_id
+       WHERE r.shop_id=$1 AND r.batch_id=$2`,[shop,b.id]);
+      assert.equal(result.rowCount,1);finance=result.rows[0];
+    });
+    assert.equal(finance.returned_pieces,'1');assert.equal(finance.from_quarantine,'1');
+    assert.equal(finance.ap_offset_minor,'75');assert.equal(finance.receivable_minor,'0');
+    assert.equal(finance.unknown_reason,null);assert.ok(BigInt(finance.cost_minor)>=0n);
+    assert.equal((await send('POST',returnPath,request,returnIdem)).statusCode,200);
+    console.log('PHARMACY_HELD_SUPPLIER_PG18_PASS original moved held stock, strict quarantine source and AP/COGS parity');
+   }
    console.log('PHARMACY_HELD_RELOCATION_PG18_PASS exact one-branch whole held lot, no global stock or money change, immutable replay, original disposal after move');
   }
  }

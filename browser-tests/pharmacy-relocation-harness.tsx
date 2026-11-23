@@ -1,0 +1,1 @@
+import React from 'react';import {createRoot} from 'react-dom/client';import PharmacyCustodyPanel from '../web/retail/PharmacyCustodyPanel.js';createRoot(document.getElementById('root')!).render(<PharmacyCustodyPanel shopId="shop"/>);

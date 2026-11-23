@@ -25,6 +25,7 @@
     "test:e2e:retail-custody": "playwright test --config browser-tests/agent-a-custody.config.ts",
     "test:e2e:warranty-exchange": "node scripts/agent-b-warranty-exchange-browser-qa.mjs",
     "test:e2e:pharmacy-print": "node --import tsx scripts/pharmacy-invoice-print-chromium-qa.mjs",
+    "test:e2e:pharmacy-relocation": "playwright test --config browser-tests/pharmacy-relocation.config.ts",
     "test:security": "tsx --test tests/api.test.ts",
     "lint": "tsc --noEmit",
     "build": "tsc --noEmit && vite build && npm run build:api",
