@@ -1,0 +1,23 @@
+# A00 — Full multi-Agent source integration #107, 2026-11-23 (QA-only HOLD)
+
+## Exact integration source and ancestry
+- Previous A00: 344f46011e44ea07640cbadb7b01bcab6e867e35 (105 proposal manifest, source and V1 main reconciled).
+- Original source/registered migration ledger is **87 unchanged**; all **107** SQL files under `sql/candidates` remain **NOT_ADMITTED**. No numeric migration or production schema was executed.
+- Fast-forward-equivalent reviewed branches merged as merge commits: Agent A `origin/task/final-agent-a-pack-lifecycle-20261122@a49dad1f`; Agent B `origin/task/final-agent-b-serial-warranty-20261122@613de4ad`; Agent C `origin/task/final-agent-c-g10-finance-20261122@1bc5e787`; Agent E `origin/task/final-agent-e-pharmacy-batch-20261122@bdb1a5c9`; D `origin/integration/agent-d-106-origin-recovery-20261123@4c503383`. Agent F `f5096182` independent QA doc was already integrated in previous A00.
+- Agent C original owner selected 1–25 batch bulk restriction; E immutable owner recall affected invoices and manual contact trace; B owner GET-only active warranty replacement preflight; A strict read-only original pack physical COGS transition witness; D original source-only reverse origin custody after revoked destination grant. None implements unrestricted real ACTIVE G10 money writer, pharmacy customer return or real device.
+- Manifest #1–105 path/order/hashes preserved, #106 D reverse origin custody SHA `b37721fcc111c3614b5137cb24d15056853c5c90f0323c57ba31f1e3b479ca66`, #107 E immutable original event read index SHA `39161968a56b1a897970ecff50d82d66951ea1684ca4eb18638580aaa7998300`. Both forward-only **proposals**, not registered. New `scripts/a00-combined107-catalog-pg18-qa.ts` derives Agent D strict exact 106 catalog and asserts #107 index validity/schema.
+- No blind database function overwrite, alternate stock ledger, direct privileged app DML or production feature flag activation.
+
+## Fresh risk-scoped evidence on isolated PostgreSQL 18 / local browser
+- Fresh ordered SQL #107/107 PASS with original 87 untouched. Original protected SQL 70 signature/body/role checks, 45 private trigger functions, 19 protected RLS metadata tables and separate original evidence RLS, exact index PASS.
+- Native original Pharmacy location and FEFO **19/19 PASS**, including Agent C atomic two-lot bulk hold and rollback/concurrent same-key response; original historic amounts unaffected.
+- Original Agent A exact pack exchange physical/COGS transaction and rollback **3/3 PASS** with proper targeted mode; real money credit remains separately synthetic. Original Agent B G16 exact serial and warranty custody **18/18 PASS**.
+- Agent D original opening/transfers/redacted origin-return/revoked-destination native **11/11 PASS**. Multi-branch cashier/tenant original rights and no double receipt.
+- Agent E original recalled batch affected-invoice contact trace native PASS (two customer invoices, pagination, private owner only and no notification). Original relocated hold/supplier return separately PASS, unchanged original money/stock verification.
+- Dedicated Chromium 390px origin return 1/1, pharmacy bulk hold 1/1, recall contact 1/1, warranty preflight and legacy recovery PASS, focused bulk hold proof 3/3; TypeScript PASS; Web + API + expiry-worker production build PASS.
+- On isolated PostgreSQL 18 new **194-entry populated migration rehearsal PASS**: all proposed SQL rollback/forward/replay/restored-copy original money/stock/serial parity, checksum drift and privilege guards, **no real schema admission or live mutation**.
+- An intentionally combined `AGENT_E_RECALL_CONTACT_QA=YES` + `AGENT_E_LOCATED_HOLD_QA=YES` run shares one fixture lot: recall test sells one extra unit, so older held-lot 4-piece constant assertion fails with actual 3. Each legitimate scenario independently PASS; do NOT claim a single entire combined 107 pharmaceutical end-to-end suite without correcting shared fixture. This is a test fixture composition limitation, not demonstrated DB data corruption.
+- Earlier full legacy shop/browser/hardware matrix not rerun because affected new paths are G16/Pharmacy/G10 only; independent exact-SHA re-certification, full authenticated browser and native Android/hardware remain missing.
+
+## Main merge versus integration gate
+**Current result: SOURCE MERGED to advanced integration, NOT MAIN/PRODUCTION RELEASED.** The 1088-path advanced differential is not a safe isolated V1 change; approved migration numbers/installed histories, independent security/finance/physical review, genuine ACTIVE G10 settlement and pharmacy FEFO return/handover, Android hardware, actual live automatic DB+R2 media backup and recovery are outstanding. Keep advanced flags OFF.
