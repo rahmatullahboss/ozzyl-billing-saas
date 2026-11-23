@@ -36,7 +36,7 @@ const app=new pg.Pool({connectionString:appUrl,max:4});
 const [shopId,shopB]=[randomUUID(),randomUUID()];
 const [ownerId,cashierId,ownerB,sourceOnlyId,destOnlyId]=
   [randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
-const productId=randomUUID(),foreignProductId=randomUUID();
+const productId=randomUUID(),foreignProductId=randomUUID(),custodyProductId=randomUUID();
 const testKey=()=>randomUUID().replaceAll('-','');
 const principal=(shop:string,id:string,role:'OWNER'|'CASHIER')=>({
   actor:{id,shopId:shop,role,shopName:'Synthetic',
@@ -186,8 +186,9 @@ try{
   await admin.query(`INSERT INTO catalog_products(
     shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
     VALUES($1,$2,'QA SKU',100,true,true,100,20),
-          ($3,$4,'Foreign SKU',100,true,true,99,0)`,
-    [shopId,productId,shopB,foreignProductId]);
+          ($3,$4,'Foreign SKU',100,true,true,99,0),
+          ($1,$5,'Independent Custody SKU',100,true,true,6,0)`,
+    [shopId,productId,shopB,foreignProductId,custodyProductId]);
   await pass('branch identity and cross-shop RLS',async()=>{
     sourceBranch=(await scopedG16Tx(shopId,tx=>authority.g16CreateBranchTx(
       tx,owner,testKey(),{code:'MAIN',name:'Main branch'}))).branchId;
@@ -295,6 +296,10 @@ try{
       shop_id,location_id,product_id,physical_base,reserved_base)
       VALUES($1,$2,$4,100,20),($1,$3,$4,0,0),($1,$5,$4,0,0)`,
       [shopId,source,destination,productId,quarantine]);
+    await tx.query(`INSERT INTO location_stock(
+      shop_id,location_id,product_id,physical_base,reserved_base)
+      VALUES($1,$2,$4,6,0),($1,$3,$4,0,0)`,
+      [shopId,source,destination,custodyProductId]);
   });
   await pass('legacy checkout cannot touch ACTIVE source of truth',async()=>{
     await assert.rejects(scopedApp(shopId,tx=>tx.query(`UPDATE catalog_products
@@ -337,6 +342,73 @@ try{
       tx,owner,testKey(),requested.transferId,{expectedRevision:requested.revision,
         reason:'Synthetic standalone request cancelled'}));
   });
+  await pass('independent source dispatch and destination partial receipt conserve exact original stock',async()=>{
+    // This SKU is isolated from later checkout/warehouse fixtures. Verify two
+    // different real cashier grants can close the original physical custody.
+    const requested=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
+      tx,sourceOnly,testKey(),{sourceLocationId:source,destinationLocationId:destination,
+        reason:'Two independent custodians verify physical handover',
+        lines:[{productId:custodyProductId,requestedBase:4}]}));
+    const original=await scopedApp(shopId,tx=>
+      transfers.g16TransferDetailTx(tx,sourceOnly,requested.transferId));
+    const custodyLine=original.lines[0].id;
+    const approved=await scopedG16Tx(shopId,tx=>transfers.g16ApproveTransferTx(
+      tx,owner,testKey(),requested.transferId,{expectedRevision:requested.revision,
+        lines:[{lineId:custodyLine,approvedBase:4}]}));
+    await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+      tx,destOnly,testKey(),requested.transferId,{expectedRevision:approved.revision,
+        lines:[{lineId:custodyLine,dispatchBase:1}]})),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    const dispatchKey=testKey(),dispatchBody={expectedRevision:approved.revision,
+      lines:[{lineId:custodyLine,dispatchBase:4}]};
+    const dispatched=await scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+      tx,sourceOnly,dispatchKey,requested.transferId,dispatchBody));
+    assert.equal(dispatched.status,'DISPATCHED');
+    const dispatchAgain=await scopedG16Tx(shopId,tx=>transfers.g16DispatchTransferTx(
+      tx,sourceOnly,dispatchKey,requested.transferId,dispatchBody));
+    assert.equal(dispatchAgain.replayed,true);
+    let positions=await admin.query<{location_id:string;physical_base:string}>(`
+      SELECT location_id,physical_base::text FROM location_stock
+      WHERE shop_id=$1 AND product_id=$2`,[shopId,custodyProductId]);
+    assert.equal(positions.rows.find(x=>x.location_id===source)?.physical_base,'2');
+    assert.equal(positions.rows.find(x=>x.location_id===destination)?.physical_base,'0');
+    await assert.rejects(scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
+      tx,sourceOnly,testKey(),requested.transferId,{
+        expectedRevision:dispatched.revision,
+        lines:[{lineId:custodyLine,acceptedBase:1,quarantinedBase:0,lostBase:0,returnedBase:0}],
+        inspectionEvidence:'Unauthorized source cannot accept destination goods'
+      })),hasCode('G16_BRANCH_GRANT_REQUIRED'));
+    const receiptKey=testKey(),receiptBody={expectedRevision:dispatched.revision,
+      lines:[{lineId:custodyLine,acceptedBase:3,quarantinedBase:0,lostBase:0,returnedBase:1}],
+      inspectionEvidence:'Three received, one separately returned to source'};
+    const received=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
+      tx,destOnly,receiptKey,requested.transferId,receiptBody));
+    assert.equal(received.status,'PARTIALLY_RECEIVED');
+    const receiveAgain=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveTransferTx(
+      tx,destOnly,receiptKey,requested.transferId,receiptBody));
+    assert.equal(receiveAgain.replayed,true);
+    const custody=await scopedApp(shopId,tx=>
+      transfers.g16TransferDetailTx(tx,sourceOnly,requested.transferId));
+    assert.equal(custody.lines[0].returnInTransitBase,1);
+    assert.equal(custody.lines[0].forwardInTransitBase,0);
+    const origin=await scopedG16Tx(shopId,tx=>transfers.g16ReceiveReturnAtOriginTx(
+      tx,sourceOnly,testKey(),requested.transferId,{expectedRevision:received.revision,
+        inspectionEvidence:'Original source physically recounted the returned item',
+        lines:[{lineId:custodyLine,receivedBackBase:1}]}));
+    assert.equal(origin.status,'RECEIVED');
+    positions=await admin.query<{location_id:string;physical_base:string}>(`
+      SELECT location_id,physical_base::text FROM location_stock
+      WHERE shop_id=$1 AND product_id=$2`,[shopId,custodyProductId]);
+    assert.equal(positions.rows.find(x=>x.location_id===source)?.physical_base,'3');
+    assert.equal(positions.rows.find(x=>x.location_id===destination)?.physical_base,'3');
+    const global=await admin.query<{stock_on_hand:string;reserved_pieces:string}>(`
+      SELECT stock_on_hand::text,reserved_pieces::text FROM catalog_products
+      WHERE shop_id=$1 AND id=$2`,[shopId,custodyProductId]);
+    assert.deepEqual(global.rows[0],{stock_on_hand:'6',reserved_pieces:'0'});
+    const movements=await admin.query<{source_kind:string;qty:string}>(`
+      SELECT source_kind,delta_physical_base::text AS qty FROM location_stock_events
+      WHERE shop_id=$1 AND product_id=$2`,[shopId,custodyProductId]);
+    assert.deepEqual(movements.rows.map(x=>x.qty).sort(),['-4','1','3']);
+  });
   await pass('request, self-approval restriction, approved qty',async()=>{
     const r=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
       tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
@@ -378,7 +450,7 @@ try{
       tx,cashier,testKey(),transferId,{expectedRevision:revision,
         lines:[{lineId,dispatchBase:90}]})),
       hasCode('G16_RESERVED_OR_INSUFFICIENT_STOCK'));
-    const r=await admin.query('SELECT physical_base FROM location_stock WHERE location_id=$1',[source]);
+    const r=await admin.query('SELECT physical_base FROM location_stock WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',[shopId,source,productId]);
     assert.equal(Number(r.rows[0].physical_base),100);
   });
   const dispatchReplayKey=testKey();
@@ -1271,11 +1343,16 @@ try{
     // Exercise the actual route/auth/RLS stack over an ephemeral loopback socket,
     // not synthetic mock responses or a production listener.
     process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+    await scopedG16Tx(shopId,tx=>authority.g16GrantTx(tx,owner,testKey(),
+      {branchId:destBranch,userId:destOnlyId,active:true,expectedRevision:2}));
     const ownerToken='g16-http-'+randomUUID();
     const cashierToken='g16-http-'+randomUUID();
+    const sourceOnlyToken='g16-http-'+randomUUID();
+    const destOnlyToken='g16-http-'+randomUUID();
     await admin.query(`UPDATE users SET email_verified_at=now()
-      WHERE id=ANY($1::uuid[])`,[[ownerId,cashierId]]);
-    for(const [userId,token] of [[ownerId,ownerToken],[cashierId,cashierToken]]){
+      WHERE id=ANY($1::uuid[])`,[[ownerId,cashierId,sourceOnlyId,destOnlyId]]);
+    for(const [userId,token] of [[ownerId,ownerToken],[cashierId,cashierToken],
+      [sourceOnlyId,sourceOnlyToken],[destOnlyId,destOnlyToken]]){
       await admin.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
         VALUES($1,$2,now()+interval '1 hour')`,
         [createHash('sha256').update(token).digest('hex'),userId]);
@@ -1293,6 +1370,70 @@ try{
       assert.equal(data.branches.length,2);
       assert.equal((await read('/api/shops/'+shopId+'/branches')).status,401);
       assert.equal((await read('/api/shops/'+shopB+'/branches',ownerToken)).status,403);
+      // Authenticated Fastify proof of a two-cashier original transfer.
+      const transferPath='/api/shops/'+shopId+'/inventory-transfers';
+      const postTransfer=(token:string,suffix:string,payload:object,key=testKey())=>fetch(
+        root+transferPath+suffix,{method:'POST',
+        headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1',
+          'idempotency-key':key,'content-type':'application/json'},
+        body:JSON.stringify(payload)});
+      const submitted=await postTransfer(sourceOnlyToken,'',{
+        sourceLocationId:source,destinationLocationId:destination,
+        reason:'Independent actual HTTP custodianship transfer',
+        lines:[{productId:custodyProductId,requestedBase:1}]});
+      assert.equal(submitted.status,200,await submitted.clone().text());
+      const httpRequest=await submitted.json() as {transferId:string;revision:number};
+      const readSource=await read(transferPath+'/'+httpRequest.transferId,sourceOnlyToken);
+      assert.equal(readSource.status,200,await readSource.clone().text());
+      const sourceSnapshot=await readSource.json() as {
+        canDispatch:boolean;canReceive:boolean;lines:{id:string}[]};
+      assert.equal(sourceSnapshot.canDispatch,true);
+      assert.equal(sourceSnapshot.canReceive,false);
+      const httpLine=sourceSnapshot.lines[0].id;
+      const readDest=await read(transferPath+'/'+httpRequest.transferId,destOnlyToken);
+      assert.equal(readDest.status,200,await readDest.clone().text());
+      const destSnapshot=await readDest.json() as {canDispatch:boolean;canReceive:boolean};
+      assert.equal(destSnapshot.canDispatch,false);
+      assert.equal(destSnapshot.canReceive,true);
+      const httpApproval=await postTransfer(ownerToken,'/'+httpRequest.transferId+'/approve',{
+        expectedRevision:httpRequest.revision,lines:[{lineId:httpLine,approvedBase:1}]});
+      assert.equal(httpApproval.status,200,await httpApproval.clone().text());
+      const approvedHttp=await httpApproval.json() as {revision:number};
+      const httpDispatchBody={expectedRevision:approvedHttp.revision,
+        lines:[{lineId:httpLine,dispatchBase:1}]};
+      assert.equal((await postTransfer(destOnlyToken,
+        '/'+httpRequest.transferId+'/dispatch',httpDispatchBody)).status,403);
+      const httpDispatchKey=testKey();
+      const dispatchedHttp=await postTransfer(sourceOnlyToken,
+        '/'+httpRequest.transferId+'/dispatch',httpDispatchBody,httpDispatchKey);
+      assert.equal(dispatchedHttp.status,200,await dispatchedHttp.clone().text());
+      const dispatchedData=await dispatchedHttp.json() as {revision:number};
+      const replayedHttpDispatch=await postTransfer(sourceOnlyToken,
+        '/'+httpRequest.transferId+'/dispatch',httpDispatchBody,httpDispatchKey);
+      assert.equal(replayedHttpDispatch.status,200);
+      assert.equal((await replayedHttpDispatch.json() as {replayed:boolean}).replayed,true);
+      const httpReceiveBody={expectedRevision:dispatchedData.revision,
+        inspectionEvidence:'One unit independently verified at receiving shelf',
+        lines:[{lineId:httpLine,acceptedBase:1,quarantinedBase:0,lostBase:0,returnedBase:0}]};
+      assert.equal((await postTransfer(sourceOnlyToken,
+        '/'+httpRequest.transferId+'/receipts',httpReceiveBody)).status,403);
+      const httpReceiptKey=testKey();
+      const httpReceipt=await postTransfer(destOnlyToken,
+        '/'+httpRequest.transferId+'/receipts',httpReceiveBody,httpReceiptKey);
+      assert.equal(httpReceipt.status,200,await httpReceipt.clone().text());
+      assert.equal((await httpReceipt.json() as {status:string}).status,'RECEIVED');
+      const httpReceiptReplay=await postTransfer(destOnlyToken,
+        '/'+httpRequest.transferId+'/receipts',httpReceiveBody,httpReceiptKey);
+      assert.equal(httpReceiptReplay.status,200);
+      assert.equal((await httpReceiptReplay.json() as {replayed:boolean}).replayed,true);
+      const httpTotals=await admin.query<{physical:string;global:string}>(`
+        SELECT (SELECT COALESCE(SUM(physical_base),0)::text FROM location_stock
+          WHERE shop_id=$1 AND product_id=$2) AS physical,
+          (SELECT stock_on_hand::text FROM catalog_products
+          WHERE shop_id=$1 AND id=$2) AS global`,[shopId,custodyProductId]);
+      assert.deepEqual(httpTotals.rows[0],{physical:'6',global:'6'});
+      assert.equal((await read('/api/shops/'+shopId+
+        '/inventory-locations/'+destination+'/stock',sourceOnlyToken)).status,403);
       const availabilityPath='/api/shops/'+shopId+'/inventory-availability/'+productId;
       type AvailabilityRow={locationId:string;branchId:string|null;kind:string;physicalBase:string|null;reservedBase:string|null;unreservedUsableBase:string|null;evidence:string};
       const availability=async(token:string)=>{

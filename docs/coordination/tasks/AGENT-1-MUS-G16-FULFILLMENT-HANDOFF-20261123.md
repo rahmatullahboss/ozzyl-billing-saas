@@ -5,7 +5,8 @@
 **A00 parent integration branch:** `integration/a00-final-complete-20261122`
 **Parent SHA used:** `6dbca238ae4efa32085e3ce0df0fc5d9da275795`
 **Agent 1 task branch:** `task/agent1-g16-one-sided-custody-20261123`
-**Implementation commit SHA:** `7aed418b3604469ea2947c49822ffb9e725f700e`
+**Initial implementation commit SHA:** `7aed418b3604469ea2947c49822ffb9e725f700e`
+**Continuation UI/QA implementation SHA:** `f2023fa4e6012abf123920ee9d55b7f41ea412ef`
 **Handoff-document commit SHA:** use `git rev-parse task/agent1-g16-one-sided-custody-20261123` once pushed; A00 must pin that immutable tip.
 **Branch disposition:** isolated task branch, NOT merged into `main`, NOT deployed, NOT a production-migration admission.
 
@@ -30,7 +31,7 @@ All changes reuse original canonical stock movement, original invoice/payment/GR
 | Gate | Exact command / fixture | Result |
 |---|---|---|
 | Focused MUS/G16/stock/pack/unit/scanner source | `node --import tsx --test --test-concurrency=4 tests/mus*.test.ts tests/g16-*.test.ts tests/physical-*.test.ts tests/native-scanner-batch.test.ts tests/order-stock-*.test.ts tests/purchase-pack-conversion.test.ts tests/pos-stock-guard.test.ts tests/return-stock-summary.test.ts` | **323/323 PASS**, 0 fail |
-| Actual PG18 G16 canonical custody, concurrent checkout/dispatch, authenticated Fastify, tenant isolation, wrong branch, replay and rollback | `G16_QA_PORT=55580 node --import tsx scripts/g16-pg18-runtime-qa.ts` (sensitive database URL environment unset; own disposable PG18 database) | **38/38 PASS**, 87 baseline |
+| Actual PG18 G16 canonical custody, concurrent checkout/dispatch, authenticated Fastify, tenant isolation, wrong branch, replay and rollback | `G16_QA_PORT=55584 node --import tsx scripts/g16-pg18-runtime-qa.ts` (sensitive database URL environment unset; own disposable PG18 database, 2026-11-23 continuation) | **39/39 PASS**, 87 baseline |
 | Original supplier GRN/return and original AP, concurrent stale balance, rollback, authenticated HTTP | `G16_QA_PORT=55580 node --import tsx scripts/g16-original-grn-pg18-qa.ts` (after baseline; two QA-only candidate prereqs installed in disposable database) | **11/11 PASS** |
 | 107-candidate *disposable* schema composition, preserve 87 ledger entries | `G16_QA_PORT=55975 A00_COMBINED_DISPOSABLE_QA=YES node --import tsx scripts/a00-combined-candidate-fresh-pg18-qa.ts` | **107/107 composed; 87 unchanged** |
 | Real Fastify cross-branch original order/partial return/expiry/logical split/remote pickup | `G16_QA_PORT=55975 AGENT_D_CROSS_BRANCH_QA=YES A00_FINAL_COMBINED_QA=YES node --import tsx scripts/agent-d-cross-branch-order-http-qa.ts` (on 107-candidate disposable schema) | **10/10 distinct PASS groups** |
@@ -51,7 +52,7 @@ Always unset `DATABASE_URL`, `DATABASE_OWNER_URL`, `G16_DATABASE_URL`, `CASH_REF
 | Sealed opening, repack, mixed bundle and exact pack/serial conservation | Integrated source and limited native tests; QA_ONLY | Complete actual opening-to-return original invoice + serial membership matrix and independent reviewer |
 | Canonical location stock, branch/warehouse setup, per-branch permissions | Existing integrated source + new one-sided custody fix; PG18/HTTP PASS | Production opening certification per installed shop, active tenant's historical import and real branch user signoff |
 | Opening stock cutover/physical count | QA_ONLY; unproven cutover correctly blocks ACTIVE | Original opening source and all writer certification, witnessed physical count, migration governance approval |
-| Request/approval/dispatch/partial receipt, shortage/damage/reject, reverse transit/origin recovery | Real PG18 38/38 and combined original cross-branch 10/10 PASS; fixes included here | Independent exact tip reviewer, merchant physical handover/receiving acceptance, serial/batch cross-module certification |
+| Request/approval/dispatch/partial receipt, shortage/damage/reject, reverse transit/origin recovery | Real PG18 39/39 with two distinct branch cashiers, authenticated HTTP and combined original cross-branch 10/10 PASS; fixes included here | Independent exact tip reviewer, merchant physical handover/receiving acceptance, serial/batch cross-module certification |
 | Cross-branch sale/reservation/handover/return/refund | Combined QA 10/10 PASS on original writers | Joint Agent 2 serial and Agent 3 G10 settlement and negative money/COGS acceptance |
 | Invoice provenance, stock and COGS never duplicated | Scoped concurrent and rollback tests PASS | Complete final main candidate data-correction/reconciliation and all transaction writer audits |
 | Mobile unit selection, camera scanner, labels and prints | Shared React Chromium PASS; Capacitor sync PASS | Native emulator, real camera/scan, USB+Bluetooth cut and merchant-signed artifact verification |
@@ -66,3 +67,19 @@ Always unset `DATABASE_URL`, `DATABASE_OWNER_URL`, `G16_DATABASE_URL`, `CASH_REF
 - **Hardware/operator/QA:** Android emulator and real device (camera, barcode, Bluetooth SPP auto-cut), merchant physical count/receipt and independent role-security signoff.
 
 **Release decision: HOLD.** The patch is ready for **A00 protected branch review/integration**, but the whole Agent 1 mandate is **not yet fully functionally certified for Version 1**. Do not move started functions to V2, turn on ACTIVE feature flags on production, merge to `main`, or deploy until the unresolved P0 gates are closed. A00 owns `main` merge and deployment.
+
+## Agent 1 continuation checkpoint — 2026-11-23 (implementation f2023fa4)
+
+**Changed paths:** `scripts/g16-pg18-runtime-qa.ts`, `web/retail/G16BranchWorkspace.tsx`, `browser-tests/g16-one-sided-custody.spec.ts`. No SQL, migration manifest, stock writer, serial writer, finance writer, permission grants or platform-specific Android native code changed.
+
+**Functional/UI improvements:**
+
+- Extended the original PostgreSQL 18 fixture with an independent six-piece SKU. Source-only cashier requests and physically dispatches four pieces, destination-only cashier accepts three and returns one; source independently confirms reverse arrival. Original stock stays six, final physical distribution is 3+3 and duplicate dispatch/receive creates no further location events.
+- Added **actual authenticated Fastify HTTP** end-to-end source-only request, owner approval, source-only dispatch, destination-only receipt and replay; wrong-side writes and remote source-stock reads return 403. Original physical shop-wide stock stays conserved at six.
+- In the shared React/Capacitor transfer form, automatically select a destination different from the current source; never present the source itself in destination choices and disable submission until both sides are valid. No duplicate UI or native implementation.
+
+**Run-now risk-based verification (exact implementation SHA f2023fa4):** isolated localhost PostgreSQL 18 `G16_QA_PORT=55584` 39/39 PASS, 87 registered baseline migrations; Chrome `npm run test:e2e:g16-origin-recovery` 3/3 PASS, including destination selector and branch action isolation; `npm run typecheck` PASS. The unchanged MUS core, GRN and combined-candidate SQL were not modified. Reuse prior 323/323 source, 11/11 original GRN, 107/107 disposable candidate composition and 10/10 combined cross-branch QA only as **prior-source evidence**, not re-certified final-SHA full acceptance.
+
+**Still doing / blockers:** Whole Agent 1 scope is not marked complete. A00 must reconcile latest integration ancestry and obtain independent exact-tip review, migration admission, real opening/merchant physical counts, Agent 2 serial+pack physical writer and Agent 3 refund/COGS source accounting signoffs, native Android/physical barcode and Bluetooth printing evidence. No previously started function is deferred to V2.
+
+**Handoff readiness:** This task branch is prepared for A00 review and non-force integration only. `main` merge, production migration, feature activation and deployment were **not** performed by Agent 1.

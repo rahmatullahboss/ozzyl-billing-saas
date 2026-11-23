@@ -55,7 +55,11 @@ test('source-only cashier sees dispatch and origin, not destination receipt',asy
   const panel=await fixture(page,'source');
   await expect(panel.getByRole('heading',{name:/Transfer · DISPATCHED/})).toBeVisible();
   await expect(panel.getByRole('heading',{name:/Dispatch —/})).toBeVisible();
-  await expect(page.getByRole('combobox',{name:'গন্তব্য'}).locator('option[value="dest-shelf"]')).toHaveCount(1);
+  const destination=page.getByRole('combobox',{name:'গন্তব্য'});
+  await expect(destination.locator('option[value="dest-shelf"]')).toHaveCount(1);
+  await expect(destination.locator('option[value="source-shelf"]')).toHaveCount(0);
+  await expect(destination).toHaveValue('dest-shelf');
+  await expect(page.getByRole('button',{name:'Transfer request'})).toBeEnabled();
   await expect(panel.getByRole('heading',{name:/উৎস শাখায় ফেরত মাল গ্রহণ/})).toBeVisible();
   await expect(panel.getByRole('heading',{name:/Receive — partial/})).toHaveCount(0);
 });
