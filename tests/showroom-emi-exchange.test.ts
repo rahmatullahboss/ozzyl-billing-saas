@@ -11,7 +11,7 @@ const actor={shopId:shop,id:owner,role:'OWNER'} as ShopActor;
 const input={originalInvoiceId:old,replacementInvoiceId:replacement};
 const result=(rows:any[])=>({rows,rowCount:rows.length});
 function fixture(options:{oldPlan?:boolean;fullReplacement?:boolean;forgedCredit?:boolean;
-  originalDue?:number;duplicateOriginalPlan?:boolean;wrongActor?:boolean}={}){
+  originalDue?:number;duplicateOriginalPlan?:boolean;wrongActor?:boolean;emiSchemaReady?:boolean}={}){
   const statements:string[]=[],audits:any[]=[];
   const oldActive=options.oldPlan??false;
   let status:'ACTIVE'|'CANCELLED'='ACTIVE';
@@ -42,6 +42,8 @@ function fixture(options:{oldPlan?:boolean;fullReplacement?:boolean;forgedCredit
         payment_minor:'200',return_credit_minor:String(oldCredit),
         actor_user_id:options.wrongActor?randomUUID():owner}]);
     }
+    if(sql.includes("to_regclass('showroom_emi_plans')"))
+      return result([{installed:options.emiSchemaReady!==false}]);
     if(sql.includes("to_regclass('public.commerce_shop_capabilities')"))
       return result([{ready:true}]);
     if(sql.includes('SELECT commerce_shop_capability_active('))
@@ -86,6 +88,20 @@ function fixture(options:{oldPlan?:boolean;fullReplacement?:boolean;forgedCredit
   return {tx,statements,audits};
 }
 
+test('legacy G10 exchange works when optional EMI schema is not installed; signed EMI cannot be discarded',async()=>{
+  const legacy=fixture({emiSchemaReady:false});
+  const result=await reconcileExchangeEmiInTx(legacy.tx,actor,input);
+  assert.equal(result.originalEmiPlanId,null);
+  assert.equal(result.replacementEmiPlanId,null);
+  assert.equal(result.externalPaymentTransferExecuted,false);
+  assert.ok(!legacy.statements.some(sql=>sql.includes('FROM showroom_emi_plans')));
+  const signed=fixture({emiSchemaReady:false});
+  await assert.rejects(()=>reconcileExchangeEmiInTx(signed.tx,actor,{
+    ...input,replacementAgreement:{frequency:'MONTHLY',firstDueOn:'2027-01-15',
+      installmentCount:4,reason:'Signed owner approved replacement'}
+  }),(e:any)=>e.code==='G10_EMI_SCHEMA_UNAVAILABLE');
+  assert.ok(!signed.statements.some(sql=>sql.includes('INSERT INTO showroom_emi_plans')));
+});
 test('exchange without active EMI reads only original canonical allocation and money',async()=>{
   const h=fixture(),r=await reconcileExchangeEmiInTx(h.tx,actor,input);
   assert.equal(r.externalPaymentTransferExecuted,false);

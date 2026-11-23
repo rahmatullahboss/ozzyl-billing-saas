@@ -486,6 +486,31 @@ try{
   assert.equal(readback.committed,true);
   assert.equal(readback.receipt?.replacementInvoiceId,a.replacementInvoiceId);
   check('verified committed receipt readback by original idempotency key');
+  // Real restricted SQL reader cannot trust altered idempotency cache JSON.
+  // Even a legacy G10 installation WITHOUT optional EMI tables has the new
+  // same-transaction atomic receipt: stripping its EMI evidence must fail.
+  const originalCache=await owner.query(
+    "SELECT response_json FROM idempotency_keys WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",
+    [shop,key]);
+  assert.equal(originalCache.rowCount,1);
+  assert.ok(originalCache.rows[0].response_json.emi);
+  try{
+    await owner.query(
+      "UPDATE idempotency_keys SET response_json=response_json-'emi' WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",
+      [shop,key]);
+    await failCode(db.scopedTx(shop,tx=>readCommittedG10ReceiptTx(tx,actor,original,key)),
+      'G10_EMI_RECEIPT_AUDIT_MISMATCH');
+    await owner.query(
+      "UPDATE idempotency_keys SET response_json=jsonb_set(response_json,'{emi}', $3::jsonb) WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",
+      [shop,key,JSON.stringify({...originalCache.rows[0].response_json.emi,internalCreditMinor:'999999'})]);
+    await failCode(db.scopedTx(shop,tx=>readCommittedG10ReceiptTx(tx,actor,original,key)),
+      'G10_EMI_RECEIPT_AUDIT_MISMATCH');
+  }finally{
+    await owner.query(
+      "UPDATE idempotency_keys SET response_json=$3::jsonb WHERE shop_id=$1 AND action='order_delivery_v1' AND idem_key=$2",
+      [shop,key,JSON.stringify(originalCache.rows[0].response_json)]);
+  }
+  check('actual PG18: erased or altered new EMI receipt in idempotency cache is rejected; original audit and posting unchanged');
   await failCode(invoke(payload(), 'agent06G10'+randomUUID().replace(/-/g,'')),'G10_ALREADY_EXCHANGED');
   await failCode(invoke({...payload(),collectedNowMinor:'900'}), 'IDEMPOTENCY_MISMATCH');
   check('different-key exchange race and changed same-key payload deny duplicate');

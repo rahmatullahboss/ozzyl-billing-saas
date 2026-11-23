@@ -15,6 +15,7 @@ import {
 import {collectOrder,orderIdempotent} from '../src/order-delivery-repository.js';
 import {readOwnerEmiMoneyHistory} from '../src/showroom-emi-customer-read.js';
 import {reconcileExchangeEmiInTx} from '../src/commerce/exchange-emi-settlement.js';
+import {verifyExchangeEmiReceiptTx} from '../src/commerce/exchange-emi-receipt-proof.js';
 import type {ShopActor} from '../src/auth.js';
 
 const active=process.env.EMI_PG_TEST==='1';
@@ -394,7 +395,17 @@ test('PG18: original financed exchange EMI uses restricted source, rolls back an
  await assert.rejects(()=>withShop(shopA,tx=>reconcileExchangeEmiInTx(tx,actor,cmd)),
   (e:any)=>e.code==='G10_EMI_CANONICAL_EXCHANGE_AMOUNT_MISMATCH');
  await owner!.query('UPDATE g10_exchange_allocations SET allocated_minor=200 WHERE id=$1',[allocation]);
- const committed=await withShop(shopA,tx=>reconcileExchangeEmiInTx(tx,actor,cmd));
+ const committed=await withShop(shopA,async tx=>{
+  const result=await reconcileExchangeEmiInTx(tx,actor,cmd);
+  // Use the same transaction to persist the original source exchange audit,
+  // not a second financial writer or a fabricated idempotency receipt.
+  await tx.query(
+    "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'EXCHANGE_ATOMIC_POSTED',$3,$4::jsonb)",
+    [shopA,ownerId,orig,JSON.stringify({
+      returnEventId:originalReturn,replacementInvoiceId:replacement,emi:result
+    })]);
+  return result;
+ });
  assert.equal(committed.allocationId,allocation);
  assert.equal(committed.originalEmiPlanId,plan.planId);
  assert.equal(committed.originalAgreementAction,'CANCELLED');
@@ -402,6 +413,19 @@ test('PG18: original financed exchange EMI uses restricted source, rolls back an
  assert.equal(committed.replacementRemainingDueMinor,'0');
  assert.equal(committed.internalCreditMinor,'200');
  assert.equal(committed.externalPaymentTransferExecuted,false);
+ const receipt={originalInvoiceId:orig,originalReturnEventId:originalReturn,
+   replacementInvoiceId:replacement,internalCreditAppliedMinor:'200',emi:committed};
+ const source={id:allocation,allocated_minor:'200',actor_user_id:ownerId};
+ await withShop(shopA,tx=>verifyExchangeEmiReceiptTx(tx,shopA,receipt,source));
+ await assert.rejects(()=>withShop(shopA,tx=>verifyExchangeEmiReceiptTx(
+   tx,shopA,{...receipt,emi:undefined},source)),
+   (e:any)=>e.code==='G10_EMI_RECEIPT_AUDIT_MISMATCH');
+ await assert.rejects(()=>withShop(shopA,tx=>verifyExchangeEmiReceiptTx(
+   tx,shopA,{...receipt,emi:{...committed,replacementEmiPlanId:randomUUID()}},source)),
+   (e:any)=>e.code==='G10_EMI_RECEIPT_AUDIT_MISMATCH');
+ await assert.rejects(()=>withShop(shopB,tx=>verifyExchangeEmiReceiptTx(
+   tx,shopB,receipt,source)),
+   (e:any)=>e.code==='G10_EMI_RECEIPT_AUDIT_MISMATCH');
  const final=await withShop(shopA,tx=>readEmiPlan(tx,shopA,plan.planId));
  assert.equal(final.effectiveStatus,'CANCELLED');
  assert.equal(final.finances.netPaidMinor,0);

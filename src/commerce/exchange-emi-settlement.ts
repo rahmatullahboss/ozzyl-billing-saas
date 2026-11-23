@@ -79,8 +79,11 @@ export async function reconcileExchangeEmiInTx(
     "AND f.invoice_id=a.original_invoice_id AND f.partial_return_id=r.id AND f.method='EXCHANGE_CREDIT' "+
     'JOIN invoice_payments p ON p.shop_id=a.shop_id AND p.id=a.replacement_payment_id '+
     "AND p.invoice_id=a.replacement_invoice_id AND p.method='EXCHANGE_CREDIT' "+
-    'WHERE a.shop_id=$1 AND a.original_invoice_id=$2 AND a.replacement_invoice_id=$3 '+
-    'FOR SHARE OF a',[shop,input.originalInvoiceId,input.replacementInvoiceId]);
+    // Immutable original allocation is INSERT+SELECT only for the dedicated
+    // executor. FOR SHARE would require UPDATE privilege and wrongly deny it;
+    // the outer transaction already holds the original invoice FOR UPDATE.
+    'WHERE a.shop_id=$1 AND a.original_invoice_id=$2 AND a.replacement_invoice_id=$3',
+    [shop,input.originalInvoiceId,input.replacementInvoiceId]);
   if(proved.rows.length!==1||proved.rows[0].actor_user_id!==actor.id)
     deny('G10_EMI_CANONICAL_EXCHANGE_PROOF_REQUIRED');
   const proof=proved.rows[0],applied=exact(proof.allocated_minor);
@@ -88,10 +91,19 @@ export async function reconcileExchangeEmiInTx(
      applied!==exact(proof.payment_minor)||
      applied>exact(proof.return_credit_minor))
     deny('G10_EMI_CANONICAL_EXCHANGE_AMOUNT_MISMATCH');
+  // The original G10/079 migration can be installed WITHOUT optional
+  // showroom EMI. Absence of that relation means no database EMI agreement
+  // could have been created; permit unfinanced legacy exchange only.
+  // A signed owner EMI request MUST NOT silently downgrade to ordinary due.
+  const readiness=await tx.query<{installed:boolean}>(
+    "SELECT to_regclass('showroom_emi_plans') IS NOT NULL AS installed");
+  const installed=readiness.rows[0]?.installed===true;
+  if(!installed&&(input.originalReschedule||input.replacementAgreement))
+    deny('G10_EMI_SCHEMA_UNAVAILABLE');
   // Exact immutable credit must already be reflected in the original money
   // aggregates. EMI must not invent a payment to clear the original plan.
-  const originalPlanId=await activePlan(tx,shop,input.originalInvoiceId);
-  const replacementPlanId=await activePlan(tx,shop,input.replacementInvoiceId);
+  const originalPlanId=installed?await activePlan(tx,shop,input.originalInvoiceId):null;
+  const replacementPlanId=installed?await activePlan(tx,shop,input.replacementInvoiceId):null;
   if(replacementPlanId)deny('G10_EMI_REPLACEMENT_ALREADY_AGREED');
   if(input.originalReschedule&&!originalPlanId)
     deny('G10_EMI_ORIGINAL_PLAN_NOT_ACTIVE');

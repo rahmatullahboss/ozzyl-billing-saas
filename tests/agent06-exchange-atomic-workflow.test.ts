@@ -64,6 +64,7 @@ function harness(price=6000,credit='5000',override:{
       return ok([{id:randomUUID(),allocated_minor:value,refund_minor:value,
         payment_minor:value,return_credit_minor:credit,actor_user_id:owner}]);
     }
+    if(sql.includes("to_regclass('showroom_emi_plans')"))return ok([{installed:false}]);
     if(sql.includes('FROM showroom_emi_plans'))return ok([]);
     if(sql.startsWith('INSERT INTO audit_events')){
       txWrites++;audits.push(args[4]);return ok([]);
