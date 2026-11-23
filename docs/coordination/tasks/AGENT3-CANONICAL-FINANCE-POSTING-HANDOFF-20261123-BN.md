@@ -58,6 +58,7 @@ Do **not** change any OPEN item to COMPLETE without actual canonical posting and
 - Forced transaction rollback leaves original recorded due, payment row count and audit history unchanged.
 - Concurrent distinct-key posts of one second review: **one commit; one rejection**. New paid **100**, exactly two total correction receipts.
 - Original branch finance report reflects corrected net recording; no fake physical refunds.
+- A genuine previous-day manual collection corrected on the next day yields a signed negative current-day report (−150 minor units in the synthetic cohort). Both order summary and branch-period report agree; no physical refund is fabricated.
 - `node --import tsx scripts/agent-c-g16-payment-correction-pg18-qa.ts` completed PASS with `AGENT_C_CORRECTION_DISPOSABLE_QA=YES G16_QA_PORT=55581`.
 - Targeted **15/15 unit tests PASS**; `npm run typecheck` **PASS**; `npm run build` **PASS**. Existing Vite chunk-size warning is nonblocking.
 

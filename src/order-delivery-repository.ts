@@ -9,6 +9,7 @@ import {scopedTx} from './db.js';
 import {resolveCheckoutCustomer} from './customer-repository.js';
 import {HttpError} from './http-error.js';
 import {calculateLines,quantityMills} from './money.js';
+import {reportMinor} from './report-money.js';
 import {resolveSellingUnitCheckoutLinesTx} from './selling-unit-checkout.js';
 import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
 import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
@@ -772,7 +773,9 @@ export async function orderReport(tx:OrderTx,shop:string,from:string,to:string):
      ) c`,dateArgs);
   const refunds=await tx.query("SELECT COALESCE(SUM(amount_minor) FILTER(WHERE method<>'EXCHANGE_CREDIT'),0)::text AS minor,COALESCE(SUM(amount_minor) FILTER(WHERE method='EXCHANGE_CREDIT'),0)::text AS internal_minor FROM refund_records WHERE shop_id=$1 AND (recorded_at AT TIME ZONE 'Asia/Dhaka')::date BETWEEN $2::date AND $3::date",dateArgs);
   // EXCHANGE_CREDIT remains in paid/refund invoice balance below, never actual money flows.
-  const received=n(collected.rows[0].minor),refunded=n(refunds.rows[0].minor);
+  // A later recorded-only manual correction can make a single day's net collection
+  // negative. Preserve that signed evidence without converting it to fake cash out.
+  const received=reportMinor(collected.rows[0].minor),refunded=n(refunds.rows[0].minor);
   const net=BigInt(collected.rows[0].minor)-BigInt(refunds.rows[0].minor);
   if(net>BigInt(Number.MAX_SAFE_INTEGER)||net< -BigInt(Number.MAX_SAFE_INTEGER))orderFail('AMOUNT_OVERFLOW','টাকা নিরাপদ সীমার বাইরে',422);
   const r=await tx.query(

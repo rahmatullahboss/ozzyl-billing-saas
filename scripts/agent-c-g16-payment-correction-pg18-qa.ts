@@ -126,5 +126,33 @@ try{
   FROM invoices WHERE shop_id=$1 AND id=$2`,[shop,invoice])).rows[0];
  assert.deepEqual(finalRow,{paid:'100',n:3,receipts:2});
  console.log('PASS concurrent two keys: exactly one transaction committed; paid=100, 2 immutable correction receipts');
+ // A legitimate historic manual receipt corrected on another day produces
+ // negative RECORDED collections on the correction date, not a cash refund.
+ const historicInvoice=randomUUID(),historicPayment=randomUUID();
+ const yesterday=new Date(Date.parse(today+'T00:00:00Z')-86400000).toISOString().slice(0,10);
+ await db.query(`INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,issue_branch_id,status,created_at)
+   VALUES($1,$2,970002,$3,300,300,true,$4,'POSTED',$5::timestamptz)`,[historicInvoice,shop,cashier,branch,yesterday+'T00:00:00+06:00']);
+ await db.query(`INSERT INTO invoice_payments(id,shop_id,invoice_id,method,amount_minor,collected_branch_id,received_by,received_at,received_on,reference)
+   VALUES($1,$2,$3,'MANUAL_MOBILE',300,$4,$5,$6::timestamptz,$7,'HISTORIC_MOBILE_QA')`,
+   [historicPayment,shop,historicInvoice,branch,cashier,yesterday+'T12:00:00+06:00',yesterday]);
+ const oldReq=(suffix:string,body:object,key=randomUUID())=>app!.inject({method:'POST',
+  url:'/api/shops/'+shop+'/orders/'+historicInvoice+'/payment-correction-review'+suffix,
+  remoteAddress:'10.222.0.4',headers:{cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1','idempotency-key':key},
+  payload:body});
+ const oldBody={paymentId:historicPayment,amountMinor:250,reason:'Old manual collection was recorded too high; no money movement'};
+ const historicPreview=ok(await oldReq('/preview',oldBody));
+ const historicReview=ok(await oldReq('',{...oldBody,reviewOnly:true,snapshotDigest:historicPreview.snapshotDigest}));
+ const historicPost=ok(await oldReq('/'+historicReview.reviewId+'/post',{snapshotDigest:historicPreview.snapshotDigest}));
+ assert.equal(historicPost.netPaidMinor,'50');
+ const {orderReport}=await import('../src/order-delivery-repository.js');
+ const recorded=await scopedTx(shop,tx=>orderReport(tx,shop,today,today));
+ assert.equal(recorded.receivedMinor,-150);
+ assert.equal(recorded.recordedNetFlowMinor,-150);
+ const negativeResponse=await app!.inject({method:'GET',url:'/api/shops/'+shop+'/reports/branch-summary?branchId='+branch+'&from='+today+'&to='+today,
+  remoteAddress:'10.222.0.5',headers:{cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1'}});
+ assert.equal(negativeResponse.statusCode,200,negativeResponse.body);
+ const negativeEvent=negativeResponse.json().financePeriod.events.find((x:any)=>x.kind==='MANUAL_NONCASH_COLLECTION_RECORDED');
+ assert.equal(negativeEvent.branch.minor,'-150');
+ console.log('PASS correction-only later-day signed manual net -150 in order and branch reports, no fake cash out');
 }catch(e){console.error('AGENT_C_CORRECTION_PG18_FAILED',e);process.exitCode=1;
 }finally{await app?.close().catch(()=>undefined);await db.end().catch(()=>undefined);}
