@@ -202,6 +202,13 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
   const [grantActive,setGrantActive]=useState(true);
   const [sourceLocation,setSourceLocation]=useState('');
   const [destinationLocation,setDestinationLocation]=useState('');
+  // A transfer cannot target its own source. Keep a valid alternate
+  // destination selected when source or authorized directory changes.
+  useEffect(()=>{
+    const valid=transferDestinations.filter(l=>l.id!==sourceLocation);
+    if(!valid.some(l=>l.id===destinationLocation))
+      setDestinationLocation(valid[0]?.id??'');
+  },[sourceLocation,destinationLocation,transferDestinations]);
   const [quarantineLocation,setQuarantineLocation]=useState('');
   const [reason,setReason]=useState('');
   const [productId,setProductId]=useState('');
@@ -425,7 +432,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           <option value="">নির্বাচন করুন</option>{locations.filter(l=>l.active&&l.kind!=='QUARANTINE').map(l=>
             <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
         <label>গন্তব্য<select required value={destinationLocation} onChange={e=>setDestinationLocation(e.target.value)}>
-          <option value="">নির্বাচন করুন</option>{transferDestinations.map(l=>
+          <option value="">নির্বাচন করুন</option>{transferDestinations.filter(l=>l.id!==sourceLocation).map(l=>
             <option key={l.id} value={l.id}>{l.name}</option>)}</select></label>
         <label>পণ্য<select required value={productId} onChange={e=>setProductId(e.target.value)}>
           <option value="">নির্বাচন করুন</option>{products.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}
@@ -434,7 +441,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
           onChange={e=>setRequestedBase(e.target.value)}/></label>
         <label className="g16-wide">কারণ<input value={reason} required minLength={5}
           onChange={e=>setReason(e.target.value)}/></label>
-        <button className="primary" disabled={pending||!sourceLocation||sourceLocation===destinationLocation}>
+        <button className="primary" disabled={pending||!sourceLocation||!destinationLocation||sourceLocation===destinationLocation}>
           Transfer request</button>
       </form>
       <div className="g16-scroll"><table><thead><tr><th>তারিখ</th><th>উৎস</th><th>গন্তব্য</th><th>অবস্থা</th><th>পথে</th><th>বিস্তারিত</th></tr></thead>
