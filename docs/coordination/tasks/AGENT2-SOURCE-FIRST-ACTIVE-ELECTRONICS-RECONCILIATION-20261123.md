@@ -71,8 +71,8 @@ Focused new test: `tests/g16-warranty-exact-unit-preflight.test.ts`. It checks e
 
 | Check | Result | Limitation |
 | --- | --- | --- |
-| `node --import tsx --test tests/g16-warranty-exact-unit-preflight.test.ts tests/g10-web-android-client.test.ts` | **15/15 PASS**, 0 failed | Source-focused/transport contract only; not real DB |
-| `npm run typecheck` | **INCOMPLETE** | Tool stopped command at its 30-second command limit; do not claim pass or fail as a compile result |
+| `node --import tsx --test tests/g16-warranty-exact-unit-preflight.test.ts tests/g10-web-android-client.test.ts tests/showroom-emi-signed-correction.test.ts` | **23/23 PASS**, 0 failed (continuation) | Source-focused/transport contract only; not real DB |
+| `npm run typecheck` | **INCOMPLETE** (retried) | Executor forcibly sent SIGTERM at its default 30-second command limit; do not claim pass or fail as a compile result |
 | `npm run build` | **INCOMPLETE** | Same 30-second command limit before build output |
 | PG18 original ACTIVE post/HTTP/concurrency/rollback | **NOT RUN / NO COMPLETION CLAIM** | No integrated Agent 1 + Agent 3 transactional ACTIVE writer to certify; never prove via mock |
 | Chromium changed path | **NOT RUN** | No UI edit in this delta; previous mocked 390px Agent B 6/6 is ancestor evidence, not final-SHA regression |
@@ -100,3 +100,13 @@ Required lock/recheck and receipts, in order:
 - **ACTIVE G16 exchange = BLOCKED** until complete original physical + financial + EMI transaction genuinely commits and reconciles. Advisory GET and legacy G10 POST do not satisfy this.
 - Current delta is an isolated source-correction **candidate** only. A00 alone reviews/merges into canonical A00; **no main merge and no deployment** here.
 - A00 must update the Master Tracker with exact submitted task tip SHA and independent QA, after branch push. No V2 deferral of the already-started exchange or other ongoing V1 functions.
+
+## 8. Agent 2 continuation — original EMI exposure and canonical serial validation
+
+- Re-fetched remote `main`, canonical A00 and relevant task branches on 2026-11-23. A00 remains `4bc3a5cf`; latest `main` remains `24c48d49`. Agent 1 and Agent 3 have newer **unintegrated task-only** source changes; no stock or finance writer was copied or altered here.
+- `readG16WarrantyReplacementPreflightTx` now uses the existing `normalizeSerialNumber` parser, rejecting control-character and invalid serial input rather than trusting a trim/uppercase ad hoc normalization.
+- Added **read-only** `readG16WarrantyOriginalEmiReviewTx` in the existing ACTIVE preflight module. It checks whether the original EMI schema exists, retrieves at most two ACTIVE plans **scoped by shop and original invoice**, detects duplicate active agreements, then uses `readEmiPlan` for the original canonical invoice receivable and signed installment schedule. Results include `originalEmi.schemaReady`, `activePlanId`, `effectiveStatus`, string `remainingDueMinor` and `ownerReconciliationRequired`.
+- `schemaReady:false` is explicit **unknown/unavailable**, never a false claim of no EMI. Any ACTIVE plan (even settled) sets `ownerReconciliationRequired:true` because original invoice returns and revised receivable may affect original signed schedule/history. An absent active plan on an installed schema is distinguished from absent schema.
+- The result is **advisory only**: no payment transfer, refund, stock handback, EMI mutation, new HTTP POST, schema, migration or flag. `postingAllowed:false` is preserved and no G16 ACTIVE writer guard was weakened. The transaction owner must recheck under locks before any eventual POST.
+- Added four focused negative/positive tests: canonical EMI due exposure; missing-schema unknown; duplicate ACTIVE plans; invalid serial control characters. Targeted relevant suites **23/23 PASS**. Typecheck retried, but executor killed it at its fixed default 30 s; cannot claim PASS. No real authenticated PG18 ACTIVE posting, Android hardware, main merge or live deploy.
+- **Handoff:** Agent 1 original G16 serial+location writer and Agent 3 original finance/cash/credit writer must be integrated by A00 in the same original transaction. Agent 2's EMI read must never be substituted for the owner-signed actual cross-invoice EMI settlement. Final ACTIVE status remains **BLOCKED**.

@@ -23,9 +23,10 @@ const actor={shopId:shop,id:'55555555-5555-4555-8555-555555555555',role:'OWNER'}
 const intent={claimId:claim,replacementSerialNumber:'NEW-EXACT',sourceLocationId:location,
   coveragePolicy:'NEW_SALE_TERMS' as const};
 
-function fixture(options:{originalBranch?:string;claimRows?:number;replacementRows?:number}={}){
+function fixture(options:{originalBranch?:string;claimRows?:number;replacementRows?:number;
+  emiSchemaReady?:boolean;emiPlans?:number}={}){
   const statements:string[]=[];
-  const query=async(sql:string)=>{
+  const query=async(sql:string,params:unknown[] = [])=>{
     statements.push(sql);
     // A read-only preflight may take authoritative actor and branch locks but
     // must never issue invoice/stock/refund/claim writes.
@@ -55,6 +56,28 @@ function fixture(options:{originalBranch?:string;claimRows?:number;replacementRo
         id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
         serial_number:'NEW-EXACT',product_id:'99999999-9999-4999-8999-999999999999'
       }];
+    }else if(sql.includes("to_regclass('public.showroom_emi_plans')")){
+      rows=[{ready:options.emiSchemaReady!==false}];
+    }else if(sql.includes('FROM showroom_emi_plans')&&sql.includes('invoice_id=$2')){
+      assert.deepEqual(params,[shop,'77777777-7777-4777-8777-777777777777']);
+      rows=Array.from({length:options.emiPlans??0},(_,i)=>({
+        id:i===0?'dddddddd-dddd-4ddd-8ddd-dddddddddddd':'eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee'
+      }));
+    }else if(sql.includes('FROM showroom_emi_plans')&&sql.includes('id=$2')){
+      rows=[{id:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+        invoice_id:'77777777-7777-4777-8777-777777777777',current_revision:1,status:'ACTIVE',
+        original_total_minor:'1000',original_paid_minor:'200',original_principal_minor:'800',
+        original_frequency:'MONTHLY',original_first_due_on:'2026-11-20',original_installment_count:2}];
+    }else if(sql.includes('FROM invoices i WHERE i.shop_id=$1 AND i.id=$2')){
+      rows=[{id:'77777777-7777-4777-8777-777777777777',total_minor:'1000',
+        paid_minor:'200',payment_sum:'200',legacy_credit:'0',partial_credit:'0',refund_sum:'0',
+        status:'POSTED',tracked_order:true,delivery_stage:'FULFILLED'}];
+    }else if(sql.includes('FROM showroom_emi_revisions')){
+      rows=[{frequency:'MONTHLY',first_due_on:'2026-11-20',installment_count:2,
+        principal_minor:'800',paid_baseline_minor:'200'}];
+    }else if(sql.includes('FROM showroom_emi_installments')){
+      rows=[{installment_no:1,due_on:'2026-11-20',due_minor:'400'},
+        {installment_no:2,due_on:'2026-12-20',due_minor:'400'}];
     }else throw Error('Unexpected preflight query: '+sql.slice(0,120));
     return {rows,rowCount:rows.length};
   };
@@ -91,4 +114,36 @@ test('missing approved exact serial claim remains denied',async()=>{
       'session-hash-1234567890',intent),
     (e:unknown)=>(e as {code?:string}).code==='G16_WARRANTY_APPROVED_ORIGINAL_REQUIRED'
   );
+});
+
+test('ACTIVE original EMI is disclosed from canonical evidence, never transferred as exchange credit',async()=>{
+  const {tx,statements}=fixture({emiPlans:1});
+  const preview=await readG16WarrantyReplacementPreflightTx(tx,actor,'session-hash-1234567890',intent);
+  assert.deepEqual(preview.originalEmi,{
+    schemaReady:true,activePlanId:'dddddddd-dddd-4ddd-8ddd-dddddddddddd',
+    effectiveStatus:'ACTIVE',remainingDueMinor:'800',ownerReconciliationRequired:true
+  });
+  assert.equal(preview.postingAllowed,false);
+  assert.equal(statements.filter(s=>s.includes('FROM showroom_emi_revisions')).length,1);
+});
+
+test('missing original EMI schema is explicit uncertainty, not a false no-debt claim',async()=>{
+  const preview=await readG16WarrantyReplacementPreflightTx(
+    fixture({emiSchemaReady:false}).tx,actor,'session-hash-1234567890',intent);
+  assert.deepEqual(preview.originalEmi,{schemaReady:false,activePlanId:null,
+    effectiveStatus:null,remainingDueMinor:null,ownerReconciliationRequired:true});
+  assert.equal(preview.postingAllowed,false);
+});
+
+test('more than one ACTIVE original EMI plan fails closed before a replacement preview',async()=>{
+  await assert.rejects(()=>readG16WarrantyReplacementPreflightTx(
+    fixture({emiPlans:2}).tx,actor,'session-hash-1234567890',intent),
+    (e:unknown)=>(e as {code?:string}).code==='G16_WARRANTY_EMI_MULTIPLE_ACTIVE_PLANS');
+});
+
+test('replacement serial always uses the canonical physical serial validator',async()=>{
+  await assert.rejects(()=>readG16WarrantyReplacementPreflightTx(
+    fixture().tx,actor,'session-hash-1234567890',
+    {...intent,replacementSerialNumber:'NEW-EXACT'+String.fromCharCode(0)}),
+    (e:unknown)=>(e as {name?:string}).name==='ZodError');
 });
