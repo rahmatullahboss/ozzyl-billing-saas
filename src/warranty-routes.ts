@@ -5,6 +5,7 @@ import {z,ZodError} from 'zod';
 import {shopActor,cookieName,sessionTokenHash,type ShopActor} from './auth.js';
 import {createHash} from 'node:crypto';
 import {scopedTx} from './db.js';
+import {readG16WarrantyReplacementPreflightTx,G16WarrantyPreflightError} from './commerce/exchange-g16-warranty-preflight.js';
 import {
   warrantyId,warrantyPolicyInput,warrantyClaimInput,warrantyStatusInput,
   warrantySearchInput,warrantyClaimFilter,mayTransitionWarrantyClaim,
@@ -132,6 +133,8 @@ async function openExactClaim(tx:PoolClient,actor:ShopActor,request:FastifyReque
 async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
   try{return await run();}
   catch(error){
+    if(error instanceof G16WarrantyPreflightError)
+      return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if(error instanceof WarrantyError)
       return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if(error instanceof ZodError)
@@ -260,6 +263,29 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
       }))};
     },{readOnly:true});
   }));
+
+  // Owner-only advisory replacement preview; never a financial or stock writer.
+  app.get('/api/shops/:shopId/warranty/claims/:claimId/replacement-preflight',
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId,claimId}=claimParams.parse(request.params);
+      const actor=await ownerFromRequest(request,shopId);
+      const query=z.strictObject({
+        replacementSerialNumber:z.string().trim().min(4).max(120),
+        sourceLocationId:warrantyId,
+        coveragePolicy:z.enum(['NEW_SALE_TERMS','REMAINING_ORIGINAL_TERMS']),
+        customerAgreedSubstituteOrUpgrade:z.enum(['true']).optional()
+      }).parse(request.query);
+      reply.header('cache-control','private, no-store');
+      const token=request.cookies[cookieName];
+      return scopedTx(shopId,async tx=>{
+        await recheckWrite(tx,actor);
+        return readG16WarrantyReplacementPreflightTx(tx,actor,token?sessionTokenHash(token):null,{
+          claimId,replacementSerialNumber:query.replacementSerialNumber,
+          sourceLocationId:query.sourceLocationId,coveragePolicy:query.coveragePolicy,
+          ...(query.customerAgreedSubstituteOrUpgrade?{customerAgreedSubstituteOrUpgrade:true as const}:{})
+        });
+      });
+    }));
 
   app.get('/api/shops/:shopId/warranty/claims/:claimId/events',
     (request,reply)=>guarded(reply,async()=>{

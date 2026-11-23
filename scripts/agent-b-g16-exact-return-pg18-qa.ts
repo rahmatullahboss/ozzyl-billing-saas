@@ -410,9 +410,28 @@ try{
    const claim2=await post('/warranty/claims',coverageBody,ownerToken,coverageKey);assert.equal(claim2.statusCode,201,claim2.body);assert.ok(claim2.json().eventId);
    assert.equal((await getOpening(coverageKey)).json().eventId,claim2.json().eventId);
    const path2='/warranty/claims/'+claim2.json().id+'/status';
+    const other=available[1];
+    const preflightPath='/api/shops/'+shop+'/warranty/claims/'+claim2.json().id+
+      '/replacement-preflight?replacementSerialNumber='+encodeURIComponent(other.serialNumber)+
+      '&sourceLocationId='+locationB+'&coveragePolicy=NEW_SALE_TERMS';
+    const getReplacement=(url:string,session=ownerToken)=>http.inject({method:'GET',url,headers:{cookie:'ozzyl_session='+session}});
+    assert.equal((await getReplacement(preflightPath)).statusCode,409);
    assert.equal((await post(path2,{status:'REPLACEMENT_APPROVED',note:'Replacement approved, physical issue pending'})).statusCode,200);
+    const preview=await getReplacement(preflightPath);assert.equal(preview.statusCode,200,preview.body);
+    assert.equal(preview.json().eligible,true);assert.equal(preview.json().advisoryOnly,true);
+    assert.equal(preview.json().postingAllowed,false);
+    assert.equal(preview.json().claimId,claim2.json().id);
+    assert.equal(preview.json().originalInvoiceId,invoice);
+    assert.equal(preview.json().originalInvoiceLineId,line);
+    assert.equal(preview.json().originalSerialUnitId,chosen.id);
+    assert.equal(preview.json().replacementSerialUnitId,other.id);
+    assert.equal(preview.headers['cache-control'],'private, no-store');
+    assert.equal((await getReplacement(preflightPath,cashierToken)).statusCode,403);
+    assert.equal((await getReplacement(preflightPath.replace('replacementSerialNumber='+encodeURIComponent(other.serialNumber),'replacementSerialNumber='+encodeURIComponent(chosen.serialNumber)))).statusCode,409);
+    assert.equal((await getReplacement(preflightPath.replace('sourceLocationId='+locationB,'sourceLocationId='+locationA))).statusCode,409);
    const fakeDone=await post(path2,{status:'RESOLVED',note:'Replacement not physically issued'});assert.equal(fakeDone.statusCode,409,fakeDone.body);
    assert.equal((await post(path2,{status:'REJECTED',note:'Customer declined replacement'})).statusCode,200);
+    assert.equal((await getReplacement(preflightPath)).statusCode,409);
    const returned=await post(retPath,retBody);assert.equal(returned.statusCode,201,returned.body);await balance(2,0,2,0,0);
    assert.equal((await post('/warranty/serial-claims',{serialUnitId:chosen.id,complaint:'Returned item no longer eligible'})).statusCode,404);
    const oldCoverageReplay=await post('/warranty/claims',coverageBody,ownerToken,coverageKey);assert.equal(oldCoverageReplay.statusCode,200,oldCoverageReplay.body);assert.equal(oldCoverageReplay.json().eventId,claim2.json().eventId);
