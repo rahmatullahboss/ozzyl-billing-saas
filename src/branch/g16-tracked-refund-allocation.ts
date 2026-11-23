@@ -33,8 +33,8 @@ export async function resolveTrackedRefundAllocationTx(tx:PoolClient,shop:string
  FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,invoiceId])).rows[0];
  if(!history?.valid)return orderFail('G16_REFUND_ALLOCATION_HISTORY_INCOMPLETE','Original refund history incomplete',409);
  const {rows}=await tx.query<Source>(`SELECT p.id AS "paymentId",
- (p.amount_minor-COALESCE((SELECT sum(a.amount_minor) FROM g16_refund_payment_allocations a WHERE a.shop_id=p.shop_id AND a.payment_id=p.id),0))::text AS "remainingMinor",
+ (p.amount_minor-COALESCE((SELECT sum(a.amount_minor) FROM g16_refund_payment_allocations a WHERE a.shop_id=p.shop_id AND a.payment_id=p.id),0)-COALESCE((SELECT SUM(-c.amount_minor) FROM invoice_payments c WHERE c.shop_id=p.shop_id AND (to_jsonb(c)->>'g16_correction_source_payment_id')=p.id::text),0))::text AS "remainingMinor",
  (p.collected_branch_id IS NOT NULL AND p.received_at IS NOT NULL AND p.received_by IS NOT NULL AND p.method IN('CASH','MANUAL_BANK','MANUAL_MOBILE')) AS valid
- FROM invoice_payments p WHERE p.shop_id=$1 AND p.invoice_id=$2 ORDER BY p.id`,[shop,invoiceId]);
+ FROM invoice_payments p WHERE p.shop_id=$1 AND p.invoice_id=$2 AND p.amount_minor>=0 ORDER BY p.id`,[shop,invoiceId]);
  return exactTrackedRefundAllocation(rows,refundMinor);
 }

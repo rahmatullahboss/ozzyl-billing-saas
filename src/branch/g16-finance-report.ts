@@ -34,6 +34,12 @@ const nonnegative=(value:unknown):bigint=>{
     g16Fail('G16_FIN_NEGATIVE_OR_NONINTEGER_TOTAL');
   return BigInt(text);
 };
+/** The recorded manual collection can be negative in a correction-only window. */
+const signedRecorded=(value:unknown):bigint=>{
+ const v=String(value);
+ if(! /^-?(0|[1-9]\d*)$/.test(v)||v==='-0')g16Fail('G16_FIN_INVALID_RECORDED_TOTAL');
+ return BigInt(v);
+};
 export function g16CheckFinanceTotals(row:Record<string,unknown>):G16FinanceTotals{
   const keys=['issuedMinor','grossBeforeDiscountMinor','discountMinor','dueMinor',
     'netSalesMinor','collectedMinor','refundedMinor',
@@ -43,7 +49,7 @@ export function g16CheckFinanceTotals(row:Record<string,unknown>):G16FinanceTota
     'cashDrawerCollectedMinor','shiftCount','cashRefundRecordedMinor',
     'cashRefundPayableMinor','cashRefundDisbursedMinor','issuedCount','voidedCount',
     'voidsProcessedCount'] as const;
-  const amounts=Object.fromEntries(keys.map(k=>[k,nonnegative(row[k]).toString()])) as
+  const amounts=Object.fromEntries(keys.map(k=>[k,(k==='collectedMinor'||k==='manualNoncashCollectionRecordedMinor'?signedRecorded(row[k]):nonnegative(row[k])).toString()])) as
     Record<typeof keys[number],string>;
   const issues=nonnegative(row.invalidInvoiceCount);
   // Invoices already include discounts. Subtracting discount from issuedMinor

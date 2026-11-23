@@ -26,7 +26,7 @@ export function splitRecordedExchangeMethods(methods:FlowMethod[]):{
   const actual:FlowMethod[]=[];
   let internal=0n,physical=0n;
   for(const row of methods){
-    if(!Number.isSafeInteger(row.totalMinor)||row.totalMinor<0)
+    if(!Number.isSafeInteger(row.totalMinor)|| (row.totalMinor<0&& !['MANUAL_BANK','MANUAL_MOBILE'].includes(row.method)))
       throw Error('REPORT_AMOUNT_INVALID');
     if(row.method==='EXCHANGE_CREDIT')internal+=BigInt(row.totalMinor);
     else if(['CASH','MANUAL_MOBILE','MANUAL_BANK'].includes(row.method)){
@@ -41,7 +41,7 @@ export function splitRecordedExchangeMethods(methods:FlowMethod[]):{
 }
 const safeTotal=(methods:FlowMethod[]):number=>
   reportMinor(methods.reduce((total,m)=>{
-    if(!Number.isSafeInteger(m.totalMinor)||m.totalMinor<0)
+    if(!Number.isSafeInteger(m.totalMinor)||(m.totalMinor<0&&!['MANUAL_BANK','MANUAL_MOBILE'].includes(m.method)))
       throw new Error('REPORT_AMOUNT_INVALID');
     return total+BigInt(m.totalMinor);
   },0n));
@@ -59,7 +59,7 @@ export function recordedFlowFromSnapshot(
   internalCreditReleasedMinor=0
 ):RecordedFlow{
   if(!Number.isSafeInteger(collectedMinor)||!Number.isSafeInteger(refundedMinor)||
-    collectedMinor<0||refundedMinor<0)
+    (collectedMinor<0&&!collectionsByMethod.some(x=>x.totalMinor<0&&['MANUAL_BANK','MANUAL_MOBILE'].includes(x.method)))||refundedMinor<0)
     throw new Error('REPORT_AMOUNT_INVALID');
   if(collectionsByMethod.some(x=>x.method==='EXCHANGE_CREDIT')||
     refundsByMethod.some(x=>x.method==='EXCHANGE_CREDIT'))

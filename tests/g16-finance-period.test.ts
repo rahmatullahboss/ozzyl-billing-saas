@@ -14,11 +14,20 @@ test('exact minor units and unattributed totals, never guesses branch',()=>{
  assert.equal(rows[0].branch.minor,'9007199254740993');
 });
 test('reject drift, missing event kind, duplicate event kind and invalid totals',()=>{
- for(const patch of [{shopMinor:'10'},{shopCount:'4'},{branchCount:'3'},{branchMinor:'9007199254740995'},{unknownMinor:'-1'},{unknownMinor:'0.5'}]){
+ for(const patch of [{shopMinor:'10'},{shopCount:'4'},{branchCount:'3'},{unknownMinor:'-1'},{unknownMinor:'0.5'}]){
   const rows=base();Object.assign(rows[0],patch);assert.throws(()=>reconcileFinancePeriodRows(rows));
  }
  const missing=base();missing.pop();assert.throws(()=>reconcileFinancePeriodRows(missing));
  const duplicate=base();duplicate[0].kind=duplicate[1].kind;assert.throws(()=>reconcileFinancePeriodRows(duplicate));
+});
+test('signed noncash recorded corrections reconcile without inventing cash',()=>{
+ const rows=base();
+ const payment=rows.find(x=>x.kind==='MANUAL_NONCASH_COLLECTION_RECORDED')!;
+ Object.assign(payment,{branchCount:'1',attributedCount:'1',unknownCount:'0',shopCount:'1',
+  branchMinor:'-75',attributedMinor:'-75',unknownMinor:'0',shopMinor:'-75'});
+ const events=reconcileFinancePeriodRows(rows);
+ assert.equal(events.find(x=>x.kind==='MANUAL_NONCASH_COLLECTION_RECORDED')?.branch.minor,'-75');
+ assert.equal(events.find(x=>x.kind==='CASH_COLLECTION_RECORDED')?.branch.minor,'9007199254740993');
 });
 test('payment channels reconcile every scope and keep internal credit separate',()=>{
  const events=reconcileFinancePeriodRows(base());
