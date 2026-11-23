@@ -3,7 +3,7 @@
   "baseMain": "bf792fff7ca4bcc079bc652b1770ef7f2d347340",
   "status": "QA_ONLY_NOT_ADMITTED",
   "baselineLedgerEntries": 87,
-  "scope": "QA-only 109 ordered candidates: preserved exact 107 original prefix, append Agent 3 narrowly scoped canonical noncash payment correction #108 and Agent 4 manual pharmacy recall contact receipt #109. No original 87 migration changes or production admission.",
+  "scope": "QA-only 110 candidate ordered manifest; original prefix #1–107 unchanged, #108 previously UNADMITTED noncash writer amended by Agent 3 to deny reuse of method-review; #109 manual recall contact unchanged, #110 original journal equal/opposite method reclassification. Registered 87 migration bytes unchanged; no LIVE admission.",
   "g10": {
     "status": "HOLD",
     "reason": "Original 103 embeds BEGIN/COMMIT; pinned atomic derivative and 102 passed separate populated 73-schema staging/rollback and ACTIVE denial QA. Not included in this ordered manifest or admitted; actual ACTIVE posting and independent certification pending.",
@@ -656,13 +656,19 @@
     {
       "order": 108,
       "path": "sql/candidates/g16_payment_correction_non_cash_posting_UNNUMBERED.sql",
-      "sha256": "7fbf53fa3c4357651a88fc216c5a257c2c9fbf435384bb35af74fb47ce236ccc",
+      "sha256": "8053864da0d994d990027932f5b03ba2738b0d837516e75ef075d64e9f05c64f",
       "admission": "NOT_ADMITTED"
     },
     {
       "order": 109,
       "path": "sql/candidates/agent4_pharmacy_recall_manual_contact_UNNUMBERED.sql",
       "sha256": "08059aedc222b05aa15d5daff2ee4a44442f3901d2fea0fbb57bf0f887824437",
+      "admission": "NOT_ADMITTED"
+    },
+    {
+      "order": 110,
+      "path": "sql/candidates/g16_payment_method_reclassification_UNNUMBERED.sql",
+      "sha256": "c3fb05b01f259f7a69183a7275e0589cd62c813a1cf92b494af05513c873c109",
       "admission": "NOT_ADMITTED"
     }
   ]
