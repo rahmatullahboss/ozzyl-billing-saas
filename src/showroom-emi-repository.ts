@@ -190,23 +190,32 @@ export async function readEmiPlan(tx:EmiTx,shop:string,planId:string,asOf=dhakaT
   // the owner must explicitly reschedule from the actual canonical receivable.
   let reconciliation:ReturnType<typeof reconcileShowroomEmi>|null=null;
   let reviewRequired=false;
-  try{reconciliation=reconcileShowroomEmi(initialRows,{
+  // A fully returned invoice has no collectible installment. Preserve the
+  // original signed rows without fabricating historical payment allocation.
+  let closedHistorical=f.adjustedTotalMinor===0&&f.returnCreditMinor>0;
+  if(!closedHistorical)try{reconciliation=reconcileShowroomEmi(initialRows,{
     principalMinor:principal,baselinePaidMinor:base,
     netPaidMinor:f.netPaidMinor,remainingDueMinor:f.remainingDueMinor
   },asOf);}
   catch(e){
     if(!(e instanceof RangeError))throw e;
-    if(f.netPaidMinor<base&&f.remainingDueMinor>principal&&
+    // A physically returned, fully credited original EMI can refund its entire
+    // old downpayment. The original baseline is immutable, but no active due
+    // or paid installment may be inferred from the now-zero receivable.
+    if(f.remainingDueMinor===0&&(plan.status==='CANCELLED'||
+        f.invoiceStatus==='REFUNDED'||f.invoiceStatus==='VOIDED'||
+        f.adjustedTotalMinor===0))closedHistorical=true;
+    else if(f.netPaidMinor<base&&f.remainingDueMinor>principal&&
         f.invoiceStatus==='POSTED'&&plan.status==='ACTIVE')reviewRequired=true;
     else emiFail('EMI_REVIEW_REQUIRED',e.message,409);
   }
   // No falsely allocated installment, overdue notice or invented paid flag
   // while the signed agreement cannot represent the original invoice balance.
-  const rows:EmiRow[]=reviewRequired?initialRows.map(x=>({...x,paidMinor:0,
-    remainingMinor:0,status:'REVIEW_REQUIRED',paymentState:'UNPAID' as const,
-    overdueDays:0})):reconciliation!.installments;
-  const remaining=reviewRequired?f.remainingDueMinor:reconciliation!.remainingMinor;
-  const overdue=reviewRequired?0:reconciliation!.overdueMinor;
+  const rows:EmiRow[]=reviewRequired||closedHistorical?initialRows.map(x=>({...x,paidMinor:0,
+    remainingMinor:0,status:reviewRequired?'REVIEW_REQUIRED':plan.status==='CANCELLED'?'CANCELLED':'RETURNED',
+    paymentState:'UNPAID' as const,overdueDays:0})):reconciliation!.installments;
+  const remaining=reviewRequired?f.remainingDueMinor:closedHistorical?0:reconciliation!.remainingMinor;
+  const overdue=reviewRequired||closedHistorical?0:reconciliation!.overdueMinor;
   const status:EmiDetail['effectiveStatus']=plan.status==='CANCELLED'?'CANCELLED':
     f.invoiceStatus==='VOIDED'?'VOIDED':f.invoiceStatus==='REFUNDED'||f.adjustedTotalMinor===0?'RETURNED':
     reviewRequired?'REVIEW_REQUIRED':f.remainingDueMinor===0?'SETTLED':'ACTIVE';

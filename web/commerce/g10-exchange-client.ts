@@ -5,6 +5,7 @@
  * A00 owns route registration and authenticated quote provisioning.
  */
 export type G10ExchangeRole='OWNER'|'CASHIER';
+export type G10EmiSignedTerms={frequency:'WEEKLY'|'MONTHLY';firstDueOn:string;installmentCount:number;reason:string};
 export type G10ExchangeDraft={
   originalInvoiceId:string;
   originalInvoiceLineId:string;
@@ -27,6 +28,7 @@ export type G10ExchangeDraft={
   physicalCashShiftId?:string;
   ownerConfirmedPhysicalCashHandover?:boolean;
   physicalCashRefundReference?:string;
+  emi?:{originalReschedule?:G10EmiSignedTerms;replacementAgreement?:G10EmiSignedTerms};
 };
 export type G10PackOption={physicalId:string;factor:number;kind:'BOX'|'CARTON'};
 export type G10PackPageCursor={originalPackAfterId?:string;replacementPackAfterId?:string};
@@ -74,6 +76,7 @@ export type G10CommitReceipt={
   externalReversalExecuted:false;
   physicalCashPayoutId?:string|null;
   physicallyDisbursedCashMinor?:string;
+  emi?:{originalInvoiceId:string;replacementInvoiceId:string;originalEmiPlanId:string|null;originalAgreementAction:'NONE'|'RESCHEDULED'|'CANCELLED';replacementEmiPlanId:string|null;originalRemainingDueMinor:string;replacementRemainingDueMinor:string;internalCreditMinor:string;externalPaymentTransferExecuted:false};
   replayed:boolean;
 };
 export type G10ReceiptLookup={committed:false}|{committed:true;receipt:G10CommitReceipt;allocationId:string};
@@ -100,7 +103,8 @@ export function g10DraftFingerprint(draft:G10ExchangeDraft):string{
     packIds(draft.originalPhysicalPackIds),packIds(draft.replacementPhysicalPackIds),
     draft.replacementQuantity,draft.reason,
     draft.returnRestockable,draft.originalReturnInspected,
-    serialKeys(draft.originalSerialNumbers),serialKeys(draft.replacementSerialNumbers),draft.warrantyReplacement??null
+    serialKeys(draft.originalSerialNumbers),serialKeys(draft.replacementSerialNumbers),draft.warrantyReplacement??null,
+    draft.emi??null
   ]);
 }
 export function g10PostingBlocker(input:{
@@ -134,6 +138,14 @@ export function g10PostingBlocker(input:{
   const originalSerials=serialKeys(draft.originalSerialNumbers),replacementSerials=serialKeys(draft.replacementSerialNumbers);
   const validSet=(keys:string[],required:boolean,quantity:string)=>keys.length===(required?Number(quantity):0)&&keys.length<=50&&keys.every(s=>s.length>=4&&s.length<=120&&[...s].every(c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)!==127))&&new Set(keys).size===keys.length;
   if(!validSet(originalSerials,quote.serialRequirements?.original===true,draft.returnedQuantity)||!validSet(replacementSerials,quote.serialRequirements?.replacement===true,draft.replacementQuantity))return 'G10_SERIAL_EXACT_QUANTITY_REQUIRED';
+  for(const signed of [draft.emi?.originalReschedule,draft.emi?.replacementAgreement]){
+    if(!signed)continue;
+    if(!['WEEKLY','MONTHLY'].includes(signed.frequency)||
+       !/^\d{4}-\d{2}-\d{2}$/.test(signed.firstDueOn)||
+       !Number.isSafeInteger(signed.installmentCount)||signed.installmentCount<1||
+       signed.installmentCount>60||signed.reason.trim().length<8||signed.reason.trim().length>300)
+      return 'G10_EMI_SIGNED_TERMS_REQUIRED';
+  }
   if(originalSerials.some(s=>replacementSerials.includes(s)))return 'G10_SERIAL_REPLACEMENT_REQUIRES_DIFFERENT_UNIT';
   if(quote.serialSelectionVerified===false&&(originalSerials.length||replacementSerials.length))return 'G10_SERIAL_REQUOTE_REQUIRED';
   if(draft.warrantyReplacement?.coveragePolicy==='REMAINING_ORIGINAL_TERMS'&&quote.warrantyCarryoverReady!==true)return 'G10_WARRANTY_CARRYOVER_SCHEMA_PENDING';
@@ -209,7 +221,8 @@ export function g10AtomicBody(draft:G10ExchangeDraft,quote:G10ServerQuote){
       physicalCashRefundReference:draft.physicalCashRefundReference!.trim()
     }:{}),
     returnRestockable:draft.returnRestockable,
-    originalReturnInspected:true as const
+    originalReturnInspected:true as const,
+    ...(draft.emi?{emi:draft.emi}:{})
   };
 }
 async function parseResponse(r:Response){
