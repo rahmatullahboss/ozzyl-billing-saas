@@ -22,8 +22,16 @@ const build=(planId:string,invoiceId:string,name:string)=>({
   overdueMinor:0,remainingMinor:5000,reminderEligible:true,
   customer:{customerId:invoiceId,name,phone:'01711111111',invoiceNumber:planId===planA?'000150':'000151'}
 });
-const a=build(planA,invoiceA,'Amina Begum'),b=build(planB,invoiceB,'Rahim Ali');
-const history={planId:planA,revisions:[{
+const originalA=build(planA,invoiceA,'Amina Begum');
+const a={...originalA,finances:{...originalA.finances,returnCreditMinor:1000,refundMinor:1000,
+  adjustedTotalMinor:9000,netPaidMinor:4000}},b=build(planB,invoiceB,'Rahim Ali');
+const history={planId:planA,money:{invoiceId:invoiceA,
+  payments:[{id:'00000000-0000-4000-8000-000000000080',on:'2026-11-16',method:'CASH',amountMinor:5000}],
+  returns:[{id:'00000000-0000-4000-8000-000000000081',kind:'PARTIAL',at:'2026-11-16T00:00:00.000Z',creditMinor:1000}],
+  refunds:[{id:'00000000-0000-4000-8000-000000000082',at:'2026-11-16T00:00:00.000Z',method:'EXCHANGE_CREDIT',amountMinor:1000}],
+  originalExchange:{allocationId:'00000000-0000-4000-8000-000000000083',replacementInvoiceId:invoiceB,internalCreditMinor:1000},replacementExchange:null,
+  totals:{paymentMinor:5000,physicalCollectedMinor:5000,noncashExchangeReceivedMinor:0,
+    returnCreditMinor:1000,refundMinor:1000,physicalRefundMinor:0,noncashExchangeRefundMinor:1000,remainingDueMinor:5000}},revisions:[{
   revisionNo:1,frequency:'MONTHLY',firstDueOn:'2026-12-16',
   installmentCount:2,principalMinor:8000,paidBaselineMinor:2000,
   reason:'Original agreement',createdAt:'2026-11-16T00:00:00Z',
@@ -47,22 +55,33 @@ test.beforeAll(async()=>{
  base='http://127.0.0.1:'+(server.httpServer?.address() as AddressInfo).port;
 });
 test.afterAll(async()=>{await server?.close();});
+const cancellations:Array<{key:string;body:unknown}>=[];
 test.beforeEach(async({page})=>{
+ cancellations.length=0;
+ let cancelled=false;
  await page.route('**/api/shops/**',async route=>{
   const url=new URL(route.request().url()),p=url.pathname;
   const ok=(data:unknown,status=200)=>route.fulfill({status,contentType:'application/json',body:JSON.stringify(data)});
   if(p.endsWith('/receipt-settings'))return ok({defaultPaper:'POS80'});
   if(p.endsWith('/showroom-emi/report'))return ok(report);
-  if(p.endsWith('/showroom-emi/'+planA+'/history')||p.endsWith('/showroom-emi/'+planB+'/history'))return ok(history);
+  if(p.endsWith('/showroom-emi/'+planA+'/history')||p.endsWith('/showroom-emi/'+planB+'/history'))return ok({...history,events:cancelled?[...history.events,{action:'CANCELLED',reason:'Customer contract ending',createdAt:'2026-11-23T00:00:00Z'}]:history.events});
+  if(p.endsWith('/showroom-emi/'+planA+'/cancel')&&route.request().method()==='POST'){
+    const body=route.request().postDataJSON();
+    const key=route.request().headers()['idempotency-key'];
+    expect(key).toMatch(/^[A-Za-z0-9_-]{16,100}$/);
+    expect(body).toEqual({reason:'Customer contract ending'});
+    cancellations.push({key,body});cancelled=true;
+    return ok({...a,planStatus:'CANCELLED',effectiveStatus:'CANCELLED',replayed:false});
+  }
   if(p.endsWith('/invoices/'+invoiceB+'/showroom-emi'))return ok({items:[b]});
-  if(p.endsWith('/showroom-emi/'+planA))return ok(a);
+  if(p.endsWith('/showroom-emi/'+planA))return ok(cancelled?{...a,planStatus:'CANCELLED',effectiveStatus:'CANCELLED'}:a);
   if(p.endsWith('/showroom-emi/'+planB))return ok(b);
   if(p.endsWith('/orders/'+invoiceA)||p.endsWith('/orders/'+invoiceB)){
     const plan=p.endsWith(invoiceA)?a:b;
     return ok({order:{invoiceId:plan.invoiceId,invoiceNumber:plan.customer.invoiceNumber,
       customerName:plan.customer.name,customerPhone:plan.customer.phone},
       payments:[{id:'00000000-0000-4000-8000-000000000080',receivedOn:'2026-11-16',
-        method:'CASH',amountMinor:1000}],handovers:[]});
+        method:'CASH',amountMinor:5000}],handovers:[]});
   }
   if(p.endsWith('/showroom-emi')){
     const q=url.searchParams.get('q')??'';
@@ -95,4 +114,49 @@ test('exact invoice focus works when plan is not on current page',async({page})=
 test('cashier UI cannot open EMI owner dashboard',async({page})=>{
  await page.goto(pageUrl('?role=cashier'));
  await expect(page.locator('.emi-page')).toHaveCount(0);
+});
+
+test('390px owner sees canonical return versus physical refund; cancellation preserves invoice due',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.goto(pageUrl());
+ await page.locator('.emi-list-item').first().click();
+ await expect(page.getByText('রিটার্ন ও এক্সচেঞ্জ সমন্বয়')).toBeVisible();
+ await expect(page.getByRole('region',{name:'Canonical EMI financial history'})).toContainText('এক্সচেঞ্জ ক্রেডিট বাদে রিফান্ড রেকর্ড');
+ await expect(page.getByRole('region',{name:'Canonical EMI financial history'})).toContainText('৳0');
+ await page.getByRole('button',{name:'কিস্তি চুক্তি বাতিল'}).click();
+ await expect(page.getByText('এতে কোনো রিফান্ড বা মূল ইনভয়েসের বকেয়া মুছে যাবে না।')).toBeVisible();
+ const send=page.getByRole('button',{name:'বাতিল নিশ্চিত করুন'});
+ await expect(send).toBeDisabled();
+ await page.getByLabel('Reason',{exact:false}).count(); // local-language form also has reason field
+ await page.locator('.emi-cancel-control textarea').fill('Customer contract ending');
+ await page.locator('.emi-cancel-control input[type=checkbox]').check();
+ await expect(send).toBeEnabled();
+ await send.click();
+ await expect(page.getByText('কিস্তি চুক্তি বাতিল হয়েছে। মূল বিলের বকেয়া অপরিবর্তিত।')).toBeVisible();
+ await expect(page.locator('.emi-totals')).toContainText('৳50');
+ await expect(page.locator('.emi-detail')).toContainText('CANCELLED');
+ expect(cancellations).toHaveLength(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+test('EMI PDF statement refreshes canonical evidence and blocks stale payment mismatch',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ await page.addInitScript(()=>{
+   (window as Window&{__emiPrintCount?:number}).__emiPrintCount=0;
+   window.print=()=>{(window as Window&{__emiPrintCount?:number}).__emiPrintCount!++;};
+ });
+ await page.goto(pageUrl());
+ await page.locator('.emi-list-item').first().click();
+ const print=page.getByRole('button',{name:'বিবরণী প্রিন্ট / PDF'});
+ await expect(print).toBeEnabled();
+ await print.click();
+ await page.waitForFunction(()=>(window as Window&{__emiPrintCount?:number}).__emiPrintCount===1);
+ await expect(page.locator('.emi-statement-print')).toContainText('রিটার্ন ক্রেডিট');
+ await page.route('**/api/shops/**/orders/'+invoiceA,async route=>route.fulfill({json:{
+   order:{invoiceId:invoiceA,invoiceNumber:'000150',customerName:'Amina Begum',customerPhone:'01711111111'},
+   payments:[{id:'00000000-0000-4000-8000-000000000080',receivedOn:'2026-11-16',
+     method:'CASH',amountMinor:4999}],handovers:[]
+ }}));
+ await print.click();
+ await expect(page.getByRole('alert')).toContainText('প্রিন্ট বন্ধ আছে');
+ expect(await page.evaluate(()=>(window as Window&{__emiPrintCount?:number}).__emiPrintCount)).toBe(1);
 });

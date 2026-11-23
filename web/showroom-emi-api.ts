@@ -23,7 +23,17 @@ export type EmiDetail={
   customer?:{customerId:string|null;name:string;phone:string;invoiceNumber:string};
 };
 export type EmiList={items:EmiDetail[];limit:number;offset:number;total:number;hasNext:boolean;query:string};
-export type EmiHistory={planId:string;revisions:Array<{
+export type EmiMoneyHistory={invoiceId:string;
+  payments:Array<{id:string;on:string|null;method:string;amountMinor:number}>;
+  returns:Array<{id:string;kind:'FULL'|'PARTIAL';at:string;creditMinor:number}>;
+  refunds:Array<{id:string;at:string;method:string;amountMinor:number}>;
+  originalExchange:null|{allocationId:string;replacementInvoiceId:string;internalCreditMinor:number};
+  replacementExchange:null|{allocationId:string;originalInvoiceId:string;internalCreditMinor:number};
+  totals:{paymentMinor:number;physicalCollectedMinor:number;noncashExchangeReceivedMinor:number;
+    returnCreditMinor:number;refundMinor:number;physicalRefundMinor:number;noncashExchangeRefundMinor:number;
+    remainingDueMinor:number};
+};
+export type EmiHistory={planId:string;money?:EmiMoneyHistory;revisions:Array<{
   revisionNo:number;frequency:EmiFrequency;firstDueOn:string;installmentCount:number;
   principalMinor:number;paidBaselineMinor:number;reason:string;createdAt:string;
   installments:Array<{installmentNo:number;dueOn:string;dueMinor:number}>;
@@ -63,6 +73,10 @@ export const collectEmi=(shopId:string,planId:string,
 export const rescheduleEmi=(shopId:string,planId:string,terms:EmiTerms,reason:string,key:string)=>
   orderApi<EmiDetail&{replayed?:boolean}>(shopId,base+'/'+encodeURIComponent(planId)+'/reschedule',
     {method:'POST',body:{...terms,reason},key});
+
+export const cancelEmi=(shopId:string,planId:string,reason:string,key:string)=>
+  orderApi<EmiDetail&{replayed?:boolean}>(shopId,base+'/'+encodeURIComponent(planId)+'/cancel',
+    {method:'POST',body:{reason},key});
 
 export function validateEmiTerms(terms:EmiTerms):string|null{
   if(terms.frequency!=='WEEKLY'&&terms.frequency!=='MONTHLY')return 'frequency';
