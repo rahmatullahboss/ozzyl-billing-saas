@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import './pharmacy-custody.css';
+import {verifyPharmacyBulkHoldReply,type PharmacyBulkHoldBody} from './pharmacy-bulk-hold-evidence.js';
 
 type Product={id:string;name:string;legal_class:string;enabled:boolean;
   physical_base:string;saleable_base:string;quarantine_base:string;
@@ -63,6 +64,10 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const [relocationRetry,setRelocationRetry]=useState(false);
   const relocationAttempt=useRef<{lotId:string;key:string;body:{sourceLocationId:string;destinationLocationId:string;sourceRevision:string;pieces:string;reason:string;evidenceReference:string}}|null>(null);
   const [credentialReference,setCredentialReference]=useState('');
+  const [bulkSelected,setBulkSelected]=useState<string[]>([]);
+  const [bulkConfirmed,setBulkConfirmed]=useState(false);
+  const [bulkRetry,setBulkRetry]=useState(false);
+  const bulkAttempt=useRef<{key:string;body:PharmacyBulkHoldBody}|null>(null);
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
   const [error,setError]=useState(''),[notice,setNotice]=useState('');
   const [custodyReady,setCustodyReady]=useState(false);
@@ -112,8 +117,11 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
   const chosen=lots.find(l=>l.id===batchId);
   const allowedHold=chosen?.location_hold_required?chosen.location_hold_kinds??[]:['RECALL','QUARANTINE','EXPIRE_HOLD'];
   const holdKindAllowed=allowedHold.includes(kind);
+  const bulkEligible=lots.filter(l=>l.location_hold_required&&l.location_hold_ready&&
+    l.source_location_id&&l.location_hold_kinds?.includes(kind));
+  const bulkEligibleSet=new Set(bulkEligible.map(l=>l.id));
   async function sendMutation(path:string,body:object,success:string){
-    if(submitting.current||relocationRetry)return;
+    if(submitting.current||relocationRetry||bulkRetry)return;
     submitting.current=true;setBusy(true);setError('');setNotice('');
     const signature=path+JSON.stringify(body);
     try{
@@ -129,10 +137,38 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     finally{submitting.current=false;setBusy(false);}
   }
   function hold(event:React.FormEvent){
-    event.preventDefault();if(!chosen||!custodyReady||!holdReady||(chosen.location_hold_required&&(!chosen.location_hold_ready||!holdKindAllowed)))return;
+    event.preventDefault();if(bulkRetry||!chosen||!custodyReady||!holdReady||(chosen.location_hold_required&&(!chosen.location_hold_ready||!holdKindAllowed)))return;
     void sendMutation('/lots/'+encodeURIComponent(chosen.id)+'/hold',
       {kind,reason:reason.trim(),evidenceReference:evidenceReference.trim(),...(chosen.location_hold_required?{locationId:chosen.source_location_id}:{})},
       'Lot restriction recorded; this does not create a sale or change physical stock.');
+  }
+  async function bulkHold(){
+    if(submitting.current||relocationRetry||busy||!custodyReady||!holdReady)return;
+    if(!bulkAttempt.current){
+      const ids=[...new Set(bulkSelected)].filter(id=>bulkEligibleSet.has(id));
+      if(!bulkConfirmed||ids.length<1||ids.length>25||ids.length!==bulkSelected.length||
+        reason.trim().length<8||evidenceReference.trim().length<8)return;
+      const selected=bulkEligible.filter(l=>ids.includes(l.id));
+      if(selected.length!==ids.length||selected.some(l=>!l.source_location_id))return;
+      bulkAttempt.current={key:makeKey(),body:{kind,reason:reason.trim(),
+        evidenceReference:evidenceReference.trim(),lots:selected.map(l=>({batchId:l.id,locationId:l.source_location_id!}))}};
+    }
+    const pendingAttempt=bulkAttempt.current;
+    submitting.current=true;setBusy(true);setBulkRetry(true);setError('');setNotice('');
+    try{
+      const raw=await api<unknown>(root+'/lots/bulk-hold','POST',pendingAttempt.body,pendingAttempt.key);
+      verifyPharmacyBulkHoldReply(pendingAttempt.body,raw);
+      bulkAttempt.current=null;setBulkRetry(false);setBulkSelected([]);setBulkConfirmed(false);
+      setNotice('Selected pharmacy lots restricted. Physical segregation still required; stock and money unchanged.');
+      await refresh().catch(()=>setNotice('Restriction recorded; reload the inventory list to view updated lots.'));
+    }catch(e){
+      setError((e as Error).message);
+      const status=(e as {status?:number}).status;
+      if(status&&status>=400&&status<500&&status!==408&&status!==429){
+        bulkAttempt.current=null;setBulkRetry(false);setBulkConfirmed(false);
+        await refresh().catch(()=>{});
+      }
+    }finally{submitting.current=false;setBusy(false);}
   }
   async function relocate(event:React.FormEvent){
     event.preventDefault();if(submitting.current||!chosen||!custodyReady)return;
@@ -213,20 +249,40 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
     <div className="pharmacy-forms">
       <form onSubmit={hold}>
         <h4>Recall / Quarantine / Expiry Hold</h4>
-        <label>Restriction<select value={kind} disabled={!custodyReady||!holdReady||busy}
-          onChange={e=>setKind(e.target.value as typeof kind)}>
+        <label>Restriction<select value={kind} disabled={!custodyReady||!holdReady||busy||bulkRetry}
+          onChange={e=>{setKind(e.target.value as typeof kind);setBulkSelected([]);setBulkConfirmed(false);}}>
           <option value="RECALL" disabled={!allowedHold.includes('RECALL')}>Recall — irreversible hold</option>
           <option value="QUARANTINE" disabled={!allowedHold.includes('QUARANTINE')}>Quarantine</option>
           <option value="EXPIRE_HOLD" disabled={!allowedHold.includes('EXPIRE_HOLD')}>Expired stock hold</option>
         </select></label>
         <label>Inspection / restriction reason
-          <textarea required minLength={8} maxLength={300} value={reason}
+          <textarea required minLength={8} maxLength={300} value={reason} disabled={busy||bulkRetry}
             onChange={e=>setReason(e.target.value)}/></label>
         <label>External evidence/reference (not patient details)
-          <input required minLength={8} maxLength={200} value={evidenceReference}
+          <input required minLength={8} maxLength={200} value={evidenceReference} disabled={busy||bulkRetry}
             onChange={e=>setEvidenceReference(e.target.value)}/></label>
         {chosen?.location_hold_required&&<p>Restrict dispensing at {chosen.location_name??'unverified location'}; this does not move the physical lot. Physically segregate stock according to approved procedure.</p>}
-        <button disabled={!custodyReady||!holdReady||!chosen||busy||!!(chosen.location_hold_required&&(!chosen.location_hold_ready||!holdKindAllowed))}>Record restriction</button>
+        <button disabled={!custodyReady||!holdReady||!chosen||busy||bulkRetry||!!(chosen.location_hold_required&&(!chosen.location_hold_ready||!holdKindAllowed))}>Record restriction</button>
+         {(bulkEligible.length>0||bulkRetry)&&<section aria-label="Bulk pharmacy restriction">
+           <h4>Restrict multiple original lots</h4>
+           <p>Select up to 25 eligible, location-proven batches. All selected holds commit together or none commit.
+             Expiry hold is available only on or after each batch's expiry date in Dhaka.</p>
+           {bulkEligible.map(l=><label key={l.id}>
+             <input type="checkbox" disabled={busy||bulkRetry||relocationRetry||(!bulkSelected.includes(l.id)&&bulkSelected.length>=25)}
+               checked={bulkSelected.includes(l.id)} onChange={e=>{setBulkSelected(old=>e.target.checked?[...old,l.id]:old.filter(x=>x!==l.id));setBulkConfirmed(false);}}/>
+             {l.batch_number} · {l.expires_on} · {l.saleable_pieces} pcs · {l.location_name??'Unverified location'}
+           </label>)}
+           <label><input type="checkbox" checked={bulkConfirmed} disabled={busy||bulkRetry||relocationRetry}
+              onChange={e=>setBulkConfirmed(e.target.checked)}/>
+             I confirm the selected source lots and understand physical segregation must be done separately.
+           </label>
+           <button type="button" disabled={busy||relocationRetry||!holdReady||
+             (!bulkRetry&&(!bulkConfirmed||bulkSelected.length===0||reason.trim().length<8||evidenceReference.trim().length<8))}
+             onClick={()=>void bulkHold()}>
+             {bulkRetry?'Retry original bulk hold':'Restrict selected lots ('+bulkSelected.length+')'}
+           </button>
+           {bulkRetry&&<small>Uncertain acknowledgement: retry the frozen request with the same key. Do not change the selected lots.</small>}
+         </section>}
          {!holdReady&&<small>Location-based hold is not enabled on this schema.</small>}
          {holdReady&&chosen?.location_hold_required&&!chosen.location_hold_ready&&<small>This lot has no currently available restriction action. Check its custody status and physical location.</small>}
       </form>

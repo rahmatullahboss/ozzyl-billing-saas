@@ -38,7 +38,13 @@ try{
    const costBody=(sql:string)=>sql.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
    const pharmacySupplier=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql',import.meta.url),'utf8');
    const damagedSupplier=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8');
-   assert.ok([base,successor,pharmacy,disposal,salvage,pharmacySupplier,joint,damagedSupplier].some(sql=>actual===costBody(sql)),'expected existing ordered cost writer');
+   const relocated=await readFile(new URL('../sql/candidates/a00_pharmacy_relocated_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8');
+   const sourceSubstitutions=[...relocated.matchAll(/needle text:=\$needle\$([^\n]+)\$needle\$;\n replacement text:=\$replacement\$([^\n]+)\$replacement\$;/g)];
+   assert.equal(sourceSubstitutions.length,3);
+   const [,fromCost,toCost]=sourceSubstitutions[2];
+   assert.equal(costBody(damagedSupplier).split(fromCost).length,3,'source cost substitution must match twice');
+   const latestBody=costBody(damagedSupplier).replaceAll(fromCost,toCost);
+   assert.ok([base,successor,pharmacy,disposal,salvage,pharmacySupplier,joint,damagedSupplier].some(sql=>actual===costBody(sql))||actual===latestBody,'expected exact ordered cost writer including #105');
   }else{
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
    await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql',import.meta.url),'utf8'));
@@ -50,7 +56,14 @@ try{
    const file=process.env.AGENT_C_PHARMACY_DAMAGED_SUPPLIER_QA==='YES'?'agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql':process.env.AGENT_C_PHARMACY_SUPPLIER_RETURN_PREINSTALLED==='YES'?'agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql':process.env.AGENT_E_JOINT_COST_QA==='YES'?'agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql':'agent_a_immediate_nonstock_salvage_UNNUMBERED.sql';
     const sql=await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8');
    const actual=(await db.query("SELECT prosrc FROM pg_proc WHERE oid='public.cogs_record_stock_movement()'::regprocedure")).rows[0].prosrc;
-   assert.equal(actual,sql.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1]);
+   const installedSource=sql.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
+   const predecessor=await readFile(new URL('../sql/candidates/agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8');
+   const relocatedSql=await readFile(new URL('../sql/candidates/a00_pharmacy_relocated_supplier_return_UNNUMBERED.sql',import.meta.url),'utf8');
+   const matches=[...relocatedSql.matchAll(/needle text:=\$needle\$([^\n]+)\$needle\$;\n replacement text:=\$replacement\$([^\n]+)\$replacement\$;/g)];
+   assert.equal(matches.length,3);
+   const predecessorBody=predecessor.split('CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()')[1].split(String.fromCharCode(36,36))[1];
+   assert.equal(predecessorBody.split(matches[2][1]).length,3);
+   assert.ok(actual===installedSource||actual===predecessorBody.replaceAll(matches[2][1],matches[2][2]),'source writer must be an exact pinned successor');
   }else if(process.env.AGENT_C_PHARMACY_LOSS_PREINSTALLED==='YES'){
    assert.equal((await db.query("SELECT to_regprocedure('public.g16_pharmacy_loss_admitted()') IS NOT NULL AS ready")).rows[0].ready,true);
   }else await db.query(await readFile(new URL('../sql/candidates/agent_c_g16_original_transfer_loss_wac_UNNUMBERED.sql',import.meta.url),'utf8'));
