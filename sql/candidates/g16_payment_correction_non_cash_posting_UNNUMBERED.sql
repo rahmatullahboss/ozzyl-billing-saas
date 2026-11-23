@@ -104,6 +104,7 @@ BEGIN
   OR review.detail->>'invoiceId' IS DISTINCT FROM p_invoice::text
   OR review.detail->>'snapshotDigest' IS DISTINCT FROM p_digest
   OR review.detail->>'requestedMinor' IS DISTINCT FROM p_amount::text
+  OR review.detail->>'targetMethod' IS NOT NULL
   OR EXISTS(SELECT 1 FROM public.audit_events a WHERE a.shop_id=p_shop AND a.target_id=p_invoice
     AND a.action='ORDER_PAYMENT_CORRECTION_REVIEW_WITHDRAWN' AND a.detail->>'reviewId'=p_review::text)
   OR EXISTS(SELECT 1 FROM public.invoice_payments p WHERE p.shop_id=p_shop AND p.g16_correction_review_id=p_review)

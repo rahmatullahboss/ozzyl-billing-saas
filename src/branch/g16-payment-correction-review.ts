@@ -4,7 +4,7 @@ import {z} from 'zod';
 import {g16PrincipalTx,g16Fail,type G16Principal} from './g16-common.js';
 
 const input=z.strictObject({paymentId:z.uuid(),amountMinor:z.number().int().positive().max(Number.MAX_SAFE_INTEGER),
- reason:z.string().trim().min(8).max(300)});
+ reason:z.string().trim().min(8).max(300),targetMethod:z.enum(['MANUAL_BANK','MANUAL_MOBILE']).optional()});
 export const correctionReviewInput=input;
 export const correctionWithdrawInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
 export const correctionRecordInput=input.extend({snapshotDigest:z.string().regex(/^[a-f0-9]{64}$/),reviewOnly:z.literal(true)});
@@ -55,9 +55,12 @@ export async function previewPaymentCorrectionTx(tx:PoolClient,p:G16Principal,in
  if(i.status!=='POSTED'||!i.branchId||!i.coverage||i.paid!==i.collected||remaining<0n||net<0n||due<0n||refund>credit||credit>total)
   g16Fail('G16_CORRECTION_ORIGINAL_HISTORY_UNSAFE');
  if(requested>remaining||requested>net)g16Fail('G16_CORRECTION_EXCEEDS_ORIGINAL_PAYMENT',422);
+ if(body.targetMethod&&(!['MANUAL_BANK','MANUAL_MOBILE'].includes(source.method)||body.targetMethod===source.method))
+  g16Fail('G16_RECLASS_METHOD_UNSAFE',422);
  const review={invoiceId,paymentId:source.id,sourceMethod:source.method,sourceBranchId:source.branchId,sourceRecordedAt:source.receivedAt,
   originalPaymentMinor:source.amount,remainingSourceMinor:String(remaining),requestedMinor:body.amountMinor,currentDueMinor:String(due),
-  hypotheticalDueMinor:String(due+requested),hypotheticalNetCollectedMinor:String(net-requested),
+  hypotheticalDueMinor:String(body.targetMethod?due:due+requested),hypotheticalNetCollectedMinor:String(body.targetMethod?net:net-requested),
+  ...(body.targetMethod?{targetMethod:body.targetMethod}:{}),
   currentCreditMinor:i.credit,currentRefundMinor:i.refund,reason:body.reason,
   postingAllowed:false as const,reviewOnly:true as const,physicalCashDisbursed:false as const,externalReversalExecuted:false as const};
  const snapshotDigest=createHash('sha256').update(JSON.stringify({shop,actor:p.actor.id,i,source,review})).digest('hex');
@@ -96,16 +99,18 @@ export async function listPaymentCorrectionReviewsTx(tx:PoolClient,p:G16Principa
  if(!found.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
  const rows=await tx.query(`SELECT a.id AS "reviewId",a.created_at AS "recordedAt",a.user_id AS "actorId",a.detail,
  w.id AS "withdrawalId",w.created_at AS "withdrawnAt",w.detail->>'reason' AS "withdrawalReason",
-  c.id AS "compensatingPaymentId",c.received_at AS "postedAt"
+  c.id AS "compensatingPaymentId",c.received_at AS "postedAt",
+  rc.id AS "reclassifiedPaymentId"
  FROM audit_events a LEFT JOIN LATERAL (
   SELECT id,created_at,detail FROM audit_events x WHERE x.shop_id=a.shop_id AND x.target_id=a.target_id
    AND x.action='ORDER_PAYMENT_CORRECTION_REVIEW_WITHDRAWN' AND x.detail->>'reviewId'=a.id::text
   ORDER BY x.created_at,x.id LIMIT 1
  ) w ON true
  LEFT JOIN invoice_payments c ON c.shop_id=a.shop_id AND c.invoice_id=a.target_id AND (to_jsonb(c)->>'g16_correction_review_id')=a.id::text
+ LEFT JOIN invoice_payments rc ON rc.shop_id=a.shop_id AND rc.invoice_id=a.target_id AND (to_jsonb(rc)->>'g16_correction_paired_payment_id')=c.id::text
  WHERE a.shop_id=$1 AND a.target_id=$2 AND a.action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED'
  ORDER BY a.created_at DESC,a.id DESC LIMIT 51`,[p.actor.shopId,invoiceId]);
- return {reviews:rows.rows.slice(0,50).map(r=>({...r.detail,reviewId:r.reviewId,recordedAt:r.recordedAt,actorId:r.actorId,status:r.compensatingPaymentId?'POSTED_NONCASH_CORRECTION':r.withdrawalId?'WITHDRAWN':'PENDING_CANONICAL_WRITER',postingAllowed:false,...(r.compensatingPaymentId?{compensatingPaymentId:r.compensatingPaymentId,postedAt:r.postedAt}:{}),...(r.withdrawalId?{withdrawalId:r.withdrawalId,withdrawnAt:r.withdrawnAt,withdrawalReason:r.withdrawalReason}:{})})),hasMore:rows.rows.length>50};
+ return {reviews:rows.rows.slice(0,50).map(r=>({...r.detail,reviewId:r.reviewId,recordedAt:r.recordedAt,actorId:r.actorId,status:r.compensatingPaymentId&&r.reclassifiedPaymentId?'POSTED_NONCASH_METHOD_RECLASSIFICATION':r.compensatingPaymentId?'POSTED_NONCASH_CORRECTION':r.withdrawalId?'WITHDRAWN':'PENDING_CANONICAL_WRITER',postingAllowed:false,...(r.compensatingPaymentId?{compensatingPaymentId:r.compensatingPaymentId,postedAt:r.postedAt}:{}),...(r.reclassifiedPaymentId?{reclassifiedPaymentId:r.reclassifiedPaymentId}:{}),...(r.withdrawalId?{withdrawalId:r.withdrawalId,withdrawnAt:r.withdrawnAt,withdrawalReason:r.withdrawalReason}:{})})),hasMore:rows.rows.length>50};
 }
 
 /** Post a non-cash correction in the original invoice_payments journal. Never
@@ -118,7 +123,7 @@ export async function postOriginalNonCashPaymentCorrectionTx(
  const orig=(await tx.query<{user_id:string;detail:{paymentId:string;requestedMinor:number;reason:string;snapshotDigest:string}}>(
   "SELECT user_id,detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND id=$3 AND action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED'",
   [shop,invoiceId,reviewId])).rows[0];
- if(!orig||orig.user_id!==p.actor.id||orig.detail.snapshotDigest!==expectedDigest)
+ if(!orig||orig.user_id!==p.actor.id||orig.detail.snapshotDigest!==expectedDigest||('targetMethod' in orig.detail))
   g16Fail('G16_CORRECTION_REVIEW_NOT_FOUND_OR_STALE',409);
  const review=await previewPaymentCorrectionTx(tx,p,invoiceId,{
   paymentId:orig.detail.paymentId,amountMinor:orig.detail.requestedMinor,reason:orig.detail.reason
@@ -139,5 +144,46 @@ export async function postOriginalNonCashPaymentCorrectionTx(
   reversedRecordedMinor:review.requestedMinor,netPaidMinor:row.net_paid_minor,
   postedAt:row.posted_at instanceof Date?row.posted_at.toISOString():String(row.posted_at),
   status:'POSTED_NONCASH_CORRECTION' as const,reviewOnly:false as const,
+  recordedOnly:true as const,physicalCashDisbursed:false as const,externalReversalExecuted:false as const};
+}
+
+/** Canonical manual method reclassification, as an equal and opposite pair of
+ * signed collection events in invoice_payments. Total paid/due stays unchanged.
+ * Never crosses CASH or claims any actual external settlement. */
+export async function postOriginalManualMethodReclassificationTx(
+ tx:PoolClient,p:G16Principal,invoiceId:string,reviewId:string,expectedDigest:string
+){
+ await g16PrincipalTx(tx,p,true);
+ const shop=p.actor.shopId;
+ const orig=(await tx.query<{user_id:string;detail:{paymentId:string;requestedMinor:number;reason:string;snapshotDigest:string;targetMethod?:'MANUAL_BANK'|'MANUAL_MOBILE'}}>(
+  "SELECT user_id,detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND id=$3 AND action='ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED'",
+  [shop,invoiceId,reviewId])).rows[0];
+ const target=orig?.detail.targetMethod;
+ if(!orig||orig.user_id!==p.actor.id||orig.detail.snapshotDigest!==expectedDigest||!target)
+  g16Fail('G16_RECLASS_REVIEW_NOT_FOUND_OR_STALE',409);
+ const review=await previewPaymentCorrectionTx(tx,p,invoiceId,{
+  paymentId:orig.detail.paymentId,amountMinor:orig.detail.requestedMinor,
+  reason:orig.detail.reason,targetMethod:target
+ },true);
+ if(review.snapshotDigest!==expectedDigest)g16Fail('G16_RECLASS_STALE_REVIEW',409);
+ if(!['MANUAL_BANK','MANUAL_MOBILE'].includes(review.sourceMethod)||review.sourceMethod===target)
+  g16Fail('G16_RECLASS_METHOD_UNSAFE',409);
+ const exists=await tx.query<{ready:boolean}>(`SELECT to_regprocedure(
+  'public.g16_post_original_manual_method_reclassification(uuid,uuid,uuid,uuid,uuid,text,bigint,text,text)') IS NOT NULL AS ready`);
+ if(!exists.rows[0]?.ready)g16Fail('G16_RECLASS_POSTING_SCHEMA_NOT_ADMITTED',409);
+ const posted=await tx.query<{reversal_payment_id:string;reclassified_payment_id:string;posted_at:Date;net_paid_minor:string}>(`
+  SELECT reversal_payment_id,reclassified_payment_id,posted_at,net_paid_minor::text
+  FROM public.g16_post_original_manual_method_reclassification($1,$2,$3,$4,$5,$6,$7,$8,$9)`,
+  [shop,invoiceId,review.paymentId,reviewId,p.actor.id,p.sessionHash,
+   review.requestedMinor,target,review.snapshotDigest]);
+ const row=posted.rows[0];
+ if(!row?.reversal_payment_id||!row?.reclassified_payment_id||!row.posted_at)
+  g16Fail('G16_RECLASS_POSTING_RECEIPT_MISSING');
+ return {invoiceId,reviewId,sourcePaymentId:review.paymentId,
+  compensatingPaymentId:row.reversal_payment_id,reclassifiedPaymentId:row.reclassified_payment_id,
+  sourceMethod:review.sourceMethod,targetMethod:target,sourceBranchId:review.sourceBranchId,
+  reclassifiedRecordedMinor:review.requestedMinor,netPaidMinor:row.net_paid_minor,
+  postedAt:row.posted_at instanceof Date?row.posted_at.toISOString():String(row.posted_at),
+  status:'POSTED_NONCASH_METHOD_RECLASSIFICATION' as const,reviewOnly:false as const,
   recordedOnly:true as const,physicalCashDisbursed:false as const,externalReversalExecuted:false as const};
 }

@@ -21,17 +21,23 @@ try{
  await db.connect();
  const verified=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regprocedure('public.g16_allocate_original_return_payment(uuid,uuid,uuid,uuid,text,jsonb)') IS NOT NULL AS ready")).rows[0];
  assert.deepEqual([verified.db,Math.floor(verified.v/10000),verified.ledger,verified.ready],['g16qa',18,87,true]);
- const preinstalled=(await db.query("SELECT to_regprocedure('public.g16_post_original_non_cash_payment_correction(uuid,uuid,uuid,uuid,uuid,text,bigint,text)') IS NOT NULL AS ready")).rows[0].ready;
- if(preinstalled){
-   assert.equal(process.env.AGENT_C_CORRECTION_PREINSTALLED_QA,'YES','preinstalled combined candidate requires explicit opt-in');
-   const acl=(await db.query("SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef AS definer FROM pg_proc p WHERE p.oid='public.g16_post_original_non_cash_payment_correction(uuid,uuid,uuid,uuid,uuid,text,bigint,text)'::regprocedure")).rows[0];
-   assert.equal(acl.owner,'ozzyl_g16_correction_writer');assert.equal(acl.definer,true);
+ const correctionReady=(await db.query("SELECT to_regprocedure('public.g16_post_original_non_cash_payment_correction(uuid,uuid,uuid,uuid,uuid,text,bigint,text)') IS NOT NULL AS ready")).rows[0].ready;
+ const methodReady=(await db.query("SELECT to_regprocedure('public.g16_post_original_manual_method_reclassification(uuid,uuid,uuid,uuid,uuid,text,bigint,text,text)') IS NOT NULL AS ready")).rows[0].ready;
+ if(correctionReady||methodReady){
+   assert.equal(process.env.AGENT_C_CORRECTION_PREINSTALLED_QA,'YES','combined correction pair requires explicit QA opt-in');
+   assert.equal(correctionReady&&methodReady,true,'both canonical correction candidates must already be present');
+   for(const sig of ['g16_post_original_non_cash_payment_correction(uuid,uuid,uuid,uuid,uuid,text,bigint,text)',
+     'g16_post_original_manual_method_reclassification(uuid,uuid,uuid,uuid,uuid,text,bigint,text,text)']){
+     const row=(await db.query("SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef AS definer FROM pg_proc p WHERE p.oid=to_regprocedure($1)",['public.'+sig])).rows[0];
+     assert.deepEqual(row,{owner:'ozzyl_g16_correction_writer',definer:true},sig);
+   }
  }else{
    const ddl=await readFile(new URL('../sql/candidates/g16_payment_correction_non_cash_posting_UNNUMBERED.sql',import.meta.url),'utf8');
+   const methodDdl=await readFile(new URL('../sql/candidates/g16_payment_method_reclassification_UNNUMBERED.sql',import.meta.url),'utf8');
    await db.query('BEGIN');
-   try{await db.query(ddl);await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
+   try{await db.query(ddl);await db.query(methodDdl);await db.query('COMMIT');}catch(e){await db.query('ROLLBACK');throw e;}
  }
- console.log('PASS PG18 correction candidate: installed on isolated QA only; registered 87 unchanged');
+ console.log('PASS PG18 two correction candidates: isolated QA only; registered 87 unchanged');
  for(const [u,t] of [[owner,ownerToken],[cashier,cashierToken],[foreignOwner,foreignToken]]){
   await db.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Correction fixture','qa-only',now())",[u,u+'@example.invalid']);
   await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '2 days')",[createHash('sha256').update(t).digest('hex'),u]);
@@ -161,5 +167,132 @@ try{
  const negativeEvent=negativeResponse.json().financePeriod.events.find((x:any)=>x.kind==='MANUAL_NONCASH_COLLECTION_RECORDED');
  assert.equal(negativeEvent.branch.minor,'-150');
  console.log('PASS correction-only later-day signed manual net -150 in order and branch reports, no fake cash out');
+ // Method correction: original MANUAL_BANK receipt must remain immutable. Change
+ // recorded method to MANUAL_MOBILE using one equal and opposite canonical pair.
+ const methodInvoice=randomUUID(),methodPayment=randomUUID();
+ await db.query(`INSERT INTO invoices(id,shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,tracked_order,issue_branch_id,status)
+   VALUES($1,$2,970003,$3,120,120,true,$4,'POSTED')`,[methodInvoice,shop,cashier,branch]);
+ await db.query(`INSERT INTO invoice_payments(id,shop_id,invoice_id,method,amount_minor,collected_branch_id,received_by,received_at,received_on,reference)
+   VALUES($1,$2,$3,'MANUAL_BANK',120,$4,$5,clock_timestamp(),$6,'IMMUTABLE_METHOD_ORIGINAL')`,
+   [methodPayment,shop,methodInvoice,branch,cashier,today]);
+ const methodReq=(suffix:string,body?:object,token=ownerToken,key=randomUUID(),s=shop)=>
+  app!.inject({method:body?'POST':'GET',url:'/api/shops/'+s+'/orders/'+methodInvoice+'/payment-correction-review'+suffix,
+   remoteAddress:'10.222.0.6',headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key},
+   ...(body?{payload:body}:{})});
+ const initialMethods=ok(await app!.inject({method:'GET',url:'/api/shops/'+shop+'/reports/branch-summary?branchId='+branch+'&from='+today+'&to='+today,
+  remoteAddress:'10.222.0.7',headers:{cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1'}})).financePeriod.paymentMethods;
+ const byMethod=(values:any[],method:string)=>BigInt(values.find(x=>x.direction==='COLLECTION'&&x.method===method).branch.minor);
+ const beforeBank=byMethod(initialMethods,'MANUAL_BANK'),beforeMobile=byMethod(initialMethods,'MANUAL_MOBILE');
+ const reclassBody={paymentId:methodPayment,amountMinor:70,targetMethod:'MANUAL_MOBILE' as const,
+  reason:'Original recorded method was manual mobile, not manual bank'};
+ assert.equal((await methodReq('/preview',{...reclassBody,targetMethod:'CASH'})).statusCode,422);
+ assert.equal((await methodReq('/preview',{...reclassBody,targetMethod:'MANUAL_BANK'})).statusCode,422);
+ const methodPreview=ok(await methodReq('/preview',reclassBody));
+ assert.equal(methodPreview.currentDueMinor,'0');assert.equal(methodPreview.hypotheticalDueMinor,'0');
+ assert.equal(methodPreview.hypotheticalNetCollectedMinor,'120');
+ assert.equal(methodPreview.targetMethod,'MANUAL_MOBILE');
+ const methodReview=ok(await methodReq('',{...reclassBody,snapshotDigest:methodPreview.snapshotDigest,reviewOnly:true}));
+ assert.equal(methodReview.status,'PENDING_CANONICAL_WRITER');
+ assert.equal((await methodReq('/'+methodReview.reviewId+'/post',{snapshotDigest:methodPreview.snapshotDigest})).statusCode,409);
+ assert.equal((await methodReq('/'+methodReview.reviewId+'/post-method',{snapshotDigest:methodPreview.snapshotDigest},cashierToken)).statusCode,403);
+ assert.equal((await methodReq('/'+methodReview.reviewId+'/post-method',{snapshotDigest:methodPreview.snapshotDigest},foreignToken,randomUUID(),foreignShop)).statusCode,409);
+ const methodKey=randomUUID();
+ const methodPosted=ok(await methodReq('/'+methodReview.reviewId+'/post-method',{snapshotDigest:methodPreview.snapshotDigest},ownerToken,methodKey));
+ assert.equal(methodPosted.status,'POSTED_NONCASH_METHOD_RECLASSIFICATION');
+ assert.equal(methodPosted.netPaidMinor,'120');assert.equal(methodPosted.reclassifiedRecordedMinor,70);
+ assert.equal(methodPosted.sourceMethod,'MANUAL_BANK');assert.equal(methodPosted.targetMethod,'MANUAL_MOBILE');
+ assert.equal(methodPosted.physicalCashDisbursed,false);assert.equal(methodPosted.externalReversalExecuted,false);
+ const methodJournal=(await db.query(`SELECT id,method,amount_minor::text minor,reference,
+  g16_correction_source_payment_id source,g16_correction_review_id review,g16_correction_paired_payment_id pair
+  FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2 ORDER BY received_at,id`,[shop,methodInvoice])).rows;
+ assert.equal(methodJournal.length,3);
+ const origPay=methodJournal.find(x=>x.id===methodPayment);
+ assert.equal(origPay?.minor,'120');assert.equal(origPay?.method,'MANUAL_BANK');
+ assert.equal(origPay?.reference,'IMMUTABLE_METHOD_ORIGINAL');
+ const debit=methodJournal.find(x=>x.id===methodPosted.compensatingPaymentId);
+ const credit=methodJournal.find(x=>x.id===methodPosted.reclassifiedPaymentId);
+ assert.equal(debit?.minor,'-70');assert.equal(debit?.method,'MANUAL_BANK');
+ assert.equal(debit?.source,methodPayment);assert.equal(debit?.review,methodReview.reviewId);
+ assert.equal(credit?.minor,'70');assert.equal(credit?.method,'MANUAL_MOBILE');
+ assert.equal(credit?.pair,debit?.id);
+ const account=(await db.query(`SELECT paid_minor::text paid,
+  (SELECT COALESCE(SUM(amount_minor),0)::text FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id) journal,
+  (SELECT COUNT(*)::int FROM cash_drawer_events WHERE shop_id=i.shop_id) drawer,
+  (SELECT COUNT(*)::int FROM audit_events WHERE shop_id=i.shop_id AND target_id=i.id AND action='ORDER_PAYMENT_METHOD_RECLASS_POSTED') receipts
+  FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,methodInvoice])).rows[0];
+ assert.deepEqual(account,{paid:'120',journal:'120',drawer:0,receipts:1});
+ const shown=ok(await methodReq(''));
+ assert.equal(shown.reviews[0].status,'POSTED_NONCASH_METHOD_RECLASSIFICATION');
+ assert.equal(shown.reviews[0].reclassifiedPaymentId,credit?.id);
+ const replayMethod=ok(await methodReq('/'+methodReview.reviewId+'/post-method',{snapshotDigest:methodPreview.snapshotDigest},ownerToken,methodKey));
+ assert.equal(replayMethod.replayed,true);assert.equal(replayMethod.reclassifiedPaymentId,credit?.id);
+ assert.equal((await methodReq('/'+methodReview.reviewId+'/post-method',{snapshotDigest:methodPreview.snapshotDigest},ownerToken,randomUUID())).statusCode,422);
+ assert.equal((await methodReq('/'+methodReview.reviewId+'/withdraw',{reason:'Already method-posted cannot withdraw'})).statusCode,409);
+ const finalMethods=ok(await app!.inject({method:'GET',url:'/api/shops/'+shop+'/reports/branch-summary?branchId='+branch+'&from='+today+'&to='+today,
+  remoteAddress:'10.222.0.8',headers:{cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1'}})).financePeriod.paymentMethods;
+ assert.equal(byMethod(finalMethods,'MANUAL_BANK'),beforeBank-70n);
+ assert.equal(byMethod(finalMethods,'MANUAL_MOBILE'),beforeMobile+70n);
+ const {orderDetailForActor}=await import('../src/order-delivery-repository.js');
+ const ownerActor={id:owner,shopId:shop,role:'OWNER',name:'Synthetic owner',email:owner+'@example.invalid',
+  shopName:'Synthetic QA',activeUntil:new Date('2099-01-01'),subscriptionMode:'ONGOING',subscriptionDisabledAt:null};
+ const orderDetail=await orderDetailForActor(ownerActor as any,methodInvoice);
+ assert.equal(orderDetail.order.receivedMinor,120);assert.equal(orderDetail.order.dueMinor,0);
+ assert.equal(orderDetail.payments.length,1,'reclassification positive leg must not create a customer-printable receipt');
+ assert.equal(orderDetail.payments[0].id,methodPayment,'only original collection is customer-printable');
+ assert.equal(orderDetail.g16RefundAllocation?.historyComplete,true);
+ assert.ok(orderDetail.g16RefundAllocation?.sources.some(x=>x.paymentId===credit?.id&&x.method==='MANUAL_MOBILE'&&x.remainingMinor==='70'));
+ assert.ok(orderDetail.g16RefundAllocation?.sources.some(x=>x.paymentId===origPay?.id&&x.remainingMinor==='50'));
+ console.log('PASS BANK→MOBILE method reclassification canonical -70/+70, paid/due unchanged, immutable original, refund-source availability and reports');
+ // The newly reclassified positive event can itself be reclassified again,
+ // never increasing the original customer's paid amount or payable receipts.
+ const reverseBody={paymentId:credit.id,amountMinor:30,targetMethod:'MANUAL_BANK' as const,
+  reason:'Reclassify part of mobile ledger entry back to manually recorded bank'};
+ const reversePreview=ok(await methodReq('/preview',reverseBody));
+ assert.equal(reversePreview.currentDueMinor,'0');
+ const reverseReview=ok(await methodReq('',{...reverseBody,snapshotDigest:reversePreview.snapshotDigest,reviewOnly:true}));
+ const reverseResults=await Promise.all([
+  methodReq('/'+reverseReview.reviewId+'/post-method',{snapshotDigest:reversePreview.snapshotDigest},ownerToken,randomUUID()),
+  methodReq('/'+reverseReview.reviewId+'/post-method',{snapshotDigest:reversePreview.snapshotDigest},ownerToken,randomUUID())
+ ]);
+ assert.deepEqual(reverseResults.map(x=>x.statusCode).sort((a,b)=>a-b),[201,409],reverseResults.map(x=>x.body).join(' | '));
+ const reverseReceipt=reverseResults.find(x=>x.statusCode===201)!.json();
+ assert.equal(reverseReceipt.netPaidMinor,'120');assert.equal(reverseReceipt.targetMethod,'MANUAL_BANK');
+ const reverseJournal=(await db.query(`SELECT id,method,amount_minor::text minor,g16_correction_source_payment_id source,
+   g16_correction_paired_payment_id pair FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2
+   ORDER BY received_at,id`,[shop,methodInvoice])).rows;
+ assert.equal(reverseJournal.length,5);
+ assert.equal(reverseJournal.find(x=>x.id===reverseReceipt.compensatingPaymentId)?.source,credit.id);
+ assert.equal(reverseJournal.find(x=>x.id===reverseReceipt.reclassifiedPaymentId)?.pair,reverseReceipt.compensatingPaymentId);
+ const afterReverse=await orderDetailForActor(ownerActor as any,methodInvoice);
+ assert.equal(afterReverse.order.receivedMinor,120);assert.equal(afterReverse.order.dueMinor,0);
+ assert.equal(afterReverse.payments.length,1);
+ assert.equal(afterReverse.g16RefundAllocation?.historyComplete,true);
+ const activeSources=afterReverse.g16RefundAllocation!.sources;
+ assert.equal(activeSources.find(x=>x.paymentId===origPay?.id)?.remainingMinor,'50');
+ assert.equal(activeSources.find(x=>x.paymentId===credit?.id)?.remainingMinor,'40');
+ assert.equal(activeSources.find(x=>x.paymentId===reverseReceipt.reclassifiedPaymentId)?.remainingMinor,'30');
+ console.log('PASS MOBILE→BANK reverse reclass, concurrent unique posting, 5 canonical rows but only 1 printable original receipt');
+ // Force a verified reverse posting to abort; neither half of the pair or its
+ // audit event may survive. This includes rollback of the invoice revision.
+ const rollbackDraft={paymentId:reverseReceipt.reclassifiedPaymentId,amountMinor:10,
+  targetMethod:'MANUAL_MOBILE' as const,reason:'Rollback of second-generation reclassification candidate'};
+ const rollbackPreview=ok(await methodReq('/preview',rollbackDraft));
+ const rollbackReview=ok(await methodReq('',{...rollbackDraft,snapshotDigest:rollbackPreview.snapshotDigest,reviewOnly:true}));
+ const {postOriginalManualMethodReclassificationTx}=await import('../src/branch/g16-payment-correction-review.js');
+ const beforeRollback=(await db.query(`SELECT updated_at,paid_minor FROM invoices WHERE shop_id=$1 AND id=$2`,
+  [shop,methodInvoice])).rows[0];
+ await assert.rejects(scopedTx(shop,async tx=>{
+  const tentative=await postOriginalManualMethodReclassificationTx(tx,principal as any,methodInvoice,rollbackReview.reviewId,rollbackPreview.snapshotDigest);
+  assert.equal(tentative.netPaidMinor,'120');
+  throw Error('METHOD_RECLASS_TRANSACTION_ABORT');
+ }),/METHOD_RECLASS_TRANSACTION_ABORT/);
+ const afterRollback2=(await db.query(`SELECT updated_at,paid_minor FROM invoices WHERE shop_id=$1 AND id=$2`,
+  [shop,methodInvoice])).rows[0];
+ assert.deepEqual(afterRollback2,beforeRollback);
+ assert.equal((await db.query('SELECT COUNT(*)::int count FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[shop,methodInvoice])).rows[0].count,5);
+ assert.equal((await db.query("SELECT COUNT(*)::int count FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='ORDER_PAYMENT_METHOD_RECLASS_POSTED'",[shop,methodInvoice])).rows[0].count,2);
+ console.log('PASS aborted method reclassification rolls back both journal entries, audit and invoice revision');
+
+
 }catch(e){console.error('AGENT_C_CORRECTION_PG18_FAILED',e);process.exitCode=1;
 }finally{await app?.close().catch(()=>undefined);await db.end().catch(()=>undefined);}
