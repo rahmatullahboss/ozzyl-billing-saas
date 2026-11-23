@@ -74,3 +74,16 @@ The same disposable PostgreSQL18 database contains the fully exact original 87+1
 The original legacy separate 55492 cash API integration tests remain 2 SKIP, not a failure and not claimed as green. New strict real PG18 refund allocation suite provides overlapping actual original physical payout/shift evidence instead.
 
 **Important:** These are TESTS of current synthetic disposable source writers, not evidence of actual merchant's witnessed opening WAC, ACTIVE G10 serial replacement, or final audited net profit. Keep those rows OPEN and V1 HOLD until A00/Agent1/Agent2 and external evidence complete.
+
+## Legacy G10 actual transaction acceptance (not ACTIVE G16)
+
+After CASH and original supplier acceptance, ran the canonical existing source test:
+NODE_OPTIONS was not used; exact invocation: node --import tsx scripts/agent06-g10-079-real-pg18.mjs --isolated-only e6ac73898f367263e65fd19220c8ea78504cd634.
+
+Result: AGENT06_G10_079_COMPLETE PASS. This independently created and destroyed a separate disposable PostgreSQL 18 container, applied 87 installed original migrations and the historical unregistered 079/102/103 candidate sources only within that fixture. Verified actual original returnPartialTrackedOrder, stock restoration, replacement invoice, noncash EXCHANGE_CREDIT, manual mobile upgrade collection, original signed financial and customer/CSV reports (59 HTTP report matrix fields, plus 22 original report-service comparisons), authenticated 390x844 Chromium HTTP, exact replay/concurrency, wrong-tenant/cashier denial, negative rollback, actual CASH downgrade physical payout in legacy G10, restricted source roles, serial/warranty receipt and cost source unknown fail-closed.
+
+This proves the legacy original G10 financial writer is present and should NOT be rebuilt or blindly remerged. It does NOT certify ACTIVE G16 exchange, since original exchange-g16-authority denies ACTIVE source and serial/location/custody transactions require Agent 1/2 joint original writer. Maintain the OPEN ACTIVE exchange G16 line and separate owner merchant physical acceptance. First plain node invocation without the tsx loader correctly failed with ERR_MODULE_NOT_FOUND before any merchant data was used; passing with tsx loader provided real successful PG18 evidence.
+
+## Final handoff branch sequencing and review
+
+Draft PR #126 (Agent 3 refund historical source read guard) targets canonical A00. Draft PR #127 (this CASH correction) is intentionally STACKED on #126; GitHub current PR mergeability clean. Source-first rule: A00 must review and integrate PR #126 first or incorporate its exact source once, then review only PR #127 delta. No parallel duplicate cherry-picking. New 111th schema still NOT_ADMITTED, production activation and main merge blocked.
