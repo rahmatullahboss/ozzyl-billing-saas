@@ -1,0 +1,15 @@
+# Agent A — original pack COGS and transaction witness, combined #105
+
+Baseline A00 622999a23d943885172bff1ccf36d17c2ffe4fce, fast-forwarded after Agent A 8b88eee1abe44539c0f36220287233e81edb44f6. #1–105 QA-only candidates, numbered 87 unchanged, no admission.
+
+Source: src/commerce/exchange-pack-transition.ts and native Agent A fixture. Read-only verifier around original G16 physical return and replacement issue/handover on SAME authenticated transaction. No money, stock, cost, serial, role or permission writes.
+
+Exact carrying cost: original RETURN and replacement SALE movements each have a one-to-one immutable cogs_stock_events sidecar, exact signed physical base, before/after stock, known nonnegative integer minor cost, asset delta direction, nonempty source evidence from verified original receipt/opening. Original invoice SALE and all cumulative RETURN events must be known and recovered quantity/cost cannot exceed original sale. Damaged nonstock return requires no RETURN stock/asset movement. Original COGS trigger may write the sidecar in a protected exception subtransaction, so only stock movement parent xid is compared; exact immutable sidecar FK preserves linkage. Earlier overstrict sidecar xmin comparison failed closed and was fixed.
+
+The lock now issues a deep frozen membership witness, held in a private WeakSet, bound to exact PoolClient and current PG transaction ID. A copied witness, modified selection and a witness reused in another transaction fail closed. No new schema or grant.
+
+Verification: local disposable PostgreSQL 18 combined #105 105/105 PASS, 87 numbered unchanged. Original real GRN and tracked paid BOX sale, original partial return, exact refund allocation, replacement createOrder and original G16 handover in one scoped transaction. Intact and damaged/nonstock scenarios each 3/3 native PASS. Original SALE cost 200 minor; intact restock cost +200, replacement SALE cost 200, original net cost zero. Damaged nonstock restock +0, replacement SALE cost 200, original net cost 200. Three forced rollback points, bad/stale selection, copied and replayed witness, and concurrent original lock are rejected; exactly one competing request commits. Typecheck PASS and diff check PASS. Unchanged unrelated browser/build tests reused from A00 rather than repeated.
+
+Remaining shared blocker: synthetic QA uses separately recorded MANUAL_BANK return refund and replacement payment, NOT internal G10 exchange credit. Dedicated G10 executor, G16 original authenticated app session, original internal credit allocation, warranty claim and one-commit accounting still need A00/C/D/B shared original-writer composition and independent native finance/security certification. No feature flag enabled, migration admission, main merge or production mutation.
+
+Integration API: lockG10PackTransitionTx(tx,principal,selection) before original return; proveG10PackTransitionTx(tx,evidence,{returnId,replacementInvoiceId,replacementLineId}) after both original writers and before COMMIT. Financial/warranty verifier must run separately on SAME transaction. Physical COGS amounts are not cash or credit.

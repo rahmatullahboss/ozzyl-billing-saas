@@ -9,12 +9,13 @@ import {g16PrincipalTx,type G16Principal} from '../branch/g16-common.js';
 import {resolveG16ExistingOrderTx} from '../branch/g16-tracked-order.js';
 import {readG10ExactPackQuoteTx,G10PackEvidenceError} from './exchange-pack-evidence.js';
 const fail=(code:string):never=>{throw new G10PackEvidenceError(code);};
-type Group={id:string;factor:number;units:string[]};
+type Group=Readonly<{id:string;factor:number;units:readonly string[]}>;
+const trustedEvidence=new WeakSet<object>();
 const same=(a:readonly string[],b:readonly string[])=>a.length===b.length&&new Set(a).size===a.length&&a.every(x=>b.includes(x));
 type Evidence=Readonly<{
   tx:PoolClient;xid:string;shopId:string;actorId:string;originalInvoiceId:string;originalLineId:string;
   locationId:string;branchId:string;originalProductId:string;replacementProductId:string;
-  original:Group[];replacement:Group[];restockable:boolean;
+  original:readonly Group[];replacement:readonly Group[];restockable:boolean;
 }>;
 /** Establish original invoice and product locks in canonical order. Rely on
  * the existing G16 actor, grant and custody guards, not standalone locks on
@@ -71,15 +72,102 @@ export async function lockG10PackTransitionTx(tx:PoolClient,principal:G16Princip
  if(new Set(units).size!==units.length)fail('G10_PACK_TRANSITION_MEMBER_OVERLAP');
  const xid=(await tx.query<{xid:string}>('SELECT pg_current_xact_id()::text AS xid')).rows[0]?.xid;
  if(!xid)fail('G10_PACK_TRANSITION_TRANSACTION_REQUIRED');
- return {tx,xid,shopId:shop,actorId:actor.id,originalInvoiceId:input.originalInvoiceId,originalLineId:line.id,
- locationId:line.source_location_id,branchId:ctx!.issueBranchId,originalProductId:line.product_id,
- replacementProductId:input.replacementProductId,original,replacement,restockable:input.restockable};
+ const seal=(groups:Group[]):readonly Group[]=>Object.freeze(groups.map(g=>Object.freeze({
+  id:g.id,factor:g.factor,units:Object.freeze([...g.units])
+ })));
+ // The SQL-verified same-tx witness is private, unforgeable and immutable;
+ // callers must not replace selected identities or switch return conditions
+ // after the authenticated stock/serial locks have been acquired.
+ const evidence=Object.freeze({
+  tx,xid,shopId:shop,actorId:actor.id,originalInvoiceId:input.originalInvoiceId,originalLineId:line.id,
+  locationId:line.source_location_id,branchId:ctx!.issueBranchId,originalProductId:line.product_id,
+  replacementProductId:input.replacementProductId,original:seal(original),replacement:seal(replacement),
+  restockable:input.restockable
+ });
+ trustedEvidence.add(evidence);
+ return evidence;
 }
+
+type CostRow={id:string;kind:string;physical_base:string;on_hand_before:string;on_hand_after:string;
+  asset_before:string;asset_after:string;unknown_before:string;unknown_after:string;
+  cost_minor:string|null;unknown_reason:string|null;source_evidence:unknown};
+const exactMinor=(v:unknown):bigint=>{
+ if(typeof v!=='string'||!/^(0|[1-9][0-9]*)$/.test(v))fail('G10_PACK_COST_INVALID');
+ return BigInt(v as string);
+};
+/** The original immutable valuation trigger, not a current catalog unit cost,
+ * proves both physical asset changes. A missing/unknown sidecar is a HOLD. */
+async function provePackMovementCostTx(tx:PoolClient,shop:string,movementId:string,kind:'SALE'|'RETURN',expectedPieces:number,xid:string){
+ const rows=(await tx.query<CostRow>(`
+ SELECT e.id,e.kind,e.physical_base::text,e.on_hand_before::text,e.on_hand_after::text,
+ e.asset_before::text,e.asset_after::text,e.unknown_before::text,e.unknown_after::text,
+ e.cost_minor::text,e.unknown_reason,e.source_evidence
+ FROM stock_movements m JOIN cogs_stock_events e ON e.shop_id=m.shop_id
+  AND e.stock_movement_id=m.id AND e.product_id=m.product_id AND e.invoice_line_id=m.invoice_line_id AND e.kind=m.kind
+ WHERE m.shop_id=$1 AND m.id=$2 AND m.kind=$3 AND m.delta_pieces=$4
+ AND m.xmin::text=$5
+ `,[shop,movementId,kind,expectedPieces,xid])).rows;
+ const e=rows[0];
+ // COGS AFTER trigger uses a private exception subtransaction: its row xmin may
+ // differ from the parent movement's xid. The immutable exact FK + movement
+ // current-xid is the required proof; never compare the sidecar's xmin.
+ if(rows.length!==1||!e||e.unknown_reason!==null||
+ e.unknown_before!=='0'||e.unknown_after!=='0'||e.cost_minor===null||
+ BigInt(e.physical_base)!==BigInt(expectedPieces)||
+ BigInt(e.on_hand_after)-BigInt(e.on_hand_before)!==BigInt(expectedPieces)||
+ !Array.isArray(e.source_evidence)||!e.source_evidence.length||
+ (e.source_evidence as unknown[]).length>500||
+ (e.source_evidence as unknown[]).some(s=>{
+   if(!s||typeof s!=='object')return true;
+   const r=s as Record<string,unknown>;
+   return !['VERIFIED_RECEIPT','APPROVED_OPENING'].includes(String(r.kind))||
+    typeof r.referenceId!=='string'||!/^[0-9a-f-]{36}$/i.test(r.referenceId)||
+    typeof r.sourceVersion!=='string'||!r.sourceVersion.trim();
+ }))fail('G10_PACK_COST_SOURCE_UNPROVEN');
+ const delta=BigInt(e.asset_after)-BigInt(e.asset_before);
+ const cost=exactMinor(e.cost_minor);
+ if(delta!==(kind==='RETURN'?cost:-cost))fail('G10_PACK_COST_ASSET_DELTA_INVALID');
+ return {evidenceId:e.id,costMinor:cost.toString(),sourceCount:(e.source_evidence as unknown[]).length};
+}
+/** Original invoice SALE and all cumulative physical returns must reconcile.
+ * Multiple old partial receipts can exist, but cost is never recovered twice. */
+async function proveOriginalPackCostBoundTx(tx:PoolClient,e:Evidence){
+ const rows=(await tx.query<{sold_base:string;sold_cost:string;sold_n:string;valid_sales:boolean;
+ returned_base:string;returned_cost:string;returned_n:string;valid_returns:boolean}>(`
+ SELECT
+ (SELECT coalesce(sum(-m.delta_pieces),0)::text FROM stock_movements m WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='SALE') AS sold_base,
+ (SELECT coalesce(sum(c.cost_minor),0)::text FROM stock_movements m JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id AND c.kind='SALE'
+   WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='SALE') AS sold_cost,
+ (SELECT count(*)::text FROM stock_movements m WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='SALE') AS sold_n,
+ (SELECT coalesce(bool_and(c.id IS NOT NULL AND c.cost_minor IS NOT NULL AND c.unknown_reason IS NULL AND c.unknown_before=0 AND c.unknown_after=0 AND
+  c.physical_base=m.delta_pieces AND c.on_hand_before=m.before_pieces AND c.on_hand_after=m.after_pieces AND
+  c.asset_before-c.asset_after=c.cost_minor AND jsonb_array_length(c.source_evidence)>0),false)
+  FROM stock_movements m LEFT JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id AND c.kind='SALE'
+  WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='SALE') AS valid_sales,
+ (SELECT coalesce(sum(m.delta_pieces),0)::text FROM stock_movements m WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='RETURN') AS returned_base,
+ (SELECT coalesce(sum(c.cost_minor),0)::text FROM stock_movements m JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id AND c.kind='RETURN'
+  WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='RETURN') AS returned_cost,
+ (SELECT count(*)::text FROM stock_movements m WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='RETURN') AS returned_n,
+ (SELECT coalesce(bool_and(c.id IS NOT NULL AND c.cost_minor IS NOT NULL AND c.unknown_reason IS NULL AND c.unknown_before=0 AND c.unknown_after=0 AND
+  c.physical_base=m.delta_pieces AND c.on_hand_before=m.before_pieces AND c.on_hand_after=m.after_pieces AND
+  c.asset_after-c.asset_before=c.cost_minor AND jsonb_array_length(c.source_evidence)>0),true)
+  FROM stock_movements m LEFT JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id AND c.kind='RETURN'
+  WHERE m.shop_id=$1 AND m.invoice_line_id=$2 AND m.kind='RETURN') AS valid_returns
+ `,[e.shopId,e.originalLineId])).rows;
+ const p=rows[0];
+ if(!p||!p.valid_sales||!p.valid_returns||BigInt(p.sold_n)<1n||BigInt(p.sold_base)<BigInt(e.original.reduce((n,g)=>n+g.factor,0))||
+ BigInt(p.returned_base)>BigInt(p.sold_base)||BigInt(p.returned_cost)>BigInt(p.sold_cost))fail('G10_PACK_ORIGINAL_COST_BOUND_INVALID');
+ return {originalSoldCostMinor:p.sold_cost,originalRecoveredCostMinor:p.returned_cost,
+  originalNetPhysicalCostMinor:(BigInt(p.sold_cost)-BigInt(p.returned_cost)).toString()};
+}
+
 /** Exact physical receipts from the original writers, never inferred from totals.
  * This verifier only works with the locked evidence object in the SAME client.
  * Money, allocation, warranty and COMMIT certification remain separate. */
 export async function proveG10PackTransitionTx(tx:PoolClient,e:Evidence,input:{returnId:string;replacementInvoiceId:string;replacementLineId:string}){
- if(tx!==e.tx||input.replacementInvoiceId===e.originalInvoiceId||(await tx.query<{xid:string}>('SELECT pg_current_xact_id()::text AS xid')).rows[0]?.xid!==e.xid)fail('G10_PACK_TRANSITION_TRANSACTION_REQUIRED');
+ if(!trustedEvidence.has(e)||tx!==e.tx||input.replacementInvoiceId===e.originalInvoiceId||
+  (await tx.query<{xid:string}>('SELECT pg_current_xact_id()::text AS xid')).rows[0]?.xid!==e.xid)
+  fail('G10_PACK_TRANSITION_TRANSACTION_REQUIRED');
  const oldCount=e.original.reduce((n,g)=>n+g.factor,0),newCount=e.replacement.reduce((n,g)=>n+g.factor,0);
  const returned=(await tx.query<{container_id:string;unit_id:string;state:string;return_event_id:string}>(`
  SELECT q.container_id,q.unit_id,u.state,ev.id AS return_event_id
@@ -131,5 +219,8 @@ export async function proveG10PackTransitionTx(tx:PoolClient,e:Evidence,input:{r
  };
  const returnMovement=await movement('RETURN',e.originalLineId,input.returnId,e.originalProductId,e.restockable?oldCount:0);
  const replacementMovement=await movement('SALE',input.replacementLineId,delivered[0].handover_line_id,e.replacementProductId,-newCount);
- return {original:e.original,replacement:e.replacement,returned,delivered,returnMovement,replacementMovement,locationId:e.locationId};
+ const returnCost=returnMovement?await provePackMovementCostTx(tx,e.shopId,returnMovement.id,'RETURN',oldCount,e.xid):null;
+ const replacementCost=await provePackMovementCostTx(tx,e.shopId,replacementMovement!.id,'SALE',-newCount,e.xid);
+ const originalCostBound=await proveOriginalPackCostBoundTx(tx,e);
+ return {original:e.original,replacement:e.replacement,returned,delivered,returnMovement,replacementMovement,returnCost,replacementCost,originalCostBound,locationId:e.locationId};
 }
