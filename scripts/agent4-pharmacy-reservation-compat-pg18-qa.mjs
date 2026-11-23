@@ -58,6 +58,13 @@ try{
   assert.equal((await db.query("SELECT to_regclass('public.pharmacy_g16_transfer_evidence') AS old")).rows[0].old,null);
   assert.ok((await db.query("SELECT to_regclass('public.g16_pharmacy_lot_location') AS canonical")).rows[0].canonical);
   console.log('PASS: ANCESTRAL_RESERVATION_RETURN_NOT_SAFE_TO_REMERGE');
+  if(process.env.AGENT4_PHARMACY_POSTING_QA==='YES'){
+   for(const candidate of ['agent4_pharmacy_g16_claims_UNNUMBERED.sql','agent4_pharmacy_g16_handover_UNNUMBERED.sql','agent4_pharmacy_g16_partial_release_UNNUMBERED.sql','agent4_pharmacy_g16_customer_return_UNNUMBERED.sql','agent4_pharmacy_g16_owner_expiry_UNNUMBERED.sql']){
+    const source=await readFile(new URL('../sql/candidates/'+candidate,import.meta.url),'utf8');
+    await db.query(source);
+    console.log('AGENT4_QA_CANDIDATE_APPLIED',candidate);
+   }
+  }
   assert.deepEqual((await db.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,original);
   await db.query('COMMIT');
   console.log('PASS: A00_110_PRESERVED_ORIGINAL_87_NO_LEGACY_ADMISSION');
