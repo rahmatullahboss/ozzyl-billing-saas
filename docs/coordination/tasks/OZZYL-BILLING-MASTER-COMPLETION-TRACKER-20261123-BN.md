@@ -101,3 +101,10 @@ A00 combined advanced source changes over a thousand paths, including original b
 - **Migration owner / A00:** inspect every actual installed ledger **read-only**, resolve version collision, admit forward-only SQL if fully reviewed, stage source, then independently safe main merge / Docker deployment. Keep all advanced feature flags OFF until relevant acceptance passes.
 
 Next update must record exact work ID, branch/head, status, test command+result, unresolved blockers and final merge/deploy SHA. No false completion on an unapproved software simulation.
+
+## A00 follow-up — same-day ancestry and divergent-patch review
+
+- **Confirmed safe merge into A00:** `33cbf8c5c3a50255335ef5a239959724c4985518` merged the two 2026-11-23 main-only documentation commits as a no-tree-change two-parent commit (three matching Git blobs; old 110-source integration tree retained). GitHub `main...integration` changed from diverged (928 ahead / 2 behind) to **929 ahead / 0 behind** immediately after the merge. No main update, migration, feature activation or production deployment.
+- **Follow-up source audit:** `A00-DIVERGENT-BRANCH-RECONCILIATION-20261123-BN.md` records old Agent A/D patch lineage and exact blob checks. D-97 original HTTP QA file and SEC-P0 pack SQL/ACL source test are byte-identical in current A00. Historic Agent A pack-loss and mixed-return SQL paths are not directly on the latest A00: current manifest uses later candidates #65, #37 and #90. They are **POTENTIAL_SUCCESSORS / EXACT PARITY NOT PROVEN**, not automatic missing-patch approvals.
+- **Unresolved Android branch:** old Google bill history/auth PR #113 remains divergent, requiring security and real-device acceptance. Do not merge native auth code blindly.
+- **Risk-based release next gate:** actual scoped clean-final-SHA PG18 negative/rollback tests for current whole-pack transfer loss and mixed full/partial return, D-89 historical remote custody and the unfinished ACTIVE G10 + pharmacy posting. Independent QA/device, forward-only migration admission and production backup/recovery still HOLD. No V2 deferral.
