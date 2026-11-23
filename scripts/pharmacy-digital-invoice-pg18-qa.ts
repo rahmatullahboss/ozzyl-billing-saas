@@ -72,6 +72,49 @@ try{
  assert.equal(merchant.statusCode,200,merchant.body);
  assert.deepEqual(merchant.json().lines[0].originalBatches.map(({handoverId,...b}:any)=>b).sort((a:any,b:any)=>a.batchNumber.localeCompare(b.batchNumber)),expectBatch);
  console.log('PHARMACY_DIGITAL_INVOICE_PG18_PASS original GRN + two-batch FEFO sale + authorized receipt + customer link + BN/EN PDF labels + revoke isolation, no internal identifiers');
+  if(process.env.AGENT_E_RECALL_CONTACT_QA==='YES'){
+    const batches=await send('GET','/pharmacy/batches?productId='+product);assert.equal(batches.statusCode,200,batches.body);
+    const lotB=batches.json().batches.find((v:any)=>v.batch_number==='DIGITAL-LOT-B');assert.ok(lotB);
+    const direct='/pharmacy/lots/'+lotB.id+'/trace';
+    const page=async(offset:number)=>send('GET',direct+'?limit=1&customerOffset='+offset);
+    const before=await page(0);assert.equal(before.statusCode,200,before.body);
+    assert.equal(before.json().affectedInvoices.length,1);assert.equal(before.json().customerNextOffset,null);
+    assert.deepEqual([before.json().affectedInvoices[0].invoiceId,before.json().affectedInvoices[0].originalSoldBase,before.json().affectedInvoices[0].originalReturnedBase,before.json().affectedInvoices[0].unreturnedBase],[invoice,'1','0','1']);
+    const second=await send('POST','/bills',{sourceLocationId:loc,customer:{name:'Second Synthetic Customer',phone:'01700000001'},lines:[{description:'Synthetic medicine',quantity:'1',unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:100}]});assert.equal(second.statusCode,201,second.body);
+    const first=await page(0),later=await page(1);
+    assert.equal(first.statusCode,200,first.body);assert.equal(later.statusCode,200,later.body);
+    assert.deepEqual(first.json().affectedInvoices.map((r:any)=>r.invoiceId),[invoice]);
+    assert.equal(first.json().customerNextOffset,1);
+    assert.deepEqual(later.json().affectedInvoices.map((r:any)=>r.invoiceId),[second.json().id]);
+    assert.equal(later.json().customerNextOffset,null);
+    assert.equal(first.json().affectedInvoices[0].customerName,'Synthetic customer');
+    assert.equal(first.json().affectedInvoices[0].customerPhone,'+8801700000000');
+    assert.equal(later.json().affectedInvoices[0].customerName,'Second Synthetic Customer');
+    assert.equal(later.json().affectedInvoices[0].customerPhone,'+8801700000001');
+    assert.equal(first.json().contactsAreNotNotifications,true);
+    assert.equal(first.json().affectedInvoices[0].originalSoldBase,'1');
+    assert.equal(first.json().affectedInvoices[0].unreturnedBase,'1');
+    const noOwner=await app!.inject({method:'GET',url:'/api/shops/'+shop+direct+'?limit=1',headers:{'x-ozzyl-client':'1'}});
+    assert.ok([401,403].includes(noOwner.statusCode),noOwner.body);
+    assert.ok(!noOwner.body.includes('01700000000')&&!noOwner.body.includes('01700000001'));
+    const invalid=await send('GET',direct+'?limit=201');assert.ok(invalid.statusCode>=400&&invalid.statusCode<500);
+    const invalidOffset=await send('GET',direct+'?customerOffset=100001');assert.ok(invalidOffset.statusCode>=400&&invalidOffset.statusCode<500);
+    const end=await page(2);assert.equal(end.statusCode,200,end.body);assert.deepEqual(end.json().affectedInvoices,[]);
+    const foreignOwner=randomUUID(),foreignShop=randomUUID(),foreignToken=randomUUID()+randomUUID();
+    await scope(async tx=>{
+      await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Foreign QA','synthetic',now())",[foreignOwner,foreignOwner+'@example.invalid']);
+      await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Foreign Shop',$3,now()+interval '30 days')",[foreignShop,'foreign-recall-'+foreignShop.slice(0,12),foreignOwner]);
+      await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[foreignShop,foreignOwner]);
+      await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(foreignToken).digest('hex'),foreignOwner]);
+    });
+    const foreignRead=await app!.inject({method:'GET',url:'/api/shops/'+shop+direct,headers:{cookie:'ozzyl_session='+foreignToken,'x-ozzyl-client':'1'}});
+    assert.ok([401,403,404].includes(foreignRead.statusCode),foreignRead.body);
+    assert.ok(!foreignRead.body.includes('01700000000')&&!foreignRead.body.includes('01700000001'));
+    const lotA=batches.json().batches.find((v:any)=>v.batch_number==='DIGITAL-LOT-A');
+    const separate=await send('GET','/pharmacy/lots/'+lotA.id+'/trace');
+    assert.equal(separate.statusCode,200,separate.body);assert.deepEqual(separate.json().affectedInvoices.map((r:any)=>r.invoiceId),[invoice]);
+    console.log('PHARMACY_RECALL_CONTACT_PG18_PASS two original invoices, exact batch isolation, owner contact, pagination, no anonymous disclosure, no customer notifications');
+  }
  if(process.env.AGENT_E_LOCATED_HOLD_QA==='YES'){
   const read=async()=>{const r=await send('GET','/pharmacy/batches?productId='+product);assert.equal(r.statusCode,200,r.body);return r.json();};
   const facts=async()=>{let result:any;await scope(async tx=>{result=(await tx.query(`SELECT

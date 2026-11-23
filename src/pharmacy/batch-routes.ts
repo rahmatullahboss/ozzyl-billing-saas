@@ -258,8 +258,9 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
   app.get('/api/shops/:shopId/pharmacy/lots/:batchId/trace',async request=>{
     const {shopId,batchId}=batchParams.parse(request.params);
     const actor=await authorize(request,shopId);
-    const {offset,limit,transferOffset}=z.strictObject({offset:z.coerce.number().int().min(0).max(100000).default(0),
+    const {offset,limit,transferOffset,customerOffset}=z.strictObject({offset:z.coerce.number().int().min(0).max(100000).default(0),
       transferOffset:z.coerce.number().int().min(0).max(100000).default(0),
+      customerOffset:z.coerce.number().int().min(0).max(100000).default(0),
       limit:z.coerce.number().int().min(1).max(200).default(50)}).parse(request.query);
     return scopedTx(shopId,async tx=>{
       await assertOwnerTx(tx,shopId,actor.id,false);
@@ -286,8 +287,38 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         LEFT JOIN inventory_locations l ON l.shop_id=r.shop_id AND l.id=r.location_id
         WHERE r.shop_id=$1 AND r.batch_id=$2
         ORDER BY e.created_at,r.transfer_event_id LIMIT $3 OFFSET $4`,[shopId,batchId,limit+1,transferOffset]):{rows:[]};
+      // A recall contact is derived ONLY from immutable original SALE events.
+      // This is not a customer notification or confirmation that a buyer still
+      // possesses the item. Original returned pieces are accounted separately.
+      const affected=await tx.query<{
+        invoiceId:string;invoiceNo:string;invoiceStatus:string;issuedAt:Date;
+        customerName:string|null;customerPhone:string|null;firstSoldAt:Date;
+        originalSoldBase:string;originalReturnedBase:string
+      }>(`SELECT i.id AS "invoiceId",i.invoice_no::text AS "invoiceNo",
+           i.status AS "invoiceStatus",i.created_at AS "issuedAt",
+           NULLIF(btrim(i.customer_name),'') AS "customerName",
+           NULLIF(btrim(i.customer_phone),'') AS "customerPhone",
+           min(e.recorded_at) AS "firstSoldAt",sum(e.pieces)::text AS "originalSoldBase",
+           COALESCE(sum((SELECT coalesce(sum(ret.pieces),0) FROM pharmacy_batch_events ret
+             WHERE ret.shop_id=e.shop_id AND ret.original_sale_event_id=e.id
+               AND ret.batch_id=e.batch_id AND ret.kind='QUARANTINE_RETURN')),0)::text AS "originalReturnedBase"
+         FROM pharmacy_batch_events e JOIN stock_movements m
+           ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id
+         JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
+           AND l.product_id=e.product_id
+         JOIN invoices i ON i.shop_id=l.shop_id AND i.id=l.invoice_id
+         WHERE e.shop_id=$1 AND e.batch_id=$2 AND e.kind='SALE' AND m.kind='SALE'
+         GROUP BY i.id,i.invoice_no,i.status,i.created_at,i.customer_name,i.customer_phone
+         ORDER BY i.created_at,i.id LIMIT $3 OFFSET $4`,[shopId,batchId,limit+1,customerOffset]);
+      const affectedInvoices=affected.rows.slice(0,limit).map(r=>{
+        const sold=BigInt(r.originalSoldBase),returned=BigInt(r.originalReturnedBase);
+        if(sold<=0n||returned<0n||returned>sold)fail(409,'PHARMACY_RECALL_SOURCE_INTEGRITY');
+        return {...r,unreturnedBase:(sold-returned).toString()};
+      });
       return {batch:batch.rows[0],events:events.rows.slice(0,limit),
         nextOffset:events.rows.length>limit?offset+limit:null,currentLocationVerified:false,
+        affectedInvoices,customerNextOffset:affected.rows.length>limit?customerOffset+limit:null,
+        contactsAreNotNotifications:true,
         transfers:transfers.rows.slice(0,limit),transferNextOffset:transfers.rows.length>limit?transferOffset+limit:null};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
