@@ -46,8 +46,13 @@ export async function readG16WarrantyReplacementPreflightTx(
      AND EXISTS(SELECT 1 FROM electronics_serial_events e WHERE e.shop_id=u.shop_id
        AND e.unit_id=u.id AND e.invoice_line_id=l.id AND e.event_type='DELIVERED'
        AND e.handover_line_id IS NOT DISTINCT FROM u.handover_line_id)
-     AND NOT EXISTS(SELECT 1 FROM invoice_order_partial_return_lines r WHERE r.shop_id=c.shop_id
-       AND r.invoice_line_id=l.id)
+     -- A return of ANOTHER serial on the same invoice line is permissible.
+     -- The selected serial must have no historical physical RETURNED event.
+     AND NOT EXISTS(SELECT 1 FROM electronics_serial_events e WHERE e.shop_id=u.shop_id
+       AND e.unit_id=u.id AND e.invoice_line_id=l.id AND e.event_type='RETURNED')
+     AND NOT EXISTS(SELECT 1 FROM warranty_claims other WHERE other.shop_id=c.shop_id
+       AND other.serial_unit_id=u.id AND other.id<>c.id
+       AND other.status IN ('OPEN','IN_REPAIR','REPLACEMENT_APPROVED'))
      AND NOT EXISTS(SELECT 1 FROM invoice_order_return_lines r WHERE r.shop_id=c.shop_id
        AND r.invoice_line_id=l.id)`,[shop,input.claimId]);
  if(original.rows.length!==1)deny('G16_WARRANTY_APPROVED_ORIGINAL_REQUIRED');
