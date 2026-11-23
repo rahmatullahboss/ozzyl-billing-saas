@@ -96,3 +96,22 @@ All executed on isolated source checkout `/data/pos/ozzyl-agent3-finance-2026112
 3. Check changed branch's focused test + real PG18 script on final clean source; obtain independent authorization. The existing 110 SQL are still QA-only and require A00's migration admission, installed-ledger audit and backup/recovery governance.
 4. Continue real missing Agent 3 work: original CASH correction/method change with shift evidence, ACTIVE G10 settlement jointly with Agent 2, original WAC/COGS jointly with Agent 1, supplier/lifetime/accounting proof and audited net P/L. No silent V2 deferral.
 5. A00 alone may merge this verified delta into integration after review; **do not independently merge advanced source to `main`, enable flags, apply live migration or deploy**. Maintain Master Tracker with this branch SHA, executed tests, remaining OPEN items and independent release NO-GO status.
+
+
+## Continuation — Late refund allocation cannot rewrite a historical cutoff (2026-11-23)
+
+**Verified genuine delta:** The previous refund-source parity fix filtered the original `refund_records.recorded_at < historical cutoff` but summed all source allocations, including allocations inserted **after** that cutoff. In real PostgreSQL 18, a refund recorded yesterday and source allocation recorded today caused yesterday's opening due report to become falsely `exactDueMinor:'0'` after today's repair.
+
+**Red baseline reproduced:** isolated PG18, commit `f373e4effbae60e6f01acdb77de00f83312712d0`, test `scripts/agent3-refund-source-parity-pg18-qa.ts` failed intentionally with `'0' !== null`; this is a real read-side source bug, not a mock-only assertion.
+
+**Fixed canonical source, no additional journal:** `src/branch/g16-finance-period.ts` commit `44db30e4a09e8a3f91f4a307c4d7a144229c24c7` now sums `g16_refund_payment_allocations` only where `a.recorded_at < b.at`, matching the existing original-refund event cutoff. `tests/g16-finance-period.test.ts` commit `1655f8e50d3a3e99da1f7a04464e61e913459c70` asserts both refund and allocation timestamps. Existing source, physical drawer, immutable original payment/refund rows and `cash_shifts` remain unchanged.
+
+**Green exact-code evidence (`1655f8e5`):**
+- Disposable `postgres:18-alpine` `127.0.0.1:55692/g16qa`, 87/87 registered original migrations + 110/110 UNNUMBERED QA-only candidate SQL loaded successfully; no SQL migration registration.
+- Authenticated Fastify+real PostgreSQL `AGENT3_REFUND_SOURCE_PARITY_QA=YES G16_QA_PORT=55692 node --import tsx scripts/agent3-refund-source-parity-pg18-qa.ts`: **3 named outcomes PASS**: malformed original tracked refund causes UNKNOWN financial/due/P&L; retroactively repaired old refund remains UNKNOWN at historical opening while current closing is exact; repaired original source reports current verified parity with no fictional drawer movement. Wrong tenant remains denied.
+- Finance unit tests **10/10 PASS**, TypeScript **PASS**, Web/API build **PASS** (existing Rollup large-chunk warning only).
+- QA-only container `ozzyl-agent3-refund-cutoff-20261123` stopped and auto-removed. No production write, migration admission, main merge or deploy.
+
+**CASH correction source-first finding (still OPEN):** The original cash drawer schema `sql/036_cashier_drawer_shifts.sql` recognizes only `CASH_SALE`, `CASH_COLLECTION`, `CASH_REFUND`, `CASH_PAID_OUT`, `CASH_TOPUP`; original `cash_drawer_verify_source()` and restricted writer check the corresponding evidence. In particular, an incorrect recorded cash collection **does not prove a physical cash payout**. Reusing `CASH_PAID_OUT` or `CASH_REFUND` to fake a correction is forbidden; a source-linked, authenticated, atomic original-journal **recording correction** with coherent shift/closed-shift reporting requires separate implementation and independent Finance/A00 review. No unsafe workaround or duplicate cash ledger was added.
+
+**A00 action:** Review the tiny read-side as-of-cutoff change on this updated task branch, rerun scoped QA on exact integrated SHA, update canonical tracker, and keep full Agent 3 finance status PARTIAL / V1 HOLD until actual CASH/ACTIVE G10/supplier/WAC final posting is completed and independently certified.
