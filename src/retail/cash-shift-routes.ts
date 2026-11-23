@@ -139,7 +139,8 @@ async function once<T>(tx:PoolClient,shopId:string,action:string,key:string,body
 type CashEventTotals={collectedMinor:string;refundedMinor:string;paidOutMinor:string;topupMinor:string;count:string};
 async function totals(tx:PoolClient,shopId:string,shiftId:string):Promise<CashEventTotals>{
   const r=await tx.query(`SELECT
-    COALESCE(SUM(amount_minor) FILTER(WHERE event_kind IN('CASH_SALE','CASH_COLLECTION')),0)::text AS "collectedMinor",
+    (COALESCE(SUM(amount_minor) FILTER(WHERE event_kind IN('CASH_SALE','CASH_COLLECTION')),0)
+     -COALESCE(SUM(amount_minor) FILTER(WHERE event_kind='CASH_RECORD_CORRECTION'),0))::text AS "collectedMinor",
     COALESCE(SUM(amount_minor) FILTER(WHERE event_kind='CASH_REFUND'),0)::text AS "refundedMinor",
     COALESCE(SUM(amount_minor) FILTER(WHERE event_kind='CASH_PAID_OUT'),0)::text AS "paidOutMinor",
     COALESCE(SUM(amount_minor) FILTER(WHERE event_kind='CASH_TOPUP'),0)::text AS "topupMinor",
