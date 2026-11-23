@@ -31,6 +31,12 @@ const relocateBody=z.strictObject({
  pieces:z.string().regex(/^[1-9][0-9]{0,9}$/),reason:z.string().trim().min(8).max(300),evidenceReference:evidence
 });
 const operatorBody=z.strictObject({credentialReference:z.string().trim().min(8).max(180)});
+const manualContactBody=z.strictObject({
+  invoiceId:uuid,
+  contactMethod:z.enum(['PHONE','IN_PERSON','OTHER']),
+  contactOutcome:z.enum(['REACHED_REPORTED','NO_ANSWER','INVALID_CONTACT','FOLLOW_UP_NEEDED']),
+  evidenceReference:evidence
+});
 
 const fail=(status:number,code:string):never=>{throw new HttpError(status,code,code);};
 function available(){
@@ -258,9 +264,10 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
   app.get('/api/shops/:shopId/pharmacy/lots/:batchId/trace',async request=>{
     const {shopId,batchId}=batchParams.parse(request.params);
     const actor=await authorize(request,shopId);
-    const {offset,limit,transferOffset,customerOffset}=z.strictObject({offset:z.coerce.number().int().min(0).max(100000).default(0),
+    const {offset,limit,transferOffset,customerOffset,contactOffset}=z.strictObject({offset:z.coerce.number().int().min(0).max(100000).default(0),
       transferOffset:z.coerce.number().int().min(0).max(100000).default(0),
       customerOffset:z.coerce.number().int().min(0).max(100000).default(0),
+      contactOffset:z.coerce.number().int().min(0).max(100000).default(0),
       limit:z.coerce.number().int().min(1).max(200).default(50)}).parse(request.query);
     return scopedTx(shopId,async tx=>{
       await assertOwnerTx(tx,shopId,actor.id,false);
@@ -315,13 +322,66 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         if(sold<=0n||returned<0n||returned>sold)fail(409,'PHARMACY_RECALL_SOURCE_INTEGRITY');
         return {...r,unreturnedBase:(sold-returned).toString()};
       });
+      const contactReady=(await tx.query<{ready:boolean}>(
+        "SELECT to_regclass('public.pharmacy_recall_manual_contacts') IS NOT NULL AS ready"
+      )).rows[0]?.ready===true;
+      const contacts=contactReady?await tx.query<{
+        id:string;invoiceId:string;contactMethod:string;contactOutcome:string;
+        evidenceReference:string;actorUserId:string;recordedAt:Date
+      }>(`SELECT id,invoice_id AS "invoiceId",contact_method AS "contactMethod",
+          contact_outcome AS "contactOutcome",evidence_reference AS "evidenceReference",
+          actor_user_id AS "actorUserId",recorded_at AS "recordedAt"
+          FROM pharmacy_recall_manual_contacts
+          WHERE shop_id=$1 AND batch_id=$2
+          ORDER BY recorded_at DESC,id DESC LIMIT $3 OFFSET $4`,
+        [shopId,batchId,limit+1,contactOffset]):{rows:[]};
       return {batch:batch.rows[0],events:events.rows.slice(0,limit),
         nextOffset:events.rows.length>limit?offset+limit:null,currentLocationVerified:false,
         affectedInvoices,customerNextOffset:affected.rows.length>limit?customerOffset+limit:null,
-        contactsAreNotNotifications:true,
+        contactsAreNotNotifications:true,manualContactReady:contactReady,
+        manualContacts:contacts.rows.slice(0,limit),
+        contactNextOffset:contacts.rows.length>limit?contactOffset+limit:null,
         transfers:transfers.rows.slice(0,limit),transferNextOffset:transfers.rows.length>limit?transferOffset+limit:null};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
+
+  // A genuinely posted follow-up receipt. This NEVER sends an SMS/call/email.
+  // The original recalled lot + sold invoice are verified again by the
+  // restricted DB trigger; immutable receipts cannot assert provider delivery.
+  app.post('/api/shops/:shopId/pharmacy/lots/:batchId/manual-contact',
+    async(request,reply)=>{
+      const {shopId,batchId}=batchParams.parse(request.params);
+      const actor=await authorize(request,shopId);
+      const body=manualContactBody.parse(request.body),key=mutationKey(request);
+      const action='PHARMACY_MANUAL_RECALL_CONTACT_'+batchId;
+      const result=await scopedTx(shopId,async tx=>{
+        await assertOwnerTx(tx,shopId,actor.id);
+        await requireCustodyTable(tx,'pharmacy_recall_manual_contacts');
+        const existing=await claimMutation(tx,shopId,action,key,{batchId,...body});
+        if(existing)return {replayed:true,response:existing};
+        const saved=await tx.query<{id:string;recorded_at:Date}>(`
+          INSERT INTO pharmacy_recall_manual_contacts(
+            shop_id,batch_id,invoice_id,actor_user_id,
+            contact_method,contact_outcome,evidence_reference)
+          VALUES($1,$2,$3,$4,$5,$6,$7) RETURNING id,recorded_at`,
+          [shopId,batchId,body.invoiceId,actor.id,
+            body.contactMethod,body.contactOutcome,body.evidenceReference]);
+        const receipt=saved.rows[0];
+        if(!receipt?.id)fail(409,'PHARMACY_CONTACT_RECEIPT_MISSING');
+        await tx.query(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
+          VALUES($1,$2,'PHARMACY_RECALL_MANUAL_CONTACT_RECORDED',$3,$4::jsonb)`,
+          [shopId,actor.id,batchId,JSON.stringify({
+            contactId:receipt.id,invoiceId:body.invoiceId,
+            method:body.contactMethod,outcome:body.contactOutcome,
+            externalNotificationSent:false,providerVerified:false})]);
+        const response={contactId:receipt.id,batchId,invoiceId:body.invoiceId,
+          recordedAt:receipt.recorded_at,recorded:true,
+          providerVerified:false,notificationSent:false};
+        await finishMutation(tx,shopId,action,key,response);
+        return {replayed:false,response};
+      }).catch(custodyDbError);
+      return reply.code(result.replayed?200:201).send(result.response);
+    });
 
   // Historical physical allocations, independent of invoice current status.
   // Acquisition cost basis is not posted COGS and must not be summed per event.
