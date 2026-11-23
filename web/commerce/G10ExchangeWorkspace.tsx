@@ -68,6 +68,7 @@ export function G10ExchangeWorkspace({
   const [busy,setBusy]=useState(false);
   const [problem,setProblem]=useState<string|null>(null);
   const [receipt,setReceipt]=useState<G10CommitReceipt|null>(null);
+  const [activeWarrantyPreview,setActiveWarrantyPreview]=useState<{fingerprint:string;claimId:string;result:{eligible:true;advisoryOnly:true;postingAllowed:false;originalSerialNumber:string;replacementSerialNumber:string;reason:string}}|null>(null);
   const [handoffConfirmed,setHandoffConfirmed]=useState(false);
   const [ownerHandoffs,setOwnerHandoffs]=useState<G10OwnerHandoff[]|null>(null);
   const [recovery,setRecovery]=useState(()=>loadRecovery(shopId,actorUserId));
@@ -91,7 +92,7 @@ export function G10ExchangeWorkspace({
   });
   useEffect(()=>{
     // Switching account/shop must not discard the previous pending key.
-    setDraft(initial());setQuoteState(null);setReceipt(null);setApprovedClaims([]);setClaimSelection('');setNewSaleTerms('');
+    setDraft(initial());setQuoteState(null);setReceipt(null);setApprovedClaims([]);setClaimSelection('');setNewSaleTerms('');setActiveWarrantyPreview(null);
     setHandoffConfirmed(false);setOwnerHandoffs(null);
     setRecovery(loadRecovery(shopId,actorUserId));setProblem(null);
     // A previous identity's async completion must not leave this view busy.
@@ -108,7 +109,7 @@ export function G10ExchangeWorkspace({
       'replacementQuantity','originalSerialNumbers','replacementSerialNumbers','originalPhysicalPackIds','replacementPhysicalPackIds','warrantyReplacement',
       'reason','returnRestockable','originalReturnInspected'];
     if(quoteInputs.some(key=>key in fields))setQuoteState(null);
-    setProblem(null);setHandoffConfirmed(false);
+    setActiveWarrantyPreview(null);setProblem(null);setHandoffConfirmed(false);
   };
   async function loadApprovedClaims(){
     const source=uiScope;
@@ -133,6 +134,37 @@ export function G10ExchangeWorkspace({
     }finally{
       singleFlight.current=false;
       if(activeScope.current===sourceUiScope)setBusy(false);
+    }
+  }
+  async function checkActiveWarrantyReplacement(){
+    const policy=draft.warrantyReplacement;
+    const serials=draft.replacementSerialNumbers?.map(s=>s.trim()).filter(Boolean)??[];
+    if(singleFlight.current||uncertain||!quote||quote.reason!=='G10_ACTIVE_LOCATION_WRITER_PENDING'||
+       !quote.locationStock||!policy||serials.length!==1||!claimSelection||policy.claimId!==claimSelection)return;
+    singleFlight.current=true;setBusy(true);setProblem(null);setActiveWarrantyPreview(null);
+    const sourceScope=uiScope,snapshot=g10DraftFingerprint(draft);
+    try{
+      const params=new URLSearchParams({
+        replacementSerialNumber:serials[0],sourceLocationId:quote.locationStock.locationId,
+        coveragePolicy:policy.coveragePolicy,
+        ...(policy.customerAgreedSubstituteOrUpgrade?{customerAgreedSubstituteOrUpgrade:'true'}:{})
+      });
+      const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/claims/'+
+        encodeURIComponent(policy.claimId)+'/replacement-preflight?'+params.toString(),
+        {method:'GET',credentials:'same-origin',cache:'no-store'});
+      const body:unknown=await response.json().catch(()=>null);
+      if(!response.ok)throw Error(body&&typeof body==='object'&&'code' in body&&typeof body.code==='string'?body.code:'G16_WARRANTY_PREFLIGHT_UNAVAILABLE');
+      if(!body||typeof body!=='object'||!('eligible' in body)||body.eligible!==true||
+        !('postingAllowed' in body)||body.postingAllowed!==false||
+        !('advisoryOnly' in body)||body.advisoryOnly!==true)
+        throw Error('G16_WARRANTY_PREFLIGHT_PROOF_INVALID');
+      if(activeScope.current===sourceScope)
+        setActiveWarrantyPreview({fingerprint:snapshot,claimId:policy.claimId,result:body as {eligible:true;advisoryOnly:true;postingAllowed:false;originalSerialNumber:string;replacementSerialNumber:string;reason:string}});
+    }catch(e){
+      if(activeScope.current===sourceScope)setProblem(e instanceof Error?e.message:'G16_WARRANTY_PREFLIGHT_UNAVAILABLE');
+    }finally{
+      singleFlight.current=false;
+      if(activeScope.current===sourceScope)setBusy(false);
     }
   }
   async function commit(){
@@ -390,6 +422,10 @@ export function G10ExchangeWorkspace({
       </div>}
       {quote.serialSelectionVerified&&<p role="status">সার্ভারে নির্বাচিত মূল ও নতুন Serial যাচাই হয়েছে; পোস্ট করার সময় আবার যাচাই হবে।</p>}
       {quote.serialRequirements&&<p role="status">{quote.serialRequirements.original?'ফেরত পণ্যের সঠিক Serial / IMEI আবশ্যক। ':''}{quote.serialRequirements.replacement?'নতুন পণ্যের সঠিক Serial / IMEI আবশ্যক।':''}</p>}
+      {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&claimSelection&&draft.warrantyReplacement&&quote.locationStock&&<div>
+        <button type="button" disabled={busy||Boolean(uncertain)||!draft.replacementSerialNumbers?.some(s=>s.trim())} onClick={()=>void checkActiveWarrantyReplacement()}>ACTIVE ওয়ারেন্টি Replacement Serial যাচাই</button>
+        {activeWarrantyPreview?.fingerprint===g10DraftFingerprint(draft)&&activeWarrantyPreview.claimId===claimSelection&&<p role="status">Approved claim ও Serial যাচাই: {activeWarrantyPreview.result.originalSerialNumber} → {activeWarrantyPreview.result.replacementSerialNumber}। এটি শুধু preflight; এখনো পোস্ট করা যাবে না।</p>}
+      </div>}
       {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&
         <p role="status">শাখার মূল custody অনুযায়ী quotation; ACTIVE exchange writer অনুমোদিত না হওয়া পর্যন্ত লেনদেন বন্ধ।</p>}
       {quote.reason==='G10_MUS_OR_SPLIT_WRITER_A00_PENDING'&&
