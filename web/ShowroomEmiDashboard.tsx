@@ -7,7 +7,7 @@ import {getSavedOrderPaper,getTrackedOrder,dhakaDate,newOrderKey,
   OrderRequestError,type TrackedOrderDetailResponse} from './order-delivery-api.js';
 import {TrackedOrderPrint} from './TrackedOrderPrint.js';
 import type {PrintPaper} from '../shared/print-profile-contract.js';
-import {fetchEmiDetail,fetchInvoiceEmi,fetchEmiHistory,fetchEmiList,fetchEmiReport,collectEmi,rescheduleEmi,validateEmiTerms,
+import {fetchEmiDetail,fetchInvoiceEmi,fetchEmiHistory,fetchEmiList,fetchEmiReport,collectEmi,rescheduleEmi,cancelEmi,validateEmiTerms,
   validateCollectionMinor,type EmiDetail,type EmiHistory,type EmiReport,type EmiTerms} from './showroom-emi-api.js';
 import {ShowroomEmiTermsFields} from './ShowroomEmiSetup.js';
 import {TransactionalSmsPanel} from './TransactionalSmsPanel.js';
@@ -16,7 +16,7 @@ import './showroom-emi.css';
 
 type OrderName={name:string;phone:string;number:string};
 type Filter='ALL'|'TODAY'|'UPCOMING'|'OVERDUE';
-type Attempt={kind:'COLLECT'|'RESCHEDULE';planId:string;key:string;body:unknown};
+type Attempt={kind:'COLLECT'|'RESCHEDULE'|'CANCEL';planId:string;key:string;body:unknown};
 type Receipt={detail:TrackedOrderDetailResponse;paymentId:string};
 const PAGE_SIZE=25;
 
@@ -47,6 +47,9 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
   const [amount,setAmount]=useState(''),[method,setMethod]=useState<OrderPaymentMethod>('CASH');
   const [reference,setReference]=useState('');
   const [reason,setReason]=useState('');
+  const [cancelReason,setCancelReason]=useState('');
+  const [cancelChecked,setCancelChecked]=useState(false);
+  const [cancelVisible,setCancelVisible]=useState(false);
   const [reschedule,setReschedule]=useState<EmiTerms|null>(null);
   const [receipt,setReceipt]=useState<Receipt|null>(null);
   const [statement,setStatement]=useState(false);
@@ -85,6 +88,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
     }
     setError('');setNotice('');setSelected(null);setOrder(null);
     setReceipt(null);setReschedule(null);setHistory(null);setAmount('');setReference('');
+    setCancelReason('');setCancelChecked(false);setCancelVisible(false);
     try{
       const [detail,hist]=await Promise.all([fetchEmiDetail(shopId,plan.planId),
         fetchEmiHistory(shopId,plan.planId)]);
@@ -149,7 +153,7 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
       }
       const result=await collectEmi(shopId,pending.planId,
         pending.body as {amountMinor:number;method:OrderPaymentMethod;receivedOn:string;reference?:string},pending.key);
-      attempt.current=null;setSelected(result.emi);setAmount('');setReference('');
+      attempt.current=null;setSelected(result.emi);setAmount('');setReference('');setHistory(null);
       setNotice(tr('টাকা সার্ভারে রেকর্ড হয়েছে।','Payment recorded on the server.'));
       try{
         const d=await getTrackedOrder(shopId,result.invoiceId);
@@ -158,6 +162,8 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
           setReceipt({detail:d,paymentId:result.paymentId});
         }else setError(tr('রসিদের তথ্য এখনো পাওয়া যায়নি। রিফ্রেশ করুন।','Receipt evidence is not available yet. Refresh.'));
       }catch{setError(tr('পেমেন্ট সেভ হয়েছে; রসিদ আনতে রিফ্রেশ করুন।','Payment saved, but receipt could not be loaded. Refresh.'));}
+      try{setHistory(await fetchEmiHistory(shopId,result.emi.planId));}
+      catch{setHistory(null);setError(tr('বিবরণীর নতুন ইতিহাস পাওয়া যায়নি। রিফ্রেশ করুন।','Statement history unavailable; refresh before printing.'));}
       void loadPage();
     }catch(e){
       if(e instanceof OrderRequestError&&e.status>=400&&e.status<500)attempt.current=null;
@@ -181,7 +187,9 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
     try{
       const b=pending.body as {terms:EmiTerms;reason:string};
       const result=await rescheduleEmi(shopId,pending.planId,b.terms,b.reason,pending.key);
-      attempt.current=null;setSelected(result);setReschedule(null);setReason('');
+      attempt.current=null;setSelected(result);setReschedule(null);setReason('');setHistory(null);
+      try{setHistory(await fetchEmiHistory(shopId,result.planId));}
+      catch{setError(tr('সর্বশেষ বিবরণীর ইতিহাস পাওয়া যায়নি। রিফ্রেশ করুন।','Latest statement history unavailable; refresh before printing.'));}
       setNotice(tr('সার্ভারে নতুন শিডিউল সেভ হয়েছে, পুরোনো শর্ত সংরক্ষিত।',
         'New server schedule saved; original terms remain preserved.'));
       void loadPage();
@@ -191,10 +199,60 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
       setError((e as Error).message+(attempt.current?tr(' একই অনুরোধ পুনরায় চেষ্টা করুন।',' Retry the same request.'):''));
     }finally{setBusy(false);}
   }
-  function printStatement(){
-    if(!selected||!order)return;
-    setStatement(true);setReceipt(null);
-    window.requestAnimationFrame(()=>window.print());
+  async function performCancel(e:React.FormEvent){
+    e.preventDefault();
+    if(!selected||busy||!active||!owner||selected.planStatus!=='ACTIVE')return;
+    if(cancelReason.trim().length<8||cancelReason.trim().length>300||!cancelChecked){
+      setError(tr('চুক্তি বাতিলের কারণ ও নিশ্চিতকরণ দিন।','Provide a cancellation reason and acknowledgement.'));return;
+    }
+    if(attempt.current&&attempt.current.kind!=='CANCEL'){
+      setError(tr('আগের লেনদেনের ফল আগে যাচাই করুন।','Resolve the previous request first.'));return;
+    }
+    if(!attempt.current)attempt.current={kind:'CANCEL',planId:selected.planId,
+      key:newOrderKey(),body:{reason:cancelReason.trim()}};
+    const pending=attempt.current;setBusy(true);setError('');setNotice('');
+    try{
+      const body=pending.body as {reason:string};
+      const result=await cancelEmi(shopId,pending.planId,body.reason,pending.key);
+      attempt.current=null;setSelected(result);setCancelReason('');setCancelChecked(false);setCancelVisible(false);setHistory(null);
+      try{setHistory(await fetchEmiHistory(shopId,result.planId));}
+      catch{setError(tr('বাতিল সফল, কিন্তু সর্বশেষ ইতিহাস পাওয়া যায়নি। রিফ্রেশ করুন।','Cancellation committed; history unavailable. Refresh before printing.'));}
+      setNotice(tr('কিস্তি চুক্তি বাতিল হয়েছে। মূল বিলের বকেয়া অপরিবর্তিত।',
+        'EMI agreement cancelled. Original invoice receivable remains unchanged.'));
+      void loadPage();
+    }catch(e){
+      if(e instanceof OrderRequestError&&e.status>=400&&e.status<500)attempt.current=null;
+      void reloadCurrent().catch(()=>{});
+      setError((e as Error).message+(attempt.current?
+        tr(' একই অনুরোধের key দিয়ে আবার চেষ্টা করুন।',' Retry with the same request key.'):''));
+    }finally{setBusy(false);}
+  }
+  async function printStatement(){
+    if(!selected||!order||!history?.money||busy||attempt.current)return;
+    setBusy(true);setError('');setStatement(false);
+    try{
+      const [fresh,financial,original]=await Promise.all([
+        fetchEmiDetail(shopId,selected.planId),
+        fetchEmiHistory(shopId,selected.planId),
+        getTrackedOrder(shopId,selected.invoiceId)
+      ]);
+      const money=financial.money;
+      const recorded=original.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
+      if(!money||fresh.invoiceId!==selected.invoiceId||money.invoiceId!==fresh.invoiceId||
+        original.order.invoiceId!==fresh.invoiceId||
+        money.totals.paymentMinor.toString()!==recorded.toString()||
+        money.totals.remainingDueMinor!==fresh.finances.remainingDueMinor||
+        money.totals.returnCreditMinor!==fresh.finances.returnCreditMinor||
+        money.totals.refundMinor!==fresh.finances.refundMinor)
+        throw Error('EMI_STATEMENT_CANONICAL_EVIDENCE_MISMATCH');
+      setSelected(fresh);setHistory(financial);setOrder(original);
+      setReceipt(null);setStatement(true);
+      window.requestAnimationFrame(()=>window.print());
+    }catch(e){setStatement(false);setError(
+      tr('সর্বশেষ বিল, পেমেন্ট ও EMI হিসাব মেলেনি। প্রিন্ট বন্ধ আছে; রিফ্রেশ করুন।',
+         'Latest invoice, payment and EMI evidence did not reconcile. Printing blocked; refresh.')+
+      (e instanceof Error?' ('+e.message+')':''));
+    }finally{setBusy(false);}
   }
   function printReceipt(detail:TrackedOrderDetailResponse,paymentId:string){
     setStatement(false);setReceipt({detail,paymentId});
@@ -313,6 +371,17 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
             <h4>{tr('পরিবর্তন লগ','Agreement event history')}</h4>
             {history.events.map((event,i)=><p key={i}>{event.createdAt.slice(0,10)} · {event.action} · {event.reason}</p>)}
           </details>}
+          {history?.money&&<section aria-label="Canonical EMI financial history" className="emi-ledger-evidence">
+            <h3>{tr('রিটার্ন ও এক্সচেঞ্জ সমন্বয়','Return and exchange reconciliation')}</h3>
+            <p>{tr('এক্সচেঞ্জ ক্রেডিট বাদে নথিভুক্ত আদায়','Recorded collection excluding exchange credit')}: <b>{formatBDT(history.money.totals.physicalCollectedMinor)}</b>
+              {' · '}{tr('এক্সচেঞ্জ ক্রেডিট (নগদ নয়)','Exchange credit (not cash)')}: <b>{formatBDT(history.money.totals.noncashExchangeReceivedMinor)}</b></p>
+            <p>{tr('রিটার্ন ক্রেডিট','Return credits')}: <b>{formatBDT(history.money.totals.returnCreditMinor)}</b>
+              {' · '}{tr('এক্সচেঞ্জ ক্রেডিট বাদে রিফান্ড রেকর্ড','Recorded refunds excluding exchange credit')}: <b>{formatBDT(history.money.totals.physicalRefundMinor)}</b></p>
+            {history.money.originalExchange&&<p role="status">{tr('প্রতিস্থাপন ইনভয়েস','Replacement invoice')}: <code>{history.money.originalExchange.replacementInvoiceId}</code> · {tr('অভ্যন্তরীণ সমন্বয় (নগদ নয়)','Internal settlement (not cash)')}: {formatBDT(history.money.originalExchange.internalCreditMinor)}</p>}
+            {history.money.replacementExchange&&<p role="status">{tr('মূল এক্সচেঞ্জ ইনভয়েস','Original exchange invoice')}: <code>{history.money.replacementExchange.originalInvoiceId}</code> · {tr('সমন্বিত ক্রেডিট (নগদ নয়)','Allocated credit (not cash)')}: {formatBDT(history.money.replacementExchange.internalCreditMinor)}</p>}
+            {history.money.returns.map(e=><p key={e.id}>{e.at.slice(0,10)} · {e.kind} · {tr('ফেরত ক্রেডিট','Return credit')} {formatBDT(e.creditMinor)} · <code>{e.id.slice(0,8)}</code></p>)}
+            {history.money.refunds.map(e=><p key={e.id}>{e.at.slice(0,10)} · {e.method==='EXCHANGE_CREDIT'?tr('নগদবিহীন সমন্বয়','Noncash exchange credit'):tr('রিফান্ড নথিভুক্ত','Refund recorded')} · {formatBDT(e.amountMinor)}</p>)}
+          </section>}
           {order&&<><h3>{tr('পেমেন্ট টাইমলাইন','Payment timeline')}</h3>
             <div className="emi-history">{order.payments.map(p=><div key={p.id}>
               <span>{p.receivedOn} · {p.method}<small>{p.id.slice(0,12)}</small></span>
@@ -360,7 +429,18 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
               <button className="secondary" type="button" disabled={busy} onClick={()=>{setReschedule(null);setReason('');}}>
                 {tr('বাতিল','Cancel')}</button></form>}
           </div>}
-          <div className="emi-actions"><button type="button" className="secondary" disabled={!order}
+          {active&&selected.planStatus==='ACTIVE'&&<section className="emi-cancel-control">
+            {!cancelVisible?<button type="button" className="secondary" disabled={busy||Boolean(attempt.current)} onClick={()=>setCancelVisible(true)}>{tr('কিস্তি চুক্তি বাতিল','Cancel EMI agreement')}</button>:
+            <form onSubmit={performCancel}>
+              <h3>{tr('চুক্তি বাতিল করুন','Cancel agreement')}</h3>
+              <p role="status">{tr('এতে কোনো রিফান্ড বা মূল ইনভয়েসের বকেয়া মুছে যাবে না।','This does not refund money or clear the original invoice balance.')}</p>
+              <label>{tr('কারণ','Reason')}<textarea value={cancelReason} minLength={8} maxLength={300} required disabled={busy||Boolean(attempt.current)} onChange={e=>setCancelReason(e.target.value)}/></label>
+              <label><input type="checkbox" checked={cancelChecked} disabled={busy||Boolean(attempt.current)} onChange={e=>setCancelChecked(e.target.checked)}/>{tr('মূল বিলের বকেয়া থাকবে—বুঝেছি','I understand the original balance remains due')}</label>
+              <button type="submit" disabled={busy||!cancelChecked||cancelReason.trim().length<8}>{tr('বাতিল নিশ্চিত করুন','Confirm agreement cancellation')}</button>
+              <button type="button" className="secondary" disabled={busy} onClick={()=>{setCancelVisible(false);setCancelChecked(false);setCancelReason('');}}>{tr('ফিরে যান','Back')}</button>
+            </form>}
+          </section>}
+          <div className="emi-actions"><button type="button" className="secondary" disabled={!order||!history?.money||busy||Boolean(attempt.current)}
             onClick={printStatement}><Printer size={15}/>{tr('বিবরণী প্রিন্ট / PDF','Print / Save PDF statement')}</button></div>
           {!commerceDeploymentEnabled('TRANSACTIONAL_SMS','web',import.meta.env)&&
             <p className="emi-muted">{tr('এই ইনস্টলেশনে SMS রিমাইন্ডার চালু নেই।',
@@ -383,6 +463,13 @@ export function ShowroomEmiDashboard({shopId,shopName,owner,active,focusInvoiceI
         {selected.installments.map(x=><tr key={x.installmentNo}><td>{x.installmentNo}</td>
           <td>{x.dueOn}</td><td>{formatBDT(x.dueMinor)}</td><td>{formatBDT(x.paidMinor)}</td>
           <td>{formatBDT(x.remainingMinor)}</td></tr>)}</tbody></table>
+      {history?.money&&<><h3>{tr('মূল বিলের সমন্বয়','Canonical invoice reconciliation')}</h3>
+        <p>{tr('এক্সচেঞ্জ ক্রেডিট বাদে নথিভুক্ত আদায়','Recorded collection excluding exchange credit')}: {formatBDT(history.money.totals.physicalCollectedMinor)}</p>
+        <p>{tr('এক্সচেঞ্জ ক্রেডিট—নগদ নয়','Noncash exchange credit')}: {formatBDT(history.money.totals.noncashExchangeReceivedMinor)}</p>
+        <p>{tr('রিটার্ন ক্রেডিট','Return credit')}: {formatBDT(history.money.totals.returnCreditMinor)}</p>
+        <p>{tr('এক্সচেঞ্জ ক্রেডিট বাদে রিফান্ড রেকর্ড','Recorded refund excluding exchange credit')}: {formatBDT(history.money.totals.physicalRefundMinor)}</p>
+        {history.money.originalExchange&&<p>{tr('প্রতিস্থাপন মেমো','Replacement invoice')}: {history.money.originalExchange.replacementInvoiceId} · {formatBDT(history.money.originalExchange.internalCreditMinor)} {tr('নগদবিহীন সমন্বয়','noncash allocated')}</p>}
+      </>}
       <h3>{tr('আদায়ের ইতিহাস','Payment history')}</h3>
       <ul>{order.payments.map(p=><li key={p.id}>{p.receivedOn} · {p.method} · {formatBDT(p.amountMinor)}</li>)}</ul>
       <small>{tr('সার্ভার-যাচাইকৃত রেকর্ড; SMS পাঠানোর প্রমাণ নয়।',

@@ -15,7 +15,7 @@ import {
   previewEmiPlan,createEmiPlan,rescheduleEmiPlan,cancelEmiPlan,
   readEmiPlan,emiAgingReport,getEmiInvoiceId,invoiceEmiEvidence,emiFail
 } from './showroom-emi-repository.js';
-import {findOwnerEmiPlans,findInvoiceEmiPlans,readOwnerEmiHistory} from './showroom-emi-customer-read.js';
+import {findOwnerEmiPlans,findInvoiceEmiPlans,readOwnerEmiHistory,readOwnerEmiMoneyHistory} from './showroom-emi-customer-read.js';
 
 export interface ShowroomEmiRouteDeps {
   requireShop:(req:FastifyRequest,shopId:string,ownerOnly?:boolean)=>Promise<ShopActor>;
@@ -106,7 +106,8 @@ export function registerShowroomEmiRoutes(app:FastifyInstance,deps:ShowroomEmiRo
     const {shopId,planId}=planParams.parse(req.params);
     const actor=await auth(req,shopId,deps);
     return reply.header('cache-control','private, no-store').send(
-      await ownerRead(actor,tx=>readOwnerEmiHistory(tx,shopId,planId)));
+      await ownerRead(actor,async tx=>({...(await readOwnerEmiHistory(tx,shopId,planId)),
+        money:await readOwnerEmiMoneyHistory(tx,shopId,planId)})));
   });
   app.get('/api/shops/:shopId/showroom-emi/report',async(req,reply)=>{
     const {shopId}=shopParams.parse(req.params);

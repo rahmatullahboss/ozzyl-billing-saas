@@ -13,6 +13,7 @@ import {
   createEmiPlan,readEmiPlan,rescheduleEmiPlan,cancelEmiPlan,invoiceEmiEvidence
 } from '../src/showroom-emi-repository.js';
 import {collectOrder,orderIdempotent} from '../src/order-delivery-repository.js';
+import {readOwnerEmiMoneyHistory} from '../src/showroom-emi-customer-read.js';
 
 const active=process.env.EMI_PG_TEST==='1';
 const schema='emiqa_'+String(process.pid)+'_'+Math.floor(Math.random()*1000000000);
@@ -82,9 +83,11 @@ if(active){
         received_on date,received_at timestamptz NOT NULL DEFAULT now(),
         received_by uuid,reference text,
         FOREIGN KEY(shop_id,invoice_id) REFERENCES invoices(shop_id,id));
-      CREATE TABLE invoice_order_returns(shop_id uuid,invoice_id uuid,credit_minor bigint);
-      CREATE TABLE invoice_order_partial_returns(shop_id uuid,invoice_id uuid,credit_minor bigint);
-      CREATE TABLE refund_records(shop_id uuid,invoice_id uuid,amount_minor bigint);
+      CREATE TABLE invoice_order_returns(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,credit_minor bigint,recorded_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE invoice_order_partial_returns(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,credit_minor bigint,recorded_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE invoice_order_partial_return_lines(shop_id uuid,invoice_id uuid,invoice_line_id uuid,
+        unhanded_quantity numeric(12,3),received_quantity numeric(12,3));
+      CREATE TABLE refund_records(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,amount_minor bigint,method text NOT NULL DEFAULT 'MANUAL_BANK',recorded_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE invoice_lines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,
         line_no integer NOT NULL DEFAULT 1,description text NOT NULL DEFAULT 'TV',
         product_id uuid,unit_code text NOT NULL DEFAULT 'PCS',
@@ -224,4 +227,35 @@ test('PG18: voided invoice has no active EMI reminder or collectible plan due', 
   await assert.rejects(()=>withShop(shopA,tx=>collectOrder(tx,shopA,ownerId,id,{
     amountMinor:100,method:'MANUAL_BANK',receivedOn:'2027-08-01'
   })));
+});
+
+test('PG18: actual invoice payment/return/refund history reconciles EMI without fictional money', {skip:!active},async()=>{
+  const invoice=randomUUID();
+  await seedInvoice(invoice,shopA,1000,200);
+  const plan=await withShop(shopA,tx=>createEmiPlan(tx,shopA,invoice,ownerId,terms));
+  await owner!.query('INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,credit_minor) VALUES($1,$2,200)',[shopA,invoice]);
+  await owner!.query('INSERT INTO refund_records(shop_id,invoice_id,amount_minor,method) VALUES($1,$2,100,\'CASH\')',[shopA,invoice]);
+  const result=await withShop(shopA,tx=>readOwnerEmiMoneyHistory(tx,shopA,plan.planId));
+  assert.equal(result.payments.length,1);
+  assert.equal(result.returns.length,1);
+  assert.equal(result.refunds.length,1);
+  assert.equal(result.totals.paymentMinor,200);
+  assert.equal(result.totals.physicalCollectedMinor,200);
+  assert.equal(result.totals.noncashExchangeReceivedMinor,0);
+  assert.equal(result.totals.returnCreditMinor,200);
+  assert.equal(result.totals.refundMinor,100);
+  assert.equal(result.totals.physicalRefundMinor,100);
+  assert.equal(result.totals.remainingDueMinor,700);
+  await assert.rejects(()=>withShop(shopB,tx=>readOwnerEmiMoneyHistory(tx,shopB,plan.planId)),
+    (error:any)=>error.code==='EMI_NOT_FOUND');
+});
+test('PG18: synthetic EXCHANGE_CREDIT payment without approved restricted allocation is denied', {skip:!active},async()=>{
+  const invoice=randomUUID();
+  await seedInvoice(invoice,shopA,1000,200);
+  const plan=await withShop(shopA,tx=>createEmiPlan(tx,shopA,invoice,ownerId,terms));
+  await owner!.query("UPDATE invoice_payments SET method='EXCHANGE_CREDIT' WHERE shop_id=$1 AND invoice_id=$2",[shopA,invoice]);
+  await assert.rejects(()=>withShop(shopA,tx=>readOwnerEmiMoneyHistory(tx,shopA,plan.planId)),
+    (error:any)=>error.code==='EMI_EXCHANGE_PROVENANCE_REQUIRED');
+  // Restore only this disposable fixture to its original financial identity.
+  await owner!.query("UPDATE invoice_payments SET method='MANUAL_BANK' WHERE shop_id=$1 AND invoice_id=$2",[shopA,invoice]);
 });
