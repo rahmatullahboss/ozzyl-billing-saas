@@ -173,8 +173,8 @@ export async function g16FinanceSummaryTx(
       SELECT COUNT(*) AS total FROM invoices
       WHERE shop_id=$1 AND void_branch_id=$2 AND status='VOIDED'
     ), drawer AS (
-      SELECT COALESCE(SUM(amount_minor::numeric)
-        FILTER(WHERE event_kind IN('CASH_SALE','CASH_COLLECTION')),0) AS actual
+      SELECT COALESCE(SUM(CASE WHEN event_kind IN('CASH_SALE','CASH_COLLECTION') THEN amount_minor::numeric
+          WHEN event_kind='CASH_RECORD_CORRECTION' THEN -amount_minor::numeric ELSE 0 END),0) AS actual
       FROM cash_drawer_events WHERE shop_id=$1 AND branch_id=$2
     ), shifts AS (
       SELECT COUNT(*) AS total FROM cash_shifts WHERE shop_id=$1 AND branch_id=$2

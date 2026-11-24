@@ -185,7 +185,10 @@ try{
  const beforeBank=byMethod(initialMethods,'MANUAL_BANK'),beforeMobile=byMethod(initialMethods,'MANUAL_MOBILE');
  const reclassBody={paymentId:methodPayment,amountMinor:70,targetMethod:'MANUAL_MOBILE' as const,
   reason:'Original recorded method was manual mobile, not manual bank'};
- assert.equal((await methodReq('/preview',{...reclassBody,targetMethod:'CASH'})).statusCode,422);
+ const cashTargetQuote=ok(await methodReq('/preview',{...reclassBody,targetMethod:'CASH'}));
+ assert.equal(cashTargetQuote.targetMethod,'CASH');
+ assert.equal(cashTargetQuote.hypotheticalDueMinor,'0');
+ assert.equal(cashTargetQuote.postingAllowed,false); // actual CASH needs OPEN-shift attestation
  assert.equal((await methodReq('/preview',{...reclassBody,targetMethod:'MANUAL_BANK'})).statusCode,422);
  const methodPreview=ok(await methodReq('/preview',reclassBody));
  assert.equal(methodPreview.currentDueMinor,'0');assert.equal(methodPreview.hypotheticalDueMinor,'0');

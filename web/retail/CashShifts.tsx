@@ -4,6 +4,7 @@ import {takaToMinor,formatBDT} from '../../src/money.js';
 import './cash-shifts.css';
 import CashRefundPayout,{type CashPayoutDraft} from './CashRefundPayout.js';
 import {verifyShiftMutation,type ShiftPending} from './cash-shift-operation.js';
+import {cashShiftEventPresentation} from './cash-shift-event-presentation.js';
 import {useLanguage,getStoredLanguage,translate,type AppLanguage} from '../i18n.js';
 
 type ShiftRow={
@@ -23,7 +24,7 @@ const money=(minor:string|null)=>formatBDT(Number(minor??'0'));
 const unit=(raw:string)=>String(takaToMinor(raw.trim()));
 const date=(raw:string,language:AppLanguage)=>new Date(raw).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',dateStyle:'medium',timeStyle:'short'});
 function labelKind(kind:string,language:AppLanguage){
-  return translate(kind==='CASH_SALE'?'shift.saleEvent':kind==='CASH_COLLECTION'?'shift.collectionEvent':kind==='CASH_PAID_OUT'?'shift.paidEvent':kind==='CASH_TOPUP'?'shift.topupEvent':'shift.refundEvent',language);
+  return translate(cashShiftEventPresentation(kind).translationKey,language);
 }
 async function request<T>(path:string,method='GET',payload?:unknown,key?:string):Promise<T>{
   const r=await fetch('/api'+path,{method,credentials:'same-origin',
@@ -278,7 +279,7 @@ export default function CashShifts({shopId,active,owner}:{shopId:string;active:b
       {detail.events.length>0?<div className="cash-shift-events">
         {detail.events.map(event=><div key={event.id} className="cash-shift-event">
           <span><strong>{event.supplierPaymentId?(language==='bn'?'সাপ্লায়ারকে নগদ প্রদান':'Supplier cash payment'):event.supplierRefundReceiptId?(language==='bn'?'সাপ্লায়ারের ফেরত নগদ':'Supplier cash refund'):labelKind(event.kind,language)}</strong><small>{date(event.recordedAt,language)}{event.reason?' · '+event.reason:''}</small>{(event.supplierPaymentId||event.supplierRefundReceiptId)&&<small>{language==='bn'?'মূল রসিদ: ':'Source receipt: '}{event.supplierPaymentId??event.supplierRefundReceiptId}</small>}</span>
-          <strong>{event.kind==='CASH_PAID_OUT'||event.kind==='CASH_REFUND'?'-':'+'}{money(event.amountMinor)}</strong>
+          <strong>{cashShiftEventPresentation(event.kind).sign}{money(event.amountMinor)}</strong>
         </div>)}
       </div>:<p>{t('shift.noEvents')}</p>}
       {detail.events.length===100&&<p className="cash-shift-note">{t('shift.eventsLimit')}</p>}
