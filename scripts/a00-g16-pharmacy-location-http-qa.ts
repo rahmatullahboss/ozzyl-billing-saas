@@ -763,7 +763,7 @@ try{
       pass('unclaimed original whole lot arrives at branch B without disturbing separate destination reserved medicine batch');
        if(process.env.AGENT4_PHARMACY_RESERVE_DISPATCH_RACE_QA==='YES'){
          const winners:string[]=[];
-         for(let round=1;round<=3;round++){
+         for(let round=1;round<=4;round++){
            const raceProduct=randomUUID(),batchName='AGENT4-RESERVE-DISPATCH-RACE-'+round,raceName='Synthetic pharmacy dispatch race '+round;
            await scope(admin,async tx=>{
              await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,track_stock,active,stock_on_hand,reserved_pieces,unit_code) VALUES($1,$2,$3,100,true,true,0,0,'PCS')",[shop,raceProduct,raceName]);
@@ -781,11 +781,25 @@ try{
            const approved=await send('POST',path+'/approve',{expectedRevision:1,lines:[{lineId,approvedBase:3}]});
            assert.equal(approved.statusCode,200,approved.body);
            const payload={expectedRevision:2,lines:[{lineId,dispatchBase:3,dispatchBatchIds:[lot[0].id]}]},idem=key();
-           const [sent,reserved]=await Promise.allSettled([send('POST',path+'/dispatch',payload,idem),create(3,false,locA,raceProduct,raceName)]);
+           let sent:PromiseSettledResult<Awaited<ReturnType<typeof send>>>;
+           let reserved:PromiseSettledResult<{invoice:string;line:string}>;
+           if(round===4){
+             // An explicitly ordered dispatch-first control case; not falsely
+             // labeled as a simultaneous race or a scheduler-dependent win.
+             const completed=await send('POST',path+'/dispatch',payload,idem);
+             sent={status:'fulfilled',value:completed};
+             reserved=(await Promise.allSettled([create(3,false,locA,raceProduct,raceName)]))[0];
+           }else{
+             [sent,reserved]=await Promise.allSettled([send('POST',path+'/dispatch',payload,idem),create(3,false,locA,raceProduct,raceName)]);
+           }
            assert.equal(sent.status,'fulfilled',JSON.stringify(sent));
            const dispatched=sent.value.statusCode===200,won=reserved.status==='fulfilled';
            assert.ok([200,409].includes(sent.value.statusCode),sent.value.body);
            assert.notEqual(dispatched,won,'same original lot cannot simultaneously dispatch and reserve');
+           if(round===4){
+             assert.equal(dispatched,true,'Committed original dispatch must deny late new reservation');
+             assert.equal(won,false);
+           }
            const state=()=>scope(appDb,async tx=>{
              const q=await tx.query<{source:number;global:number;claims:number;transit_line_id:string|null}>("SELECT s.physical_base::int source,p.stock_on_hand::int global, COALESCE((SELECT SUM(c.reserved_base) FROM pharmacy_g16_batch_claims c WHERE c.shop_id=b.shop_id AND c.batch_id=b.id),0)::int claims,v.transit_line_id FROM pharmacy_batches b JOIN catalog_products p ON p.shop_id=b.shop_id AND p.id=b.product_id JOIN location_stock s ON s.shop_id=b.shop_id AND s.product_id=b.product_id AND s.location_id=$3 JOIN g16_pharmacy_lot_location v ON v.shop_id=b.shop_id AND v.batch_id=b.id WHERE b.shop_id=$1 AND b.id=$2",[shop,lot[0].id,locA]);
              assert.equal(q.rows.length,1);return q.rows[0];
@@ -812,7 +826,7 @@ try{
            const cogs=await scope(appDb,tx=>tx.query<{n:number}>("SELECT count(*)::int n FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE m.shop_id=$1 AND m.product_id=$2 AND m.kind='SALE'",[shop,raceProduct]));
            assert.deepEqual(cogs.rows,[{n:0}],'transfer never fabricates SALE COGS');
          }
-         pass('new reservation vs exact lot dispatch, 3 original independent PG18 races, no double posting; winners '+winners.join(','));
+         pass('new reservation vs exact lot dispatch: 3 genuine concurrent PG18 races plus 1 explicitly ordered dispatch-first control, no double posting; outcomes '+winners.join(','));
        }
     }
   }
