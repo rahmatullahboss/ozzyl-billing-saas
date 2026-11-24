@@ -40,8 +40,11 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [sourceError,setSourceError]=useState('');
   const g16=detail.g16PartialReturnEnabled!==undefined;
   const crossBranch=Boolean(detail.g16FullReturnLineLocations?.length&&detail.g16PartialReturnEnabled);
+  // Pharmacy deliberately exposes a narrower partial-only physical return source.
+  // Do not substitute FULL_RETURN authority for an original medicine batch return.
+  const originalPartialLocation=detail.g16PartialReturnLocation??detail.g16FullReturnLocation;
   const receivingLocations=crossBranch?[...new Map((detail.g16FullReturnLineLocations??[]).map(l=>[l.id,l])).values()]:
-    detail.g16FullReturnLocation?[detail.g16FullReturnLocation]:[];
+    originalPartialLocation?[originalPartialLocation]:[];
   const hasReceipt=Object.values(choices).some(c=>mills(c.received)>0n);
   useEffect(()=>{let live=true;setSourceContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
     if(open&&g16)void getCollectionContext(shopId).then(c=>{if(live)setSourceContext(c);}).catch(e=>{if(live)setSourceError((e as Error).message);});
@@ -167,7 +170,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
       if(!sourceContext?.active)return {error:'G16 source not ready'};
       if(items.some(i=>mills(i.receivedQuantity)>0n&&(
         (crossBranch?detail.g16FullReturnLineLocations?.find(s=>s.invoiceLineId===i.invoiceLineId)?.id!==returnLocation:
-          detail.g16FullReturnLocation?.id!==returnLocation)||
+          originalPartialLocation?.id!==returnLocation)||
         !returnLocation||!i.restockable&&(crossBranch||(!i.serialNumbers?.length&&!i.damagedPackSerialNumbers?.length)))))
         return {error:language==='bn'?'মূল গ্রহণের লোকেশন নিশ্চিত করুন। ক্ষতিগ্রস্ত সিরিয়াল পণ্যের সঠিক serial দিন।':'Confirm the original receiving shelf. Damaged serialized items require exact serial identity.'};
       if(refundMinor>0)try{buildTrackedRefundSource(method,sourceContext,refundBranch);}catch(e){return {error:(e as Error).message};}

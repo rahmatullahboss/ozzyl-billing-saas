@@ -7,6 +7,10 @@ if(process.env.NODE_ENV==='production'||['DATABASE_URL','DATABASE_OWNER_URL','G1
 const port=process.env.G16_QA_PORT;assert.match(port??'',/^55\d{3}$/);
 const target='127.0.0.1:'+port+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:'postgres://postgres@'+target,DATABASE_URL:'postgres://ozzyl_app@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',OZZYL_MULTI_UNIT_SELLING_ENABLED:'true',ENABLE_MUS04_PHARMACY:'true'});
+if(process.env.AGENT4_PHARMACY_REAL_BROWSER_QA==='YES'){
+  process.env.SERVE_WEB='true';
+  process.env.APP_ORIGIN='http://127.0.0.1:'+(Number(port)+1);
+}
 const admin=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL}),appDb=new pg.Pool({connectionString:process.env.DATABASE_URL});
 const [shop,owner,product,branchA,branchB,locA,locB,supplier,cashier]=Array.from({length:9},()=>randomUUID());
 const token=randomUUID()+randomUUID(),cashierToken=randomUUID()+randomUUID(),hash=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -1065,5 +1069,11 @@ if(process.env.A00_PHARMACY_WHOLE_LOT_TRANSFER_QA==='YES'){
    assert.equal((await count()).rows[0].n,2);assert.deepEqual(await facts(),before);
    pass('atomic two-lot bulk hold, all-or-none rollback, premature expiry denial, concurrency replay and unchanged financial stock');
  }
- console.log('PHARMACY_LOCATION_SUMMARY '+passed+'/'+passed+' PASS');
+ if(process.env.AGENT4_PHARMACY_REAL_BROWSER_QA==='YES'){
+    await grn(locA,'AGENT4-REAL-BROWSER-LOT',25,5);
+    const {runOriginalPharmacyBrowserQa}=await import('./agent4-pharmacy-real-browser-pg18-qa.js');
+    await runOriginalPharmacyBrowserQa({app:app!,pool:appDb,shop,product,locA,token});
+    pass('real React Chromium + authenticated Fastify/PG18 original pharmacy reserve, UI handover, inspected return and COGS');
+  }
+  console.log('PHARMACY_LOCATION_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(app)await app.close();await admin.end();await appDb.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
