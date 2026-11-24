@@ -6,6 +6,7 @@ import {shopActor,cookieName,sessionTokenHash,type ShopActor} from './auth.js';
 import {createHash} from 'node:crypto';
 import {scopedTx} from './db.js';
 import {readG16WarrantyReplacementPreflightTx,G16WarrantyPreflightError} from './commerce/exchange-g16-warranty-preflight.js';
+import {G16ExchangeFinancePreviewError} from './commerce/exchange-g16-financial-quote.js';
 import {
   warrantyId,warrantyPolicyInput,warrantyClaimInput,warrantyStatusInput,
   warrantySearchInput,warrantyClaimFilter,mayTransitionWarrantyClaim,
@@ -133,7 +134,7 @@ async function openExactClaim(tx:PoolClient,actor:ShopActor,request:FastifyReque
 async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
   try{return await run();}
   catch(error){
-    if(error instanceof G16WarrantyPreflightError)
+    if(error instanceof G16WarrantyPreflightError||error instanceof G16ExchangeFinancePreviewError)
       return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if(error instanceof WarrantyError)
       return reply.code(error.statusCode).send({code:error.code,message:error.message});

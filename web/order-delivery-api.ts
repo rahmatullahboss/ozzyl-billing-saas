@@ -26,7 +26,20 @@ export type TrackedPartialItem={
   serialNumbers?:string[];releaseSerialNumbers?:string[];physicalPackIds?:string[];releasePhysicalPackIds?:string[];intactSealsInspected?:true;damagedPackSerialNumbers?:string[];
 };
 export type RefundPaymentAllocation={paymentId:string;amountMinor:number};
+export type OriginalReturnEmiIntent=
+ |{action:'RESCHEDULE';planId:string;expectedRevision:number;ownerConfirmed:true;
+   terms:{frequency:'WEEKLY'|'MONTHLY';firstDueOn:string;installmentCount:number;reason:string}}
+ |{action:'CANCEL';planId:string;expectedRevision:number;ownerConfirmed:true;reason:string};
+export type OriginalReturnEmiContext=
+ |{schemaReady:false;active:false}
+ |{schemaReady:true;active:false}
+ |{schemaReady:true;active:true;planId:string;revisionNo:number;
+   remainingDueMinor:number;effectiveStatus:string;
+   terms:{frequency:'WEEKLY'|'MONTHLY';firstDueOn:string;installmentCount:number}};
+export type OriginalReturnEmiSelection={loading:boolean;active:boolean;ready:boolean;
+  error:string|null;intent?:OriginalReturnEmiIntent};
 export type TrackedPartialReturnInput={
+  emiReconciliation?:OriginalReturnEmiIntent;
   refundPaymentAllocations?:RefundPaymentAllocation[];
   confirmed:true;scope:'PARTIAL_ITEMS';reason:string;
   expectedCreditBeforeMinor:number;expectedCreditMinor:number;
@@ -61,9 +74,11 @@ export type TrackedPartialQuote={
   effects:TrackedPartialEffect[];quotedAt:string;verified:true;
 };
 export type TrackedReturnInput={
+  emiReconciliation?:OriginalReturnEmiIntent;
   confirmed:true;scope:'FULL_UNDELIVERED';reason:string;refundPaymentAllocations?:RefundPaymentAllocation[];
   expectedCreditMinor:number;refundAmountMinor:number;method:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
 }|{
+  emiReconciliation?:OriginalReturnEmiIntent;
   confirmed:true;scope:'FULL_RETURN';reason:string;refundPaymentAllocations?:RefundPaymentAllocation[];
   expectedCreditMinor:number;refundAmountMinor:number;method?:OrderPaymentMethod;reference?:string;branchId?:string;cashShiftId?:string;
   returnLocationId?:string;
@@ -71,6 +86,8 @@ export type TrackedReturnInput={
 }|TrackedPartialReturnInput;
 type ReturnResultBase={
   refundPaymentAllocations?:RefundPaymentAllocation[];
+  emiReconciliation?:{planId:string;action:'RESCHEDULED'|'CANCELLED';
+    revisionNo:number;remainingDueMinor:number;eventCount:1;ownerApproved:true};
   returnId:string;invoiceId:string;creditMinor:number;refundAmountMinor:number;
   reference:string|null;recordedAt:string;externalReversalExecuted:false;replayed:boolean;refundBranchId?:string;returnLocationId?:string;returnLineLocations?:{invoiceLineId:string;returnLocationId:string}[];
 };
@@ -199,6 +216,21 @@ export async function orderApi<T>(shopId:string,path:string,options:{method?:'GE
     throw new OrderRequestError((info.message||'অনুরোধ ব্যর্থ হয়েছে')+(info.code?' ('+info.code+')':''),response.status,info.code);
   }
   return result as T;
+}
+/** Owner-only original read. A missing/read-failed plan is never guessed. */
+export async function getOriginalReturnEmiContext(shopId:string,invoiceId:string){
+  const context=await orderApi<OriginalReturnEmiContext>(shopId,
+    '/orders/'+encodeURIComponent(invoiceId)+'/return-emi');
+  if(!context||context.schemaReady!==true)return {schemaReady:false as const,active:false as const};
+  if(context.active!==true)return {schemaReady:true as const,active:false as const};
+  if(!/^[0-9a-f-]{36}$/i.test(context.planId)||!Number.isSafeInteger(context.revisionNo)||
+    context.revisionNo<1||!Number.isSafeInteger(context.remainingDueMinor)||
+    context.remainingDueMinor<0||
+    !['MONTHLY','WEEKLY'].includes(context.terms.frequency)||
+    !Number.isSafeInteger(context.terms.installmentCount)||
+    context.terms.installmentCount<1||context.terms.installmentCount>60)
+    throw new Error('Original signed installment agreement cannot be verified');
+  return context;
 }
 export type CreateOrderReply=TrackedOrderDetailResponse&{replayed?:boolean;newPaymentId?:string;newHandoverId?:string};
 export async function createTrackedOrder(shopId:string,body:CreateTrackedOrderInput,key:string){
@@ -401,6 +433,16 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
     typeof result.returnId!=='string'||!result.returnId||
     typeof result.recordedAt!=='string'||!Number.isFinite(Date.parse(result.recordedAt)))
     throw new Error('রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');
+  if(body.emiReconciliation){
+    const expected=body.emiReconciliation,receipt=result.emiReconciliation;
+    if(!receipt||receipt.planId!==expected.planId||
+      receipt.action!==(expected.action==='RESCHEDULE'?'RESCHEDULED':'CANCELLED')||
+      receipt.revisionNo!==expected.expectedRevision+
+        (expected.action==='RESCHEDULE'?1:0)||
+      receipt.remainingDueMinor!==result.dueMinor||
+      receipt.eventCount!==1||receipt.ownerApproved!==true)
+      throw new Error('Original return and signed EMI receipt could not be verified. Retry the same request key.');
+  }
   if(body.scope==='PARTIAL_ITEMS'){
     if(result.scope!=='PARTIAL_ITEMS'||!validPartialReturnResponse(body,result))
       throw new Error('আংশিক রিটার্নের নিশ্চিত ফল পাওয়া যায়নি');

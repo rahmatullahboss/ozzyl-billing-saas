@@ -93,8 +93,19 @@ export const expireReservationBatchInput=z.strictObject({
   confirmed:z.literal(true),reason:cancelInput.shape.reason,
   orders:z.array(z.strictObject({invoiceId:orderUuid.transform(id=>id.toLowerCase()),expiresOn:orderDate})).min(1).max(10)
 }).refine(x=>new Set(x.orders.map(o=>o.invoiceId)).size===x.orders.length,{message:'Duplicate reservation',path:['orders']});
+export const originalReturnEmiReconciliation=z.discriminatedUnion('action',[
+  z.strictObject({action:z.literal('RESCHEDULE'),planId:orderUuid,
+    expectedRevision:z.number().int().min(1),ownerConfirmed:z.literal(true),
+    terms:z.strictObject({frequency:z.enum(['WEEKLY','MONTHLY']),
+      firstDueOn:orderDate,installmentCount:z.number().int().min(1).max(60),
+      reason:z.string().trim().min(8).max(300)})}),
+  z.strictObject({action:z.literal('CANCEL'),planId:orderUuid,
+    expectedRevision:z.number().int().min(1),ownerConfirmed:z.literal(true),
+    reason:z.string().trim().min(8).max(300)})
+]);
 const fullReturnBase={
   confirmed:z.literal(true),
+  emiReconciliation:originalReturnEmiReconciliation.optional(),
   reason:z.string().trim().min(8).max(300),
   // Historic invoice totals may exceed a single installment's upper bound.
   expectedCreditMinor:z.number().int().safe().min(1),
