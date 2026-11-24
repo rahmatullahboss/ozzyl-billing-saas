@@ -196,6 +196,35 @@ try{
   assert.equal(closed.status,'CLOSED');
   assert.equal(closed.expectedCashMinor,'20');
   assert.equal(closed.varianceMinor,'0');
+  // Both actual original retail checkouts are fully inspected and restored.
+  // Their signed COGS/physical movement pairs must conserve original WAC,
+  // independently of whether money was recorded BANK, MOBILE or handed CASH.
+  const costs=(await admin.query(
+    "SELECT m.kind,count(*)::int AS n,COALESCE(sum(c.cost_minor),0)::text AS minor, "+
+    "bool_and(c.unknown_reason IS NULL) AS known FROM stock_movements m "+
+    "JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id "+
+    "JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id "+
+    "WHERE m.shop_id=$1 AND l.invoice_id=ANY($2::uuid[]) AND m.kind IN('SALE','REFUND') "+
+    "GROUP BY m.kind ORDER BY m.kind",[shop,[retail.id,sale.id]])).rows;
+  assert.deepEqual(costs,[
+    {kind:'REFUND',n:2,minor:'80',known:true},
+    {kind:'SALE',n:2,minor:'80',known:true}
+  ],'WAC must be recovered exactly once for each fully returned original sale');
+  const valuation=(await admin.query(
+    "SELECT on_hand_base::text physical,known_asset_minor::text asset,unknown_base::text unknown "+
+    "FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",[shop,product])).rows[0];
+  assert.deepEqual(valuation,{physical:'10',asset:'400',unknown:'0'});
+  const finance=success(await send('/reports/branch-summary?branchId='+branch+'&from='+today+'&to='+today));
+  const operating=finance.financePeriod.shopOperatingResult;
+  assert.equal(operating.auditedNetProfit,false);
+  assert.equal(operating.bankSettlementIncluded,false);
+  assert.equal(operating.verifiedSaleCogsMinor,'80');
+  assert.equal(operating.verifiedRecoveredCogsMinor,'80');
+  // The synthetic method-only legacy invoice fixtures intentionally lack
+  // canonical sale lines. Their incomplete history must NOT be sold as profit.
+  assert.equal(operating.coverage,'INCOMPLETE_UNKNOWN');
+  assert.equal(operating.recordedOperatingResultMinor,null);
+  console.log('PASS original physical sale/refund WAC 80/80, asset 400 restored; missing synthetic historical sale lines keep audited P/L UNKNOWN');
   console.log('PASS genuine mixed CASH/BANK original checkout, recorded refund, exact physical payout, owner/replay/shift close, no fake bank settlement');
  assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,87);
  console.log('PASS PG18 immediate CASH_SALE -> MANUAL_MOBILE, MANUAL_BANK -> CASH_SALE; original 87 ledger unchanged');
