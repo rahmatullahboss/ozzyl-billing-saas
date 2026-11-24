@@ -18,11 +18,17 @@ export type ServerSellingUnitQuote={
   lineTotalMinor:string;
 };
 /** Only attach a sellingUnitQuote resolved by the authenticated server scanner/quote routes. */
-export type ResolvedSelection={selection:NativeSelection;product:ShopProduct;sellingUnitQuote?:ServerSellingUnitQuote};
+export type ServerScaleScanQuote={
+  barcode:string;quantity:string;unitPriceMinor:number;baseUnits:string;
+  unitCode:NonNullable<ShopProduct['unitCode']>;
+};
+export type ResolvedSelection={selection:NativeSelection;product:ShopProduct;
+  sellingUnitQuote?:ServerSellingUnitQuote;scaleQuote?:ServerScaleScanQuote};
 export type CartLine={
   id:string;description:string;quantity:string;price:string;productId?:string;
   sellingUnitId?:string;sellingUnitQuoteVerified?:boolean;
-  sellingFactor?:string;sellingUnitVersion?:number;priceTier?:'RETAIL'|'WHOLESALE'
+  sellingFactor?:string;sellingUnitVersion?:number;priceTier?:'RETAIL'|'WHOLESALE';
+  scaleBarcode?:string;scaleQuoteVerified?:boolean;bundleRecipeId?:string
 };
 const FACTOR=/^[1-9][0-9]{0,17}$/;
 const MINOR=/^(?:0|[1-9][0-9]{0,10})$/;
@@ -48,8 +54,10 @@ export function checkNativeScanSelection(input:unknown,allowSellingUnits=false):
 
 function baseForCartLine(line:CartLine,product:ShopProduct):bigint{
   if(line.sellingUnitId){
-    if(!line.sellingUnitQuoteVerified||!line.sellingFactor||!FACTOR.test(line.sellingFactor)||
-       !INTEGER_QUANTITY.test(line.quantity))throw Error('Unit quote must be refreshed before adding to cart');
+    // The factor is only an advisory stock estimate, never a price/posting
+    // authorization. Requoted rows must remain visible while price is pending.
+    if(!line.sellingFactor||!FACTOR.test(line.sellingFactor)||
+       !INTEGER_QUANTITY.test(line.quantity))throw Error('Unit factor/quantity requires refresh');
     return BigInt(line.quantity)*BigInt(line.sellingFactor);
   }
   return BigInt(quantityToBaseUnits(line.quantity,product.unitCode??'PCS'));
@@ -67,9 +75,29 @@ export function mergeNativeScanSelection(
   nextId:()=>string
 ):CartLine[]{
   const result=current.map(line=>({...line}));
-  for(const {selection,product,sellingUnitQuote:quote} of batch){
+  for(const {selection,product,sellingUnitQuote:quote,scaleQuote} of batch){
     if(!product.active)throw Error('স্ক্যান করা পণ্যটি এখন সক্রিয় নয়');
-    if(quote){
+    if(quote&&scaleQuote)throw Error('একটি barcode-এ একাধিক বিক্রয় ধরন গ্রহণযোগ্য নয়');
+    if(scaleQuote){
+      if(!product.trackStock||scaleQuote.barcode!==selection.barcode||
+        scaleQuote.unitCode!==product.unitCode||
+        !Number.isSafeInteger(scaleQuote.unitPriceMinor)||
+        scaleQuote.unitPriceMinor<0||scaleQuote.unitPriceMinor>10_000_000_000)
+        throw Error('Scale barcode-এর product/price evidence অসম্পূর্ণ');
+      const base=quantityToBaseUnits(scaleQuote.quantity,scaleQuote.unitCode);
+      if(String(base)!==scaleQuote.baseUnits||base<=0)
+        throw Error('Scale barcode-এর পরিমাণ মিলছে না');
+      if(selection.steps>30)throw Error('স্ক্যানের সংখ্যা অবৈধ');
+      for(let i=0;i<selection.steps;i++){
+        const blank=result.find(line=>!line.description.trim()&&!line.productId);
+        const next:CartLine={id:blank?.id??nextId(),productId:product.id,
+          description:product.name,quantity:scaleQuote.quantity,
+          price:(scaleQuote.unitPriceMinor/100).toFixed(2),
+          scaleBarcode:selection.barcode,scaleQuoteVerified:true};
+        if(blank)Object.assign(blank,next);
+        else result.push(next);
+      }
+    }else if(quote){
       const unit=activeSellingUnits(product).find(item=>item.id===quote.sellingUnitId);
       // Scan cannot itself grant wholesale; the separate manual tier/quote path
       // must be explicitly authorized. Never accept a browser-derived factor/price.
@@ -81,19 +109,23 @@ export function mergeNativeScanSelection(
         quote.priceMode!=='RETAIL'||
         quote.sellingQuantity!==String(selection.steps)||
         quote.baseStockUnits!==(BigInt(quote.sellingFactor)*BigInt(selection.steps)).toString()||
-        !MINOR.test(quote.lineTotalMinor))
+        !MINOR.test(quote.lineTotalMinor)||
+        BigInt(quote.lineTotalMinor)!==BigInt(quote.sellingUnitPriceMinor)*BigInt(selection.steps))
         throw Error('Selling-unit barcode or authoritative server quote is invalid');
       const matches=(line:CartLine)=>line.productId===product.id &&
         line.sellingUnitId===unit.id&&(line.priceTier??'RETAIL')===quote.priceMode;
       const existing=result.find(matches);
       const count=(existing?BigInt(existing.quantity):0n)+BigInt(selection.steps);
       if(count<=0n||count>1_000_000_000n)throw Error('স্ক্যানের পরিমাণ সীমার বাইরে');
+      // A quote for the new scans cannot certify the combined old+new quantity.
+      const quoteMatchesTotal=count===BigInt(selection.steps);
       const updated:CartLine={
         id:existing?.id??nextId(),productId:product.id,description:product.name,
-        quantity:count.toString(),price:(Number(quote.sellingUnitPriceMinor)/100).toFixed(2),
+        quantity:count.toString(),price:quoteMatchesTotal
+          ?(Number(quote.sellingUnitPriceMinor)/100).toFixed(2):'',
         sellingUnitId:unit.id,sellingFactor:unit.baseUnitsPerUnit,
         sellingUnitVersion:unit.version,
-        sellingUnitQuoteVerified:true,priceTier:quote.priceMode
+        sellingUnitQuoteVerified:quoteMatchesTotal,priceTier:quote.priceMode
       };
       if(existing)Object.assign(existing,updated);
       else {
@@ -106,7 +138,8 @@ export function mergeNativeScanSelection(
         throw Error('স্ক্যান করা পণ্যটি এখন সক্রিয় নয়');
       const unit=product.unitCode??'PCS';
       const step=quantityToBaseUnits(defaultCartQuantity(unit),unit);
-      const existing=result.find(line=>line.productId===product.id&&!line.sellingUnitId);
+      const existing=result.find(line=>line.productId===product.id&&!line.sellingUnitId&&
+        !line.scaleBarcode&&!line.bundleRecipeId);
       const currentBase=existing?quantityToBaseUnits(existing.quantity,unit):0;
       const combined=currentBase+step*selection.steps;
       if(!Number.isSafeInteger(combined)||combined<=0||combined>1_000_000_000)
@@ -123,6 +156,7 @@ export function mergeNativeScanSelection(
         else result.push(next);
       }
     }
+    if(result.length>50)throw Error('এক বিলে সর্বোচ্চ ৫০টি লাইন');
     // Check aggregate canonical base consumption across the same product.
     // Piece and Box are separate cart rows but draw from ONE physical balance.
     if(product.trackStock){
