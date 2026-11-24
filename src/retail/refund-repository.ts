@@ -47,17 +47,28 @@ async function immediateAllocationInstalled(tx:PoolClient):Promise<boolean>{
   return (await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_allocate_original_immediate_refund_payment(uuid,uuid,uuid,uuid,text)') IS NOT NULL AS ready")).rows[0]?.ready===true;
 }
 async function immediatePaymentSources(tx:PoolClient,shopId:string,invoiceId:string,total:number){
-  const {rows}=await tx.query<{id:string;amountMinor:string;method:string;valid:boolean}>(`
-    SELECT p.id,p.amount_minor::text AS "amountMinor",p.method,
+  // A signed compensation is not a refundable payment. Allocate only the positive
+  // original or paired payment's uncorrected balance; preserve the original IDs.
+  const {rows}=await tx.query<{id:string;effectiveMinor:string;method:string;valid:boolean}>(`
+    SELECT p.id,(p.amount_minor+COALESCE((
+      SELECT SUM(c.amount_minor) FROM invoice_payments c
+      WHERE c.shop_id=p.shop_id AND c.invoice_id=p.invoice_id
+        AND c.g16_correction_source_payment_id=p.id),0))::text AS "effectiveMinor",p.method,
       (p.collected_branch_id=i.issue_branch_id AND p.received_by=i.cashier_user_id AND
        p.received_at IS NOT NULL AND p.received_at>=i.created_at AND p.received_at<=clock_timestamp()
        AND p.received_on=(p.received_at AT TIME ZONE 'Asia/Dhaka')::date
        AND p.method IN('CASH','MANUAL_BANK','MANUAL_MOBILE')) IS TRUE AS valid
     FROM invoice_payments p JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
-    WHERE p.shop_id=$1 AND p.invoice_id=$2 ORDER BY p.id`,[shopId,invoiceId]);
-  const valid=rows.length>0&&rows.length<=50&&rows.every(p=>p.valid&&/^[1-9][0-9]*$/.test(p.amountMinor))
-    &&rows.reduce((n,p)=>n+BigInt(p.amountMinor),0n)===BigInt(total);
-  return {valid,sources:valid?rows.map(p=>({paymentId:p.id,amountMinor:safeMinor(p.amountMinor),method:p.method})):[]};
+    WHERE p.shop_id=$1 AND p.invoice_id=$2 AND p.amount_minor>0 ORDER BY p.id`,[shopId,invoiceId]);
+  const net=await tx.query<{minor:string}>(`
+    SELECT COALESCE(SUM(amount_minor),0)::text AS minor
+    FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2`,[shopId,invoiceId]);
+  const active=rows.filter(p=>BigInt(p.effectiveMinor)>0n);
+  const valid=rows.length>0&&rows.length<=100&&active.length>0&&active.length<=50
+    &&rows.every(p=>p.valid&&/^(0|[1-9][0-9]*)$/.test(p.effectiveMinor))
+    &&active.reduce((n,p)=>n+BigInt(p.effectiveMinor),0n)===BigInt(total)
+    &&BigInt(net.rows[0]?.minor??'-1')===BigInt(total);
+  return {valid,sources:valid?active.map(p=>({paymentId:p.id,amountMinor:safeMinor(p.effectiveMinor),method:p.method})):[]};
 }
 async function recheckMember(tx:PoolClient,actor:RefundActor){
   const row=await tx.query<MembershipRow>(
@@ -337,7 +348,11 @@ export async function readInvoiceRefund(
     if(actor.role==='OWNER'&&await immediateAllocationInstalled(tx)){
       const {rows}=await tx.query<{paymentId:string;amountMinor:string;valid:boolean}>(`
         SELECT a.payment_id AS "paymentId",a.amount_minor::text AS "amountMinor",
-          (a.invoice_id=$2 AND p.invoice_id=$2 AND a.amount_minor=p.amount_minor) IS TRUE AS valid
+          (a.invoice_id=$2 AND p.invoice_id=$2 AND p.amount_minor>0
+            AND a.amount_minor=p.amount_minor+COALESCE((
+              SELECT SUM(c.amount_minor) FROM invoice_payments c
+              WHERE c.shop_id=p.shop_id AND c.invoice_id=p.invoice_id
+                AND c.g16_correction_source_payment_id=p.id),0)) IS TRUE AS valid
         FROM g16_refund_payment_allocations a JOIN invoice_payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
         WHERE a.shop_id=$1 AND a.refund_id=$3 ORDER BY a.payment_id`,[actor.shopId,invoiceId,output.id]);
       const complete=rows.length>0&&rows.every(a=>a.valid&&/^[1-9][0-9]*$/.test(a.amountMinor))
