@@ -877,6 +877,7 @@ function App(){
       if(!hasRoomForOne(prev,product))return prev;
       const prior=prev.find(r=>r.productId===product.id&&!r.sellingUnitId&&!r.scaleBarcode&&!r.bundleRecipeId);
       if(prior)return prev.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,product)}:r);
+      if(!scannedLinesFitCart(prev,1)){setError('এক বিলে সর্বোচ্চ ৫০টি লাইন');return prev;}
       const empty=prev.find(r=>!r.description.trim()&&!r.productId);
       const next={productId:product.id,description:product.name,quantity:defaultCartQuantity(product.unitCode??'PCS'),price:(product.unitPriceMinor/100).toFixed(2)};
       if(empty)return prev.map(r=>r.id===empty.id?{...r,...next}:r);
@@ -1005,6 +1006,7 @@ function App(){
             }
             const prior=current.find(r=>r.productId===p.id&&!r.sellingUnitId&&!r.scaleBarcode&&!r.bundleRecipeId);
             if(prior)return current.map(r=>r.id===prior.id?{...r,quantity:incrementProductQuantity(r.quantity,p)}:r);
+            if(!scannedLinesFitCart(current,1)){setError('এক বিলে সর্বোচ্চ ৫০টি লাইন');return current;}
             const empty=current.find(r=>!r.description.trim()&&!r.productId);
             if(empty)return current.map(r=>r.id===empty.id?{...r,productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}:r);
             return [...current,{...mkRow(),productId:p.id,description:p.name,quantity:defaultCartQuantity(p.unitCode??'PCS'),price:(p.unitPriceMinor/100).toFixed(2)}];
@@ -1415,7 +1417,10 @@ function App(){
           onSerialNumbersChange={(rowId,serials,pack)=>{if(!inFlight.current&&!committedBill)setRows(prev=>prev.map(r=>r.id===rowId?{...r,serialNumbers:pack?[]:serials,physicalPackIds:pack?serials:[]}:r));}}
           canSaveCatalog={!!owner}
           onToggleCatalogSave={(rowId,checked)=>setRows(prev=>prev.map(row=>row.id===rowId?{...row,saveToCatalog:checked}:row))}
-          onAddRow={()=>setRows(x=>[...x,mkRow()])}
+          onAddRow={()=>setRows(current=>{
+            if(current.length>=50){setError('এক বিলে সর্বোচ্চ ৫০টি লাইন');return current;}
+            return [...current,mkRow()];
+          })}
           onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}

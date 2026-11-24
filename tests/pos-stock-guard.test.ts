@@ -59,6 +59,14 @@ test('unit scanner cannot create 51st row, but can reuse the empty draft slot',(
   assert.equal(scannedLinesFitCart(rows,0),false);
   assert.equal(scannedLinesFitCart(rows,1.2),false);
 });
+test('ordinary scan and quick-add may reuse one draft row, but never append the 51st',()=>{
+  const cart=Array.from({length:50},(_,i)=>({productId:'sku-'+i,description:'Product '+i}));
+  assert.equal(scannedLinesFitCart(cart,1),false,'distinct normal product cannot overrun a full bill');
+  assert.equal(scannedLinesFitCart([...cart.slice(0,49),{description:'   '}],1),true,
+    'ordinary scan may fill a draft row even at the 50-line boundary');
+  assert.equal(scannedLinesFitCart(cart.slice(0,49),1),true,'49 full rows permit one new row');
+  assert.equal(scannedLinesFitCart(cart.slice(0,49),2),false,'two new rows would exceed the limit');
+});
 test('tracked guard emits actionable Bengali text',()=>{
   assert.match(stockLimitError(tracked),/পর্যাপ্ত স্টক নেই/);
   assert.match(stockLimitError(tracked),/2 পিস/);
