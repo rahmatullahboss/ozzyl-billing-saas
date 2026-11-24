@@ -65,6 +65,10 @@ try{
     console.log('AGENT4_QA_CANDIDATE_APPLIED',candidate);
    }
   }
+  // Same restricted executor bootstrap as the original combined QA runner.
+  await db.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
+  await db.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
+  await db.query('GRANT USAGE ON SCHEMA public TO g16_writer');
   assert.deepEqual((await db.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,original);
   await db.query('COMMIT');
   console.log('PASS: A00_110_PRESERVED_ORIGINAL_87_NO_LEGACY_ADMISSION');

@@ -456,6 +456,25 @@ try{
     assert.deepEqual(saved.rows,[{pieces:1,restored:0}]);
     pass('canonical original partial-return releases only unhanded exact pharmacy claim without physical receipt');
   }
+  if(process.env.AGENT4_PHARMACY_CLAIM_TRANSFER_QA==='YES'){
+    await grn(locA,'AGENT4-CLAIM-TRANSFER-EXTRA',650,20);
+    const active=await create(1);
+    const selected=await scope(appDb,async tx=>(await tx.query<{id:string;pieces:number}>("SELECT b.id,b.saleable_pieces::int AS pieces FROM pharmacy_g16_batch_claims c JOIN pharmacy_batches b ON b.shop_id=c.shop_id AND b.id=c.batch_id WHERE c.shop_id=$1 AND c.invoice_line_id=$2",[shop,active.line])).rows[0]);
+    assert.ok(selected.pieces>=1);
+    await scope(admin,async tx=>{for(const branch of [branchA,branchB])await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branch,cashier,owner]);});
+    const open=await send('POST','/inventory-transfers',{sourceLocationId:locA,destinationLocationId:locB,reason:'QA exact claimed lot transfer denial',lines:[{productId:product,requestedBase:selected.pieces}]},key(),cashierToken);
+    assert.equal(open.statusCode,200,open.body);
+    const path='/inventory-transfers/'+open.json().transferId;
+    const detail=await send('GET',path);assert.equal(detail.statusCode,200,detail.body);
+    const lineId=detail.json().lines[0].id;
+    const approved=await send('POST',path+'/approve',{expectedRevision:1,lines:[{lineId,approvedBase:selected.pieces}]});
+    assert.equal(approved.statusCode,200,approved.body);
+    const before=await facts(),beforeClaims=await claims(active.line);
+    const denied=await send('POST',path+'/dispatch',{expectedRevision:2,lines:[{lineId,dispatchBase:selected.pieces,dispatchBatchIds:[selected.id]}]});
+    assert.equal(denied.statusCode,409,denied.body);
+    assert.deepEqual(await facts(),before);assert.deepEqual(await claims(active.line),beforeClaims);
+    pass('original whole-lot transfer cannot dispatch a claimed batch even with free stock elsewhere');
+  }
 
 }
 if(process.env.A00_PHARMACY_WHOLE_LOT_TRANSFER_QA==='YES'){

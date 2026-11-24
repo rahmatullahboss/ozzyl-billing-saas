@@ -215,6 +215,8 @@ BEGIN
  EXECUTE replace(f,needle,replacement);
 END $patch$;
 
+-- Read only the additional policy fields needed by the existing NOLOGIN verifier.
+GRANT SELECT(recalled,expires_on) ON public.pharmacy_batches TO ozzyl_g16_pharmacy_verifier;
 -- Reserve never mutates physical quantities. Reconcile the original verifier
 -- against immutable batch claims rather than treating reserved stock as absent.
 DO $patch$
@@ -232,5 +234,43 @@ BEGIN
       WHERE c.shop_id=p.shop_id AND c.product_id=p.id),0)$r$;
  IF (length(f)-length(replace(f,a,'')))/length(a)<>1
  THEN RAISE EXCEPTION 'AGENT4_G16_GLOBAL_RESERVE_PARITY_REQUIRED'; END IF;
+ f:=replace(f,a,b);
+ -- Every original physical writer invokes this existing verifier. Validate
+ -- aggregate exact-batch claims as well as the location/global totals so
+ -- an unrelated free lot cannot conceal a moved or consumed claimed lot.
+ a:='IF EXISTS(SELECT 1 FROM public.g16_pharmacy_lot_location v';
+ b:=$r$IF EXISTS(
+   SELECT 1 FROM (
+     SELECT c.shop_id,c.product_id,c.batch_id,c.location_id,sum(c.reserved_base) AS reserved_base
+     FROM public.pharmacy_g16_batch_claims c
+     WHERE c.shop_id=p_shop AND c.product_id=p_product
+     GROUP BY c.shop_id,c.product_id,c.batch_id,c.location_id
+   ) c
+   LEFT JOIN public.pharmacy_batches pb ON pb.shop_id=c.shop_id AND pb.product_id=c.product_id AND pb.id=c.batch_id
+   LEFT JOIN public.g16_pharmacy_lot_location v ON v.shop_id=c.shop_id AND v.product_id=c.product_id AND v.batch_id=c.batch_id
+   WHERE c.reserved_base<=0 OR pb.id IS NULL OR v.batch_id IS NULL
+     OR v.location_proven IS DISTINCT FROM true OR v.source_location_id IS DISTINCT FROM c.location_id
+     OR v.transit_line_id IS NOT NULL
+     OR CASE WHEN pb.recalled OR pb.expires_on<=(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date
+       THEN c.reserved_base>pb.saleable_pieces+pb.quarantined_pieces
+       ELSE c.reserved_base>pb.saleable_pieces OR pb.quarantined_pieces<>0 END
+ ) OR EXISTS(SELECT 1 FROM public.g16_pharmacy_lot_location v$r$;
+ IF (length(f)-length(replace(f,a,'')))/length(a)<>1
+ THEN RAISE EXCEPTION 'AGENT4_G16_BATCH_CLAIM_VERIFIER_RECONCILIATION_REQUIRED'; END IF;
+ EXECUTE replace(f,a,b);
+END $patch$;
+
+-- Original whole-lot transfer is serialized on the same product row as claim
+-- attribution. Return the existing domain conflict before writing evidence.
+DO $patch$
+DECLARE f text; a text:='total:=total+v.saleable_pieces;'; b text:=$r$
+   IF EXISTS(SELECT 1 FROM public.pharmacy_g16_batch_claims c
+      WHERE c.shop_id=p_shop AND c.product_id=p.product_id AND c.batch_id=bid)
+   THEN RAISE EXCEPTION 'G16_PHARMACY_BATCH_CUSTODY_MISMATCH' USING ERRCODE='23514'; END IF;
+   total:=total+v.saleable_pieces;$r$;
+BEGIN
+ SELECT pg_get_functiondef('public.g16_pharmacy_apply_exact_transfer(uuid,uuid,uuid,text,text)'::regprocedure) INTO f;
+ IF (length(f)-length(replace(f,a,'')))/length(a)<>1
+ THEN RAISE EXCEPTION 'AGENT4_G16_TRANSFER_CLAIM_RECONCILIATION_REQUIRED'; END IF;
  EXECUTE replace(f,a,b);
 END $patch$;
