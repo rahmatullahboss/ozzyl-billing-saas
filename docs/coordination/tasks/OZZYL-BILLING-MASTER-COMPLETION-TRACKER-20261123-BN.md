@@ -182,3 +182,10 @@ Next update must record exact work ID, branch/head, status, test command+result,
 
 **Release decision: NO-GO.** No `main` merge, production migration, advanced activation or deploy from this checkpoint.
 
+## 2026-11-24 — Independent Pharmacy provenance closure, scoped release gate
+
+| Slice | Exact source and evidence | Disposition |
+| --- | --- | --- |
+| A5-INDEPENDENT-v0.9 | Agent 5 report `3c97024b15028d9f67158d4bac3b7180c50aadeb`, independently tested the exact A00 `078202fa4bf704398343689b1052f10da1eda169` and the original 87 + pinned 110 + staged 10 QA-only schema (no competing or extra G10 SQL). Actual original authenticated Pharmacy **32/32 PASS**, separately isolated whole-lot **19/19 PASS**, independent permanent provenance regression **PASS**, original A00 red/green regression **PASS**, exact source-event conservation **46/46 PASS, zero mismatches**, role/tenant grant review PASS, TypeScript PASS and Pharmacy source **49/49 PASS**. Report: [Agent 5 v0.9](AGENT-5-INDEPENDENT-V1-QA-CERTIFICATION-20261124-v0.9.md). | **NARROW PHARMACY PROVENANCE DEFECT CLOSED IN QA**. The earlier independent v0.7/v0.8 failure remains a valid historical pre-fix baseline. Do not create or admit an alternative successor. Exact corrected SQL remains NOT_ADMITTED pending installation-specific migration admission and overall final combined release. Agent 5 final all-module certificate remains NO-GO. |
+
+**Current ownership:** Agent 2 `668a6883921c4f6a298126d1042d5be46528b869` reports original approved physical warranty return executable only inside an open transaction, with complete rollback and incomplete-commit refusal. Not a successful ACTIVE replacement; no new Agent 2 SQL or divergent source admitted here. A00 retains ownership of complete original replacement/stock, financial settlement, signed EMI and claim resolution as a single authorized transaction. Agent 6 must finalize the actual installation-specific migration admission package; original 87 and 110 manifest stay immutable. **No production SQL, main merge, deployment, or V1 release in this docs-only integration.**
