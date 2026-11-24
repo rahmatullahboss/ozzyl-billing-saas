@@ -308,9 +308,10 @@ export async function g16FinancePeriodTx(tx:G16Tx,p:G16Principal,branchId:string
       FROM refund_records r CROSS JOIN bounds b WHERE r.shop_id=$1
         AND r.recorded_at>=b.lo_time AND r.recorded_at<b.hi_time
       UNION ALL
-      SELECT 'DRAWER_COLLECTION',d.branch_id,d.amount_minor::numeric
+      SELECT 'DRAWER_COLLECTION',d.branch_id,
+        CASE WHEN d.event_kind='CASH_RECORD_CORRECTION' THEN -d.amount_minor::numeric ELSE d.amount_minor::numeric END
       FROM cash_drawer_events d CROSS JOIN bounds b WHERE d.shop_id=$1
-        AND d.event_kind IN('CASH_SALE','CASH_COLLECTION') AND d.recorded_at>=b.lo_time AND d.recorded_at<b.hi_time
+        AND d.event_kind IN('CASH_SALE','CASH_COLLECTION','CASH_RECORD_CORRECTION') AND d.recorded_at>=b.lo_time AND d.recorded_at<b.hi_time
       UNION ALL
       SELECT 'DRAWER_REFUND_DISBURSED',d.branch_id,p.amount_minor::numeric
       FROM cash_refund_payouts p JOIN cash_drawer_events d ON d.shop_id=p.shop_id AND d.id=p.id

@@ -1083,6 +1083,8 @@ const messages = {
   'shift.paidEvent': {bn:"ড্রয়ার থেকে নগদ বের",en:"Cash paid out"},
   'shift.topupEvent': {bn:"ড্রয়ারে নগদ যোগ",en:"Cash top-up"},
   'shift.refundEvent': {bn:"নগদ রিফান্ড",en:"Cash refund"},
+  'shift.recordCorrectionEvent': {bn:"ক্যাশ আদায়ের ভুল রেকর্ড সংশোধন (রিফান্ড নয়)",en:"Cash receipt record correction (not a refund)"},
+  'shift.unknownEvent': {bn:"অজ্ঞাত ড্রয়ার ঘটনা—যাচাই প্রয়োজন",en:"Unrecognized drawer event — review required"},
   'purchase.eyebrow': {bn:"ক্রয় ব্যবস্থাপনা · মালিক",en:"PROCUREMENT · OWNER ONLY"},
   'purchase.title': {bn:"সরবরাহকারী ও ক্রয়",en:"Suppliers & purchases"},
   'purchase.description': {bn:"সরবরাহকারী, ক্রয় আদেশ, মাল গ্রহণ, পাওনা, পরিশোধ ও রিটার্ন।",en:"Manage suppliers, purchase orders, goods receiving, payables, manual payments and returns."},
