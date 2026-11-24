@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {availableStock,hasRoomForOne,stockLimitError} from '../web/retail/pos-stock-guard.js';
+import {availableStock,hasRoomForOne,scannedLinesFitCart,stockLimitError} from '../web/retail/pos-stock-guard.js';
 
 const tracked={id:'item-a',name:'A পণ্য',trackStock:true,stockOnHand:2};
 test('stock guard allows first and second scans, rejects third',()=>{
@@ -41,6 +41,23 @@ test('weighted quick add keeps one gram-based inventory and refuses overstock',(
   assert.equal(hasRoomForOne([{productId:'item-a',quantity:'4.900'}],dates),true);
   assert.equal(hasRoomForOne([{productId:'item-a',quantity:'5'}],dates),false);
   assert.match(stockLimitError(dates),/5 কেজি/);
+});
+test('scale scanner counts reusable blank row against exact 50-line invoice limit',()=>{
+  const full=Array.from({length:50},(_,i)=>({productId:'item-'+i,description:'Product '+i}));
+  assert.equal(scannedLinesFitCart(full,1),false,'full cart cannot receive a new scale barcode');
+  const draft=[...full.slice(0,49),{description:''}];
+  assert.equal(scannedLinesFitCart(draft,1),true,'one blank row can be filled at capacity');
+  assert.equal(scannedLinesFitCart(draft,2),false,'two additional weighed barcodes would overrun');
+  assert.equal(scannedLinesFitCart([],50),true);
+  assert.equal(scannedLinesFitCart([],51),false);
+});
+test('unit scanner cannot create 51st row, but can reuse the empty draft slot',()=>{
+  const rows=Array.from({length:49},(_,i)=>({productId:'item-'+i,description:'P '+i}));
+  assert.equal(scannedLinesFitCart(rows,1),true,'new distinct selling unit is one line');
+  assert.equal(scannedLinesFitCart([...rows,{productId:'final',description:'Final'}],1),false);
+  assert.equal(scannedLinesFitCart([...rows,{description:'   '}],1),true);
+  assert.equal(scannedLinesFitCart(rows,0),false);
+  assert.equal(scannedLinesFitCart(rows,1.2),false);
 });
 test('tracked guard emits actionable Bengali text',()=>{
   assert.match(stockLimitError(tracked),/পর্যাপ্ত স্টক নেই/);
