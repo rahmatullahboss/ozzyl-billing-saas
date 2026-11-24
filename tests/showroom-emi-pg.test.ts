@@ -14,6 +14,9 @@ import {
 } from '../src/showroom-emi-repository.js';
 import {collectOrder,orderIdempotent} from '../src/order-delivery-repository.js';
 import {readOwnerEmiMoneyHistory} from '../src/showroom-emi-customer-read.js';
+import {reconcileExchangeEmiInTx} from '../src/commerce/exchange-emi-settlement.js';
+import {verifyExchangeEmiReceiptTx} from '../src/commerce/exchange-emi-receipt-proof.js';
+import type {ShopActor} from '../src/auth.js';
 
 const active=process.env.EMI_PG_TEST==='1';
 const schema='emiqa_'+String(process.pid)+'_'+Math.floor(Math.random()*1000000000);
@@ -85,10 +88,10 @@ if(active){
         g16_correction_source_payment_id uuid,g16_correction_review_id uuid,
         FOREIGN KEY(shop_id,invoice_id) REFERENCES invoices(shop_id,id));
       CREATE TABLE invoice_order_returns(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,credit_minor bigint,recorded_at timestamptz NOT NULL DEFAULT now());
-      CREATE TABLE invoice_order_partial_returns(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,credit_minor bigint,recorded_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE invoice_order_partial_returns(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,credit_minor bigint,actor_user_id uuid,recorded_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE invoice_order_partial_return_lines(shop_id uuid,invoice_id uuid,invoice_line_id uuid,
         unhanded_quantity numeric(12,3),received_quantity numeric(12,3));
-      CREATE TABLE refund_records(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,amount_minor bigint,method text NOT NULL DEFAULT 'MANUAL_BANK',recorded_at timestamptz NOT NULL DEFAULT now());
+      CREATE TABLE refund_records(id uuid DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,partial_return_id uuid,amount_minor bigint,method text NOT NULL DEFAULT 'MANUAL_BANK',recorded_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE invoice_lines(id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shop_id uuid,invoice_id uuid,
         line_no integer NOT NULL DEFAULT 1,description text NOT NULL DEFAULT 'TV',
         product_id uuid,unit_code text NOT NULL DEFAULT 'PCS',
@@ -107,6 +110,14 @@ if(active){
         created_at timestamptz NOT NULL DEFAULT now());
       CREATE TABLE idempotency_keys(shop_id uuid NOT NULL,action text NOT NULL,idem_key text NOT NULL,
         request_hash text NOT NULL,response_json jsonb,PRIMARY KEY(shop_id,action,idem_key));
+      -- Local disposable test proof: original restricted exchange allocation.
+      -- Never a production migration or a second financial writer.
+      CREATE TABLE g10_exchange_allocations(
+        id uuid PRIMARY KEY DEFAULT gen_random_uuid(),shop_id uuid NOT NULL,
+        original_invoice_id uuid NOT NULL,original_return_id uuid NOT NULL,
+        original_refund_id uuid NOT NULL,replacement_invoice_id uuid NOT NULL,
+        replacement_payment_id uuid NOT NULL,actor_user_id uuid NOT NULL,
+        allocated_minor bigint NOT NULL);
     `);
     // Baseline invoice fixtures are writable by this QA-only app role. The EMI
     // candidate executes LAST and then revokes its own broad grants.
@@ -309,4 +320,122 @@ test('PG18: signed manual downpayment correction reopens real due and owner resc
  assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM showroom_emi_revisions WHERE shop_id=$1 AND plan_id=$2',[shopA,emi.planId]),2);
  assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[shopA,id]),2);
  assert.equal(await getCount('SELECT COUNT(*)::int AS n FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',[shopA,id]),0);
+});
+
+test('PG18: original partially adjusted EMI requires an explicit owner-signed revision',{skip:!active},async()=>{
+ const original=randomUUID(),replacement=randomUUID();
+ await seedInvoice(original,shopA,1000,200);
+ await seedInvoice(replacement,shopA,200,200);
+ const existing=await withShop(shopA,tx=>createEmiPlan(tx,shopA,original,ownerId,terms));
+ const payment=(await owner!.query(
+   "UPDATE invoice_payments SET method='EXCHANGE_CREDIT' WHERE shop_id=$1 AND invoice_id=$2 RETURNING id",
+   [shopA,replacement])).rows[0].id;
+ const previousReturn=(await owner!.query(
+   'INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,credit_minor,actor_user_id) VALUES($1,$2,600,$3) RETURNING id',
+   [shopA,original,ownerId])).rows[0].id;
+ const refund=(await owner!.query(
+   "INSERT INTO refund_records(shop_id,invoice_id,partial_return_id,amount_minor,method) VALUES($1,$2,$3,200,'EXCHANGE_CREDIT') RETURNING id",
+   [shopA,original,previousReturn])).rows[0].id;
+ await owner!.query(
+   'INSERT INTO g10_exchange_allocations(shop_id,original_invoice_id,original_return_id,original_refund_id,replacement_invoice_id,replacement_payment_id,actor_user_id,allocated_minor) VALUES($1,$2,$3,$4,$5,$6,$7,200)',
+   [shopA,original,previousReturn,refund,replacement,payment,ownerId]);
+ const actor={shopId:shopA,id:ownerId,role:'OWNER'} as ShopActor;
+ const intent={originalInvoiceId:original,replacementInvoiceId:replacement};
+ await assert.rejects(()=>withShop(shopA,tx=>reconcileExchangeEmiInTx(tx,actor,intent)),
+   (e:any)=>e.code==='G10_EMI_ORIGINAL_RESCHEDULE_REQUIRED');
+ const signed={frequency:'WEEKLY' as const,firstDueOn:'2027-03-01',
+   installmentCount:4,reason:'Owner signed corrected residual receivable'};
+ const result=await withShop(shopA,tx=>reconcileExchangeEmiInTx(tx,actor,{
+   ...intent,originalReschedule:signed
+ }));
+ assert.equal(result.originalAgreementAction,'RESCHEDULED');
+ assert.equal(result.originalRemainingDueMinor,'400');
+ assert.equal(result.replacementEmiPlanId,null);
+ const history=await withShop(shopA,tx=>readEmiPlan(tx,shopA,existing.planId,'2027-03-02'));
+ assert.equal(history.revisionNo,2);
+ assert.equal(history.original.financedMinor,800);
+ assert.equal(history.current.principalMinor,400);
+ assert.equal(history.current.paidBaselineMinor,0);
+ assert.equal(history.remainingMinor,400);
+ assert.equal(history.finances.returnCreditMinor,600);
+ assert.equal(history.finances.refundMinor,200);
+ assert.equal(history.installments.reduce((sum,row)=>sum+row.dueMinor,0),400);
+ assert.equal(await getCount("SELECT COUNT(*)::int n FROM showroom_emi_events WHERE shop_id=$1 AND plan_id=$2 AND action='RESCHEDULED'",
+   [shopA,existing.planId]),1);
+});
+
+test('PG18: original financed exchange EMI uses restricted source, rolls back and cancels without fake money',{skip:!active},async()=>{
+ const orig=randomUUID(),replacement=randomUUID();
+ await seedInvoice(orig,shopA,1000,200);
+ await seedInvoice(replacement,shopA,200,200);
+ const plan=await withShop(shopA,tx=>createEmiPlan(tx,shopA,orig,ownerId,terms));
+ const replacementPayment=(await owner!.query(
+  "UPDATE invoice_payments SET method='EXCHANGE_CREDIT' WHERE shop_id=$1 AND invoice_id=$2 RETURNING id",
+  [shopA,replacement])).rows[0].id;
+ const originalReturn=(await owner!.query(
+  'INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,credit_minor,actor_user_id) VALUES($1,$2,1000,$3) RETURNING id',
+  [shopA,orig,ownerId])).rows[0].id;
+ const originalRefund=(await owner!.query(
+  "INSERT INTO refund_records(shop_id,invoice_id,partial_return_id,amount_minor,method) VALUES($1,$2,$3,200,'EXCHANGE_CREDIT') RETURNING id",
+  [shopA,orig,originalReturn])).rows[0].id;
+ const allocation=(await owner!.query(
+  'INSERT INTO g10_exchange_allocations(shop_id,original_invoice_id,original_return_id,original_refund_id,replacement_invoice_id,replacement_payment_id,actor_user_id,allocated_minor) VALUES($1,$2,$3,$4,$5,$6,$7,200) RETURNING id',
+  [shopA,orig,originalReturn,originalRefund,replacement,replacementPayment,ownerId])).rows[0].id;
+ const actor={shopId:shopA,id:ownerId,role:'OWNER'} as ShopActor;
+ const cmd={originalInvoiceId:orig,replacementInvoiceId:replacement};
+ await assert.rejects(()=>withShop(shopA,async tx=>{
+  const proof=await reconcileExchangeEmiInTx(tx,actor,cmd);
+  assert.equal(proof.originalAgreementAction,'CANCELLED');
+  throw new Error('QA_EXCHANGE_AFTER_EMI_FAILPOINT');
+ }),/QA_EXCHANGE_AFTER_EMI_FAILPOINT/);
+ assert.equal((await withShop(shopA,tx=>readEmiPlan(tx,shopA,plan.planId))).planStatus,'ACTIVE');
+ assert.equal(await getCount("SELECT count(*)::int n FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='EXCHANGE_EMI_RECONCILED'",[shopA,orig]),0);
+ // An altered internal credit source may not be silently accepted.
+ await owner!.query('UPDATE g10_exchange_allocations SET allocated_minor=201 WHERE id=$1',[allocation]);
+ await assert.rejects(()=>withShop(shopA,tx=>reconcileExchangeEmiInTx(tx,actor,cmd)),
+  (e:any)=>e.code==='G10_EMI_CANONICAL_EXCHANGE_AMOUNT_MISMATCH');
+ await owner!.query('UPDATE g10_exchange_allocations SET allocated_minor=200 WHERE id=$1',[allocation]);
+ const committed=await withShop(shopA,async tx=>{
+  const result=await reconcileExchangeEmiInTx(tx,actor,cmd);
+  // Use the same transaction to persist the original source exchange audit,
+  // not a second financial writer or a fabricated idempotency receipt.
+  await tx.query(
+    "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'EXCHANGE_ATOMIC_POSTED',$3,$4::jsonb)",
+    [shopA,ownerId,orig,JSON.stringify({
+      returnEventId:originalReturn,replacementInvoiceId:replacement,emi:result
+    })]);
+  return result;
+ });
+ assert.equal(committed.allocationId,allocation);
+ assert.equal(committed.originalEmiPlanId,plan.planId);
+ assert.equal(committed.originalAgreementAction,'CANCELLED');
+ assert.equal(committed.originalRemainingDueMinor,'0');
+ assert.equal(committed.replacementRemainingDueMinor,'0');
+ assert.equal(committed.internalCreditMinor,'200');
+ assert.equal(committed.externalPaymentTransferExecuted,false);
+ const receipt={originalInvoiceId:orig,originalReturnEventId:originalReturn,
+   replacementInvoiceId:replacement,internalCreditAppliedMinor:'200',emi:committed};
+ const source={id:allocation,allocated_minor:'200',actor_user_id:ownerId};
+ await withShop(shopA,tx=>verifyExchangeEmiReceiptTx(tx,shopA,receipt,source));
+ await assert.rejects(()=>withShop(shopA,tx=>verifyExchangeEmiReceiptTx(
+   tx,shopA,{...receipt,emi:undefined},source)),
+   (e:any)=>e.code==='G10_EMI_RECEIPT_AUDIT_MISMATCH');
+ await assert.rejects(()=>withShop(shopA,tx=>verifyExchangeEmiReceiptTx(
+   tx,shopA,{...receipt,emi:{...committed,replacementEmiPlanId:randomUUID()}},source)),
+   (e:any)=>e.code==='G10_EMI_RECEIPT_AUDIT_MISMATCH');
+ await assert.rejects(()=>withShop(shopB,tx=>verifyExchangeEmiReceiptTx(
+   tx,shopB,receipt,source)),
+   (e:any)=>e.code==='G10_EMI_RECEIPT_AUDIT_MISMATCH');
+ const final=await withShop(shopA,tx=>readEmiPlan(tx,shopA,plan.planId));
+ assert.equal(final.effectiveStatus,'CANCELLED');
+ assert.equal(final.finances.netPaidMinor,0);
+ assert.equal(final.finances.returnCreditMinor,1000);
+ assert.equal(final.finances.refundMinor,200);
+ assert.equal(final.reminderEligible,false);
+ assert.ok(final.installments.every(x=>x.remainingMinor===0&&x.status==='CANCELLED'));
+ assert.equal(await getCount("SELECT count(*)::int n FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND action='EXCHANGE_EMI_RECONCILED'",[shopA,orig]),1);
+ assert.equal(await getCount("SELECT count(*)::int n FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2",[shopA,replacement]),1);
+ await assert.rejects(()=>withShop(shopB,tx=>reconcileExchangeEmiInTx(tx,
+  {...actor,shopId:shopB},cmd)),(e:any)=>e.code==='EMI_INVOICE_NOT_FOUND');
+
 });

@@ -104,7 +104,13 @@ export async function g16FinanceSummaryTx(
         COALESCE((SELECT SUM(r.amount_minor::numeric)
           FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0) AS refund_sum,
         (SELECT COUNT(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id
-          AND r.partial_return_id IS NULL AND r.method<>'EXCHANGE_CREDIT' AND r.amount_minor=i.total_minor) AS full_immediate_refunds
+          AND r.partial_return_id IS NULL AND r.method<>'EXCHANGE_CREDIT' AND r.amount_minor=i.total_minor) AS full_immediate_refunds,
+        -- A balanced tracked refund is unverified without its original
+        -- payment allocation. Never guess the missing refund source.
+        EXISTS(SELECT 1 FROM refund_records f WHERE f.shop_id=i.shop_id
+          AND f.invoice_id=i.id AND i.tracked_order AND f.amount_minor<>(
+            SELECT COALESCE(SUM(a.amount_minor),0) FROM g16_refund_payment_allocations a
+            WHERE a.shop_id=f.shop_id AND a.refund_id=f.id)) AS refund_source_incomplete
       FROM invoices i
       LEFT JOIN credits c ON c.shop_id=i.shop_id AND c.invoice_id=i.id
       WHERE i.shop_id=$1 AND i.issue_branch_id=$2
@@ -128,6 +134,7 @@ export async function g16FinanceSummaryTx(
                 (NOT tracked_order AND (credit<>0 OR return_refund<>0 OR paid<>billed OR full_immediate_refunds<>1))))
             OR (status='VOIDED' AND (paid<>0 OR credit<>0 OR refund_sum<>0))
             OR credit<return_refund
+            OR refund_source_incomplete
         ) AS invalid_count
       FROM per_invoice
     ), collection_events AS (

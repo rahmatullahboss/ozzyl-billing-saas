@@ -40,7 +40,7 @@ try{
     assert.equal(params.get('coveragePolicy'),'NEW_SALE_TERMS');
     assert.equal(params.get('customerAgreedSubstituteOrUpgrade'),'true');
     return route.fulfill({json:{eligible:true,advisoryOnly:true,postingAllowed:false,
-      originalSerialNumber:'OLD-EXACT',replacementSerialNumber:'NEW-EXACT',reason:'G10_ACTIVE_LOCATION_WRITER_PENDING'}});
+      originalSerialNumber:'OLD-EXACT',replacementSerialNumber:'NEW-EXACT',reason:'G10_ACTIVE_LOCATION_WRITER_PENDING',originalEmi:{schemaReady:true,activePlanId:id(30),effectiveStatus:'ACTIVE',remainingDueMinor:'875',ownerReconciliationRequired:true}}});
    }
    if(path.includes('/receipts/')){
    reads++;assert.equal(req.method(),'GET');assert.ok(path.endsWith('/'+key));
@@ -101,9 +101,21 @@ try{
   await page.getByRole('button',{name:'মূল্য ও স্টক যাচাই'}).click();
   await page.getByRole('button',{name:'ACTIVE ওয়ারেন্টি Replacement Serial যাচাই'}).click();
   await page.getByText(/Approved claim ও Serial যাচাই:/).waitFor();
+  await page.getByText(/মূল EMI: ACTIVE/).waitFor();
+  await page.getByText(/নতুন signed reconciliation আবশ্যক/).waitFor();
   assert.equal(await submit.isDisabled(),true);assert.equal(posts,1);assert.equal(preflights,1);
   await page.getByLabel('Replacement serials').fill('changed-serial');
   assert.equal(await page.getByText(/Approved claim ও Serial যাচাই:/).count(),0);
   assert.equal(posts,1);
-  console.log('WARRANTY_EXCHANGE_CHROMIUM PASS: legacy receipt-only recovery and ACTIVE approved claim read-only serial preflight, stale evidence invalidation, zero ACTIVE POST');
+  await page.getByText('EMI সমন্বয় ও নতুন স্বাক্ষরিত কিস্তির শর্ত').click();
+  const newAgreement=page.getByRole('group',{name:'প্রতিস্থাপন মেমোর নতুন EMI'});
+  await newAgreement.getByRole('checkbox').check();
+  await newAgreement.locator('input[type=date]').fill('2027-01-15');
+  await newAgreement.locator('input[type=number]').fill('4');
+  await newAgreement.locator('textarea').fill('Owner-approved new installment schedule');
+  assert.equal(await submit.isDisabled(),true);
+  await page.getByLabel('নতুন পণ্য',{exact:true}).selectOption('');
+  assert.equal(await newAgreement.getByRole('checkbox').isChecked(),false);
+  assert.equal(posts,1);
+  console.log('WARRANTY_EXCHANGE_CHROMIUM PASS: 390px receipt recovery, ACTIVE read-only original EMI/serial preview, signed new EMI draft invalidation, zero ACTIVE POST');
 }finally{await browser.close();}

@@ -1017,32 +1017,78 @@ function App(){
     try{
       const selections=checkNativeScanSelection(raw,musEnabled);
       if(!selections.length)return;
+      // Resolve every barcode first. Calling the single-scan handlers here
+      // used to mutate the cart before a later barcode could fail validation.
       const productsFromServer:ResolvedSelection[]=[];
       for(const selection of selections){
-        // Re-fetch authoritative price, availability, tenant and active status.
-        if(await resolveUnitScan(shopId,selection.barcode,selection.steps))continue;
-         if(await resolveScaleScan(shopId,selection.barcode,selection.steps))continue;
-        const result=await api<{product?:ShopProduct;scanGroup?:SmartScanGroup}>(
-          '/shops/'+shopId+'/products/scan/'+encodeURIComponent(selection.barcode));
+        let unitMatch:{product:ShopProduct;sellingUnit:{sellingUnitId:string}}|null=null;
+        if(musEnabled){
+          try{
+            unitMatch=await api<{product:ShopProduct;sellingUnit:{sellingUnitId:string}}>(
+              '/shops/'+shopId+'/selling-units/scan/'+encodeURIComponent(selection.barcode));
+          }catch(error){
+            if((error as {code?:string}).code!=='SELLING_UNIT_BARCODE_NOT_FOUND')throw error;
+          }
+        }
+        if(unitMatch){
+          if(selection.steps>30)throw Error('একই Unit barcode সর্বোচ্চ ৩০ বার স্ক্যান করুন');
+          const {product,sellingUnit}=unitMatch;
+          const profile=await api<{units:SellingUnitView[]}>(
+            '/shops/'+shopId+'/retail/products/'+product.id+'/selling-units');
+          const query=new URLSearchParams({productId:product.id,unitId:sellingUnit.sellingUnitId,
+            quantity:String(selection.steps),priceMode:'RETAIL'});
+          const quote=await api<NonNullable<ResolvedSelection['sellingUnitQuote']>>(
+            '/shops/'+shopId+'/selling-units/quote?'+query);
+          productsFromServer.push({selection,product:{...product,sellingUnits:profile.units},
+            sellingUnitQuote:quote});
+        }else{
+          let scaleMatch:{product:ShopProduct;scale:NonNullable<ResolvedSelection['scaleQuote']>}|null=null;
+          if(scaleEnabled&&/^[0-9]{13}$/.test(selection.barcode)){
+            try{
+              scaleMatch=await api<{product:ShopProduct;scale:NonNullable<ResolvedSelection['scaleQuote']>}>(
+                '/shops/'+shopId+'/scale/scan/'+selection.barcode);
+            }catch(error){
+              if((error as {code?:string}).code!=='SCALE_PREFIX_NOT_CONFIGURED')throw error;
+            }
+          }
+          if(scaleMatch){
+            if(selection.steps>30)throw Error('একই Scale barcode সর্বোচ্চ ৩০ বার স্ক্যান করুন');
+            productsFromServer.push({selection,product:scaleMatch.product,scaleQuote:scaleMatch.scale});
+          }else{
+            const result=await api<{product?:ShopProduct;scanGroup?:SmartScanGroup}>(
+              '/shops/'+shopId+'/products/scan/'+encodeURIComponent(selection.barcode));
+            if(result.scanGroup){
+              if(selections.length!==1||selection.steps!==1)
+                throw Error('বক্স/শেলফ কোড আলাদাভাবে স্ক্যান করে পণ্য ও পরিমাণ নির্বাচন করুন');
+              if(activeScanShopId.current!==shopId||inFlight.current||committedBill)
+                throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
+              setSmartScanGroup({...result.scanGroup,shopId});
+              return;
+            }
+            if(!result.product)throw Error('স্ক্যান করা পণ্য পাওয়া যায়নি');
+            productsFromServer.push({selection,product:result.product});
+          }
+        }
         if(activeScanShopId.current!==shopId||inFlight.current||committedBill)
           throw Error('দোকান বা বিল বদলে গেছে। আবার স্ক্যান করুন।');
-        if(result.scanGroup){
-          if(selections.length!==1||selection.steps!==1)
-            throw Error('বক্স/শেলফ কোড আলাদাভাবে স্ক্যান করে পণ্য ও পরিমাণ নির্বাচন করুন');
-          setSmartScanGroup({...result.scanGroup,shopId});
-          return;
-        }
-        if(!result.product)throw Error('স্ক্যান করা পণ্য পাওয়া যায়নি');
-        productsFromServer.push({selection,product:result.product});
       }
-      // Validate against the newest cart using a single functional update.
-      // On any insufficient stock, the whole batch is kept out.
+      // Update the product lookup cache without touching physical/financial stock.
+      setProducts(previous=>{
+        const known=new Map(previous.map(product=>[product.id,product]));
+        for(const item of productsFromServer)
+          known.set(item.product.id,{...known.get(item.product.id),...item.product});
+        return [...known.values()];
+      });
+      // ONE atomic React cart update: any invalid unit, scale or stock amount
+      // rejects the entire batch; the server reauthorizes at invoice POST.
       setRows(previous=>{
         if(activeScanShopId.current!==shopId||inFlight.current||committedBill)return previous;
-        try{return mergeNativeScanSelection(previous,productsFromServer,()=>crypto.randomUUID());}
-        catch(e){setError((e as Error).message);return previous;}
+        try{
+          const updated=mergeNativeScanSelection(previous,productsFromServer,()=>crypto.randomUUID());
+          setNotice('স্ক্যান করা পণ্যগুলো বিলে যোগ হয়েছে। পরিমাণ ও মোট টাকা দেখে বিল কনফার্ম করুন।');
+          return updated;
+        }catch(e){setError((e as Error).message);return previous;}
       });
-      setNotice('স্ক্যান করা পণ্যগুলো বিলে যোগ হয়েছে। পরিমাণ ও মোট টাকা দেখে বিল কনফার্ম করুন।');
     }catch(e){
       if(activeScanShopId.current===shopId)setError((e as Error).message);
     }finally{

@@ -68,3 +68,77 @@ test('inactive or mismatched product response cannot add a native scan',()=>{
     selection:{barcode:'O123456',steps:1},product:product('O999999')
   }],()=>'x'),/সক্রিয় নয়/);
 });
+test('unit barcode uses the exact server quote and invalidates stale combined-quantity price',()=>{
+  const p=product('O123456','PCS',30);
+  const unitId='00000000-0000-4000-8000-000000000081';
+  p.sellingUnits=[{id:unitId,productId:p.id,code:'BOX',label:'Box',
+    baseUnitsPerUnit:'10',retailPriceMinor:'1400',wholesalePriceMinor:null,
+    wholesaleMinQuantity:null,parentUnitId:null,barcode:'MUS-BOX_12',
+    isDefault:false,active:true,version:3}];
+  const quote=(steps:number)=>({productId:p.id,sellingUnitId:unitId,
+    sellingUnitVersion:3,sellingUnitCode:'BOX',sellingQuantity:String(steps),
+    sellingFactor:'10',sellingUnitPriceMinor:'1400',priceMode:'RETAIL' as const,
+    baseStockUnits:String(10*steps),lineTotalMinor:String(1400*steps)});
+  const initial=mergeNativeScanSelection([],[
+    {selection:{barcode:'MUS-BOX_12',steps:2},product:p,sellingUnitQuote:quote(2)}
+  ],()=>'box');
+  assert.equal(initial[0].quantity,'2');
+  assert.equal(initial[0].price,'14.00');
+  assert.equal(initial[0].sellingUnitQuoteVerified,true);
+  const merged=mergeNativeScanSelection(initial,[
+    {selection:{barcode:'MUS-BOX_12',steps:1},product:p,sellingUnitQuote:quote(1)}
+  ],()=>'unused');
+  assert.equal(merged[0].quantity,'3');
+  assert.equal(merged[0].price,'');
+  assert.equal(merged[0].sellingUnitQuoteVerified,false);
+  assert.equal(initial[0].quantity,'2');
+  assert.throws(()=>mergeNativeScanSelection([],[
+    {selection:{barcode:'MUS-BOX_12',steps:2},product:p,
+      sellingUnitQuote:{...quote(2),lineTotalMinor:'1400'}}
+  ],()=>'bad'),/authoritative server quote/);
+});
+
+test('Android mixed unit, scale and ordinary batch stays atomic on shortage',()=>{
+  const box=product('O123456','PCS',30);
+  const unitId='00000000-0000-4000-8000-000000000081';
+  box.sellingUnits=[{id:unitId,productId:box.id,code:'BOX',label:'Box',
+    baseUnitsPerUnit:'10',retailPriceMinor:'1400',wholesalePriceMinor:null,
+    wholesaleMinQuantity:null,parentUnitId:null,barcode:'MUS-BOX_12',
+    isDefault:false,active:true,version:3}];
+  const scale=product('O654321','KG',300);
+  const batch=[
+    {selection:{barcode:'MUS-BOX_12',steps:2},product:box,
+      sellingUnitQuote:{productId:box.id,sellingUnitId:unitId,sellingUnitVersion:3,
+        sellingUnitCode:'BOX',sellingQuantity:'2',sellingFactor:'10',
+        sellingUnitPriceMinor:'1400',priceMode:'RETAIL' as const,
+        baseStockUnits:'20',lineTotalMinor:'2800'}},
+    {selection:{barcode:'2950012345678',steps:2},product:scale,
+      scaleQuote:{barcode:'2950012345678',quantity:'0.2',
+        unitPriceMinor:1500,baseUnits:'200',unitCode:'KG' as const}}
+  ];
+  const original=[{id:'empty',description:'',quantity:'1',price:'0'}];
+  assert.throws(()=>mergeNativeScanSelection(original,batch,()=>'next'),/স্টক/);
+  assert.deepEqual(original,[{id:'empty',description:'',quantity:'1',price:'0'}]);
+  scale.availablePieces=500;
+  const accepted=mergeNativeScanSelection(original,batch,()=>'next');
+  assert.equal(accepted.length,3);
+  assert.equal(accepted[0].sellingUnitId,unitId);
+  assert.deepEqual(accepted.slice(1).map(x=>[x.scaleBarcode,x.quantity,x.scaleQuoteVerified]),
+    [['2950012345678','0.2',true],['2950012345678','0.2',true]]);
+  assert.throws(()=>mergeNativeScanSelection([],[
+    {selection:{barcode:'2950012345678',steps:1},product:scale,
+      scaleQuote:{...batch[1].scaleQuote!,baseUnits:'201'}}
+  ],()=>'bad'),/পরিমাণ/);
+});
+
+test('ordinary scan never combines into an existing scale or bundle line',()=>{
+  const p=product('O123456','PCS',20);
+  const current=[{id:'scale',description:p.name,quantity:'2',price:'15',
+    productId:p.id,scaleBarcode:'O123456',scaleQuoteVerified:true}];
+  const merged=mergeNativeScanSelection(current,[
+    {selection:{barcode:p.barcodeCode,steps:1},product:p}
+  ],()=>'regular');
+  assert.equal(merged.length,2);
+  assert.equal(merged[0].quantity,'2');
+  assert.equal(merged[1].quantity,'1');
+});

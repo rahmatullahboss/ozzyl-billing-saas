@@ -1737,7 +1737,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         );
         stockLines.push({invoiceLineId:saved.rows[0].id,productId:effectiveLines[i].productId,
           description:line.description,quantity:line.quantity,
-          sellingFactor:snapshot?.sellingFactor??bundle?.baseFactor,sellingUnitId:snapshot?.sellingUnitId,serialNumbers:body.lines[i].serialNumbers,physicalPackIds:effectiveLines[i].physicalPackIds});
+          sellingFactor:snapshot?.sellingFactor??bundle?.baseFactor,sellingUnitId:snapshot?.sellingUnitId,serialNumbers:effectiveLines[i].serialNumbers,physicalPackIds:effectiveLines[i].physicalPackIds});
       }
       if(loyaltyPrices.length&&customer){
         for(const [index,line] of body.lines.entries()){

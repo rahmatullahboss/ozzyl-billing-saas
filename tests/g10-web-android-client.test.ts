@@ -202,6 +202,25 @@ test('G10 quote transmits only authenticated IDs, quantities and inspection; nev
   }finally{globalThis.fetch=previous;}
 });
 
+test('owner-signed EMI terms change receipt identity and travel only in canonical exchange POST',()=>{
+  const signed={frequency:'MONTHLY' as const,firstDueOn:'2027-01-15',
+    installmentCount:4,reason:'Owner approved replacement terms'};
+  const withEmi:G10ExchangeDraft={...draft,emi:{replacementAgreement:signed}};
+  assert.notEqual(g10DraftFingerprint(withEmi),g10DraftFingerprint(draft));
+  assert.equal(blocker({draft:withEmi}),'G10_REQUOTE_REQUIRED');
+  assert.equal(blocker({draft:withEmi,quotedDraftFingerprint:g10DraftFingerprint(withEmi)}),null);
+  assert.deepEqual(g10AtomicBody(withEmi,quote).emi,{replacementAgreement:signed});
+  for(const bad of [
+    {...signed,firstDueOn:'tomorrow'},
+    {...signed,installmentCount:61},
+    {...signed,reason:'short'}
+  ]){
+    const invalid:G10ExchangeDraft={...draft,emi:{replacementAgreement:bad}};
+    assert.equal(blocker({draft:invalid,quotedDraftFingerprint:g10DraftFingerprint(invalid)}),
+      'G10_EMI_SIGNED_TERMS_REQUIRED');
+  }
+});
+
 test('G10 cashier handoff is idempotent audit request, not an exchange approval',async()=>{
   const previous=globalThis.fetch;
   const events:Array<{url:string;method:string;body?:string;key?:string;csrf?:string}>=[];

@@ -48,6 +48,24 @@ function harness(price=6000,credit='5000',override:{
       const v=idem.get(String(args[2]));if(!v)throw Error('missing idempotency');
       v.response_json=JSON.parse(String(args[3]));return ok([]);
     }
+    if(sql.includes('FROM invoices i WHERE i.shop_id=$1 AND i.id=$2')){
+      const isOriginal=args[1]===orig;
+      const allocated=Math.min(price,Number(credit));
+      const total=isOriginal?10000:price;
+      const paid=isOriginal?10000:allocated+(price>allocated?500:0);
+      return ok([{id:isOriginal?orig:replacementId,total_minor:String(total),
+        paid_minor:String(paid),payment_sum:String(paid),
+        legacy_credit:'0',partial_credit:isOriginal?credit:'0',
+        refund_sum:isOriginal?credit:'0',status:'POSTED',
+        tracked_order:true,delivery_stage:'FULFILLED'}]);
+    }
+    if(sql.includes('FROM g10_exchange_allocations a')){
+      const value=String(Math.min(price,Number(credit)));
+      return ok([{id:randomUUID(),allocated_minor:value,refund_minor:value,
+        payment_minor:value,return_credit_minor:credit,actor_user_id:owner}]);
+    }
+    if(sql.includes("to_regclass('showroom_emi_plans')"))return ok([{installed:false}]);
+    if(sql.includes('FROM showroom_emi_plans'))return ok([]);
     if(sql.startsWith('INSERT INTO audit_events')){
       txWrites++;audits.push(args[4]);return ok([]);
     }
@@ -138,6 +156,16 @@ test('G10 same-key changed amount fails without a second posting',async()=>{
   const h=harness();await run(h,raw());
   await assert.rejects(run(h,raw({collected:'600'})),(e:unknown)=>(e as {code?:string})?.code==='IDEMPOTENCY_MISMATCH');
   assert.equal(h.steps.length,4);
+});
+
+test('same idempotency key cannot silently change owner-signed EMI terms',async()=>{
+  const h=harness();await run(h,raw());
+  const modified={...raw(),emi:{replacementAgreement:{frequency:'MONTHLY',
+    firstDueOn:'2027-01-15',installmentCount:4,
+    reason:'Original owner signed replacement schedule'}}};
+  await assert.rejects(run(h,modified),(e:any)=>e.code==='IDEMPOTENCY_MISMATCH');
+  assert.deepEqual(h.steps,['LOCK','RETURN','CHECKOUT','SETTLE']);
+  assert.equal(h.getTxWrites(),1);
 });
 
 test('G10 refuses a recorded-only downgrade as physically disbursed',async()=>{

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {FINANCE_EVENT_KINDS,validateFinancePeriod,reconcileFinancePeriodRows,reconcilePaymentMethods,g16FinancePeriodTx} from '../src/branch/g16-finance-period.js';
+import {FINANCE_EVENT_KINDS,validateFinancePeriod,reconcileFinancePeriodRows,reconcilePaymentMethods,g16FinancePeriodTx,g16HistoricalDueTx} from '../src/branch/g16-finance-period.js';
 const base=()=>FINANCE_EVENT_KINDS.map(kind=>({kind,branchCount:'1',branchMinor:'9007199254740993',attributedCount:'2',attributedMinor:'9007199254740994',unknownCount:'1',unknownMinor:'7',shopCount:'3',shopMinor:'9007199254741001'}));
 test('strict Dhaka period validation: real dates and bounded interval',()=>{
  assert.deepEqual(validateFinancePeriod('2024-02-29','2024-03-01'),{from:'2024-02-29',to:'2024-03-01'});
@@ -49,4 +49,28 @@ test('payment channels reconcile every scope and keep internal credit separate',
 test('cashier fails before finance SQL',async()=>{
  await assert.rejects(g16FinancePeriodTx({query:()=>{throw Error('unexpected SQL')}} as any,
  {actor:{role:'CASHIER'} as any,sessionHash:'test'},'b',{from:'2026-11-01',to:'2026-11-21'}),/G16_FIN_OWNER_ONLY/);
+});
+
+test('historical tracked refund with unlinked original payment is not exact due',async()=>{
+ let historicalSql='';
+ const tx={query:async(sql:string)=>{
+   historicalSql=sql;
+   return {rows:(['OPENING','CLOSING'] as const).flatMap(cutoff=>
+     ['branch','attributed','unattributed','shop'].map(scope=>({
+       cutoff,cutoffAt:new Date('2026-11-22T00:00:00.000Z'),completeDay:true,scope,
+       knownDueMinor:'0',knownInvoices:'0',
+       unknownInvoices:scope==='unattributed'?'0':'1',
+       unknownOriginalMinor:scope==='unattributed'?'0':'120'
+     })))};
+ }} as any;
+ const result=await g16HistoricalDueTx(tx,'11111111-1111-4111-8111-111111111111',
+   '22222222-2222-4222-8222-222222222222',{from:'2026-11-21',to:'2026-11-22'});
+ assert.match(historicalSql,/g16_refund_payment_allocations/);
+ assert.match(historicalSql,/i\.tracked_order/);
+ assert.match(historicalSql,/f\.recorded_at<b\.at/,'future refunds must not poison an earlier historical snapshot');
+ assert.match(historicalSql,/a\.recorded_at<b\.at/,'late payment-source allocations must not certify an earlier historical snapshot');
+ assert.equal(result.opening.shop.exactDueMinor,null);
+ assert.equal(result.closing.branch.exactDueMinor,null);
+ assert.equal(result.closing.attributed.unknownOriginalMinor,'120');
+ assert.equal(result.closing.unattributed.unknownOriginalMinor,'0');
 });

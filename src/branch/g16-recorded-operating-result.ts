@@ -162,6 +162,17 @@ export async function g16RecordedOperatingResultTx(tx:PoolClient,shop:string,fro
      OR (status='VOIDED' AND voided_at<hi AND (credit<>0 OR actual_refund<>0))
    `,[shop,ids,to]);
    if(amount(integrity.rows[0].n)>0n)blockers.add('ORIGINAL_CREDIT_REFUND_TOTAL_MISMATCH');
+   // Matched refund totals do not certify original source-level settlement.
+   // Preserve an explicit unknown operating result on attribution drift.
+   const refundAllocation=await tx.query<{n:string}>(`
+     SELECT count(*)::text n FROM refund_records r
+     JOIN invoices i ON i.shop_id=r.shop_id AND i.id=r.invoice_id
+     WHERE r.shop_id=$1 AND i.tracked_order AND r.invoice_id=ANY($2::uuid[])
+       AND r.recorded_at<LEAST(($3::date+1)::timestamp AT TIME ZONE 'Asia/Dhaka',transaction_timestamp())
+       AND r.amount_minor<>(SELECT COALESCE(SUM(a.amount_minor),0)
+         FROM g16_refund_payment_allocations a WHERE a.shop_id=r.shop_id AND a.refund_id=r.id)
+   `,[shop,ids,to]);
+   if(amount(refundAllocation.rows[0].n)>0n)blockers.add('ORIGINAL_REFUND_ALLOCATION_INCOMPLETE');
    for(const l of lines.rows){
      const expected=verifiedOriginalSoldBase(l),sold=amount(l.sold),released=amount(l.released);
      if(!l.tracked||expected===null||expected<=0n||!(sold+released===expected||l.voided_unhanded&&sold===0n&&released===0n))
