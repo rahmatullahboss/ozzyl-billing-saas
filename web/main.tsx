@@ -33,7 +33,7 @@ const VerifiedGrossMarginPanel=React.lazy(async()=>({default:(await import('./re
 const BrandingSettings=React.lazy(async()=>({default:(await import('./StoreTools.js')).BrandingSettings}));
 import {CategoriesPanel} from './retail/CategoriesPanel.js';
 import {StockAlertsPanel} from './retail/StockAlertsPanel.js';
-import {hasRoomForOne,stockLimitError} from './retail/pos-stock-guard.js';
+import {hasRoomForOne,scannedLinesFitCart,stockLimitError} from './retail/pos-stock-guard.js';
 import {AuditViewer} from './retail/AuditViewer.js';
 import {StaffRestoreAction,StaffReactivationAcceptance} from './retail/StaffRestoreAction.js';
 import {TaxSettings} from './retail/TaxSettings.js';
@@ -906,12 +906,13 @@ function App(){
        !product.trackStock||!product.active||
        !Number.isSafeInteger(scale.unitPriceMinor))
       throw Error('Scale barcode-এর product/price evidence অসম্পূর্ণ');
-    if(rows.length+steps>50)throw Error('এক বিলে সর্বোচ্চ ৫০টি লাইন');
+    if(!scannedLinesFitCart(rows,steps))throw Error('এক বিলে সর্বোচ্চ ৫০টি লাইন');
     const base=quantityToBaseUnits(scale.quantity,scale.unitCode);
     if(base!==Number(scale.baseUnits))throw Error('Scale barcode-এর পরিমাণ মিলছে না');
     setProducts(prev=>prev.some(p=>p.id===product.id)?prev:[...prev,product]);
     setRows(current=>{
       if(activeScanShopId.current!==targetShop||inFlight.current||committedBill)return current;
+      if(!scannedLinesFitCart(current,steps)){setError('বিলের লাইনের সীমা শেষ');return current;}
       const newLines:Array<Row>=Array.from({length:steps},()=>({
         ...mkRow(),productId:product.id,description:product.name,quantity:scale.quantity,
         price:(scale.unitPriceMinor/100).toFixed(2),saveToCatalog:false,
@@ -950,6 +951,7 @@ function App(){
         return previous.map(r=>r.id===prior.id
           ?{...r,quantity:next,price:'',sellingUnitQuoteVerified:false}:r);
       }
+      if(!scannedLinesFitCart(previous,1)){setError('বিলের লাইনের সীমা শেষ');return previous;}
       const newLine:Row={...mkRow(),productId:product.id,description:product.name,
         quantity:String(steps),price:'',sellingUnitId:unitId,priceTier:'RETAIL',
         sellingUnitQuoteVerified:false,saveToCatalog:false};
