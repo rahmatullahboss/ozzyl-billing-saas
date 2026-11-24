@@ -1,9 +1,11 @@
 import {RefundPaymentAllocationFields,allocationPayload,emptyAllocation} from './RefundPaymentAllocation.js';
 import {useEffect,useRef,useState,type FormEvent} from 'react';
 import {OrderRequestError,returnTrackedOrder,trackedReturnAvailability,trackedQuantityMilli,newOrderKey,getCollectionContext,buildTrackedRefundSource,verifyG16FullReturnStock,type CollectionContext,
-  type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord} from '../order-delivery-api.js';
+  type TrackedOrderDetailResponse,type TrackedReturnInput,type TrackedReturnRecord,
+  type OriginalReturnEmiSelection} from '../order-delivery-api.js';
 import './refund-dialog.css';
 import {SerialSelection} from '../SerialSelection.js';
+import {ReturnEmiApproval} from './ReturnEmiApproval.js';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,translate,getStoredLanguage} from '../i18n.js';
 
@@ -266,11 +268,12 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [sourceError,setSourceError]=useState('');
   const [serialByLine,setSerialByLine]=useState<Record<string,string[]>>({});
   const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
+  const [emiSelection,setEmiSelection]=useState<OriginalReturnEmiSelection|undefined>();
   const attempt=useRef<{key:string;body:TrackedReturnInput}|null>(null),sending=useRef(false);
   const locked=busy||Boolean(attempt.current);
   const dialog=useRefundFocus(open,locked,onClose);
   useEffect(()=>{if(open){setAllocation(emptyAllocation());setReason('');setReference('');setMethod('CASH');setConfirmed(false);setInspected({});setSerialByLine({});
-    setError('');setBlocked(false);setRecord(null);attempt.current=null;}},[open,detail.order.invoiceId]);
+    setError('');setBlocked(false);setRecord(null);setEmiSelection(undefined);attempt.current=null;}},[open,detail.order.invoiceId]);
   useEffect(()=>{let current=true;setRefundContext(null);setRefundBranch('');setReturnLocation('');setSourceError('');
     if(open&&g16Ui)void getCollectionContext(shopId).then(c=>{if(current)setRefundContext(c);}).catch(e=>{if(current)setSourceError((e as Error).message);});
     return()=>{current=false;};
@@ -300,14 +303,15 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
     }else if(paid>0)try{refundSource=buildTrackedRefundSource(method,refundContext,refundBranch);}catch(e){sourceReady=false;sourceIssue=(e as Error).message;}
   }
   const allocationValue=allocationPayload(detail.g16RefundAllocation,allocation,paid);
-  const canConfirm=allocationValue!==null&&sourceReady&&availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected;
+  const canConfirm=allocationValue!==null&&sourceReady&&availability.enabled&&Boolean(availability.mode)&&confirmed&&reason.trim().length>=8&&allInspected&&emiSelection?.ready===true;
   const fullReturn=availability.mode==='FULL_RETURN';
   async function submit(event:FormEvent){
     event.preventDefault();
     if(sending.current||record||(!attempt.current&&!canConfirm))return;
     if(!attempt.current){
       const base={confirmed:true as const,reason:reason.trim(),
-        expectedCreditMinor:order.totalMinor,refundAmountMinor:paid,...refundSource,...(allocationValue?{refundPaymentAllocations:allocationValue}:{})};
+        expectedCreditMinor:order.totalMinor,refundAmountMinor:paid,...refundSource,...(allocationValue?{refundPaymentAllocations:allocationValue}:{}),
+        ...(emiSelection?.intent?{emiReconciliation:emiSelection.intent}:{})};
       const body:TrackedReturnInput=fullReturn?{
         ...base,scope:'FULL_RETURN',...(requiresLocation&&!multi?{returnLocationId:returnLocation}:{}),...(paid>0?{method}:{}),
         ...(paid>0&&reference.trim()?{reference:reference.trim()}:{}),
@@ -364,6 +368,11 @@ export function TrackedReturnDialog({open,shopId,detail,active,role,onClose,onRe
         {requiresLocation&&physicalSource&&<label>{language==='bn'?'ফেরত গ্রহণের লোকেশন':'Return receiving shelf'}<select aria-label="Return receiving shelf" value={returnLocation} disabled={locked} onChange={e=>{setReturnLocation(e.target.value);setConfirmed(false);}}>
           <option value="">{language==='bn'?'মূল লোকেশনে সরাসরি গ্রহণ নিশ্চিত করুন':'Confirm physically received at original shelf'}</option><option value={physicalSource.id}>{physicalSource.name}</option>
         </select><small>{language==='bn'?'শুধু পরীক্ষা করা বিক্রয়যোগ্য পণ্য মূল লোকেশনে ফেরত নিন। প্রকৃত সিরিয়াল ও অক্ষত প্যাকের সিল যাচাই করুন। ক্ষতিগ্রস্ত বা খোলা প্যাকের জন্য আলাদা custody প্রয়োজন।':'Return only inspected saleable goods at their original shelf. Verify exact serials and intact seals. Damaged or opened packs require separate custody.'}</small></label>}
+        <ReturnEmiApproval open={open} shopId={shopId} invoiceId={order.invoiceId}
+          creditMinor={availability.enabled?order.totalMinor:null}
+          refundMinor={availability.enabled?paid:null}
+          disabled={locked||!availability.enabled} language={language}
+          onChange={setEmiSelection}/>
         {receivedItems.length>0&&<fieldset className="tracked-return-inspection" disabled={locked||!availability.enabled}>
           <legend>{t('refund.inspection')}</legend>
           {receivedItems.map(l=><div key={l.id}>

@@ -6,10 +6,11 @@ import {
   requestPartialQuote,returnTrackedOrder,trackedPartialAvailability,trackedQuantityMilli,
   type TrackedOrderDetailResponse,type TrackedPartialItem,type TrackedPartialQuote,
   type TrackedPartialQuoteDraft,type TrackedPartialReturnInput,type TrackedReturnRecord,
-  type PharmacyReturnSources
+  type PharmacyReturnSources,type OriginalReturnEmiSelection
 } from '../order-delivery-api.js';
 import {useRefundFocus} from './RefundDialog.js';
 import {SerialSelection} from '../SerialSelection.js';
+import {ReturnEmiApproval} from './ReturnEmiApproval.js';
 import './refund-dialog.css';
 import {formatReturnStockCounts} from './return-stock-summary.js';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
@@ -53,6 +54,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   const [reason,setReason]=useState(''),[reference,setReference]=useState('');
   const [moneyInput,setMoneyInput]=useState('0'),[method,setMethod]=useState<OrderPaymentMethod>('CASH');
   const [quoteBundle,setQuoteBundle]=useState<{quote:TrackedPartialQuote;draft:TrackedPartialQuoteDraft}|null>(null);
+  const [emiSelection,setEmiSelection]=useState<OriginalReturnEmiSelection|undefined>();
   const [confirmed,setConfirmed]=useState(false),[loading,setLoading]=useState(false),[posting,setPosting]=useState(false);
   const [error,setError]=useState(''),[record,setRecord]=useState<TrackedReturnRecord|null>(null);
   const [blocked,setBlocked]=useState(false);
@@ -65,7 +67,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   useEffect(()=>{
     if(open){
       setAllocation(emptyAllocation());setChoices({});setReceivedSerials({});setReservedSerials({});setReason('');setReference('');setMoneyInput('0');setMethod('CASH');
-      setQuoteBundle(null);setConfirmed(false);setLoading(false);setPosting(false);
+      setQuoteBundle(null);setEmiSelection(undefined);setConfirmed(false);setLoading(false);setPosting(false);
       setError('');setRecord(null);setBlocked(false);attempt.current=null;
       setPharmacySources(null);setPharmacySourcesError('');
     }
@@ -198,7 +200,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
   async function commit(event:FormEvent){
     event.preventDefault();
     if(inFlight.current||record||
-      (!attempt.current&&(!quoteBundle||!confirmed||!canEdit||reason.trim().length<8)))return;
+      (!attempt.current&&(!quoteBundle||!confirmed||!canEdit||reason.trim().length<8||emiSelection?.ready!==true)))return;
 
     // DOM button.click() can dispatch twice before React paints disabled state.
     // Acquire this synchronous lock BEFORE first await, including GET preflight.
@@ -231,6 +233,7 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
            ...(g16&&returnLocation&&(!crossBranch||hasReceipt)?{returnLocationId:returnLocation}:{}),
           ...(q.refundAmountMinor>0?{method}:{}),
           ...(q.refundAmountMinor>0&&reference.trim()?{reference:reference.trim()}:{}),
+          ...(emiSelection?.intent?{emiReconciliation:emiSelection.intent}:{}),
         };
         attempt.current={key:newOrderKey(),body};
         try{
@@ -431,11 +434,16 @@ export function PartialReturnDialog({open,shopId,detail,active,role,onClose,onRe
           disabled={locked||!canEdit||!quoteBundle} checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
           {t('partial.financeConfirm')}
         </label>
+        <ReturnEmiApproval open={open} shopId={shopId} invoiceId={order.invoiceId}
+          creditMinor={quoteBundle?.quote.expectedCreditMinor??null}
+          refundMinor={quoteBundle?.quote.refundAmountMinor??null}
+          disabled={locked||!canEdit} language={language}
+          onChange={setEmiSelection}/>
         {pharmacySourcesError&&<p role="alert" className="retail-refund-error">{pharmacySourcesError}</p>}
         {error&&<p role="alert" className="retail-refund-error">{error}</p>}
         <form onSubmit={commit} className="retail-refund-actions">
           <button type="button" disabled={locked} onClick={onClose}>{t('partial.cancelAction')}</button>
-          <button type="submit" disabled={posting||(!attempt.current&&(!quoteBundle||!confirmed||!canEdit||reason.trim().length<8))}>
+          <button type="submit" disabled={posting||(!attempt.current&&(!quoteBundle||!confirmed||!canEdit||reason.trim().length<8||emiSelection?.ready!==true))}>
             {t(posting?'partial.posting':attempt.current?'partial.retry':'partial.submit')}
           </button>
         </form>

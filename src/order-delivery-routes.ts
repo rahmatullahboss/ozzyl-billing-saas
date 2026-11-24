@@ -22,6 +22,7 @@ import {
 import {returnUndeliveredOrder} from './order-return-repository.js';
 import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
+import {reconcileOriginalReturnEmiInTx,readOriginalReturnEmiContextTx} from './order-return-emi-reconciliation.js';
 import {correctionReviewInput,correctionRecordInput,correctionWithdrawInput,previewPaymentCorrectionTx,recordPaymentCorrectionReviewTx,listPaymentCorrectionReviewsTx,withdrawPaymentCorrectionReviewTx,postOriginalNonCashPaymentCorrectionTx,postOriginalManualMethodReclassificationTx,postOriginalCashPaymentAdjustmentTx} from './branch/g16-payment-correction-review.js';
 import {resolveTrackedRefundAllocationTx} from './branch/g16-tracked-refund-allocation.js';
 import {immediateCashCorrectionSourcesTx} from './branch/g16-immediate-correction-sources.js';
@@ -184,6 +185,12 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
     if(!principal||!g16RuntimeEnabled())return orderFail('G16_CORRECTION_REVIEW_NOT_READY','Correction evidence review unavailable',409);
     return reply.header('cache-control','private, no-store').send(await orderRead(actor,tx=>listPaymentCorrectionReviewsTx(tx,principal,invoiceId)));
   });
+  app.get('/api/shops/:shopId/orders/:invoiceId/return-emi',async(req,reply)=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true);
+    const context=await orderRead(actor,tx=>readOriginalReturnEmiContextTx(tx,shopId,invoiceId));
+    return reply.header('cache-control','private, no-store').send(context);
+  });
   app.post('/api/shops/:shopId/orders/:invoiceId/returns/preview',async(req,reply)=>{
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true);
@@ -230,8 +237,11 @@ export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteD
         }
         // Source-side future tracked-coupon reversal; runs AFTER canonical
         // return/stock/refund event but BEFORE original transaction COMMIT.
+        const emiReconciliation=await reconcileOriginalReturnEmiInTx(
+          tx,shopId,invoiceId,actor.id,body.emiReconciliation);
         await g11CompensateCouponTrackedReturnTx(tx,actor,invoiceId,result);
-        return {...result,...(linked?{refundPaymentAllocations:linked}:{})};
+        return {...result,...(linked?{refundPaymentAllocations:linked}:{}),
+          ...(emiReconciliation?{emiReconciliation}:{})};
       },invoiceId);
     return reply.code(result.replayed?200:201).send(result);
   });
