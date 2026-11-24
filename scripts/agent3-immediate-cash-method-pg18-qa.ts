@@ -36,7 +36,7 @@ try{
  await admin.query('COMMIT');
  process.env.NODE_ENV='test';
  Object.assign(process.env,{DATABASE_URL:'postgres://ozzyl_app@'+target,
-  DATABASE_OWNER_URL:'postgres://postgres@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true'});
+  DATABASE_OWNER_URL:'postgres://postgres@'+target,CASH_REFUND_DATABASE_URL:'postgres://g16_fin_refund_qa@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true'});
  const {buildApp}=await import('../src/app.js');app=await buildApp();await app.ready();
  const send=(url:string,payload?:unknown,key=randomUUID(),token=ownerToken,s=shop)=>app!.inject({
   method:payload===undefined?'GET':'POST',url:'/api/shops/'+s+url,
@@ -149,10 +149,58 @@ try{
  console.log('PASS original immediate multi-payment CASH reclassification -> inspected full refund, exact surviving source allocations and readback');
  const noPayout=(await admin.query("SELECT count(*)::int n FROM cash_refund_payouts WHERE shop_id=$1",[shop])).rows[0].n;
  assert.equal(noPayout,0);
+  // Original mixed-tender checkout -> inspected recorded refund -> witnessed
+  // FULL physical CASH payout. Each is a distinct original-source event.
+  const sale=success(await send('/bills',{sourceLocationId:location,
+    customer:{name:'Mixed original refund QA',phone:'01712345678'},
+    lines:[{description:'Retail cash item',quantity:'1',unitPriceMinor:100,productId:product}],
+    payments:[{method:'CASH',amountMinor:40},{method:'MANUAL_BANK',amountMinor:60}]}));
+  const lineId=(await admin.query('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shop,sale.id])).rows[0].id;
+  const cashRefund=success(await send('/bills/'+sale.id+'/refund',{
+    confirmed:true,reason:'Physically inspected entire mixed-tender refund',
+    expectedAmountMinor:100,method:'CASH',branchId:branch,cashShiftId:shift,
+    receivedItems:[{invoiceLineId:lineId,returnLocationId:location,inspected:true}]}));
+  assert.equal(cashRefund.recordedOnly,true);
+  assert.equal(cashRefund.externalReversalExecuted,false);
+  assert.equal(cashRefund.paymentAllocationStatus,'COMPLETE');
+  assert.deepEqual(cashRefund.paymentAllocations.map((a:any)=>a.amountMinor).sort((a:number,b:number)=>a-b),[40,60]);
+  assert.equal((await admin.query('SELECT count(*)::int n FROM cash_refund_payouts WHERE shop_id=$1 AND refund_record_id=$2',[shop,cashRefund.id])).rows[0].n,0);
+  const url='/cash-shifts/'+shift+'/refund-payouts';
+  const payout={refundRecordId:cashRefund.id,amountMinor:'100',confirmed:true,
+    reason:'Witnessed customer CASH handout counted',reference:null};
+  assert.equal((await send(url,{...payout,amountMinor:'40'})).statusCode,409);
+  assert.equal((await send(url,payout,randomUUID(),cashierToken)).statusCode,403);
+  assert.equal((await send(url,payout,randomUUID(),ownerToken,foreignShop)).statusCode,403);
+  const payoutKey=randomUUID();
+  const paid=success(await send(url,payout,payoutKey));
+  assert.equal(paid.cashPhysicallyDisbursed,true);
+  assert.equal(paid.bankSettlementVerified,false);
+  assert.equal(paid.expensePosted,false);
+  assert.equal(paid.amountMinor,'100');
+  const payoutReplay=success(await send(url,payout,payoutKey));
+  assert.equal(payoutReplay.replayed,true);
+  assert.equal(payoutReplay.payoutId,paid.payoutId);
+  assert.equal((await send(url,payout)).statusCode,409);
+  const payoutEvents=(await admin.query(
+    "SELECT p.amount_minor::text amount,e.event_kind,e.amount_minor::text drawer "+
+    "FROM cash_refund_payouts p JOIN cash_drawer_events e ON e.shop_id=p.shop_id AND e.id=p.id "+
+    "WHERE p.shop_id=$1 AND p.refund_record_id=$2",[shop,cashRefund.id])).rows;
+  assert.deepEqual(payoutEvents,[{amount:'100',event_kind:'CASH_REFUND',drawer:'100'}]);
+  const reconciled=success(await send('/cash-shifts/'+shift));
+  assert.equal(reconciled.shift.expectedCashMinor,'20');
+  const status=success(await send('/cash-refunds/physical-status'));
+  assert.equal(status.refunds.find((x:any)=>x.refundRecordId===cashRefund.id).cashPhysicallyDisbursed,true);
+  assert.equal(status.bankSettlementVerified,false);
+  const closed=success(await send('/cash-shifts/'+shift+'/close',{
+    countedCashMinor:'20',closingNote:'Counted full mixed-source cash payout'}));
+  assert.equal(closed.status,'CLOSED');
+  assert.equal(closed.expectedCashMinor,'20');
+  assert.equal(closed.varianceMinor,'0');
+  console.log('PASS genuine mixed CASH/BANK original checkout, recorded refund, exact physical payout, owner/replay/shift close, no fake bank settlement');
  assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,87);
  console.log('PASS PG18 immediate CASH_SALE -> MANUAL_MOBILE, MANUAL_BANK -> CASH_SALE; original 87 ledger unchanged');
  console.log('PASS owner/open shift/count proof, noncash original net, replay, duplicate, cashier denial, invalid count, amount-only fail-closed');
- console.log('PASS original signed cash drawer and effective refund source totals, no payout/provider fiction');
+ console.log('PASS signed original source/drawer; recorded-only first refund and explicit physical CASH payout on second, no provider settlement fiction');
 }finally{
  await app?.close().catch(()=>undefined);
  await admin.end().catch(()=>undefined);
