@@ -153,7 +153,454 @@ try{
  await assert.rejects(scope(appDb,tx=>tx.query("UPDATE pharmacy_batches SET saleable_pieces=999 WHERE shop_id=$1 AND product_id=$2",[shop,product])));
  const count=await appDb.query("SELECT count(*)::int n FROM g16_pharmacy_lot_location");assert.equal(count.rows[0].n,0);
  pass('owner-only read, tenant RLS, no app stock or proof writer grant');
- if(process.env.A00_PHARMACY_WHOLE_LOT_TRANSFER_QA==='YES'){
+ if(process.env.AGENT4_PHARMACY_POSTING_QA==='YES'){
+  let agent4InvoiceNo=500000000;
+  const create=async(qty:number,authorizeExpiry=false,sourceLocation=locA)=>scope(appDb,async tx=>{
+    const invoice=(await tx.query<{id:string}>("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$5,$2,'POSTED',$3,0,true,$4,'PENDING',$6) RETURNING id",[shop,owner,qty*100,sourceLocation===locA?branchA:branchB,++agent4InvoiceNo,authorizeExpiry?'PICKUP_LATER':'TAKE_NOW'])).rows[0].id;
+    const line=(await tx.query<{id:string}>("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,1,$3,$4,100,$5,$6,true,'PCS') RETURNING id",[shop,invoice,name,qty,qty*100,product])).rows[0].id;
+    await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,sourceLocation,owner,hash(token)]);
+    if(authorizeExpiry){
+      const day=(await tx.query<{day:string}>("SELECT (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS day")).rows[0].day;
+      await tx.query("SELECT g16_set_original_reservation_expiry($1,$2,$3,$4,$5::date)",[shop,invoice,owner,hash(token),day]);
+      await tx.query("SELECT g16_authorize_original_auto_expiry($1,$2,$3,$4)",[shop,invoice,owner,hash(token)]);
+    }
+    return {invoice,line};
+  });
+  const claims=async(line:string)=>scope(appDb,async tx=>(await tx.query<{batch_number:string;reserved_base:string}>("SELECT b.batch_number,c.reserved_base::text FROM pharmacy_g16_batch_claims c JOIN pharmacy_batches b ON b.shop_id=c.shop_id AND b.id=c.batch_id WHERE c.shop_id=$1 AND c.invoice_line_id=$2 ORDER BY b.expires_on,b.id",[shop,line])).rows);
+  const original=await facts();
+  const order=await create(5);
+  assert.deepEqual((await claims(order.line)).map(x=>[x.batch_number,x.reserved_base]),[['A-SMALL1','3'],['A-SMALL2','2']]);
+  await assert.rejects(scope(appDb,tx=>tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,order.invoice,order.line,locB,owner,hash(token)])),/G16_ORDER_.*LOCATION|G16_ORDER_SOURCE|G16_CROSS_BRANCH_ORDINARY_OWNER_REQUIRED/);
+  assert.equal((await claims(order.line)).reduce((sum,c)=>sum+Number(c.reserved_base),0),5);
+  await assert.rejects(create(2),/PHARMACY_G16_CLAIM_SHORTFALL|G16_ORDER_SOURCE_INSUFFICIENT/);
+  const sale=await send('POST','/bills',bill(locA,1));assert.equal(sale.statusCode,201,sale.body);
+  const sold=await scope(appDb,tx=>tx.query<{batch_number:string}>("SELECT b.batch_number FROM pharmacy_batch_events e JOIN pharmacy_batches b ON b.shop_id=e.shop_id AND b.id=e.batch_id JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id IN (SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2)",[shop,sale.json().id]));
+  assert.deepEqual(sold.rows.map(x=>x.batch_number),['A-SMALL2']);
+  assert.equal((await facts()).global,original.global-1);
+  pass('canonical G16 reserve exact FEFO 3+2, oversell blocked, immediate sale skips claims');
+  const handover=async(qty:number)=>scope(appDb,async tx=>{
+    const h=(await tx.query<{id:string}>("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,order.invoice,owner,branchA])).rows[0].id;
+    return tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,$8)",[shop,order.invoice,order.line,locA,owner,hash(token),h,String(qty)]);
+  });
+  await handover(4);
+  assert.deepEqual((await claims(order.line)).map(x=>[x.batch_number,x.reserved_base]),[['A-SMALL2','1']]);
+  await handover(1);assert.deepEqual(await claims(order.line),[]);
+  const completed=await facts();
+  await assert.rejects(handover(1),/G16_ORDER_|PHARMACY_G16_/);
+  assert.deepEqual(await facts(),completed);
+  const history=await scope(appDb,tx=>tx.query<{batch_number:string;qty:number}>("SELECT b.batch_number,sum(e.pieces)::int qty FROM pharmacy_batch_events e JOIN pharmacy_batches b ON b.shop_id=e.shop_id AND b.id=e.batch_id JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE' GROUP BY b.batch_number ORDER BY b.batch_number",[shop,order.line]));
+  assert.deepEqual(history.rows,[{batch_number:'A-SMALL1',qty:3},{batch_number:'A-SMALL2',qty:2}]);
+  pass('exact original batch partial+final handovers through canonical stock movement');
+  if(process.env.AGENT4_PHARMACY_RETURN_QA==='YES'){
+    await grn(locA,'AGENT4-ORIGINAL-RETURN',490,3);
+    const returnedOrder=await create(3);
+    await scope(appDb,async tx=>{
+      const h=(await tx.query<{id:string}>("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,returnedOrder.invoice,owner,branchA])).rows[0].id;
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'3')",[shop,returnedOrder.invoice,returnedOrder.line,locA,owner,hash(token),h]);
+    });
+    const source=(await scope(appDb,tx=>tx.query<{event_id:string;movement_id:string;batch_id:string}>("SELECT e.id AS event_id,m.id AS movement_id,e.batch_id FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id JOIN pharmacy_batches b ON b.shop_id=e.shop_id AND b.id=e.batch_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE' AND b.batch_number='AGENT4-ORIGINAL-RETURN'",[shop,returnedOrder.line]))).rows[0];
+    assert.ok(source?.event_id);
+    const physical=async(qty:number,override?:{event_id:string;movement_id:string})=>scope(appDb,async tx=>{
+      const header=(await tx.query<{id:string}>("INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,0,'Synthetic inspected exact medicine batch receipt') RETURNING id",[shop,returnedOrder.invoice,owner,qty*100])).rows[0].id;
+      const proof=override??source;
+      const item=[{invoiceLineId:returnedOrder.line,quantity:String(qty),unhandedQuantity:'0',receivedQuantity:String(qty),inspected:true,restockable:true,creditMinor:String(qty*100),returnLocationId:locA,originalSaleMovementId:proof.movement_id,originalBatchSaleEventId:proof.event_id}];
+      const rv=(await tx.query<{result:{allReturned:boolean}}>("SELECT g16_apply_original_partial_return($1,$2,$3,$4,$5,1,NULL,$6::jsonb) AS result",[shop,returnedOrder.invoice,header,owner,hash(token),JSON.stringify(item)])).rows[0].result;
+      if(rv.allReturned)await tx.query("UPDATE invoices SET status='REFUNDED',delivery_stage='CANCELLED',updated_at=now() WHERE shop_id=$1 AND id=$2",[shop,returnedOrder.invoice]);
+      return {header,allReturned:rv.allReturned};
+    });
+    const before=await facts();
+    await assert.rejects(physical(1,{...source,event_id:randomUUID()}),/PHARMACY_G16_RETURN_ORIGINAL_HANDOVER_REQUIRED|PHARMACY_G16_RETURN_ORIGINAL_SALE_EVIDENCE_REQUIRED/);
+    assert.deepEqual(await facts(),before);
+    const p1=await physical(1);assert.equal(p1.allReturned,false);
+    const events=await scope(appDb,tx=>tx.query<{pieces:number;original_sale_event_id:string;location_id:string}>("SELECT e.pieces::int,m.location_id,e.original_sale_event_id FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND e.batch_id=$2 AND e.kind='QUARANTINE_RETURN'",[shop,source.batch_id]));
+    assert.deepEqual(events.rows,[{pieces:1,location_id:locA,original_sale_event_id:source.event_id}]);
+    await assert.rejects(physical(3),/PHARMACY_G16_RETURN_ORIGINAL_HANDOVER_REQUIRED|PHARMACY_G16_RETURN_ORIGINAL_SALE_EVIDENCE_REQUIRED|G16_PARTIAL_RETURN_RECEIPT_INVALID|G16_PARTIAL_RETURN_MONEY_HISTORY_INVALID/);
+    const p2=await physical(2);assert.equal(p2.allReturned,true);
+    const final=await scope(appDb,tx=>tx.query<{status:string;saleable:number;held:number;return_cogs:number}>("SELECT i.status,b.saleable_pieces::int AS saleable,b.quarantined_pieces::int AS held,(SELECT count(*)::int FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE m.shop_id=i.shop_id AND m.invoice_line_id=$2 AND m.kind='RETURN') AS return_cogs FROM invoices i JOIN pharmacy_batches b ON b.shop_id=i.shop_id AND b.id=$3 WHERE i.shop_id=$1 AND i.id=$4",[shop,returnedOrder.line,source.batch_id,returnedOrder.invoice]));
+    assert.deepEqual(final.rows,[{status:'REFUNDED',saleable:0,held:3,return_cogs:2}]);
+    pass('original G16 exact physical medicine partial+full returns quarantine, COGS and batch origin; over-return rollback');
+    await grn(locA,'AGENT4-API-RETURN',490,2);
+    const apiOrder=await create(2);
+    await scope(appDb,async tx=>{
+      const h=(await tx.query<{id:string}>("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,apiOrder.invoice,owner,branchA])).rows[0].id;
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'2')",[shop,apiOrder.invoice,apiOrder.line,locA,owner,hash(token),h]);
+    });
+    const apiSrc=await send('GET','/pharmacy/orders/'+apiOrder.invoice+'/return-sources');
+    assert.equal(apiSrc.statusCode,200,apiSrc.body);
+    assert.equal(apiSrc.json().exactBatchReturnReady,true);
+    const exact=apiSrc.json().exactBatchSources.find((x:{invoiceLineId:string})=>x.invoiceLineId===apiOrder.line);
+    assert.ok(exact?.originalSaleMovementId&&exact?.originalBatchSaleEventId);
+    const route='/orders/'+apiOrder.invoice+'/returns';
+    const body={confirmed:true,scope:'PARTIAL_ITEMS',reason:'Inspected exact medicine original batch return',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:0,returnLocationId:locA,
+      items:[{invoiceLineId:apiOrder.line,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true,
+      originalSaleMovementId:exact.originalSaleMovementId,originalBatchSaleEventId:exact.originalBatchSaleEventId}]};
+    const wrong=await send('POST',route,{...body,items:[{...body.items[0],originalBatchSaleEventId:randomUUID()}]});
+    assert.ok(wrong.statusCode>=400&&wrong.statusCode<500,wrong.body);
+    const apiKey=key();
+    const posted=await send('POST',route,body,apiKey);
+    assert.equal(posted.statusCode,201,posted.body);
+    const replay=await send('POST',route,body,apiKey);
+    assert.equal(replay.statusCode,200,replay.body);
+    assert.equal(replay.json().returnId,posted.json().returnId);
+    const denied=await send('GET','/pharmacy/orders/'+apiOrder.invoice+'/return-sources',undefined,key(),cashierToken);
+    assert.equal(denied.statusCode,403,denied.body);
+    pass('authenticated Fastify original exact batch return, owner-only source, wrong batch blocked and idempotent replay');
+    await grn(locA,'AGENT4-PAID-REFUND',540,2);
+    const paidOrder=await create(2);
+    await scope(appDb,async tx=>{
+      await tx.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor,collected_branch_id,received_by,received_at) VALUES($1,$2,'MANUAL_BANK',200,$3,$4,now())",[shop,paidOrder.invoice,branchA,owner]);
+      await tx.query("UPDATE invoices SET paid_minor=200 WHERE shop_id=$1 AND id=$2",[shop,paidOrder.invoice]);
+      const h=(await tx.query<{id:string}>("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,paidOrder.invoice,owner,branchA])).rows[0].id;
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'2')",[shop,paidOrder.invoice,paidOrder.line,locA,owner,hash(token),h]);
+    });
+    const paidSrc=await send('GET','/pharmacy/orders/'+paidOrder.invoice+'/return-sources');
+    assert.equal(paidSrc.statusCode,200,paidSrc.body);
+    const paidExact=paidSrc.json().exactBatchSources.find((x:{invoiceLineId:string})=>x.invoiceLineId===paidOrder.line);
+    assert.ok(paidExact?.originalBatchSaleEventId);
+    const paidBody={confirmed:true,scope:'PARTIAL_ITEMS',reason:'Actual original paid medicine return with manual refund',expectedCreditBeforeMinor:0,expectedCreditMinor:200,refundAmountMinor:200,method:'MANUAL_BANK',branchId:branchA,returnLocationId:locA,items:[{invoiceLineId:paidOrder.line,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true,originalBatchSaleEventId:paidExact.originalBatchSaleEventId,originalSaleMovementId:paidExact.originalSaleMovementId}]};
+    const paidPosted=await send('POST','/orders/'+paidOrder.invoice+'/returns',paidBody);
+    assert.equal(paidPosted.statusCode,201,paidPosted.body);
+    const paidRefund=await scope(appDb,tx=>tx.query<{amount_minor:number;method:string;refund_branch_id:string}>("SELECT amount_minor::int,method,refund_branch_id FROM refund_records WHERE shop_id=$1 AND invoice_id=$2",[shop,paidOrder.invoice]));
+    assert.deepEqual(paidRefund.rows,[{amount_minor:200,method:'MANUAL_BANK',refund_branch_id:branchA}]);
+    const paidCogs=await scope(appDb,tx=>tx.query<{sale_count:number;return_count:number}>("SELECT count(*) FILTER(WHERE m.kind='SALE')::int sale_count,count(*) FILTER(WHERE m.kind='RETURN')::int return_count FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE m.shop_id=$1 AND m.invoice_line_id=$2",[shop,paidOrder.line]));
+    assert.deepEqual(paidCogs.rows,[{sale_count:1,return_count:1}]);
+    const financeParity=await scope(appDb,tx=>tx.query<{sold_cost:string;restored_cost:string;unknown:number}>(`SELECT
+      COALESCE(sum(c.cost_minor) FILTER(WHERE m.kind='SALE'),0)::text sold_cost,
+      COALESCE(sum(c.cost_minor) FILTER(WHERE m.kind='RETURN'),0)::text restored_cost,
+      count(*) FILTER(WHERE c.unknown_reason IS NOT NULL)::int unknown
+      FROM cogs_stock_events c JOIN stock_movements m
+        ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id
+      WHERE m.shop_id=$1 AND m.invoice_line_id=$2`,[shop,paidOrder.line]));
+    assert.equal(financeParity.rows[0].sold_cost,financeParity.rows[0].restored_cost);
+    assert.equal(financeParity.rows[0].unknown,0);
+    assert.ok(BigInt(financeParity.rows[0].sold_cost)>0n);
+    pass('G16 original paid invoice partial-return API, manual refund record and original COGS reversal source');
+
+
+  }
+
+  await grn(locA,'AGENT4-UNHANDED',500,2);
+  const cancel=await create(1);assert.equal((await claims(cancel.line)).length,1);
+  await scope(appDb,async tx=>{
+    await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,cancel.invoice,cancel.line,locA,owner,hash(token)]);
+    await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic unused reservation',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,cancel.invoice,owner,branchA]);
+  });
+  assert.deepEqual(await claims(cancel.line),[]);pass('unhanded release retains original physical stock');
+  if(process.env.AGENT4_PHARMACY_RECALLED_CLAIM_QA==='YES'){
+    await grn(locA,'AGENT4-RECALL-AFTER-RESERVE',180,2);
+    const recalled=await create(2);
+    const lot=(await scope(appDb,tx=>tx.query<{id:string}>("SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND product_id=$2 AND batch_number='AGENT4-RECALL-AFTER-RESERVE'",[shop,product]))).rows[0].id;
+    const originalClaims=await scope(appDb,tx=>tx.query<{reserved_base:string}>("SELECT reserved_base::text FROM pharmacy_g16_batch_claims WHERE shop_id=$1 AND batch_id=$2 AND invoice_line_id=$3",[shop,lot,recalled.line]));
+    assert.deepEqual(originalClaims.rows,[{reserved_base:'2'}]);
+    await scope(appDb,tx=>tx.query("SELECT pharmacy_g16_hold_lot($1,$2,$3,'RECALL','Synthetic original batch recall after buyer reserved','QA-RECALL-AFTER-CLAIM',$4,$5)",[shop,lot,locA,owner,hash(token)]));
+    const before=await facts();
+    await assert.rejects(scope(appDb,async tx=>{
+      const hand=(await tx.query<{id:string}>("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,recalled.invoice,owner,branchA])).rows[0].id;
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'2')",[shop,recalled.invoice,recalled.line,locA,owner,hash(token),hand]);
+    }),/PHARMACY_FEFO_BATCH_SHORTFALL|PHARMACY_G16/);
+    assert.deepEqual(await facts(),before);
+    await scope(appDb,async tx=>{
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,recalled.invoice,recalled.line,locA,owner,hash(token)]);
+      await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Recalled original batch stock remains held',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,recalled.invoice,owner,branchA]);
+    });
+    assert.deepEqual(await claims(recalled.line),[]);
+    assert.equal((await scope(appDb,tx=>tx.query<{recalled:boolean;held:number}>("SELECT recalled,quarantined_pieces::int held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,lot]))).rows[0].held,2);
+    pass('owner recall freezes already-reserved original lot, handover rolls back, reservation release preserves quarantine');
+  }
+
+  if(process.env.AGENT4_PHARMACY_HELD_CONCURRENT_QA==='YES'){
+    await grn(locA,'AGENT4-OTHER-CLAIM',600,3);
+    const target=await grn(locA,'AGENT4-OTHER-HOLD-TARGET',700,2);
+    const targetId=(await scope(appDb,tx=>tx.query<{id:string}>("SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND product_id=$2 AND batch_number='AGENT4-OTHER-HOLD-TARGET'",[shop,product]))).rows[0].id;
+    const unrelated=await create(1);
+    const matching=await scope(appDb,tx=>tx.query<{reserved_base:string}>("SELECT reserved_base::text FROM pharmacy_g16_batch_claims WHERE shop_id=$1 AND invoice_line_id=$2 AND batch_id=$3",[shop,unrelated.line,targetId]));
+    assert.equal(matching.rows.length,0);
+    await scope(appDb,tx=>tx.query("SELECT pharmacy_g16_hold_lot($1,$2,$3,'QUARANTINE','Synthetic safety hold with another batch reserved','OTHER-CLAIM-SAFETY-TEST',$4,$5)",[shop,targetId,locA,owner,hash(token)]));
+    const held=await scope(appDb,tx=>tx.query<{saleable:number;held:number}>("SELECT saleable_pieces::int AS saleable,quarantined_pieces::int AS held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,targetId]));
+    assert.deepEqual(held.rows,[{saleable:0,held:2}]);
+    assert.equal((await claims(unrelated.line)).reduce((n,c)=>n+Number(c.reserved_base),0),1);
+    await scope(appDb,async tx=>{
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,unrelated.invoice,unrelated.line,locA,owner,hash(token)]);
+      await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic unrelated claim released',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,unrelated.invoice,owner,branchA]);
+    });
+    pass('owner hold on exact unreserved lot does not invalidate other original batch reservations');
+  }
+
+  if(process.env.AGENT4_PHARMACY_UNIT_QA==='YES'){
+    await grn(locA,'AGENT4-UNIT-WHOLE',570,8);
+    const u=await scope(appDb,async tx=>{
+      const invoice=(await tx.query<{id:string}>("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$4,$2,'POSTED',800,0,true,$3,'PENDING','PICKUP_LATER') RETURNING id",[shop,owner,branchA,++agent4InvoiceNo])).rows[0].id;
+      const line=(await tx.query<{id:string}>("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code,selling_unit_id,selling_unit_code,selling_factor,base_stock_units,selling_quantity,selling_unit_price_minor,selling_price_tier,selling_unit_version) VALUES($1,$2,1,$3,2,400,800,$4,true,'PCS',$5,'STRIP',4,8,2,400,'RETAIL',1) RETURNING id",[shop,invoice,name,product,strip])).rows[0].id;
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,locA,owner,hash(token)]);
+      return {invoice,line};
+    });
+    const uClaim=await claims(u.line);
+    assert.equal(uClaim.reduce((sum,c)=>sum+Number(c.reserved_base),0),8);
+    assert.ok(uClaim.every(c=>Number(c.reserved_base)%4===0));
+    const deliverUnit=async(qty:number)=>scope(appDb,async tx=>{
+      const h=(await tx.query<{id:string}>("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,u.invoice,owner,branchA])).rows[0].id;
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,$8)",[shop,u.invoice,u.line,locA,owner,hash(token),h,String(qty)]);
+    });
+    await deliverUnit(1);await deliverUnit(1);
+    assert.deepEqual(await claims(u.line),[]);
+    const units=await scope(appDb,tx=>tx.query<{pieces:number}>("SELECT e.pieces::int AS pieces FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE'",[shop,u.line]));
+    assert.equal(units.rows.reduce((n,v)=>n+v.pieces,0),8);
+    assert.ok(units.rows.every(v=>v.pieces%4===0));
+    pass('original Strip 4-base conversion: reserve and two partial handovers never blend batch within a sealed selling unit');
+    for(const [code,factor] of [['BOX',12],['CARTON',48]] as const){
+      const unitId=randomUUID(),amount=factor*100;
+      await scope(appDb,tx=>tx.query("INSERT INTO product_selling_units(id,shop_id,product_id,code,label,base_units_per_unit,retail_price_minor) VALUES($1,$2,$3,$4,$4,$5,$6)",[unitId,shop,product,code,factor,amount]));
+      await grn(locA,'AGENT4-UNIT-'+code,630+factor,factor);
+      const snap=await scope(appDb,async tx=>{
+        const invoice=(await tx.query<{id:string}>("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$4,$2,'POSTED',$5,0,true,$3,'PENDING','PICKUP_LATER') RETURNING id",[shop,owner,branchA,++agent4InvoiceNo,amount])).rows[0].id;
+        const line=(await tx.query<{id:string}>("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code,selling_unit_id,selling_unit_code,selling_factor,base_stock_units,selling_quantity,selling_unit_price_minor,selling_price_tier,selling_unit_version) VALUES($1,$2,1,$3,1,$6,$6,$4,true,'PCS',$5,$7,$8,$8,1,$6,'RETAIL',1) RETURNING id",[shop,invoice,name,product,unitId,amount,code,factor])).rows[0].id;
+        await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,locA,owner,hash(token)]);
+        return {invoice,line};
+      });
+      assert.equal((await claims(snap.line)).reduce((n,c)=>n+Number(c.reserved_base),0),factor);
+      assert.ok((await claims(snap.line)).every(c=>Number(c.reserved_base)%factor===0));
+      await scope(appDb,async tx=>{
+        const h=(await tx.query<{id:string}>("INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",[shop,snap.invoice,owner,branchA])).rows[0].id;
+        await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'1')",[shop,snap.invoice,snap.line,locA,owner,hash(token),h]);
+      });
+      assert.deepEqual(await claims(snap.line),[]);
+      const batches=await scope(appDb,tx=>tx.query<{pieces:number}>("SELECT e.pieces::int AS pieces FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND m.invoice_line_id=$2 AND e.kind='SALE'",[shop,snap.line]));
+      assert.deepEqual(batches.rows.map(x=>x.pieces),[factor]);
+      pass('original pharmacy '+code+' ('+factor+' base) exact batch reservation and handover');
+    }
+
+  }
+
+  if(process.env.AGENT4_PHARMACY_EXPIRY_QA==='YES'){
+    await grn(locA,'AGENT4-EXPIRY-LOT',530,2);
+    const authorized=await create(2,true);
+    const delegated=await scope(appDb,tx=>tx.query<{reservation_expires_on:string;reservation_auto_release_by:string}>("SELECT reservation_expires_on::text,reservation_auto_release_by FROM invoices WHERE shop_id=$1 AND id=$2",[shop,authorized.invoice]));
+    assert.equal(delegated.rows[0].reservation_auto_release_by,owner);
+    assert.ok(delegated.rows[0].reservation_expires_on);
+    await assert.rejects(scope(appDb,tx=>tx.query("SELECT g16_expire_original_authorized_order($1,$2)",[shop,authorized.invoice])),/permission denied|G16_AUTO_EXPIRY/);
+    const acl=await admin.query<{direct:boolean;stock:boolean}>("SELECT has_table_privilege('ozzyl_g16_expiry_executor','pharmacy_g16_reservation_evidence','INSERT,UPDATE,DELETE') AS direct,has_function_privilege('ozzyl_g16_expiry_executor','public.g16_apply_original_tracked_order_line(uuid,uuid,uuid,uuid,uuid,text,text,bigint,text,uuid,text)','EXECUTE') AS stock");
+    assert.deepEqual(acl.rows,[{direct:false,stock:false}]);
+    await scope(appDb,async tx=>{
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,authorized.invoice,authorized.line,locA,owner,hash(token)]);
+      await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic owner cancellation of delegated expiry',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,authorized.invoice,owner,branchA]);
+    });
+    assert.deepEqual(await claims(authorized.line),[]);
+    pass('original owner-authorized pharmacy expiry delegation, no worker direct mutation grant and cancellation release');
+    const expired=await create(1,true);
+    // Time travel only inside isolated PG18 synthetic QA. The original
+    // immutability trigger is restored immediately; no production mutation.
+    await admin.query("ALTER TABLE public.invoices DISABLE TRIGGER g16_original_expiry_guard");
+    try{
+      await admin.query("UPDATE public.invoices SET reservation_expires_on=(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date-1 WHERE shop_id=$1 AND id=$2",[shop,expired.invoice]);
+    }finally{
+      await admin.query("ALTER TABLE public.invoices ENABLE TRIGGER g16_original_expiry_guard");
+    }
+    const login='agent4_expiry_qa_'+randomUUID().replaceAll('-','').slice(0,12);
+    await admin.query('CREATE ROLE '+login+' LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION');
+    await admin.query('GRANT ozzyl_g16_expiry_executor TO '+login+' WITH INHERIT TRUE');
+    const worker=new pg.Pool({connectionString:'postgres://'+login+'@'+target,max:2});
+    try{
+      await admin.query("INSERT INTO g16_expiry_worker_assignments(shop_id,login_oid,login_name,valid_until,approval_reference) SELECT $1,oid,rolname,now()+interval '1 day','Synthetic QA-only explicit delegation' FROM pg_roles WHERE rolname=$2",[shop,login]);
+      const {runAuthorizedReservationExpiry}=await import('../src/branch/g16-expiry-worker.js');
+      const outcome=await runAuthorizedReservationExpiry(worker,shop,2);
+      assert.deepEqual(outcome,[{invoiceId:expired.invoice,result:'EXPIRED'}]);
+      assert.deepEqual(await claims(expired.line),[]);
+      const closed=await scope(appDb,tx=>tx.query<{status:string;reserved_pieces:number}>("SELECT i.status,l.reserved_pieces::int AS reserved_pieces FROM invoices i JOIN invoice_lines l ON l.shop_id=i.shop_id AND l.invoice_id=i.id WHERE i.shop_id=$1 AND i.id=$2",[shop,expired.invoice]));
+      assert.deepEqual(closed.rows,[{status:'VOIDED',reserved_pieces:0}]);
+      assert.deepEqual(await runAuthorizedReservationExpiry(worker,shop,2),[]);
+      pass('original owner-delegated expiry worker automatically voids expired medicine order through canonical RELEASE exactly once');
+    }finally{
+      await worker.end();
+      await admin.query('DELETE FROM g16_expiry_worker_assignments WHERE shop_id=$1 AND login_name=$2',[shop,login]);
+      await admin.query('REVOKE ozzyl_g16_expiry_executor FROM '+login);
+      await admin.query('DROP ROLE '+login);
+    }
+
+  }
+
+  if(process.env.AGENT4_PHARMACY_CONCURRENCY_QA==='YES'){
+    await grn(locA,'AGENT4-CONCURRENT-SOURCE',520,5);
+    const free=(await scope(appDb,tx=>tx.query<{free:string}>("SELECT COALESCE(sum(greatest(0,b.saleable_pieces-COALESCE((SELECT sum(c.reserved_base) FROM pharmacy_g16_batch_claims c WHERE c.shop_id=b.shop_id AND c.batch_id=b.id),0))),0)::text AS free FROM pharmacy_batches b JOIN g16_pharmacy_lot_location v ON v.shop_id=b.shop_id AND v.batch_id=b.id WHERE b.shop_id=$1 AND b.product_id=$2 AND v.source_location_id=$3 AND v.location_proven AND v.transit_line_id IS NULL AND b.quarantined_pieces=0 AND NOT b.recalled AND b.expires_on>(clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date",[shop,product,locA]))).rows[0].free;
+    const quantity=Number(free);assert.ok(quantity>0);
+    const results=await Promise.allSettled([create(quantity),create(quantity)]);
+    assert.equal(results.filter(x=>x.status==='fulfilled').length,1,JSON.stringify(results.map(x=>x.status)));
+    assert.equal(results.filter(x=>x.status==='rejected').length,1);
+    const success=results.find(x=>x.status==='fulfilled') as PromiseFulfilledResult<{invoice:string;line:string}>;
+    await scope(appDb,async tx=>{
+      await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,success.value.invoice,success.value.line,locA,owner,hash(token)]);
+      await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic concurrent reservation cleanup',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,success.value.invoice,owner,branchA]);
+    });
+    const foreign=await appDb.connect();
+    try{
+      await foreign.query('BEGIN');
+      await foreign.query("SELECT set_config('app.shop_id',$1,true)",[randomUUID()]);
+      const concealed=await foreign.query<{n:number}>("SELECT count(*)::int AS n FROM pharmacy_g16_reservation_evidence WHERE shop_id=$1",[shop]);
+      assert.equal(concealed.rows[0].n,0);
+      await foreign.query('ROLLBACK');
+    }finally{foreign.release();}
+    pass('two competing G16 reservations serialize with one winner; denied foreign tenant batch claim read');
+  }
+
+  if(process.env.AGENT4_PHARMACY_RETURN_QA==='YES'){
+    const partial=await create(2);
+    const prior=await facts();
+    const returned=await scope(appDb,async tx=>{
+      const id=(await tx.query<{id:string}>("INSERT INTO invoice_order_partial_returns(shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,100,0,'Synthetic exact pharmacy unhanded partial return') RETURNING id",[shop,partial.invoice,owner])).rows[0].id;
+      const items=[{invoiceLineId:partial.line,quantity:'1',unhandedQuantity:'1',receivedQuantity:'0',inspected:false,restockable:false,creditMinor:'100',returnLocationId:null}];
+      const result=await tx.query<{result:{allReturned:boolean}}>("SELECT g16_apply_original_partial_return($1,$2,$3,$4,$5,1,NULL,$6::jsonb) AS result",[shop,partial.invoice,id,owner,hash(token),JSON.stringify(items)]);
+      assert.equal(result.rows[0].result.allReturned,false);return id;
+    });
+    assert.equal((await claims(partial.line)).reduce((n,r)=>n+Number(r.reserved_base),0),1);
+    assert.equal((await facts()).global,prior.global);
+    const saved=await scope(appDb,tx=>tx.query("SELECT released_pieces::int AS pieces,restocked_pieces::int AS restored FROM invoice_order_partial_return_lines WHERE shop_id=$1 AND partial_return_id=$2",[shop,returned]));
+    assert.deepEqual(saved.rows,[{pieces:1,restored:0}]);
+    pass('canonical original partial-return releases only unhanded exact pharmacy claim without physical receipt');
+  }
+  if(process.env.AGENT4_PHARMACY_CLAIM_TRANSFER_QA==='YES'){
+    await grn(locA,'AGENT4-CLAIM-TRANSFER-EXTRA',650,20);
+    const active=await create(1);
+    const selected=await scope(appDb,async tx=>(await tx.query<{id:string;pieces:number}>("SELECT b.id,b.saleable_pieces::int AS pieces FROM pharmacy_g16_batch_claims c JOIN pharmacy_batches b ON b.shop_id=c.shop_id AND b.id=c.batch_id WHERE c.shop_id=$1 AND c.invoice_line_id=$2",[shop,active.line])).rows[0]);
+    assert.ok(selected.pieces>=1);
+    await scope(admin,async tx=>{for(const branch of [branchA,branchB])await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branch,cashier,owner]);});
+    const open=await send('POST','/inventory-transfers',{sourceLocationId:locA,destinationLocationId:locB,reason:'QA exact claimed lot transfer denial',lines:[{productId:product,requestedBase:selected.pieces}]},key(),cashierToken);
+    assert.equal(open.statusCode,200,open.body);
+    const path='/inventory-transfers/'+open.json().transferId;
+    const detail=await send('GET',path);assert.equal(detail.statusCode,200,detail.body);
+    const lineId=detail.json().lines[0].id;
+    const approved=await send('POST',path+'/approve',{expectedRevision:1,lines:[{lineId,approvedBase:selected.pieces}]});
+    assert.equal(approved.statusCode,200,approved.body);
+    const before=await facts(),beforeClaims=await claims(active.line);
+    const denied=await send('POST',path+'/dispatch',{expectedRevision:2,lines:[{lineId,dispatchBase:selected.pieces,dispatchBatchIds:[selected.id]}]});
+    assert.equal(denied.statusCode,409,denied.body);
+    assert.deepEqual(await facts(),before);assert.deepEqual(await claims(active.line),beforeClaims);
+    pass('original whole-lot transfer cannot dispatch a claimed batch even with free stock elsewhere');
+    if(process.env.AGENT4_PHARMACY_CLAIM_SUPPLIER_QA==='YES'){
+      const receipt=await grn(locA,'AGENT4-CLAIMED-SUPPLIER',2,5);
+      const reserved=await create(1);
+      const batch=(await scope(appDb,tx=>tx.query<{batch_id:string}>(
+        "SELECT batch_id FROM pharmacy_g16_batch_claims WHERE shop_id=$1 AND invoice_line_id=$2",[shop,reserved.line]))).rows;
+      assert.equal(batch.length,1);
+      const exact=(await scope(appDb,tx=>tx.query<{id:string}>(
+        "SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='AGENT4-CLAIMED-SUPPLIER'",[shop]))).rows[0].id;
+      assert.equal(batch[0].batch_id,exact);
+      const payable=await send('GET','/purchases/'+receipt.order+'/payables');
+      assert.equal(payable.statusCode,200,payable.body);
+      const receiptLine=payable.json().payables.find((x:any)=>x.payableId===receipt.payableId).lines[0].receiptLineId;
+      const returnPath='/purchase-payables/'+receipt.payableId+'/returns';
+      const returning={purchaseReceiptLineId:receiptLine,returnBaseUnits:'5',reason:'Claimed original supplier lot must remain reserved'};
+      const original=await facts(),reservation=await claims(reserved.line);
+      const blocked=await send('POST',returnPath,returning);
+      assert.equal(blocked.statusCode,409,blocked.body);
+      assert.deepEqual(await facts(),original);
+      assert.deepEqual(await claims(reserved.line),reservation);
+      const records=await scope(appDb,tx=>tx.query<{n:number}>(
+        "SELECT count(*)::int n FROM purchase_supplier_returns WHERE shop_id=$1 AND payable_id=$2",[shop,receipt.payableId]));
+      assert.equal(records.rows[0].n,0);
+      pass('claimed original supplier batch cannot be entirely returned while unrelated product stock is free');
+      const partial={...returning,returnBaseUnits:'4',reason:'Only physically unreserved medicine may be returned'};
+      const receiptKey=key(),allowed=await send('POST',returnPath,partial,receiptKey);
+      assert.equal(allowed.statusCode,201,allowed.body);
+      const afterReturn=await facts();
+      assert.equal(afterReturn.global,original.global-4);
+      assert.deepEqual(await claims(reserved.line),reservation);
+      const returnedLot=await scope(appDb,tx=>tx.query<{saleable:number;held:number}>(
+        "SELECT saleable_pieces::int saleable,quarantined_pieces::int held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,exact]));
+      assert.deepEqual(returnedLot.rows,[{saleable:1,held:0}]);
+      const replay=await send('POST',returnPath,partial,receiptKey);
+      assert.equal(replay.statusCode,200,replay.body);
+      assert.equal(replay.json().returnId,allowed.json().returnId);
+      assert.deepEqual(await facts(),afterReturn);
+      const extra=await send('POST',returnPath,{...partial,returnBaseUnits:'1'},key());
+      assert.equal(extra.statusCode,409,extra.body);
+      assert.deepEqual(await facts(),afterReturn);
+      await scope(appDb,async tx=>{
+        const h=(await tx.query<{id:string}>(
+          "INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",
+          [shop,reserved.invoice,owner,branchA])).rows[0].id;
+        await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'1')",
+          [shop,reserved.invoice,reserved.line,locA,owner,hash(token),h]);
+      });
+      assert.deepEqual(await claims(reserved.line),[]);
+      const afterHandover=await facts();assert.equal(afterHandover.global,afterReturn.global-1);
+      const saleProof=await scope(appDb,tx=>tx.query<{qty:number}>(
+        "SELECT COALESCE(SUM(e.pieces),0)::int qty FROM pharmacy_batch_events e JOIN stock_movements m ON m.shop_id=e.shop_id AND m.id=e.stock_movement_id WHERE e.shop_id=$1 AND e.kind='SALE' AND e.batch_id=$2 AND m.invoice_line_id=$3",
+        [shop,exact,reserved.line]));
+      assert.deepEqual(saleProof.rows,[{qty:1}]);
+      pass('unreserved supplier partial return and original reserved handover retain exact batch/COGS source without replay or oversell');
+      if(process.env.AGENT4_PHARMACY_CLAIM_SUPPLIER_RACE_QA==='YES'){
+        const racingReceipt=await grn(locA,'AGENT4-SUPPLIER-HANDOVER-RACE',1,5);
+        const racingOrder=await create(1);
+        const exactClaim=await scope(appDb,tx=>tx.query<{batch_number:string}>(
+          "SELECT b.batch_number FROM pharmacy_g16_batch_claims c JOIN pharmacy_batches b ON b.shop_id=c.shop_id AND b.id=c.batch_id WHERE c.shop_id=$1 AND c.invoice_line_id=$2",
+          [shop,racingOrder.line]));
+        assert.deepEqual(exactClaim.rows,[{batch_number:'AGENT4-SUPPLIER-HANDOVER-RACE'}]);
+        const payable=await send('GET','/purchases/'+racingReceipt.order+'/payables');
+        assert.equal(payable.statusCode,200,payable.body);
+        const originalLine=payable.json().payables.find((x:any)=>x.payableId===racingReceipt.payableId).lines[0].receiptLineId;
+        const before=await facts();
+        const handover=()=>scope(appDb,async tx=>{
+          const id=(await tx.query<{id:string}>(
+            "INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",
+            [shop,racingOrder.invoice,owner,branchA])).rows[0].id;
+          await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'1')",
+            [shop,racingOrder.invoice,racingOrder.line,locA,owner,hash(token),id]);
+        });
+        const [returned,handed]=await Promise.allSettled([
+          send('POST','/purchase-payables/'+racingReceipt.payableId+'/returns',
+            {purchaseReceiptLineId:originalLine,returnBaseUnits:'4',reason:'Concurrent unreserved supplier handover evidence'}),
+          handover()
+        ]);
+        assert.equal(returned.status,'fulfilled',JSON.stringify(returned));
+        assert.equal(handed.status,'fulfilled',JSON.stringify(handed));
+        assert.equal(returned.value.statusCode,201,returned.value.body);
+        assert.deepEqual(await claims(racingOrder.line),[]);
+        const after=await facts();assert.equal(after.global,before.global-5);
+        const lot=await scope(appDb,tx=>tx.query<{saleable:number;held:number}>(
+          "SELECT saleable_pieces::int saleable,quarantined_pieces::int held FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='AGENT4-SUPPLIER-HANDOVER-RACE'",[shop]));
+        assert.deepEqual(lot.rows,[{saleable:0,held:0}]);
+        const cogs=await scope(appDb,tx=>tx.query<{sale:number;supplier:number}>(
+          "SELECT count(*) FILTER(WHERE m.kind='SALE')::int sale,count(*) FILTER(WHERE m.kind='SUPPLIER_RETURN')::int supplier FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE m.shop_id=$1 AND (m.invoice_line_id=$2 OR m.purchase_supplier_return_id=$3)",
+          [shop,racingOrder.line,returned.value.json().returnId]));
+        assert.deepEqual(cogs.rows,[{sale:1,supplier:1}]);
+        pass('simultaneous original reserved handover and unreserved same-lot supplier return serialize with exact COGS conservation');
+      }
+    }
+    if(process.env.AGENT4_PHARMACY_DEST_CLAIM_QA==='YES'){
+      await grn(locB,'B-ACTIVE-DEST-CLAIM',2,2);
+      const destOrder=await create(1,false,locB);
+      const pending=await claims(destOrder.line);
+      assert.deepEqual(pending.map(x=>x.batch_number),['B-ACTIVE-DEST-CLAIM']);
+      await grn(locA,'A-UNCLAIMED-CROSS-BRANCH',750,3);
+      const sourceId=(await scope(appDb,tx=>tx.query<{id:string}>(
+        "SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='A-UNCLAIMED-CROSS-BRANCH'",[shop]))).rows[0].id;
+      const transfer=await send('POST','/inventory-transfers',{sourceLocationId:locA,destinationLocationId:locB,
+        reason:'Unclaimed original medicine lot transfer against destination reservation',
+        lines:[{productId:product,requestedBase:3}]},key(),cashierToken);
+      assert.equal(transfer.statusCode,200,transfer.body);
+      const path='/inventory-transfers/'+transfer.json().transferId;
+      const detail=await send('GET',path);assert.equal(detail.statusCode,200,detail.body);
+      const lineId=detail.json().lines[0].id;
+      assert.equal((await send('POST',path+'/approve',{expectedRevision:1,
+        lines:[{lineId,approvedBase:3}]})).statusCode,200);
+      const before=await facts();
+      const sent=await send('POST',path+'/dispatch',{expectedRevision:2,
+        lines:[{lineId,dispatchBase:3,dispatchBatchIds:[sourceId]}]});
+      assert.equal(sent.statusCode,200,sent.body);
+      assert.deepEqual(await claims(destOrder.line),pending);
+      const accepted=await send('POST',path+'/receipts',{expectedRevision:3,
+        inspectionEvidence:'Synthetic exact intact original medicine lot receipt',
+        lines:[{lineId,acceptedBase:3,acceptedBatchIds:[sourceId],quarantinedBase:0,lostBase:0,returnedBase:0}]});
+      assert.equal(accepted.statusCode,200,accepted.body);
+      const after=await facts();
+      assert.equal(after.global,before.global);
+      assert.equal(after.a,before.a-3);assert.equal(after.b,before.b+3);
+      assert.deepEqual(await claims(destOrder.line),pending);
+      pass('unclaimed original whole lot arrives at branch B without disturbing separate destination reserved medicine batch');
+    }
+  }
+
+}
+if(process.env.A00_PHARMACY_WHOLE_LOT_TRANSFER_QA==='YES'){
   await scope(admin,async tx=>{for(const branch of [branchA,branchB])await tx.query("INSERT INTO branch_memberships(shop_id,branch_id,user_id,granted_by) VALUES($1,$2,$3,$4)",[shop,branch,cashier,owner]);});
   const lotRows=await scope(appDb,tx=>tx.query("SELECT id,batch_number FROM pharmacy_batches WHERE shop_id=$1",[shop]));
   const lot=(batch:string)=>lotRows.rows.find(r=>r.batch_number===batch).id as string;

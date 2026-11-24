@@ -811,10 +811,19 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
          AND EXISTS(SELECT 1 FROM pharmacy_product_controls WHERE shop_id=$1 AND product_id=$2) AS ready`,[shopId,line.rows[0].product_id])).rows[0]?.ready===true;
        if(pharmacySource&&(!pharmacyLocatedReady||damagedLocation))fail(422,'PHARMACY_SUPPLIER_RETURN_SOURCE_INVALID','Exact medicine return source is unavailable');
        if(pharmacyLocatedReady&&!damagedLocation){
-         const current=(await tx.query(`SELECT v.source_location_id,v.original_grn_location_id FROM g16_pharmacy_lot_location v
+         // Exact original batch claims are additive to the existing stock writer.
+          // Product FOR UPDATE above serializes competing reservations.
+          const claimsReady=(await tx.query<{ready:boolean}>(
+            "SELECT to_regclass('public.pharmacy_g16_batch_claims') IS NOT NULL AS ready")).rows[0]?.ready===true;
+          const freeLotGuard=claimsReady
+            ? `b.saleable_pieces-COALESCE((SELECT SUM(c.reserved_base)
+               FROM pharmacy_g16_batch_claims c WHERE c.shop_id=b.shop_id
+                 AND c.product_id=b.product_id AND c.batch_id=b.id),0)>=$4::bigint`
+            : 'b.saleable_pieces>=$4::bigint';
+          const current=(await tx.query(`SELECT v.source_location_id,v.original_grn_location_id FROM g16_pharmacy_lot_location v
             JOIN pharmacy_batches b ON b.shop_id=v.shop_id AND b.id=v.batch_id AND b.product_id=v.product_id
             WHERE b.shop_id=$1 AND b.product_id=$2 AND b.purchase_receipt_line_id=$3
-            AND v.location_proven AND v.transit_line_id IS NULL AND b.quarantined_pieces=0 AND b.saleable_pieces>=$4::bigint`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,body.returnBaseUnits])).rows;
+            AND v.location_proven AND v.transit_line_id IS NULL AND b.quarantined_pieces=0 AND ${freeLotGuard}`,[shopId,line.rows[0].product_id,body.purchaseReceiptLineId,body.returnBaseUnits])).rows;
          if(current.length!==1||!current[0].source_location_id||
            (pharmacySource?pharmacySource!==current[0].source_location_id:current[0].source_location_id!==current[0].original_grn_location_id))
            fail(409,'PHARMACY_SUPPLIER_RETURN_SOURCE_CHANGED','Select the current verified medicine batch location');

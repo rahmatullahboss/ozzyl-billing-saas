@@ -493,7 +493,9 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
           originalBatchSaleEventId:x.event_id,batchId:x.batch_id,batchNumber:x.batch_number,
           expiresOn:x.expires_on,soldBase:x.sold_base,returnedBase:x.returned_base,remainingBase:remaining.toString()};
       });
-      const migration=await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute
+      const migration=await tx.query<{ready:boolean}>(`SELECT to_regprocedure('public.pharmacy_g16_verify_customer_return()') IS NOT NULL
+         AND to_regclass('public.pharmacy_g16_reservation_evidence') IS NOT NULL
+         AND EXISTS(SELECT 1 FROM pg_attribute
         WHERE attrelid='public.stock_movements'::regclass AND attname='pharmacy_original_batch_sale_event_id'
           AND NOT attisdropped) AS ready`);
       return {invoiceId,pharmacyLineIds:lines.rows.map(x=>x.id),

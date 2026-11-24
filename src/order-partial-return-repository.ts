@@ -58,7 +58,35 @@ export async function returnPartialTrackedOrder(tx:OrderTx,actor:ShopActor,id:st
     if(multiSource&&!await g16CrossBranchPartialReturnReadyTx(tx))orderFail('G16_CROSS_BRANCH_PARTIAL_RETURN_NOT_ADMITTED','Use original inspected full return for cross-branch orders',409);
     const special=body.items.some(x=>x.serialNumbers?.length||x.releaseSerialNumbers?.length||x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected||x.damagedPackSerialNumbers?.length);
     const pack=body.items.some(x=>x.physicalPackIds?.length||x.releasePhysicalPackIds?.length||x.intactSealsInspected||x.damagedPackSerialNumbers?.length);
-    if(g10Split||body.items.some(x=>x.originalSaleMovementId||x.originalBatchSaleEventId)||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))
+    // The original G16 partial-return writer owns money, stock, COGS and
+    // historical invoice custody. Original medicine batch source is permitted
+    // only for an actual inspected physical receipt and only if its separately
+    // reviewed exact-batch migration is present. Never accept proof IDs for
+    // non-medicine lines or infer a batch from an invoice aggregate.
+    const pharmacy=await tx.query<{id:string}>(`
+      SELECT l.id FROM invoice_lines l JOIN pharmacy_product_controls c
+        ON c.shop_id=l.shop_id AND c.product_id=l.product_id
+      WHERE l.shop_id=$1 AND l.invoice_id=$2`,[shop,id]);
+    const pharmacyIds=new Set(pharmacy.rows.map(x=>x.id));
+    const receivedPharmacy=body.items.filter(x=>pharmacyIds.has(x.invoiceLineId)&&Number(x.receivedQuantity)>0);
+    const carriesBatchProof=body.items.some(x=>x.originalSaleMovementId||x.originalBatchSaleEventId);
+    if(receivedPharmacy.length||carriesBatchProof){
+      const ready=(await tx.query<{ready:boolean}>(`SELECT
+        to_regprocedure('public.pharmacy_g16_verify_customer_return()') IS NOT NULL
+        AND EXISTS(SELECT 1 FROM pg_attribute
+          WHERE attrelid='public.stock_movements'::regclass
+            AND attname='pharmacy_original_batch_sale_event_id' AND NOT attisdropped)
+        AS ready`)).rows[0]?.ready===true;
+      if(!ready||multiSource||body.items.some(x=>
+        (x.originalSaleMovementId||x.originalBatchSaleEventId)&&
+          (!pharmacyIds.has(x.invoiceLineId)||Number(x.receivedQuantity)===0) ||
+        pharmacyIds.has(x.invoiceLineId)&&Number(x.receivedQuantity)>0&&
+          (!x.originalSaleMovementId||!x.originalBatchSaleEventId||
+            x.restockable!==true||x.inspected!==true)))
+        orderFail('PHARMACY_G16_EXACT_ORIGINAL_RETURN_REQUIRED',
+          'Original inspected medicine batch source is required',409);
+    }
+    if(g10Split||(special&&process.env.OZZYL_ELECTRONICS_SERIAL_ENABLED!=='1')||(pack&&!sealedPackSalesEnabled()))
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Special custody not certified',409);
     if(special&&!(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_exact_serial_partial_return(uuid,uuid,uuid,uuid,uuid,jsonb)') IS NOT NULL AS ready")).rows[0]?.ready)
       orderFail('G16_PARTIAL_RETURN_SPECIAL_CUSTODY_REQUIRED','Exact partial custody writer unavailable',409);
