@@ -28,7 +28,57 @@ export async function runOriginalPharmacyBrowserQa(x:{
       page.on('pageerror',e=>errors.push(e.message));
       await page.goto('http://127.0.0.1:'+port+'/app/orders',{waitUntil:'domcontentloaded'});
       await page.locator('.tracked-toolbar input').waitFor({state:'visible',timeout:25000});
-      const created=await page.evaluate(async({shopId,productId,sourceLocationId,requestKey})=>{
+      const created=process.env.AGENT4_PHARMACY_CHECKOUT_FORM_QA==='YES'
+        ? await (async()=>{
+          // The *existing production React* Billing Counter -> TrackedCheckout form
+          // creates the tracked original order. Do not substitute a browser fetch.
+          await page.goto('http://127.0.0.1:'+port+'/app/billing',{waitUntil:'domcontentloaded'});
+          const source=page.locator('select[aria-label="Sale location"]');
+          await source.waitFor({state:'visible',timeout:25000});
+          await source.locator('option[value="'+x.locA+'"]').waitFor({state:'attached',timeout:25000});
+          await source.selectOption(x.locA);
+          const item=page.locator('[data-testid="billing-item-row"]').first();
+          await item.waitFor({state:'visible',timeout:25000});
+          const product=item.locator('select');
+          await product.locator('option[value="'+x.product+'"]').waitFor({state:'attached',timeout:25000});
+          await product.selectOption(x.product);
+          await item.locator('.pos-quantity-field input').fill('2');
+          await page.locator('button.tracked-option-button').click();
+          const modal=page.locator('.tracked-checkout-modal');
+          await modal.waitFor({state:'visible',timeout:25000});
+          await modal.locator('.customer-picker input[autocomplete="tel"]').fill('01876543219');
+          await modal.locator('.customer-picker input[autocomplete="name"]').fill('AGENT4_REAL_CHROME_BUYER');
+          const fields=modal.locator('fieldset');
+          await fields.nth(0).locator('input[type="radio"]').nth(1).check();
+          await fields.nth(1).locator('input[type="radio"]').nth(1).check();
+          const date=new Date(Date.now()+6*3600000+86400000).toISOString().slice(0,10);
+          await fields.nth(1).locator('input[type="date"]').first().fill(date);
+          const submit=page.waitForResponse(r=>r.url().endsWith('/api/shops/'+x.shop+'/orders')&&r.request().method()==='POST',{timeout:30000});
+          await modal.locator('form.tracked-checkout-form button[type="submit"]').click();
+          const response=await submit;
+          const body=await response.text();
+          assert.equal(response.status(),201,body);
+          const posted=JSON.parse(response.request().postData()??'{}') as {
+            customer?:{name?:string;phone?:string};
+            lines?:Array<{productId?:string;quantity?:string}>;
+            sourceLocationId?:string;handoverMethod?:string;
+            expectedDeliveryOn?:string;initialPayments?:unknown[];
+          };
+          assert.deepEqual([posted.customer?.name,posted.customer?.phone],
+            ['AGENT4_REAL_CHROME_BUYER','01876543219']);
+          assert.deepEqual(posted.lines?.map(line=>[line.productId,line.quantity]),[[x.product,'2']]);
+          assert.equal(posted.sourceLocationId,x.locA,'React checkout must preserve exact original G16 source');
+          assert.equal(posted.handoverMethod,'PICKUP_LATER');
+          assert.equal(posted.expectedDeliveryOn,date);
+          assert.deepEqual(posted.initialPayments,[],'Due checkout must never fabricate a collection');
+          console.log('AGENT4_REAL_REACT_CHECKOUT_FORM_PASS',
+            'Billing Counter → Credit/Delivery → customer/DUE/PICKUP_LATER → original POST');
+          await modal.locator('.tracked-complete').waitFor({state:'visible',timeout:25000});
+          await page.goto('http://127.0.0.1:'+port+'/app/orders',{waitUntil:'domcontentloaded'});
+          await page.locator('.tracked-toolbar input').waitFor({state:'visible',timeout:25000});
+          return {status:response.status(),body};
+        })()
+        : await page.evaluate(async({shopId,productId,sourceLocationId,requestKey})=>{
         const date=new Date(Date.now()+6*3600000+86400000).toISOString().slice(0,10);
         const response=await fetch('/api/shops/'+shopId+'/orders',{
           method:'POST',credentials:'same-origin',
