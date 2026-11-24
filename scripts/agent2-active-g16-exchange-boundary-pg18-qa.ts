@@ -411,6 +411,37 @@ try{
     console.log('PASS ACTIVE '+scenario.name+' original GRN paid-backed read-only finance: 3000 original due released, 2000 actual paid, no phantom settlement');
   }
   if(process.env.AGENT2_G16_RESOLUTION_QA==='YES'){
+    // Real original composer rejects every PAID-BACKED source before even
+    // the first original return/serial/credit/warranty/EMI mutation.
+    const {composeG16ZeroBackedWarrantyExchangeTx}=await import(
+      '../src/commerce/exchange-g16-warranty-zero-backed-composer.js');
+    for(const variant of [
+      {name:'EQUAL',serial:newSerial,consent:false},
+      {name:'UPGRADE',serial:alternateReplacementGrns[0].serialNumber,consent:true},
+      {name:'DOWNGRADE',serial:alternateReplacementGrns[1].serialNumber,consent:true}
+    ]){
+      const beforeReject=await serialFacts();
+      await assert.rejects(scopedTx(shop,tx=>
+        composeG16ZeroBackedWarrantyExchangeTx(tx,actor as any,sessionHash,{
+          claimId,replacementSerialNumber:variant.serial,
+          sourceLocationId:replacementLocation,
+          ...(variant.consent?{customerAgreedSubstituteOrUpgrade:true as const}:{}),
+          expectedOriginalEmiRevision:1,
+          originalEmi:{action:'CANCEL' as const,planId:plan.planId,
+            reason:'Signed original funded claim EMI cancellation'},
+          replacementEmi:{terms:{frequency:'MONTHLY' as const,
+             firstDueOn:nextMonth,installmentCount:3},
+            reason:'Owner signed genuinely funded replacement invoice'},
+          originalReturnReason:'Actual inspected original warranty return',
+          resolutionNote:'Actual owner funded warranty exchange resolution',
+          requestKey:'AGENT2-FUNDED-DENIAL-'+randomUUID()
+        })
+      ),(e:any)=>e.code==='G16_WARRANTY_FUNDED_ORIGINAL_MONEY_EXECUTOR_REQUIRED',
+         variant.name+' must not downgrade real paid money into zero-backed');
+      assert.deepEqual(await serialFacts(),beforeReject);
+      console.log('PASS original '+variant.name+
+        ' funded composer denies BEFORE any physical/finance/warranty/EMI write');
+    }
     const {lockG16WarrantyExchangeEvidenceTx,
       lockG16WarrantyProtectedSourcesTx}=await import(
         '../src/commerce/exchange-g16-warranty-preflight.js');
@@ -1218,63 +1249,45 @@ try{
       const ap=await send('/warranty/claims/'+cId+'/status',{
         status:'REPLACEMENT_APPROVED',note:'Owner inspected and approved actual original'});
       assert.equal(ap.statusCode,200,ap.body);
-      const posted=await scopedTx(shop,async tx=>{
-        const proof=await lockOriginal(tx,actor as any,sessionHash,{
-          claimId:cId,replacementSerialNumber:newSerial,
-          sourceLocationId:replacementLocation,coveragePolicy:'NEW_SALE_TERMS',
-          ...(scenario.name==='EQUAL'?{}:{customerAgreedSubstituteOrUpgrade:true as const}),
-          expectedOriginalEmiRevision:1
-        });
-        assert.equal(proof.financialPosition.refundablePaidBackingMinor,'0');
-        assert.equal(proof.financialPosition.internalCreditPossibleMinor,'0');
-        assert.equal(proof.financialPosition.physicalRefundPossibleMinor,'0');
-        const protectedProof=await lockSources(tx,actor as any,sessionHash,proof);
-        const returned=await writeOriginalApprovedWarrantyNonstockTx(
-          tx,actor as any,sessionHash,protectedProof,
-          'Original exact inspected paid-back-zero approved warranty return');
-        const replacement=await writeG16WarrantyReplacementDeliveredTx(
-          tx,actor as any,sessionHash,protectedProof,returned);
-        if(scenario.upgradeCollection){
-          const coll=await recordG16WarrantyReplacementCollectionTx(
-            tx,actor as any,sessionHash,protectedProof,replacement,{
-              amountMinor:String(scenario.upgradeCollection),
-              method:'MANUAL_BANK',receivedOn:day,
-              reference:'QA recorded synthetic external payment '+scenario.name,
-              branchId:branch,ownerConfirmedActuallyReceived:true
-            });
-          assert.equal(coll.originalCollectionRecordedInOpenTransaction,true);
-          assert.equal(coll.manualBankMobileProviderSettlementProven,false);
-        }
-        const origSigned=await rescheduleEmiPlan(tx,shop,oldPlan.planId,owner,{
-          frequency:'MONTHLY',firstDueOn:nextMonth,installmentCount:3,
-          reason:'Signed zero paid-backed original return '+scenario.name
-        });
-        assert.equal(origSigned.finances.remainingDueMinor,3000);
-        assert.equal(origSigned.revisionNo,2);
-        const replSigned=await createEmiPlan(tx,shop,
-          replacement.replacementInvoiceId,owner,{
-            frequency:'MONTHLY',firstDueOn:nextMonth,installmentCount:3,
-            reason:'Signed replacement financed invoice '+scenario.name
-          });
-        assert.equal(replSigned.finances.remainingDueMinor,
-          scenario.price-scenario.upgradeCollection);
-        const resolution=await resolveG16WarrantyAfterOriginalMoneyTx(
-          tx,actor as any,sessionHash,protectedProof,returned,replacement,
-          'AGENT2-ZERO-'+randomUUID(),
-          'Owner completed real no-internal-money warranty replacement');
-        assert.equal(resolution.allocationId,null);
-        assert.equal(resolution.originalRemainingDueMinor,'3000');
-        assert.equal(resolution.replacementRemainingDueMinor,
-          String(scenario.price-scenario.upgradeCollection));
-        return {originalInv,replacementInv:replacement.replacementInvoiceId,
-          replacementLine:replacement.replacementInvoiceLineId,
-          originalUnitId:returned.originalUnitId,
-          replacementUnitId:replacement.replacementSerialUnitId,
-          returnId:returned.returnId,claimId:cId,
-          originalPlanId:oldPlan.planId,
-          replacementPlanId:replSigned.planId,
-          resolutionId:resolution.eventId};
-      });
+      const {composeG16ZeroBackedWarrantyExchangeTx}=await import(
+        '../src/commerce/exchange-g16-warranty-zero-backed-composer.js');
+      const committedRequest={
+        claimId:cId,replacementSerialNumber:newSerial,
+        sourceLocationId:replacementLocation,
+        ...(scenario.name==='EQUAL'?{}:{customerAgreedSubstituteOrUpgrade:true as const}),
+        expectedOriginalEmiRevision:1,
+        originalEmi:{action:'RESCHEDULE' as const,planId:oldPlan.planId,
+          terms:{frequency:'MONTHLY' as const,firstDueOn:nextMonth,installmentCount:3},
+          reason:'Owner signed original EMI after '+scenario.name+' returned piece'},
+        replacementEmi:{terms:{frequency:'MONTHLY' as const,
+          firstDueOn:nextMonth,installmentCount:3},
+          reason:'Owner signed the genuine '+scenario.name+' replacement invoice'},
+        ...(scenario.upgradeCollection?{actualNewCollection:{
+          amountMinor:String(scenario.upgradeCollection),
+          method:'MANUAL_BANK' as const,receivedOn:day,
+          reference:'QA verified synthetic operator-recorded '+scenario.name+' collection',
+          branchId:branch,ownerConfirmedActuallyReceived:true as const
+        }}:{}),
+        originalReturnReason:'Original exact inspected paid-back-zero approved warranty return',
+        resolutionNote:'Owner completed original zero-credit warranty exchange',
+        requestKey:'AGENT2-ZERO-'+randomUUID()
+      } as const;
+      const actual=await scopedTx(shop,tx=>composeG16ZeroBackedWarrantyExchangeTx(
+        tx,actor as any,sessionHash,committedRequest));
+      assert.equal(actual.originalRemainingDueMinor,'3000');
+      assert.equal(actual.replacementRemainingDueMinor,
+        String(scenario.price-scenario.upgradeCollection));
+      assert.equal(actual.internalMoneyCreditMinor,'0');
+      assert.equal(actual.physicalRefundMinor,'0');
+      assert.equal(actual.originalEmiRevision,2);
+      assert.equal(actual.replacementEmiRevision,1);
+      assert.equal(actual.commitCertified,false);
+      const posted={originalInv,replacementInv:actual.replacementInvoiceId,
+        replacementLine:actual.replacementInvoiceLineId,
+        originalUnitId:actual.oldSerialUnitId,
+        replacementUnitId:actual.replacementSerialUnitId,
+        returnId:actual.originalReturnId,
+        replacementPlanId:actual.replacementEmiPlanId};
       // These facts are read from a NEW connection AFTER the successful COMMIT,
       // not from the uncommitted transaction or a mocked repository.
       const finalFacts=(await ownerDb.query(`SELECT
@@ -1327,6 +1340,21 @@ try{
       assert.equal(newAfter.revisionNo,1);
       assert.equal(newAfter.finances.remainingDueMinor,
         scenario.price-scenario.upgradeCollection);
+      // Original APPROVED status+serial locks disallow a replay of the exact
+      // same operation. The first COMMIT must remain unique and immutable.
+      await assert.rejects(scopedTx(shop,tx=>
+        composeG16ZeroBackedWarrantyExchangeTx(
+          tx,actor as any,sessionHash,committedRequest)),
+        (e:any)=>e.code==='G16_WARRANTY_APPROVED_ORIGINAL_REQUIRED');
+      const unchanged=(await ownerDb.query(`SELECT
+        (SELECT count(*)::int FROM invoice_order_partial_returns
+           WHERE shop_id=$1 AND warranty_exchange_claim_id=$2) events,
+        (SELECT count(*)::int FROM warranty_claim_events
+           WHERE shop_id=$1 AND claim_id=$2 AND status='RESOLVED') resolved,
+        (SELECT count(*)::int FROM g10_exchange_allocations
+           WHERE shop_id=$1 AND original_invoice_id=$3) g10`,
+        [shop,cId,originalInv])).rows[0];
+      assert.deepEqual(unchanged,{events:1,resolved:1,g10:0});
       const duplicate=await send('/warranty/claims/'+cId+'/status',{
         status:'REPLACEMENT_APPROVED',note:'Forged duplicate original approval'});
       assert.notEqual(duplicate.statusCode,200,duplicate.body);
