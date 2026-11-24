@@ -1,0 +1,47 @@
+# Agent 5 — Independent V1 QA v1.0: A00 69dd signed-return/EMI and migration boundary
+
+**Date:** 2026-11-24, Asia/Dhaka  
+**Source repository:** `rahmatullahboss/ozzyl-billing-saas`  
+**Exact independently exercised A00 integration SHA:** `69dd9c38a58f0c61d811af28d75318cb5617e8bb`. Verified same remote integration HEAD at end of the run and detached clean local QA worktree HEAD.  
+**Disposition:** **INTERIM V1 NO-GO. New original return/EMI unit/Chromium and ordinary real tracked return PG18 PASS; cross-domain G16/G10 signed-return/ACTIVE warranty PG18 runner BLOCKED at missing G10 schema.** No final source freeze, no final GO certificate, no live SQL.
+
+## 1. Source delta and exact test provenance
+
+The already independently accepted `078202fa` Pharmacy provenance successor and original pinned SQL are **unchanged**; reuse Agent5 exact-SHA v0.9 Pharmacy **32/32 + 19/19 + hostile valid-FK denial 42501 + 46/46 event conservation + role graph** evidence for that unchanged source/SQL. The new A00 delta adds:
+- Original tracked RETURN owner-signed EMI revision/cancellation reconciliation through existing source writer, one invoice-locked transaction; owner-only read context and reusable `ReturnEmiApproval` React UI, original return routes/schema.
+- Read-only ACTIVE G16 warranty financial quote/identity + EMI revision lock checks. **Explicit `postingAllowed:false`; does not execute replacement serial delivery or restricted G10 money.**
+- Normal POS scanner/quick-add/manual-row 50-row limit hardening.
+- Agent6's read-only 87 registered + 110 pinned candidate + ten A00-staged successor migration inventory and preflight (source parity only).
+- Focused tests for the above. No final approved Warranty SQL or production activation.
+
+Isolated clean detached local QA worktree `/data/pos/ozzyl-agent5-69dd-exactqa-20261124` created from exact A00 `69dd9c38...`; `npm ci --no-audit --no-fund` PASS. The shared **A00 local checkout had unpublished concurrent dirty files** and was **not modified**. Source `git rev-parse HEAD` returned same SHA and `git status --porcelain=v1` empty after tests. All tests local only; no CI/Actions, live provider, bank or merchant.
+
+## 2. Exact independent tests performed
+
+| Test / command | Actual observed result | Scope |
+| --- | --- | --- |
+| `node scripts/agent6-a00-0782-admission-readonly-preflight.mjs` | **PASS, exit 0** on descendant A00 `69dd...`: original **87** history source bytes, **110** pinned QA candidates, **10** A00 successor source bytes/blobs checked; tenth provenance SHA-256 `9cd5b59198ec86e453394401d7a4c344453b55b06232b3535a8675cab833030e`; approved Warranty SQL count **0**; admission explicitly `ADMISSION_HOLD` | **READ-ONLY source parity**, not actual installation ledger check, numbering approval or migration execution permission. |
+| `node --import tsx --test tests/order-return-schema.test.ts tests/g16-warranty-exact-unit-preflight.test.ts tests/g16-warranty-financial-quote.test.ts tests/pos-stock-guard.test.ts tests/scale-plu-barcode-pure.test.ts tests/mus04-advanced-unit-planners.test.ts` | **52/52 PASS, 0 fail/skip**, exit 0 | New signed return schema, original advisory finance, old/new serial read/lock mock cases, 50-line POS guard/scale/unit; **not** original ACTIVE exchange posting. |
+| `node --import tsx --test tests/showroom-emi-reconcile.test.ts tests/showroom-emi-signed-correction.test.ts tests/showroom-emi-money-history.test.ts tests/order-full-return-api.test.ts tests/order-partial-return-api.test.ts tests/order-return-api.test.ts tests/order-return-guards.test.ts` | **38 PASS, 4 SKIP, 0 FAIL**, exit 0 | Unit and mocked API cases; four skipped must not be represented as PASS. |
+| `node scripts/agent2-original-return-emi-browser-qa.mjs` | **4/4 PASS**, exit 0. Original owner-signed partial/full UI, stale consent invalidation, no-plan and failed-read handling | Chromium browser uses **mock transport**, not actual backend/PG transaction. |
+| `npm run typecheck` | **PASS**, exit 0 | Exact source TS. |
+| `npm run build` | **PASS**, exit 0, React/Vite + original Fastify/worker production bundles | Nonfatal upstream PURE annotation and bundle size warnings; not a signed Android APK, live deployment or physical printer test. |
+| `env A00_COMBINED_DISPOSABLE_QA=YES G16_QA_PORT=55891 node --import tsx scripts/a00-combined-candidate-fresh-pg18-qa.ts` | **PASS**: original registered **87** checksum ledger intact, **110/110** original QA candidates applied on fresh synthetic PG18 | Original SQL candidates still **NOT_ADMITTED**. |
+| `env AGENT3_MIXED_DISPOSABLE_QA=YES G16_QA_PORT=55891 node --import tsx scripts/agent3-mixed-refund-nine-overlay-qa.ts` | **9/9 PASS**, original ledger 87; canonical drawer guard | Still QA only. |
+| Exact A00 original tenth Pharmacy provenance successor applied, its SHA-256 verified against A00 original v0.9 acceptance | **PASS**, only in disposable PG18, original ledger 87 | One tenth successor; no competing Agent6 Pharmacy SQL or unapproved Warranty SQL. |
+| `env A00_COMBINED_DISPOSABLE_QA=YES A00_FINAL_COMBINED_QA=YES G16_QA_PORT=55891 node --import tsx scripts/a00-g16-full-tracked-return-http-qa.ts` | **5/5 PASS**, exit 0: original authenticated Fastify+PG18 partial-delivery/full return, real original stock/COGS, idempotent concurrent replay, paid vs zero-paid refund, tamper rollback, cross-tenant denial | This suite covers **ordinary tracked return without active signed EMI**, not the new owner-signed EMI reconciliation positive commit. |
+| `env AGENT2_ACTIVE_G16_BOUNDARY_QA=YES A00_COMBINED_DISPOSABLE_QA=YES AGENT2_ACTIVE_G16_SERIAL_QA=YES G16_QA_PORT=55891 node --import tsx scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts` | **BLOCKED / exit 1 before seed** at explicit line 45: expected `to_regclass('public.g10_exchange_allocations')` true; actual **false** on exact A00 **87+110+10** schema | **Cannot claim** scripted signed original EMI partial/full real PG positive cases, or any original G16/G10 ACTIVE exchange transaction test. Failure is **missing A00 integration schema scope**, not a Pharmacy regression or proof that ordinary EMI source is broken. |
+
+Independent SQL catalog check confirmed **`g10_exchange_allocations=NULL` and `g10_exchange_cash_refund_links=NULL`**, while canonical `g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)` is installed, original ledger 87. This is the exact previously identified discrepancy between **actual A00 110+10** and Agent6's older **hypothetical 110+13/14 union** with **unmerged** G10/Agent2 proposals. **No hypothetical G10 SQL was applied to make the test artificially pass.**
+
+Dedicated disposable `postgres:18-alpine` Docker `ozzyl-agent5-69dd-55891`, loopback `127.0.0.1:55891/g16qa`, was stopped and auto-removed. An earlier attempted QA port 55875 was already allocated to **another Agent's DB**; attempt failed at Docker bind and Agent5 did **not** access that database. Local build/tests preserved tracked source identity; no production SQL, main merge, flags, bank settlement, cache invalidation, signed APK or deployment.
+
+## 3. Risk/remaining independent acceptance
+
+**A00 / Agent2:** Resolve the real *source/schema agreement* without creating a second money/stock writer. The current `agent2-active-g16-exchange-boundary-pg18-qa.ts` expects original G10 exchange relations not yet integrated into **A00 110+10**. Supply A00-qualified, checksum-locked final G10/Warranty SQL **only after** actual original atomic authority has been implemented and reviewed. Independently re-run signed original partial return with exact owner EMI revision 8000→3000, stale/unsigned rollback, full return signed cancellation, exact replay, shop/role boundaries and original stock/COGS. Then require *separate* original ACTIVE warranty old-serial handback, replacement serial issue, authentic funded credit/refund/collection, signed old/new EMI and rollback/commit in one original PG18 transaction; existing advisory/physical-only rollback is not positive posting evidence.
+
+**Agent6:** Package 87 registered, 110 pinned and ten A00-stage successor bytes remain coherent at new SHA, but **ADMISSION_HOLD**. Finish installation-specific read-only ledgers (including known prior 72/87 with 15 pending and alternate electronics 087–092), dependency DAG, actual collision-free forward numbered checksum/role/rollback plan; include only final A00-approved G10/Warranty SQL after exact successful real original post. No competing Pharmacy candidate. Do not declare forward-number approval merely from JSON and preflight source checks.
+
+**Agent5:** Freeze gate not opened. After A00 freezes ONE completed exact SHA, independently test original positive FULL E2E checkout→serial+stock→original return/EMI→cash/finance→warranty exchange→Pharmacy, effective RLS/tenant/roles/locks, migration replay/rollback, Chromium responsive + signed Android/device/printer, merchant/operator/real payment and existing automatic joined encrypted DB + private-media recoverability. Record PASS/FAIL/SKIP honestly; issue final GO certificate only with all gates PASS.
+
+**Disposition: V1 NO-GO.** Ordinary tracked original return and unit/browser/build evidence **scoped PASS**; original signed EMI return real PG **NOT CERTIFIED** due preflight schema blocker; original ACTIVE G16/G10 warranty atomic positive POST **NOT IMPLEMENTED/NOT CERTIFIED**; all migration SQL unadmitted.
