@@ -16,3 +16,33 @@ test('tracked return requires explicit full-unhanded confirmation and exact inte
     {...body,method:'GATEWAY'},{...body,items:[]}
   ])assert.equal(orderReturnInput.safeParse(invalid).success,false);
 });
+
+test('tracked original EMI return accepts only explicit owner-confirmed immutable plan revision terms',()=>{
+  const planId='22222222-2222-4222-8222-222222222222';
+  const original={confirmed:true,scope:'PARTIAL_ITEMS',
+    reason:'Inspected exact serial returned',expectedCreditBeforeMinor:0,
+    expectedCreditMinor:5000,refundAmountMinor:0,
+    items:[{invoiceLineId:'33333333-3333-4333-8333-333333333333',
+      quantity:'1',receivedQuantity:'1',inspected:true,restockable:false}]};
+  const terms={frequency:'MONTHLY',firstDueOn:'2027-01-15',installmentCount:3,
+    reason:'Owner approved remaining original EMI'};
+  const signed={action:'RESCHEDULE',planId,expectedRevision:1,
+    ownerConfirmed:true,terms};
+  assert.equal(orderReturnInput.safeParse({...original,emiReconciliation:signed}).success,true);
+  assert.equal(orderReturnInput.safeParse({...original,emiReconciliation:{
+    action:'CANCEL',planId,expectedRevision:1,ownerConfirmed:true,
+    reason:'Owner signed full original cancellation'}}).success,true);
+  for(const invalid of [
+    {...signed,ownerConfirmed:false},{...signed,ownerConfirmed:undefined},
+    {...signed,expectedRevision:0},{...signed,planId:'another tenant'},
+    {...signed,terms:{...terms,frequency:'DAILY'}},
+    {...signed,terms:{...terms,installmentCount:61}},
+    {...signed,terms:{...terms,firstDueOn:'2027-02-31'}},
+    {...signed,terms:{...terms,reason:'short'}},
+    {...signed,extra:'forged'},
+    {action:'CANCEL',planId,expectedRevision:1,ownerConfirmed:true,
+      terms,reason:'Owner approved cancellation'},
+    {action:'CANCEL',planId,expectedRevision:1,ownerConfirmed:true,reason:'x'}
+  ])assert.equal(orderReturnInput.safeParse({...original,emiReconciliation:invalid}).success,false,
+    JSON.stringify(invalid));
+});
