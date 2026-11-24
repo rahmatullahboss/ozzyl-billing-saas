@@ -795,6 +795,11 @@ try{
            const dispatched=sent.value.statusCode===200,won=reserved.status==='fulfilled';
            assert.ok([200,409].includes(sent.value.statusCode),sent.value.body);
            assert.notEqual(dispatched,won,'same original lot cannot simultaneously dispatch and reserve');
+           if(reserved.status==='rejected'){
+             const denial=reserved.reason instanceof Error?reserved.reason.message:String(reserved.reason);
+             assert.match(denial,/G16_ORDER_SOURCE_INSUFFICIENT|PHARMACY_G16_CLAIM_SHORTFALL/,
+               'A rejected reservation must have the original expected stock/claim denial, not an unrelated SQL or auth error');
+           }
            if(round===4){
              assert.equal(dispatched,true,'Committed original dispatch must deny late new reservation');
              assert.equal(won,false);
