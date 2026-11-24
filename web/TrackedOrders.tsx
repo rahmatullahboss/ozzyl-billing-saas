@@ -139,6 +139,16 @@ export function TrackedOrders({shopId,shopName,active,role='OWNER'}:{
       }
       verifyOrderMutationReply(shopId,selected,pending,detail);
       setSelected(detail);
+      // Mutation receipts certify the committed event but do not carry all
+      // owner-only G16/Pharmacy return-location capabilities. Re-read the
+      // original authenticated detail before enabling any subsequent return.
+      // A failed read must NOT report the already committed mutation as failed
+      // or generate a second payment/stock event.
+      void getTrackedOrder(shopId,pending.orderId).then(fresh=>{
+        if(fresh.order.invoiceId!==pending.orderId)return;
+        setSelected(current=>current?.order.invoiceId===pending.orderId&&
+          Date.parse(fresh.order.updatedAt)>=Date.parse(current.order.updatedAt)?fresh:current);
+      }).catch(()=>{});
       setPaymentAmount('');setReference('');setHandoverPayment('');setSerialByLine({});
       setHandoverBranch('');setQuantities(Object.fromEntries(detail.order.lineItems.filter(l=>l.requiresDelivery).map(l=>[l.id,detail.g16HandoverLineSources?.length?'0':numberText(remaining(l))])));
       const mode=pending.kind==='payment'?'payment':pending.kind==='handover'?'handover':null;

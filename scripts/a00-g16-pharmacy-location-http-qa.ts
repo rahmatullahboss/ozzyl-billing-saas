@@ -7,6 +7,10 @@ if(process.env.NODE_ENV==='production'||['DATABASE_URL','DATABASE_OWNER_URL','G1
 const port=process.env.G16_QA_PORT;assert.match(port??'',/^55\d{3}$/);
 const target='127.0.0.1:'+port+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:'postgres://postgres@'+target,DATABASE_URL:'postgres://ozzyl_app@'+target,G16_DATABASE_URL:'postgres://g16_writer@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',OZZYL_MULTI_UNIT_SELLING_ENABLED:'true',ENABLE_MUS04_PHARMACY:'true'});
+if(process.env.AGENT4_PHARMACY_REAL_BROWSER_QA==='YES'){
+  process.env.SERVE_WEB='true';
+  process.env.APP_ORIGIN='http://127.0.0.1:'+(Number(port)+1);
+}
 const admin=new pg.Pool({connectionString:process.env.DATABASE_OWNER_URL}),appDb=new pg.Pool({connectionString:process.env.DATABASE_URL});
 const [shop,owner,product,branchA,branchB,locA,locB,supplier,cashier]=Array.from({length:9},()=>randomUUID());
 const token=randomUUID()+randomUUID(),cashierToken=randomUUID()+randomUUID(),hash=(s:string)=>createHash('sha256').update(s).digest('hex');
@@ -306,6 +310,167 @@ try{
     assert.deepEqual(await claims(recalled.line),[]);
     assert.equal((await scope(appDb,tx=>tx.query<{recalled:boolean;held:number}>("SELECT recalled,quarantined_pieces::int held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,lot]))).rows[0].held,2);
     pass('owner recall freezes already-reserved original lot, handover rolls back, reservation release preserves quarantine');
+    if(process.env.AGENT4_PHARMACY_RECALL_HTTP_QA==='YES'){
+      await grn(locA,'AGENT4-RECALL-HTTP-CLAIM',190,3);
+      const pending=await create(2);
+      const claimed=(await scope(appDb,tx=>tx.query<{id:string}>(
+        "SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='AGENT4-RECALL-HTTP-CLAIM'",[shop]))).rows[0].id;
+      const before=await facts(),heldClaims=await claims(pending.line);
+      assert.deepEqual(heldClaims.map(x=>[x.batch_number,x.reserved_base]),[['AGENT4-RECALL-HTTP-CLAIM','2']]);
+      const path='/pharmacy/lots/'+claimed+'/hold';
+      const body={kind:'RECALL',locationId:locA,reason:'Witnessed synthetic recalled lot containing active customer reservation',
+        evidenceReference:'AGENT4-OWNER-RECALL-RESERVED-LOT'};
+      const denied=await send('POST',path,body,key(),cashierToken);
+      assert.equal(denied.statusCode,403,denied.body);
+      assert.deepEqual(await facts(),before);assert.deepEqual(await claims(pending.line),heldClaims);
+      const idem=key(),ownerHold=await send('POST',path,body,idem);
+      assert.equal(ownerHold.statusCode,201,ownerHold.body);
+      assert.equal(ownerHold.json().physicalStockChanged,false);
+      const repeat=await send('POST',path,body,idem);assert.equal(repeat.statusCode,200,repeat.body);
+      assert.equal(repeat.json().actionId,ownerHold.json().actionId);
+      assert.deepEqual(await facts(),before);assert.deepEqual(await claims(pending.line),heldClaims);
+      const batch=await scope(appDb,tx=>tx.query<{recalled:boolean;usable:number;held:number}>(
+        "SELECT recalled,saleable_pieces::int usable,quarantined_pieces::int held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,claimed]));
+      assert.deepEqual(batch.rows,[{recalled:true,usable:0,held:3}]);
+      const doubleHold=await send('POST',path,body);
+      assert.equal(doubleHold.statusCode,409,doubleHold.body);
+      assert.deepEqual(await claims(pending.line),heldClaims);
+      let quarantineLocation:string|undefined;
+      if(process.env.AGENT4_PHARMACY_RECALL_RELOCATE_DISPOSE_QA==='YES'){
+        assert.equal(process.env.AGENT_C_PHARMACY_DISPOSAL_QA,'YES');
+        quarantineLocation=randomUUID();
+        await scope(admin,tx=>tx.query(
+          "INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'AGENT4-RECALL-QUARANTINE','Agent4 recalled original medicine','QUARANTINE',$4)",
+          [shop,quarantineLocation,branchA,owner]));
+        const srcRev=(await scope(admin,tx=>tx.query<{rev:string}>(
+          "SELECT revision::text rev FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3",
+          [shop,product,locA]))).rows[0].rev;
+        const relocate='/pharmacy/lots/'+claimed+'/relocate-held';
+        const move={sourceLocationId:locA,destinationLocationId:quarantineLocation,sourceRevision:srcRev,
+          pieces:'3',reason:'Synthetic recalled medicine physically separated after release',
+          evidenceReference:'AGENT4-RECALL-PHYSICAL-QUARANTINE'};
+        const blocked=await send('POST',relocate,move);
+        assert.equal(blocked.statusCode,409,blocked.body);
+        assert.deepEqual(await facts(),before);
+        assert.deepEqual(await claims(pending.line),heldClaims);
+        const premature=await scope(appDb,tx=>tx.query<{count:number}>(
+          "SELECT count(*)::int count FROM pharmacy_g16_held_relocations WHERE shop_id=$1 AND batch_id=$2",
+          [shop,claimed]));
+        assert.equal(premature.rows[0].count,0);
+      }
+      await assert.rejects(scope(appDb,async tx=>{
+        const h=(await tx.query<{id:string}>(
+          "INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",
+          [shop,pending.invoice,owner,branchA])).rows[0].id;
+        await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'2')",
+          [shop,pending.invoice,pending.line,locA,owner,hash(token),h]);
+      }),/PHARMACY_FEFO_BATCH_SHORTFALL|PHARMACY_G16/);
+      assert.deepEqual(await facts(),before);
+      await scope(appDb,async tx=>{
+        await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",
+          [shop,pending.invoice,pending.line,locA,owner,hash(token)]);
+        await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic recalled lot order cancelled',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",
+          [shop,pending.invoice,owner,branchA]);
+      });
+      assert.deepEqual(await claims(pending.line),[]);
+      assert.deepEqual(await facts(),before);
+      const finalBatch=await scope(appDb,tx=>tx.query<{held:number}>(
+        "SELECT quarantined_pieces::int held FROM pharmacy_batches WHERE shop_id=$1 AND id=$2",[shop,claimed]));
+      assert.deepEqual(finalBatch.rows,[{held:3}]);
+      pass('authenticated owner original recalled reserved lot: role denial, idempotent hold, no stock movement, blocked handover, exact claim release');
+      if(quarantineLocation){
+        const newRevision=(await scope(admin,tx=>tx.query<{rev:string}>(
+          "SELECT revision::text rev FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3",
+          [shop,product,locA]))).rows[0].rev;
+        const relocate='/pharmacy/lots/'+claimed+'/relocate-held';
+        const move={sourceLocationId:locA,destinationLocationId:quarantineLocation,sourceRevision:newRevision,
+          pieces:'3',reason:'Synthetic recalled medicine physically separated after release',
+          evidenceReference:'AGENT4-RECALL-PHYSICAL-QUARANTINE'};
+        assert.equal((await send('POST',relocate,move,key(),cashierToken)).statusCode,403);
+        const rk=key(),moved=await send('POST',relocate,move,rk);
+        assert.equal(moved.statusCode,201,moved.body);
+        const repeat=await send('POST',relocate,move,rk);
+        assert.equal(repeat.statusCode,200,repeat.body);
+        assert.equal(repeat.json().relocationId,moved.json().relocationId);
+        const atQuarantine=await facts();
+        assert.equal(atQuarantine.global,before.global);
+        assert.equal(atQuarantine.a,before.a-3);
+        const qStock=await scope(admin,tx=>tx.query<{pieces:number;rev:string}>(
+          "SELECT physical_base::int pieces,revision::text rev FROM location_stock WHERE shop_id=$1 AND product_id=$2 AND location_id=$3",
+          [shop,product,quarantineLocation]));
+        assert.equal(qStock.rows[0].pieces,3);
+        const valuation=async()=>scope(admin,async tx=>(await tx.query<{pieces:string;minor:string}>(
+          "SELECT on_hand_base::text pieces,known_asset_minor::text minor FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2",
+          [shop,product])).rows[0]);
+        const beforeDispose=await valuation();
+        const dispose='/pharmacy/lots/'+claimed+'/dispose';
+        const disposal={pieces:'3',locationId:quarantineLocation,locationRevision:qStock.rows[0].rev,
+          reason:'Witnessed synthetic recalled medicine disposal at verified quarantine location',
+          evidenceReference:'AGENT4-RECALLED-LOT-WRITEOFF'};
+        assert.equal((await send('POST',dispose,disposal,key(),cashierToken)).statusCode,403);
+        const dk=key(),disposed=await send('POST',dispose,disposal,dk);
+        assert.equal(disposed.statusCode,201,disposed.body);
+        assert.equal(disposed.json().moneyReceived,false);
+        const same=await send('POST',dispose,disposal,dk);
+        assert.equal(same.statusCode,200,same.body);
+        assert.equal(same.json().actionId,disposed.json().actionId);
+        const afterDispose=await valuation(),afterFacts=await facts();
+        assert.equal(afterFacts.global,atQuarantine.global-3);
+        assert.equal(afterFacts.a,atQuarantine.a);
+        assert.equal(BigInt(afterDispose.pieces),BigInt(beforeDispose.pieces)-3n);
+        assert.ok(BigInt(afterDispose.minor)<BigInt(beforeDispose.minor));
+        const cost=await scope(appDb,tx=>tx.query<{n:number;unknown:number}>(
+          "SELECT count(*)::int n,count(*) FILTER(WHERE c.unknown_reason IS NOT NULL)::int unknown FROM pharmacy_lot_custody_actions a JOIN cogs_stock_events c ON c.shop_id=a.shop_id AND c.stock_movement_id=a.stock_movement_id WHERE a.shop_id=$1 AND a.batch_id=$2 AND a.kind='DISPOSE'",
+          [shop,claimed]));
+        assert.deepEqual(cost.rows,[{n:1,unknown:0}]);
+        assert.deepEqual(await claims(pending.line),[]);
+        pass('original recall -> denied reserved relocation -> release -> physical quarantine -> owner disposal: exact original COGS, idempotence, role denial');
+      }
+      if(process.env.AGENT4_PHARMACY_RECALL_HANDOVER_RACE_QA==='YES'){
+        await grn(locA,'AGENT4-RECALL-HANDOVER-RACE',180,2);
+        const reserved=await create(2);
+        const lot=(await scope(appDb,tx=>tx.query<{id:string}>(
+          "SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='AGENT4-RECALL-HANDOVER-RACE'",[shop]))).rows[0].id;
+        const beforeRace=await facts();
+        const holdBody={kind:'RECALL',locationId:locA,
+          reason:'Concurrent synthetic medicine recall against original customer handover',
+          evidenceReference:'AGENT4-RECALL-HANDOVER-CONCURRENT'};
+        const handover=()=>scope(appDb,async tx=>{
+          const h=(await tx.query<{id:string}>(
+            "INSERT INTO invoice_handovers(shop_id,invoice_id,handed_over_on,actor_user_id,handover_branch_id) VALUES($1,$2,current_date,$3,$4) RETURNING id",
+            [shop,reserved.invoice,owner,branchA])).rows[0].id;
+          await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'HANDOVER',$7,'2')",
+            [shop,reserved.invoice,reserved.line,locA,owner,hash(token),h]);
+        });
+        const [holdResult,handoverResult]=await Promise.allSettled([
+          send('POST','/pharmacy/lots/'+lot+'/hold',holdBody),handover()
+        ]);
+        assert.equal(holdResult.status,'fulfilled',JSON.stringify(holdResult));
+        assert.ok([201,409].includes(holdResult.value.statusCode),holdResult.value.body);
+        const recallWon=holdResult.value.statusCode===201;
+        assert.equal(handoverResult.status,recallWon?'rejected':'fulfilled',
+          JSON.stringify(handoverResult));
+        const state=await scope(appDb,tx=>tx.query<{saleable:number;held:number;sold:number}>(
+          "SELECT b.saleable_pieces::int saleable,b.quarantined_pieces::int held,(SELECT count(*)::int FROM pharmacy_batch_events e WHERE e.shop_id=b.shop_id AND e.batch_id=b.id AND e.kind='SALE') sold FROM pharmacy_batches b WHERE b.shop_id=$1 AND b.id=$2",
+          [shop,lot]));
+        assert.deepEqual(state.rows,recallWon?[{saleable:0,held:2,sold:0}]:[{saleable:0,held:0,sold:1}]);
+        const afterRace=await facts();
+        assert.equal(afterRace.global,beforeRace.global-(recallWon?0:2));
+        assert.equal(afterRace.a,beforeRace.a-(recallWon?0:2));
+        assert.equal((await claims(reserved.line)).reduce((n,x)=>n+Number(x.reserved_base),0),recallWon?2:0);
+        if(recallWon){
+          await scope(appDb,async tx=>{
+            await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",
+              [shop,reserved.invoice,reserved.line,locA,owner,hash(token)]);
+            await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='Synthetic recall race cancellation',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",
+              [shop,reserved.invoice,owner,branchA]);
+          });
+          assert.deepEqual(await claims(reserved.line),[]);
+          assert.deepEqual(await facts(),afterRace);
+        }
+        pass('concurrent original owner RECALL versus reserved HANDOVER has one physical outcome, exact lot claims and rollback');
+      }
+    }
   }
 
   if(process.env.AGENT4_PHARMACY_HELD_CONCURRENT_QA==='YES'){
@@ -904,5 +1069,11 @@ if(process.env.A00_PHARMACY_WHOLE_LOT_TRANSFER_QA==='YES'){
    assert.equal((await count()).rows[0].n,2);assert.deepEqual(await facts(),before);
    pass('atomic two-lot bulk hold, all-or-none rollback, premature expiry denial, concurrency replay and unchanged financial stock');
  }
- console.log('PHARMACY_LOCATION_SUMMARY '+passed+'/'+passed+' PASS');
+ if(process.env.AGENT4_PHARMACY_REAL_BROWSER_QA==='YES'){
+    await grn(locA,'AGENT4-REAL-BROWSER-LOT',25,5);
+    const {runOriginalPharmacyBrowserQa}=await import('./agent4-pharmacy-real-browser-pg18-qa.js');
+    await runOriginalPharmacyBrowserQa({app:app!,pool:appDb,shop,product,locA,token});
+    pass('real React Chromium + authenticated Fastify/PG18 original pharmacy reserve, UI handover, inspected return and COGS');
+  }
+  console.log('PHARMACY_LOCATION_SUMMARY '+passed+'/'+passed+' PASS');
 }finally{if(app)await app.close();await admin.end();await appDb.end();const {endG16Pool}=await import('../src/branch/g16-db.js');await endG16Pool();}
