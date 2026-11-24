@@ -1,5 +1,10 @@
 # 02 — Current architecture and decisions
 
+## 2026-11-24 — commercial architecture decision
+
+Keep Fastify/PostgreSQL modular monolith, React/Vite and Capacitor; no Rust rewrite, second backend/database or competing ledger. Separate ordinary POS and Trading ERP via server-authoritative capabilities on shared transaction authority. Forward-compatible changes and POS regression mandatory. [Current roadmap](coordination/tasks/OZZYL-POS-ERP-RELEASE-ROADMAP-20261124-BN.md). Historical ADR below is a dated source snapshot, not current release scope.
+
+
 **Updated:** 2026-11-07. Verified running application release and GitHub main: **`a512738`**; live migration ledger **20 entries**. Read [latest release evidence](65-20261107-FINANCE-CUSTOMER-REPORT-PRODUCTION-RELEASE-BN.md), [mandatory engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md) and [historical review](49-ARCHITECTURE-DATABASE-REVIEW-BN.md).
 
 ## Runtime and deployment boundary
