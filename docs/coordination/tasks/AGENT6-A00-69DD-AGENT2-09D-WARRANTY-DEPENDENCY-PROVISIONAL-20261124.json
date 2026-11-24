@@ -1,0 +1,97 @@
+{
+  "schemaVersion": 1,
+  "asOf": "2026-11-24",
+  "repository": "rahmatullahboss/ozzyl-billing-saas",
+  "reviewedA00": "69dd9c38a58f0c61d811af28d75318cb5617e8bb",
+  "provisionalAgent2": "09d0b72f241e7db8acf311b273b1a948a58cd2d8",
+  "sourceEvidence": "Original A00 87 registered, SHA pinned 110 QA candidates and 10 A00 successors unchanged; Agent2 branch has 4 additional SQL proposals tested only on disposable PostgreSQL 18",
+  "scope": "source/DDL role graph, rollback, and zero-paid-backed original business verification",
+  "authority": "A00 sole approval for source integration, migration numbering, production deployment",
+  "admission": "HOLD",
+  "productionSqlAuthorized": false,
+  "newProductionNumbersAssigned": false,
+  "approvedWarrantySql": [],
+  "existingCanonical": {
+    "registered": 87,
+    "qaCandidates": 110,
+    "a00Successors": 10,
+    "allUnnumberedCandidatesNotAdmitted": true,
+    "priorManifest": "docs/coordination/tasks/AGENT6-A00-078202FA-MIGRATION-ADMISSION-PACKAGE-20261124.json"
+  },
+  "qaOrderOnly": [
+    {
+      "order": 1,
+      "path": "sql/candidates/079_g10_non_cash_exchange_allocation.sql",
+      "kind": "EXTERNAL_G10_UNADMITTED",
+      "sha256": "dc0f0d48f002c349fba663bc4a9d7edc75e82dc907874bc6e68dab1f769e00dd",
+      "gitBlobSha": "cf4fad56ff93ebaf06ea791448de531d13c15133",
+      "dependencies": [
+        "canonical 110 ordered candidates"
+      ],
+      "notes": "Same candidate bytes as branch's 102_g10_non_cash_exchange_allocation.sql; numeric 079 or 102 in source file does not reserve production number."
+    },
+    {
+      "order": 2,
+      "path": "sql/candidates/agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql",
+      "kind": "AGENT2_G16_PROPOSED",
+      "sha256": "9e622a71182e1a2ada3961cc0f088c51b463bdfc5079da9213058922d8f4fb78",
+      "gitBlobSha": "db1cef2251058ab7274613d71faf0607dcfda34e",
+      "dependencies": [
+        "canonical 110",
+        "A00 G16 one-sided original custody"
+      ],
+      "notes": "Original owner source, exact claim/GRN, serial+location locks."
+    },
+    {
+      "order": 3,
+      "path": "sql/candidates/agent2_g16_warranty_return_commit_fence_UNNUMBERED.sql",
+      "kind": "AGENT2_G16_PROPOSED",
+      "sha256": "d01f802d4dffd48377815f78c5a6d0a24746ef6a040ee437a5cfe3adb1f7c107",
+      "gitBlobSha": "b8efd1e17110a5f122df5fee6f39ae036739a785",
+      "dependencies": [
+        "agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql",
+        "original protected partial return",
+        "G10 exchange allocations source"
+      ],
+      "notes": "Original nonstock handback, source-bound receipt, deferred commit fence."
+    },
+    {
+      "order": 4,
+      "path": "sql/candidates/agent2_g16_warranty_exchange_resolution_UNNUMBERED.sql",
+      "kind": "AGENT2_G16_PROPOSED",
+      "sha256": "c47ecd2dbe8efe966ae9e290be57d49b15e3894b55c676f9c545726a13d103d8",
+      "gitBlobSha": "88a76ddef5ad6f80baa2ab6e5565a12b0dbac127",
+      "dependencies": [
+        "agent2_g16_warranty_return_commit_fence_UNNUMBERED.sql",
+        "existing original claims/events, original replacement invoice and delivered serial, signed EMI",
+        "funded G10 paired allocation if actual backed credit exists"
+      ],
+      "notes": "Protected source-linked resolution; only zero-paid-backed exception may commit without G10 internal credit."
+    }
+  ],
+  "independentSyntheticPG18": {
+    "fullUnion": "Original 87 + original ordered 110 + existing A00 ten + 079 G10 + three Agent2 G16 SQL",
+    "testTarget": "fresh disposable postgres:18-alpine, 127.0.0.1:55871/g16qa",
+    "schemaComposition": "PASS, 14 additional SQL (A00 ten and conditional Agent2 four), all rollback",
+    "warrantySecurity": "PASS for four new SECURITY DEFINER functions: owner ozzyl_g16_bill_poster, PUBLIC EXECUTE false, original app no direct G10 allocation INSERT and no exchange writer membership",
+    "constraints": "Six checked Agent2 warranty constraints; deferred original claim COMMIT fence verified in catalog",
+    "positiveBusiness": "3/3 PASS real committed zero-paid-backed equal/upgrade/downgrade in separate fresh disposable SQL+Fastify run",
+    "boundary": "8/8 PASS original restricted source, actual signed EMI and original serial/location checks",
+    "verifiedSource": "Agent2 exact Git HEAD 09d0b72... plus exact A00 0782 source files and pinned ten SQL blobs",
+    "originalHistory": "87 unchanged; no candidate registered",
+    "disposableCleaned": true
+  },
+  "remainingProposalsNotInThisQA": [
+    "sql/candidates/103_g10_physical_cash_split_evidence.sql",
+    "sql/candidates/agent2_g10_funded_full_return_UNNUMBERED.sql",
+    "sql/candidates/agent2_g10_funded_positive_backing_UNNUMBERED.sql",
+    "final A00 + Agent3 claim-scoped restricted G10 funded money executor not yet approved"
+  ],
+  "hardBlocks": [
+    "Positive paid-backed G10 internal credit/refund equal/upgrade/downgrade original transaction not implemented/proven",
+    "Private original G16 app session vs restricted G10 session_user mismatch not resolved for funded exchanges",
+    "Exact final A00 source freeze and independent Agent5 acceptance absent",
+    "All production installed-ledger lineages and alternate 087-092 histories not inspected",
+    "No forward-only numbering assigned, no production SQL, no release GO"
+  ]
+}
