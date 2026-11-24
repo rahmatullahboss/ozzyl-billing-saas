@@ -153,6 +153,355 @@ try{
      console.log('PASS original full immediate refund margins including damaged and mixed losses, whole issue-date cohort -400 exact');
    }
  });
+ if(process.env.AGENT1_TRACKED_MIXED_PACK_QA==='YES'){
+ await pass('unpaid tracked BOX partial: one original handover restocks, other original pack releases, replay atomic',async()=>{
+   const baseline=await valuation();
+   const created=await post('/orders',orderBody([boxes[0],boxes[2]]));
+   assert.equal(created.statusCode,201,created.body);
+   const orderId=created.json().order.invoiceId;
+   const lineId=created.json().order.lineItems[0].id;
+   const before=await valuation();
+   assert.deepEqual(before,baseline);
+   const hand=await post('/orders/'+orderId+'/handovers',{
+     items:[{invoiceLineId:lineId,quantity:'1',physicalPackIds:[boxes[0]]}],handedOverOn:day});
+   assert.equal(hand.statusCode,200,hand.body);
+   const afterHand=await valuation();
+   assert.equal(BigInt(afterHand.physical),BigInt(baseline.physical)-2n);
+   const body={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Witnessed original BOX return and reserved BOX release',
+     expectedCreditBeforeMinor:0,expectedCreditMinor:400,refundAmountMinor:0,
+     returnLocationId:location,items:[{invoiceLineId:lineId,quantity:'2',receivedQuantity:'1',
+       inspected:true,restockable:true,physicalPackIds:[boxes[0]],releasePhysicalPackIds:[boxes[2]],
+       intactSealsInspected:true}]};
+   const path='/orders/'+orderId+'/returns';
+   const preview=await post(path+'/preview',{scope:'PARTIAL_ITEMS',refundAmountMinor:0,items:body.items});
+   assert.equal(preview.statusCode,200,preview.body);
+   assert.equal(preview.json().expectedCreditMinor,400);
+   const malformed=await post(path,{...body,items:[{...body.items[0],releasePhysicalPackIds:[boxes[0]]}]});
+   assert.equal(malformed.statusCode,409,malformed.body);
+   assert.deepEqual(await valuation(),afterHand);
+   const idem=key(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);
+   assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(';'));
+   assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+   assert.equal(pair[0].json().status,'REFUNDED');
+   assert.deepEqual(await valuation(),baseline);
+   const exact=await scope(admin,async tx=>(await tx.query(`SELECT r.restocked_pieces::int restocked,
+     r.released_pieces::int released,(SELECT count(*)::int FROM electronics_serial_partial_return_units
+     WHERE shop_id=$1 AND partial_return_id=r.partial_return_id AND invoice_line_id=$2 AND action='RECEIVED') received_units,
+     (SELECT count(*)::int FROM electronics_serial_partial_return_units
+     WHERE shop_id=$1 AND partial_return_id=r.partial_return_id AND invoice_line_id=$2 AND action='RELEASED') released_units
+     FROM invoice_order_partial_return_lines r WHERE r.shop_id=$1 AND r.invoice_line_id=$2`,[shop,lineId])).rows);
+   assert.deepEqual(exact,[{restocked:2,released:2,received_units:2,released_units:2}]);
+   assert.equal((await post(path,body)).statusCode,409);
+ });
+ await pass('paid unhanded tracked BOX cancellation: release two original packs and refund only collected cashless amount',async()=>{
+   const baseline=await valuation();
+   const created=await post('/orders',{...orderBody([boxes[0],boxes[2]]),
+     initialPayments:[{amountMinor:400,method:'MANUAL_BANK',receivedOn:day,branchId:branch}]});
+   assert.equal(created.statusCode,201,created.body);
+   const orderId=created.json().order.invoiceId;
+   const lineId=created.json().order.lineItems[0].id;
+   const body={scope:'PARTIAL_ITEMS',confirmed:true,
+     reason:'Paid but not handed original sealed BOX cancellation',
+     expectedCreditBeforeMinor:0,expectedCreditMinor:400,refundAmountMinor:400,
+     method:'MANUAL_BANK',branchId:branch,returnLocationId:location,
+     items:[{invoiceLineId:lineId,quantity:'2',receivedQuantity:'0',
+       inspected:false,restockable:false,releasePhysicalPackIds:[boxes[0],boxes[2]]}]};
+   const path='/orders/'+orderId+'/returns';
+   const malformed=await post(path,{...body,items:[{...body.items[0],
+     releasePhysicalPackIds:[boxes[0],boxes[0]]}]});
+   assert.equal(malformed.statusCode,409,malformed.body);
+   assert.deepEqual(await valuation(),baseline);
+   const idem=key(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);
+   assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+   assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+   assert.equal(pair[0].json().refundAmountMinor,400);
+   assert.equal(pair[0].json().status,'REFUNDED');
+   assert.deepEqual(await valuation(),baseline);
+   const facts=await scope(admin,async tx=>(await tx.query(`SELECT
+     (SELECT COALESCE(sum(released_pieces),0)::int FROM invoice_order_partial_return_lines
+       WHERE shop_id=$1 AND invoice_line_id=$2) released,
+     (SELECT COALESCE(sum(restocked_pieces),0)::int FROM invoice_order_partial_return_lines
+       WHERE shop_id=$1 AND invoice_line_id=$2) restocked,
+     (SELECT count(*)::int FROM electronics_serial_partial_return_units
+       WHERE shop_id=$1 AND invoice_line_id=$2 AND action='RELEASED') serial_released,
+     (SELECT count(*)::int FROM stock_movements
+       WHERE shop_id=$1 AND invoice_line_id=$2 AND kind='RETURN') physical_returns,
+     (SELECT COALESCE(sum(amount_minor),0)::int FROM refund_records
+       WHERE shop_id=$1 AND invoice_id=$3) refund_minor`,[shop,lineId,orderId])).rows[0]);
+   assert.deepEqual(facts,{released:4,restocked:0,serial_released:4,physical_returns:0,refund_minor:400});
+   assert.equal((await post(path,body)).statusCode,409);
+ });
+ await pass('paid tracked mixed BOX receipt: intact original subgroup restocks, damaged subgroup remains nonstock',async()=>{
+   const baseline=await valuation();
+   const created=await post('/orders',{...orderBody([boxes[0],boxes[2]]),initialPayments:[{
+     amountMinor:400,method:'MANUAL_BANK',receivedOn:day,branchId:branch}]});
+   assert.equal(created.statusCode,201,created.body);
+   const orderId=created.json().order.invoiceId;
+   const lineId=created.json().order.lineItems[0].id;
+   const hand=await post('/orders/'+orderId+'/handovers',{
+     items:[{invoiceLineId:lineId,quantity:'2',physicalPackIds:[boxes[0],boxes[2]]}],handedOverOn:day});
+   assert.equal(hand.statusCode,200,hand.body);
+   const afterHand=await valuation();
+   assert.equal(BigInt(afterHand.physical),BigInt(baseline.physical)-4n);
+   const body={scope:'PARTIAL_ITEMS',confirmed:true,reason:'Inspected original paid intact plus damaged BOX group',
+     expectedCreditBeforeMinor:0,expectedCreditMinor:400,refundAmountMinor:400,method:'MANUAL_BANK',
+     branchId:branch,returnLocationId:location,
+     items:[{invoiceLineId:lineId,quantity:'2',receivedQuantity:'2',inspected:true,restockable:true,
+       physicalPackIds:[boxes[0],boxes[2]],intactSealsInspected:true,
+       damagedPackSerialNumbers:serials.slice(8,10).sort()}]};
+   const path='/orders/'+orderId+'/returns';
+   const malformed=await post(path,{...body,items:[{...body.items[0],
+     damagedPackSerialNumbers:serials.slice(6,8).sort()}]});
+   assert.equal(malformed.statusCode,409,malformed.body);
+   assert.deepEqual(await valuation(),afterHand);
+   const idem=key(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);
+   assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+   assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+   assert.deepEqual(pair[0].json().effects,[{invoiceLineId:lineId,
+     releasedPieces:0,restockedPieces:2,returnedQuantity:'2',receivedQuantity:'2',creditMinor:'400'}]);
+   const after=await valuation();
+   assert.equal(BigInt(after.physical),BigInt(baseline.physical)-2n);
+   assert.equal(BigInt(after.asset),BigInt(baseline.asset)-200n);
+   const proof=await scope(admin,async tx=>(await tx.query(`SELECT t.restocked_pieces::int restocked,
+     cardinality(t.damaged_unit_ids)::int damaged,
+     (SELECT count(*)::int FROM electronics_serial_units u
+      JOIN electronics_serial_partial_return_units e ON e.shop_id=u.shop_id AND e.unit_id=u.id
+      WHERE e.shop_id=t.shop_id AND e.partial_return_id=t.partial_return_id
+        AND e.invoice_line_id=t.invoice_line_id AND u.state='RETURN_NONSTOCK') nonstock
+     FROM invoice_order_partial_return_lines t WHERE t.shop_id=$1 AND t.invoice_line_id=$2`,
+     [shop,lineId])).rows);
+   assert.deepEqual(proof,[{restocked:2,damaged:2,nonstock:2}]);
+   assert.equal((await post(path,body)).statusCode,409);
+ });
+ await pass('one original tracked invoice returns sealed BOX plus loose serial and exact paid COGS',async()=>{
+   const baseline=await valuation();
+   const created=await post('/orders',{sourceLocationId:location,
+     customer:{name:'Mixed physical source QA',phone:'01712345678'},
+     lines:[{...invoiceLine([boxes[0]],boxUnit),requiresDelivery:true},
+       {...loose(serials[12]),requiresDelivery:true}],
+     handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',
+     initialPayments:[{amountMinor:300,method:'MANUAL_BANK',receivedOn:day,branchId:branch}]});
+   assert.equal(created.statusCode,201,created.body);
+   const orderId=created.json().order.invoiceId;
+   const chosen=created.json().order.lineItems;
+   assert.equal(chosen.length,2);
+   const sealed=chosen.find((x:any)=>x.sellingUnitId===boxUnit);
+   const single=chosen.find((x:any)=>x.sellingUnitId==null);
+   assert.ok(sealed&&single,created.body);
+   const hand=await post('/orders/'+orderId+'/handovers',{handedOverOn:day,items:[
+     {invoiceLineId:sealed.id,quantity:'1',physicalPackIds:[boxes[0]]},
+     {invoiceLineId:single.id,quantity:'1',serialNumbers:[serials[12]]}]});
+   assert.equal(hand.statusCode,200,hand.body);
+   const received=await valuation();
+   assert.equal(BigInt(received.physical),BigInt(baseline.physical)-3n);
+   const body={scope:'PARTIAL_ITEMS',confirmed:true,
+     reason:'One inspected original physical BOX plus loose serial in same invoice',
+     expectedCreditBeforeMinor:0,expectedCreditMinor:300,refundAmountMinor:300,
+     method:'MANUAL_BANK',branchId:branch,returnLocationId:location,
+     items:[
+       {invoiceLineId:sealed.id,quantity:'1',receivedQuantity:'1',inspected:true,
+         restockable:true,physicalPackIds:[boxes[0]],intactSealsInspected:true},
+       {invoiceLineId:single.id,quantity:'1',receivedQuantity:'1',inspected:true,
+         restockable:true,serialNumbers:[serials[12]]}
+     ]};
+   const url='/orders/'+orderId+'/returns';
+   const wrong=await post(url,{...body,items:[body.items[0],{
+     ...body.items[1],serialNumbers:[serials[4]]}]});
+   assert.equal(wrong.statusCode,409,wrong.body);
+   assert.deepEqual(await valuation(),received);
+   const idem=key(),pair=await Promise.all([post(url,body,idem),post(url,body,idem)]);
+   assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+   assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+   assert.equal(pair[0].json().status,'REFUNDED');
+   assert.deepEqual(await valuation(),baseline);
+   const evidence=await scope(admin,async tx=>(await tx.query(`SELECT l.invoice_line_id,
+     l.restocked_pieces::int restored,l.released_pieces::int released,
+     (SELECT count(*)::int FROM electronics_serial_partial_return_units x
+      WHERE x.shop_id=l.shop_id AND x.invoice_line_id=l.invoice_line_id
+       AND x.partial_return_id=l.partial_return_id AND x.action='RECEIVED') physical_units
+     FROM invoice_order_partial_return_lines l WHERE l.shop_id=$1 AND l.invoice_id=$2
+     ORDER BY l.restocked_pieces DESC`,[shop,orderId])).rows);
+   assert.deepEqual(evidence.map((x:any)=>[x.restored,x.released,x.physical_units]),[[2,0,2],[1,0,1]]);
+   assert.equal((await post(url,body)).statusCode,409);
+ });
+ }
+ if(process.env.AGENT1_FULL_MIXED_PACK_QA==='YES'){
+   const issue=async()=>{
+     const order=await post('/orders',{sourceLocationId:location,
+       customer:{name:'Full mixed original QA',phone:'01712345678'},
+       lines:[{...invoiceLine([boxes[0]],boxUnit),requiresDelivery:true},
+         {...loose(serials[12]),requiresDelivery:true}],
+       handoverMethod:'PICKUP_LATER',expectedDeliveryOn:'2026-12-01',
+       initialPayments:[{amountMinor:300,method:'MANUAL_BANK',receivedOn:day,branchId:branch}]});
+     assert.equal(order.statusCode,201,order.body);
+     const id=order.json().order.invoiceId, lines=order.json().order.lineItems;
+     const pack=lines.find((l:any)=>l.sellingUnitId===boxUnit),single=lines.find((l:any)=>l.sellingUnitId==null);
+     assert.ok(pack&&single,order.body);
+     return {id,pack,single};
+   };
+   const fullBody=(id:string,receivedItems:object[])=>({
+     scope:'FULL_RETURN',confirmed:true,reason:'Original inspected whole mixed physical return',
+     expectedCreditMinor:300,refundAmountMinor:300,method:'MANUAL_BANK',
+     branchId:branch,returnLocationId:location,receivedItems
+   });
+   const packReceipt=(id:string)=>({invoiceLineId:id,quantity:'1',inspected:true,
+     physicalPackIds:[boxes[0]],intactSealsInspected:true});
+   const looseReceipt=(id:string)=>({invoiceLineId:id,quantity:'1',inspected:true,
+     serialNumbers:[serials[12]]});
+   await pass('FULL_RETURN original sealed BOX plus loose serial, exact receiving and original cost',async()=>{
+     const baseline=await valuation(),o=await issue();
+     const hand=await post('/orders/'+o.id+'/handovers',{handedOverOn:day,items:[
+       {invoiceLineId:o.pack.id,quantity:'1',physicalPackIds:[boxes[0]]},
+       {invoiceLineId:o.single.id,quantity:'1',serialNumbers:[serials[12]]}]});
+     assert.equal(hand.statusCode,200,hand.body);
+     const afterHand=await valuation();
+     assert.equal(BigInt(afterHand.physical),BigInt(baseline.physical)-3n);
+     const path='/orders/'+o.id+'/returns',body=fullBody(o.id,[packReceipt(o.pack.id),looseReceipt(o.single.id)]);
+     const wrong=await post(path,{...body,receivedItems:[
+       packReceipt(o.pack.id),{...looseReceipt(o.single.id),serialNumbers:[serials[4]]}]});
+     assert.equal(wrong.statusCode,409,wrong.body);
+     assert.deepEqual(await valuation(),afterHand);
+     const idem=key(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);
+     assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+     assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+     assert.equal(pair[0].json().physicalRestockedPieces,3);
+     assert.deepEqual(await valuation(),baseline);
+     const proof=await scope(admin,async tx=>(await tx.query(`SELECT l.physical_restocked_pieces::int restored,
+       l.released_pieces::int released FROM invoice_order_return_lines l
+       WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.physical_restocked_pieces DESC`,
+       [shop,o.id])).rows);
+     assert.deepEqual(proof,[{restored:2,released:0},{restored:1,released:0}]);
+     assert.equal((await post(path,body)).statusCode,409);
+   });
+   await pass('FULL_RETURN partially handed mixed order: exact BOX receipt, loose reservation release, no phantom physical stock',async()=>{
+     const baseline=await valuation(),o=await issue();
+     const hand=await post('/orders/'+o.id+'/handovers',{handedOverOn:day,items:[
+       {invoiceLineId:o.pack.id,quantity:'1',physicalPackIds:[boxes[0]]}]});
+     assert.equal(hand.statusCode,200,hand.body);
+     const afterHand=await valuation();
+     assert.equal(BigInt(afterHand.physical),BigInt(baseline.physical)-2n);
+     const path='/orders/'+o.id+'/returns',body=fullBody(o.id,[packReceipt(o.pack.id)]);
+     const wrong=await post(path,{...body,receivedItems:[
+       packReceipt(o.pack.id),looseReceipt(o.single.id)]});
+     assert.equal(wrong.statusCode,409,wrong.body);
+     assert.deepEqual(await valuation(),afterHand);
+     const idem=key(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);
+     assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+     assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+     assert.equal(pair[0].json().physicalRestockedPieces,2);
+     assert.deepEqual(await valuation(),baseline);
+     const proof=await scope(admin,async tx=>(await tx.query(`SELECT l.physical_restocked_pieces::int restored,
+       l.released_pieces::int released FROM invoice_order_return_lines l
+       WHERE l.shop_id=$1 AND l.invoice_id=$2 ORDER BY l.physical_restocked_pieces DESC`,
+       [shop,o.id])).rows);
+     assert.deepEqual(proof,[{restored:2,released:0},{restored:0,released:1}]);
+     assert.equal((await post(path,body)).statusCode,409);
+   });
+ }
+ if(process.env.AGENT1_SEQUENTIAL_PACK_RETURN_QA==='YES'){
+   // Independent original stock provenance: no scenario may reuse a prior
+   // scenario's intentionally damaged or terminal physical pack.
+   const [seqPo,seqLine]=[randomUUID(),randomUUID()];
+   const seqBoxes=Array.from({length:4},()=>randomUUID());
+   const seqSerials=Array.from({length:8},(_,i)=>'AGENT1-SEQUENTIAL-'+i+'-'+randomUUID().toUpperCase());
+   await scope(admin,async tx=>{
+     await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',800,$4,$4,now())",[shop,seqPo,supplier,owner]);
+     await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,8,8,100,800)",[shop,seqLine,seqPo,product,name]);
+   });
+   const actualGrn=await post('/purchases/'+seqPo+'/receipts',{
+     destinationLocationId:location,reference:'Agent1 independent sequential pack PG18 provenance',
+     lines:[{purchaseOrderLineId:seqLine,receivePacks:'8',serialNumbers:seqSerials,
+       physicalPack:{locationId:location,cartons:[],
+         boxes:seqBoxes.map((id,i)=>({id,serialNumbers:seqSerials.slice(i*2,i*2+2)})),
+         looseSerialNumbers:[]}}]});
+   assert.equal(actualGrn.statusCode,201,actualGrn.body);
+   const createAndDeliver=async(selectedBoxes:string[])=>{
+     const baseline=await valuation();
+     const created=await post('/orders',{...orderBody(selectedBoxes),
+       initialPayments:[{amountMinor:400,method:'MANUAL_BANK',receivedOn:day,branchId:branch}]});
+     assert.equal(created.statusCode,201,created.body);
+     const id=created.json().order.invoiceId,lineId=created.json().order.lineItems[0].id;
+     const hand=await post('/orders/'+id+'/handovers',{handedOverOn:day,items:[
+       {invoiceLineId:lineId,quantity:'2',physicalPackIds:selectedBoxes}]});
+     assert.equal(hand.statusCode,200,hand.body);
+     const afterHand=await valuation();
+     assert.equal(BigInt(afterHand.physical),BigInt(baseline.physical)-4n);
+     return {baseline,id,lineId,afterHand};
+   };
+   const bodyFor=(o:{id:string;lineId:string},packId:string,creditBefore:number,damaged=false)=>({
+     scope:'PARTIAL_ITEMS',confirmed:true,reason:damaged?
+       'Inspected damaged original sealed subgroup':'Inspected successive original sealed subgroup',
+     expectedCreditBeforeMinor:creditBefore,expectedCreditMinor:200,refundAmountMinor:200,
+     method:'MANUAL_BANK',branchId:branch,returnLocationId:location,
+     items:[{invoiceLineId:o.lineId,quantity:'1',receivedQuantity:'1',
+       inspected:true,restockable:!damaged,physicalPackIds:[packId],
+       ...(!damaged?{intactSealsInspected:true}:{damagedPackSerialNumbers:seqSerials.slice(6,8).sort()})}]
+   });
+   await pass('sequential original BOX returns: prior-credit fencing, same-key race, wrong old root, exact two-stage stock/COGS',async()=>{
+     const o=await createAndDeliver(seqBoxes.slice(0,2));
+     const path='/orders/'+o.id+'/returns';
+     const first=bodyFor(o,seqBoxes[0],0);
+     const key1=key(),pair=await Promise.all([post(path,first,key1),post(path,first,key1)]);
+     assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+     assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+     assert.equal(pair[0].json().allReturned,false);
+     const afterFirst=await valuation();
+     assert.equal(BigInt(afterFirst.physical),BigInt(o.baseline.physical)-2n);
+     assert.equal(BigInt(afterFirst.asset),BigInt(o.baseline.asset)-200n);
+     const stale=await post(path,bodyFor(o,seqBoxes[1],0));
+     assert.equal(stale.statusCode,409,stale.body);
+     const wrongAlreadyReturned=await post(path,bodyFor(o,seqBoxes[0],200));
+     assert.equal(wrongAlreadyReturned.statusCode,409,wrongAlreadyReturned.body);
+     assert.deepEqual(await valuation(),afterFirst);
+     const second=bodyFor(o,seqBoxes[1],200);
+     const key2=key(),last=await Promise.all([post(path,second,key2),post(path,second,key2)]);
+     assert.deepEqual(last.map(x=>x.statusCode).sort(),[200,201],last.map(x=>x.body).join(';'));
+     assert.equal(last[0].json().returnId,last[1].json().returnId);
+     assert.equal(last[0].json().status,'REFUNDED');
+     assert.deepEqual(await valuation(),o.baseline);
+     const evidence=await scope(admin,async tx=>(await tx.query(`SELECT
+       (SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2) events,
+       (SELECT COALESCE(sum(credit_minor),0)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2) credit,
+       (SELECT COALESCE(sum(amount_minor),0)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$2) refunded,
+       (SELECT count(*)::int FROM electronics_serial_partial_return_units x JOIN invoice_order_partial_returns r
+        ON r.shop_id=x.shop_id AND r.id=x.partial_return_id
+        WHERE x.shop_id=$1 AND r.invoice_id=$2 AND x.action='RECEIVED') returned_serials,
+       (SELECT COALESCE(sum(restocked_pieces),0)::int FROM invoice_order_partial_return_lines
+        WHERE shop_id=$1 AND invoice_id=$2) restored`,[shop,o.id])).rows[0]);
+     assert.deepEqual(evidence,{events:2,credit:400,refunded:400,returned_serials:4,restored:4});
+     assert.equal((await post(path,second)).statusCode,409);
+   });
+   await pass('sequential original damaged BOX then intact BOX: terminal nonstock never resurfaces, refund exact once',async()=>{
+     const o=await createAndDeliver(seqBoxes.slice(2,4));
+     const path='/orders/'+o.id+'/returns';
+     const damaged=bodyFor(o,seqBoxes[3],0,true);
+     const first=await post(path,damaged);
+     assert.equal(first.statusCode,201,first.body);
+     assert.equal(first.json().allReturned,false);
+     assert.deepEqual(await valuation(),o.afterHand);
+     const reused=await post(path,bodyFor(o,seqBoxes[3],200));
+     assert.equal(reused.statusCode,409,reused.body);
+     const intact=bodyFor(o,seqBoxes[2],200);
+     const k=key(),pair=await Promise.all([post(path,intact,k),post(path,intact,k)]);
+     assert.deepEqual(pair.map(x=>x.statusCode).sort(),[200,201],pair.map(x=>x.body).join(';'));
+     assert.equal(pair[0].json().returnId,pair[1].json().returnId);
+     assert.equal(pair[0].json().status,'REFUNDED');
+     const final=await valuation();
+     assert.equal(BigInt(final.physical),BigInt(o.baseline.physical)-2n);
+     assert.equal(BigInt(final.asset),BigInt(o.baseline.asset)-200n);
+     const proof=await scope(admin,async tx=>(await tx.query(`SELECT
+       (SELECT COALESCE(sum(amount_minor),0)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$2) refund_minor,
+       (SELECT COALESCE(sum(credit_minor),0)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$2) credit_minor,
+       (SELECT count(*)::int FROM electronics_serial_units u
+        JOIN electronics_serial_partial_return_units x ON x.shop_id=u.shop_id AND x.unit_id=u.id
+        JOIN invoice_order_partial_returns r ON r.shop_id=x.shop_id AND r.id=x.partial_return_id
+        WHERE u.shop_id=$1 AND r.invoice_id=$2 AND u.state='RETURN_NONSTOCK') nonstock,
+       (SELECT COALESCE(sum(restocked_pieces),0)::int FROM invoice_order_partial_return_lines WHERE shop_id=$1 AND invoice_id=$2) restored`,
+       [shop,o.id])).rows[0]);
+     assert.deepEqual(proof,{refund_minor:400,credit_minor:400,nonstock:2,restored:2});
+     assert.equal((await post(path,intact)).statusCode,409);
+   });
+ }
  if(process.env.AGENT_C_SPECIAL_LOSS_WAC_QA==='YES'){
  await pass('exact serial and whole carton transit loss, inspected stocked serial disposal, original GRN return maintain shop WAC',async()=>{
    const [destination,otherBranch,qloc,cashier]=Array.from({length:4},()=>randomUUID()),cashierToken=randomUUID()+randomUUID();
@@ -165,18 +514,63 @@ try{
      await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'DEST','Destination shelf','SALEABLE',$4),($1,$5,$3,'QLOC','QA quarantine','QUARANTINE',$4)",[shop,destination,otherBranch,owner,qloc]);
    });
    const exact=async(keys:string[])=>scope(admin,async tx=>(await tx.query("SELECT id,serial_number FROM electronics_serial_units WHERE shop_id=$1 AND product_id=$2 AND serial_number=ANY($3::text[]) ORDER BY id",[shop,product,keys])).rows.map(x=>x.id));
+   const oneSidedPack=process.env.AGENT1_PACK_ONE_SIDED_QA==='YES';
+   const cashierPost=(url:string,payload:object,id=key())=>fastify!.inject({method:'POST',
+     url:'/api/shops/'+shop+url,headers:{cookie:'ozzyl_session='+cashierToken,
+       'x-ozzyl-client':'1','idempotency-key':id},payload});
+   const setGrant=async(branchId:string,active:boolean)=>scope(admin,tx=>tx.query(
+     "UPDATE branch_memberships SET active=$4 WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+     [shop,branchId,cashier,active]));
    const move=async(ids:string[],loss:boolean)=>{
      const request=await fastify!.inject({method:'POST',url:'/api/shops/'+shop+'/inventory-transfers',headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1','idempotency-key':key()},payload:{sourceLocationId:location,destinationLocationId:destination,reason:'Synthetic exact original transfer',lines:[{productId:product,requestedBase:ids.length}]}});
      assert.equal(request.statusCode,200,request.body);
      const path='/inventory-transfers/'+request.json().transferId,line=(await get(path)).json().lines[0].id;
      const approve=await post(path+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:ids.length}]});assert.equal(approve.statusCode,200,approve.body);
      const before=await valuation();
-     const dispatch=await post(path+'/dispatch',{expectedRevision:2,lines:[{lineId:line,dispatchBase:ids.length,dispatchSerialIds:ids}]});assert.equal(dispatch.statusCode,200,dispatch.body);
+     if(oneSidedPack)await setGrant(otherBranch,false);
+      const dispatchBody={expectedRevision:2,lines:[{lineId:line,dispatchBase:ids.length,dispatchSerialIds:ids}]};
+      const dispatchKey=key();
+      const dispatch=oneSidedPack?await cashierPost(path+'/dispatch',dispatchBody,dispatchKey):await post(path+'/dispatch',dispatchBody,dispatchKey);
+      assert.equal(dispatch.statusCode,200,dispatch.body);
+      if(oneSidedPack){
+        const replay=await cashierPost(path+'/dispatch',dispatchBody,dispatchKey);
+        assert.equal(replay.statusCode,200,replay.body);
+        assert.equal(replay.json().replayed,true);
+        await setGrant(otherBranch,true);await setGrant(branch,false);
+      }
      assert.deepEqual(await valuation(),before);
-     const result=await post(path+'/receipts',{expectedRevision:3,inspectionEvidence:'Exact witnessed original physical serial custody',...(loss?{}:{quarantineLocationId:qloc}),lines:[{lineId:line,acceptedBase:0,quarantinedBase:loss?0:ids.length,...(loss?{}:{quarantinedSerialIds:ids}),lostBase:loss?ids.length:0,...(loss?{lostSerialIds:ids}:{}),returnedBase:0}]});assert.equal(result.statusCode,200,result.body);
+     const receiptBody={expectedRevision:3,inspectionEvidence:'Exact witnessed original physical serial custody',...(loss?{}:{quarantineLocationId:qloc}),lines:[{lineId:line,acceptedBase:0,quarantinedBase:loss?0:ids.length,...(loss?{}:{quarantinedSerialIds:ids}),lostBase:loss?ids.length:0,...(loss?{lostSerialIds:ids}:{}),returnedBase:0}]};
+      const receiptKey=key();
+      const result=oneSidedPack&&!loss?await cashierPost(path+'/receipts',receiptBody,receiptKey):await post(path+'/receipts',receiptBody,receiptKey);
+      assert.equal(result.statusCode,200,result.body);
+      if(oneSidedPack){
+        const replay=oneSidedPack&&!loss?await cashierPost(path+'/receipts',receiptBody,receiptKey):await post(path+'/receipts',receiptBody,receiptKey);
+        assert.equal(replay.statusCode,200,replay.body);
+        assert.equal(replay.json().replayed,true);
+        await setGrant(branch,true);
+      }
    };
    assert.deepEqual(await valuation(),{physical:'9',asset:'900',unknown:'0'});
-   await move(await exact(serials.slice(0,4)),true);
+   if(oneSidedPack){
+      // The same real source transaction must reject partial sealed-root custody
+      // without creating a stock event, original invoice or COGS sidecar.
+      const splitIds=await exact(serials.slice(0,2));
+      const req=await cashierPost('/inventory-transfers',{sourceLocationId:location,
+        destinationLocationId:destination,reason:'Reject split original carton',
+        lines:[{productId:product,requestedBase:2}]});
+      assert.equal(req.statusCode,200,req.body);
+      const splitPath='/inventory-transfers/'+req.json().transferId;
+      const detail=await get(splitPath);assert.equal(detail.statusCode,200,detail.body);
+      const line=detail.json().lines[0].id;
+      const approved=await post(splitPath+'/approve',{expectedRevision:1,lines:[{lineId:line,approvedBase:2}]});
+      assert.equal(approved.statusCode,200,approved.body);
+      const before=await valuation();
+      const split=await cashierPost(splitPath+'/dispatch',{expectedRevision:2,
+        lines:[{lineId:line,dispatchBase:2,dispatchSerialIds:splitIds}]});
+      assert.equal(split.statusCode,409,split.body);
+      assert.deepEqual(await valuation(),before);
+    }
+    await move(await exact(serials.slice(0,4)),true);
    assert.deepEqual(await valuation(),{physical:'5',asset:'500',unknown:'0'});
    const originalLoss=await scope(admin,async tx=>(await tx.query("SELECT c.cost_minor::text cost,c.unknown_reason FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE c.shop_id=$1 AND c.product_id=$2 AND m.kind='OUT'",[shop,product])).rows);
    assert.deepEqual(originalLoss,[{cost:'400',unknown_reason:null}]);

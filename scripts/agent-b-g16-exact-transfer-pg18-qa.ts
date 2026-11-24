@@ -63,6 +63,17 @@ try{
     has_function_privilege('ozzyl_app','g16_serial_verify_location_event()','EXECUTE') exec,
     (SELECT relforcerowsecurity FROM pg_class WHERE oid='electronics_serial_pack_memberships'::regclass) rls`);
   assert.deepEqual(acl.rows[0],{dml:false,exec:false,rls:true});
+  if(process.env.AGENT1_ONE_SIDED_SERIAL_QA==='YES'){
+    const auth=await admin.query(`SELECT pg_get_userbyid(p.proowner) AS owner,p.prosecdef AS definer,
+      p.proconfig AS config,
+      has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_exec,
+      has_function_privilege('ozzyl_g16_executor',p.oid,'EXECUTE') AS executor_exec,
+      has_function_privilege('ozzyl_g16_bill_poster',p.oid,'EXECUTE') AS poster_exec
+      FROM pg_proc p WHERE p.oid='public.g16_assert_serial_counterparty_branch(uuid,uuid)'::regprocedure`);
+    assert.deepEqual(auth.rows[0],{owner:'ozzyl_g16_authority_reader',
+      definer:true,config:['search_path=pg_catalog, public'],
+      app_exec:false,executor_exec:false,poster_exec:true});
+  }
  });
  for(const [s,u,t] of [[shop,owner,ownerToken],[foreignShop,foreignOwner,foreignToken]]){
   await scoped(admin,s,async tx=>{
@@ -128,6 +139,7 @@ try{
     (SELECT count(*) FROM electronics_serial_units WHERE shop_id=$1 AND custody_phase IN('FORWARD_TRANSIT','REVERSE_TRANSIT'))::int transit`,[shop,product,quarantine])).rows[0]);
    assert.deepEqual(r,{q,transit});assert.equal(expected,a+b+q+transit);
  };
+ const oneSided=process.env.AGENT1_ONE_SIDED_SERIAL_QA==='YES';
  const tr=await start(locationA,locationB,2);
  const detail=()=>http.inject({method:'GET',url:'/api/shops/'+shop+tr.path,headers:{cookie:'ozzyl_session='+ownerToken}});
  await pass('transfer operation chooser exposes only exact source IDs',async()=>{
@@ -146,9 +158,36 @@ try{
  });
  await pass('exact dispatch and idempotent replay preserve global stock and block in-transit serial sale',async()=>{
    const body={expectedRevision:2,lines:[{lineId:tr.line,dispatchBase:2,dispatchSerialIds:ids.slice(0,2)}]};
-   const k=key();const r=await post(tr.path+'/dispatch',body,ownerToken,k);assert.equal(r.statusCode,200,r.body);
-   const replay=await post(tr.path+'/dispatch',body,ownerToken,k);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().replayed,true);
+   if(oneSided){
+     const pre=await snapshot();
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branch_memberships SET active=false WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+       [shop,branchA,cashier]));
+     const wrong=await post(tr.path+'/dispatch',body,cashierToken);
+     assert.equal(wrong.statusCode,403,wrong.body);
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branch_memberships SET active=true WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+       [shop,branchA,cashier]));
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branches SET active=false WHERE shop_id=$1 AND id=$2",
+       [shop,branchB]));
+     const inactive=await post(tr.path+'/dispatch',body,cashierToken);
+     assert.equal(inactive.statusCode,403,inactive.body);
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branches SET active=true WHERE shop_id=$1 AND id=$2",
+       [shop,branchB]));
+     assert.deepEqual(await snapshot(),pre);
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branch_memberships SET active=false WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+       [shop,branchB,cashier]));
+   }
+   const dispatchSession=oneSided?cashierToken:ownerToken;
+   const k=key();const r=await post(tr.path+'/dispatch',body,dispatchSession,k);assert.equal(r.statusCode,200,r.body);
+   const replay=await post(tr.path+'/dispatch',body,dispatchSession,k);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().replayed,true);
    await balance(4,0,2,0,2);
+   if(oneSided)await scoped(admin,shop,tx=>tx.query(
+     "UPDATE branch_memberships SET active=true WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+     [shop,branchB,cashier]));
    const d=await detail();assert.equal(d.statusCode,200,d.body);
    assert.deepEqual(d.json().lines[0].serialOptions.forward.map((x:{id:string})=>x.id).sort(),ids.slice(0,2).sort());
    assert.deepEqual(d.json().lines[0].serialOptions.dispatch,[]);
@@ -157,13 +196,29 @@ try{
  });
  const rec=(rev:number,accepted:string[],quarantined:string[],lost:string[],returned:string[])=>post(tr.path+'/receipts',{
    expectedRevision:rev,quarantineLocationId:quarantine,inspectionEvidence:'Physical inspection QA evidence',
-   lines:[{lineId:tr.line,acceptedBase:accepted.length,acceptedSerialIds:accepted,quarantinedBase:quarantined.length,quarantinedSerialIds:quarantined,lostBase:lost.length,lostSerialIds:lost,returnedBase:returned.length,returnedSerialIds:returned}]});
+   lines:[{lineId:tr.line,acceptedBase:accepted.length,acceptedSerialIds:accepted,quarantinedBase:quarantined.length,quarantinedSerialIds:quarantined,lostBase:lost.length,lostSerialIds:lost,returnedBase:returned.length,returnedSerialIds:returned}]},oneSided?cashierToken:ownerToken);
  await pass('partial exact receipt, unrelated serial denial, destination picker and immutable origin',async()=>{
+   if(oneSided){
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branch_memberships SET active=false WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+       [shop,branchB,cashier]));
+     const wrong=await rec(3,[ids[0]],[],[],[]);
+     assert.equal(wrong.statusCode,403,wrong.body);
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branch_memberships SET active=true WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+       [shop,branchB,cashier]));
+     await scoped(admin,shop,tx=>tx.query(
+       "UPDATE branch_memberships SET active=false WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+       [shop,branchA,cashier]));
+   }
    assert.equal((await rec(3,[ids[2]],[],[],[])).statusCode,409);
    const r=await rec(3,[ids[0]],[],[],[]);assert.equal(r.statusCode,200,r.body);
    await balance(4,0,3,0,1);
    const row=(await snapshot())[0];assert.equal(row.origin,locationA);assert.equal(row.custody_location_id,locationB);
    assert.equal((await pick(locationB,ownerToken,serials[0])).json().units[0].id,ids[0]);
+   if(oneSided)await scoped(admin,shop,tx=>tx.query(
+     "UPDATE branch_memberships SET active=true WHERE shop_id=$1 AND branch_id=$2 AND user_id=$3",
+     [shop,branchA,cashier]));
  });
  await pass('reverse transit requires separate inspected origin receipt',async()=>{
    const r=await rec(4,[],[],[],[ids[1]]);assert.equal(r.statusCode,200,r.body);
