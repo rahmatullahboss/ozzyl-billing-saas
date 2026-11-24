@@ -45,6 +45,18 @@ async function activePlan(tx:PoolClient,shop:string,invoice:string){
   if(plans.rows.length>1)deny('G10_EMI_MULTIPLE_ACTIVE_PLANS');
   return plans.rows[0]?.id??null;
 }
+/** Prove the original EMI writer appended its immutable event IN THIS TX,
+ * not an older plan/audit or a synthetic returned DTO. */
+async function assertNewEmiEventTx(tx:PoolClient,shop:string,invoice:string,
+  plan:string,actor:string,action:'CREATED'|'RESCHEDULED'|'CANCELLED'){
+  const q=await tx.query<{n:number}>(`SELECT COUNT(*)::int AS n
+    FROM showroom_emi_events
+    WHERE shop_id=$1 AND invoice_id=$2 AND plan_id=$3
+      AND actor_user_id=$4 AND action=$5
+      AND xmin=pg_current_xact_id()::xid`,
+  [shop,invoice,plan,actor,action]);
+  if(q.rows[0]?.n!==1)deny('G10_EMI_ORIGINAL_EVENT_RECEIPT_MISSING');
+}
 
 /**
  * Call after the canonical exchange allocation has been inserted, before
@@ -120,13 +132,48 @@ export async function reconcileExchangeEmiInTx(
     await requireShopCommerceCapability(tx,shop,'INSTALLMENTS');
   const reason='Exchange allocation '+proof.id+'; original invoice '+input.originalInvoiceId;
   let originalAgreementAction:'CANCELLED'|'RESCHEDULED'|'NONE'='NONE';
-  let finalOriginalPlanId:string|null=originalPlanId;
+  const finalOriginalPlanId:string|null=originalPlanId;
   if(originalPlanId){
+    // The same invoice row is already locked. Capture the existing signed
+    // revision without reinterpreting the now-returned old schedule as a
+    // current principal (which may legitimately need owner reconciliation).
+    const before=await tx.query<{current_revision:number}>(`
+      SELECT current_revision FROM showroom_emi_plans
+      WHERE shop_id=$1 AND id=$2 AND invoice_id=$3 AND status='ACTIVE'`,
+    [shop,originalPlanId,input.originalInvoiceId]);
+    if(before.rowCount!==1||
+       !Number.isSafeInteger(Number(before.rows[0].current_revision))||
+       Number(before.rows[0].current_revision)<1)
+      deny('G10_EMI_ORIGINAL_PLAN_CHANGED');
+    const originalRevision=Number(before.rows[0].current_revision);
     if(original.remainingDueMinor===0){
-      await cancelEmiPlan(tx,shop,originalPlanId,actor.id,reason);
+      const cancelled=await cancelEmiPlan(tx,shop,originalPlanId,actor.id,reason);
+      if(cancelled.planId!==originalPlanId||
+         cancelled.invoiceId!==input.originalInvoiceId||
+         cancelled.planStatus!=='CANCELLED'||
+         cancelled.revisionNo!==originalRevision||
+         cancelled.finances.remainingDueMinor!==0)
+        deny('G10_EMI_ORIGINAL_CANCELLATION_RECEIPT_MISMATCH');
+      await assertNewEmiEventTx(tx,shop,input.originalInvoiceId,
+        originalPlanId,actor.id,'CANCELLED');
       originalAgreementAction='CANCELLED';
     }else{
-      await rescheduleEmiPlan(tx,shop,originalPlanId,actor.id,input.originalReschedule!);
+      const revised=await rescheduleEmiPlan(tx,shop,originalPlanId,
+        actor.id,input.originalReschedule!);
+      const terms=input.originalReschedule!;
+      if(revised.planId!==originalPlanId||
+         revised.invoiceId!==input.originalInvoiceId||
+         revised.planStatus!=='ACTIVE'||
+         revised.revisionNo!==originalRevision+1||
+         revised.current.principalMinor!==original.remainingDueMinor||
+         revised.current.paidBaselineMinor!==original.netPaidMinor||
+         revised.finances.remainingDueMinor!==original.remainingDueMinor||
+         revised.current.terms.frequency!==terms.frequency||
+         revised.current.terms.firstDueOn!==terms.firstDueOn||
+         revised.current.terms.installmentCount!==terms.installmentCount)
+        deny('G10_EMI_ORIGINAL_REVISION_RECEIPT_MISMATCH');
+      await assertNewEmiEventTx(tx,shop,input.originalInvoiceId,
+        originalPlanId,actor.id,'RESCHEDULED');
       originalAgreementAction='RESCHEDULED';
     }
   }
@@ -134,6 +181,20 @@ export async function reconcileExchangeEmiInTx(
   if(input.replacementAgreement){
     const fresh=await createEmiPlan(tx,shop,input.replacementInvoiceId,
       actor.id,input.replacementAgreement);
+    const terms=input.replacementAgreement;
+    if(fresh.invoiceId!==input.replacementInvoiceId||
+       fresh.planStatus!=='ACTIVE'||fresh.revisionNo!==1||
+       fresh.current.principalMinor!==replacement.remainingDueMinor||
+       fresh.current.paidBaselineMinor!==replacement.netPaidMinor||
+       fresh.finances.remainingDueMinor!==replacement.remainingDueMinor||
+       fresh.original.invoiceTotalMinor!==replacement.invoiceTotalMinor||
+       fresh.original.paidMinor!==replacement.invoicePaidMinor||
+       fresh.current.terms.frequency!==terms.frequency||
+       fresh.current.terms.firstDueOn!==terms.firstDueOn||
+       fresh.current.terms.installmentCount!==terms.installmentCount)
+      deny('G10_EMI_REPLACEMENT_AGREEMENT_RECEIPT_MISMATCH');
+    await assertNewEmiEventTx(tx,shop,input.replacementInvoiceId,
+      fresh.planId,actor.id,'CREATED');
     newPlanId=fresh.planId;
   }
   if(originalPlanId||newPlanId){
