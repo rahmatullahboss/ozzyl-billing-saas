@@ -39,6 +39,7 @@ import {StaffRestoreAction,StaffReactivationAcceptance} from './retail/StaffRest
 import {TaxSettings} from './retail/TaxSettings.js';
 import {RefundDialog,type RefundView} from './retail/RefundDialog.js';
 import {PharmacyInvoiceHistory} from './retail/PharmacyInvoiceHistory.js';
+import {RetailPaymentCorrection} from './retail/RetailPaymentCorrection.js';
 import {ThemeToggle} from './retail/ThemeToggle.js';
 import {RouteLoadingIndicator} from './retail/LoadingStates.js';
 import {InvoicePaper} from './InvoiceTemplates.js';
@@ -1530,6 +1531,7 @@ function App(){
       :<p role={thermalReceipt.error?'alert':'status'} className="thermal-preview-status">{thermalReceipt.error??(language==='bn'?'রসিদের প্রিন্ট ডিজাইন তৈরি হচ্ছে…':'Rendering the receipt preview…')}</p>
       :<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div></div>
     {owner&&<PharmacyInvoiceHistory key={receipt.id} shopId={shop.id} invoiceId={receipt.id} revision={receipt.status}/>}
+    {owner&&receipt.status==='POSTED'&&<RetailPaymentCorrection key={'retail-correction-'+receipt.id} shopId={shop.id} invoiceId={receipt.id} language={language}/>}
     <BluetoothPrinterControls bill={receipt} paper={printPaper} template={printTemplate} connection={bluetoothPrinter} onChangeConnection={setBluetoothPrinter}
       canvas={thermalReceipt.canvas} previewReady={!thermalReceipt.thermal||thermalReceipt.ready}/>
     <div className="modal-actions"><button className="secondary" onClick={()=>setReceipt(null)}>{t('common.close')}</button>{owner&&receipt.status==='POSTED'&&<button className="danger-btn" onClick={voidBill}>{t('app.void')}</button>}{receipt.refundAllowed&&subscriptionCanBill(shop)&&<button className="danger-btn" onClick={()=>setRefundOpen(true)}>{t('app.recordRefund')}</button>}<button className="primary" disabled={thermalReceipt.thermal&&!thermalReceipt.ready} onClick={()=>window.print()}><Printer size={16}/>{t('app.print')}</button>{view==='billing'&&<button className="secondary" onClick={reset}>{t('app.nextBill')}</button>}</div></div></div>}

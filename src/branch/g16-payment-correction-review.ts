@@ -9,7 +9,7 @@ export const correctionReviewInput=input;
 export const correctionWithdrawInput=z.strictObject({reason:z.string().trim().min(8).max(300)});
 export const correctionRecordInput=input.extend({snapshotDigest:z.string().regex(/^[a-f0-9]{64}$/),reviewOnly:z.literal(true)});
 type Input=z.infer<typeof input>;
-type Invoice={id:string;status:string;paid:string;total:string;credit:string;refund:string;collected:string;coverage:boolean;updatedAt:string;branchId:string|null};
+type Invoice={id:string;status:string;paid:string;total:string;credit:string;refund:string;collected:string;coverage:boolean;updatedAt:string;branchId:string|null;trackedOrder:boolean;cashierUserId:string;createdAt:string};
 type Payment={id:string;method:string;amount:string;allocated:string;corrected:string;correctionReviewId:string|null;correctionPairedId:string|null;branchId:string|null;receivedAt:string|null;reference:string|null;receivedBy:string|null};
 
 /** Owner evidence review only. No adjustment of payment, return, invoice,
@@ -24,11 +24,12 @@ export async function previewPaymentCorrectionTx(tx:PoolClient,p:G16Principal,in
  // Acquire the invoice lock in a separate statement before reading totals.
  // At READ COMMITTED the subsequent query sees concurrent committed payments.
  if(lock){
-  const locked=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order FOR UPDATE',[shop,invoiceId]);
+  const locked=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shop,invoiceId]);
   if(!locked.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
  }
  const i=(await tx.query<Invoice>(`
  SELECT i.id,i.status,i.paid_minor::text paid,i.total_minor::text total,i.issue_branch_id AS "branchId",
+ i.tracked_order AS "trackedOrder",i.cashier_user_id AS "cashierUserId",i.created_at::text AS "createdAt",
  i.updated_at::text AS "updatedAt",
  (COALESCE((SELECT sum(r.credit_minor) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0)
  +COALESCE((SELECT sum(r.credit_minor) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id),0))::text credit,
@@ -39,7 +40,7 @@ export async function previewPaymentCorrectionTx(tx:PoolClient,p:G16Principal,in
  AND NOT EXISTS(SELECT 1 FROM invoice_payments p WHERE p.shop_id=i.shop_id AND p.invoice_id=i.id
    AND (p.method NOT IN('CASH','MANUAL_BANK','MANUAL_MOBILE') OR p.collected_branch_id IS NULL OR p.received_at IS NULL OR p.received_by IS NULL))
  AS coverage
- FROM invoices i WHERE i.shop_id=$1 AND i.id=$2 AND i.tracked_order`,[shop,invoiceId])).rows[0];
+ FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shop,invoiceId])).rows[0];
  if(!i)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
  const source=(await tx.query<Payment>(`
  SELECT p.id,p.method,p.amount_minor::text amount,p.collected_branch_id AS "branchId",p.received_at::text AS "receivedAt",
@@ -56,9 +57,16 @@ export async function previewPaymentCorrectionTx(tx:PoolClient,p:G16Principal,in
  if(i.status!=='POSTED'||!i.branchId||!i.coverage||i.paid!==i.collected||remaining<0n||net<0n||due<0n||refund>credit||credit>total)
   g16Fail('G16_CORRECTION_ORIGINAL_HISTORY_UNSAFE');
  if(requested>remaining||requested>net)g16Fail('G16_CORRECTION_EXCEEDS_ORIGINAL_PAYMENT',422);
+ // An immediate POS sale is already fulfilled/fully paid: allow only equal-value
+ // recorded CASH↔manual method reclassification, never create an uncollectable debt.
+ if(!i.trackedOrder&&(!body.targetMethod||
+   (source.method!=='CASH'&&body.targetMethod!=='CASH')||paid!==total||refund!==0n||credit!==0n||
+   source.branchId!==i.branchId||source.receivedBy!==i.cashierUserId||!source.receivedAt||
+   new Date(source.receivedAt).getTime()<new Date(i.createdAt).getTime()))
+   g16Fail('G16_RETAIL_CASH_METHOD_ONLY',409);
  if(body.targetMethod&&(!['CASH','MANUAL_BANK','MANUAL_MOBILE'].includes(source.method)||body.targetMethod===source.method))
   g16Fail('G16_RECLASS_METHOD_UNSAFE',422);
- const review={invoiceId,paymentId:source.id,sourceMethod:source.method,sourceBranchId:source.branchId,sourceRecordedAt:source.receivedAt,
+ const review={invoiceId,invoiceType:i.trackedOrder?'TRACKED' as const:'IMMEDIATE_RETAIL' as const,paymentId:source.id,sourceMethod:source.method,sourceBranchId:source.branchId,sourceRecordedAt:source.receivedAt,
   originalPaymentMinor:source.amount,remainingSourceMinor:String(remaining),requestedMinor:body.amountMinor,currentDueMinor:String(due),
   hypotheticalDueMinor:String(body.targetMethod?due:due+requested),hypotheticalNetCollectedMinor:String(body.targetMethod?net:net-requested),
   ...(body.targetMethod?{targetMethod:body.targetMethod}:{}),
@@ -81,7 +89,7 @@ export async function recordPaymentCorrectionReviewTx(tx:PoolClient,p:G16Princip
 export async function withdrawPaymentCorrectionReviewTx(tx:PoolClient,p:G16Principal,invoiceId:string,reviewId:string,body:z.infer<typeof correctionWithdrawInput>){
  const shop=p.actor.shopId;
  await g16PrincipalTx(tx,p,true);
- const locked=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order FOR UPDATE',[shop,invoiceId]);
+ const locked=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shop,invoiceId]);
  if(!locked.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
  const original=(await tx.query('SELECT id,detail FROM audit_events WHERE shop_id=$1 AND target_id=$2 AND id=$3 AND action=\'ORDER_PAYMENT_CORRECTION_REVIEW_REQUESTED\'',[shop,invoiceId,reviewId])).rows[0];
  if(!original)g16Fail('G16_CORRECTION_REVIEW_NOT_FOUND',404);
@@ -96,7 +104,7 @@ export async function withdrawPaymentCorrectionReviewTx(tx:PoolClient,p:G16Princ
 }
 export async function listPaymentCorrectionReviewsTx(tx:PoolClient,p:G16Principal,invoiceId:string){
  await g16PrincipalTx(tx,p,true);
- const found=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 AND tracked_order',[p.actor.shopId,invoiceId]);
+ const found=await tx.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2',[p.actor.shopId,invoiceId]);
  if(!found.rowCount)g16Fail('G16_CORRECTION_INVOICE_NOT_FOUND',404);
  const rows=await tx.query(`SELECT a.id AS "reviewId",a.created_at AS "recordedAt",a.user_id AS "actorId",a.detail,
  w.id AS "withdrawalId",w.created_at AS "withdrawnAt",w.detail->>'reason' AS "withdrawalReason",

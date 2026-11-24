@@ -24,6 +24,7 @@ import {returnFullTrackedOrder} from './order-full-return-repository.js';
 import {returnPartialTrackedOrder} from './order-partial-return-repository.js';
 import {correctionReviewInput,correctionRecordInput,correctionWithdrawInput,previewPaymentCorrectionTx,recordPaymentCorrectionReviewTx,listPaymentCorrectionReviewsTx,withdrawPaymentCorrectionReviewTx,postOriginalNonCashPaymentCorrectionTx,postOriginalManualMethodReclassificationTx,postOriginalCashPaymentAdjustmentTx} from './branch/g16-payment-correction-review.js';
 import {resolveTrackedRefundAllocationTx} from './branch/g16-tracked-refund-allocation.js';
+import {immediateCashCorrectionSourcesTx} from './branch/g16-immediate-correction-sources.js';
 import {previewPartialTrackedReturn} from './order-partial-return-preview.js';
 import {scopedTx} from './db.js';
 import {assertG16OriginalStockFlowSupportedTx} from './branch/g16-stock-compatibility.js';
@@ -106,6 +107,14 @@ async function mutate<T extends object>(
   catch(e){return databaseError(e);}
 }
 export function registerOrderDeliveryRoutes(app:FastifyInstance,deps:OrderRouteDeps):void{
+  // One original correction workflow for both tracked orders and immediate retail.
+  // The owner reads source candidates; the original restricted writer validates posting.
+  app.get('/api/shops/:shopId/bills/:invoiceId/cash-correction-sources',async(req,reply)=>{
+    const {shopId,invoiceId}=invoiceParams.parse(req.params);
+    const actor=await authenticate(req,shopId,deps,true,false),principal=originalPrincipal(req,actor);
+    if(!principal||!g16RuntimeEnabled())return orderFail('G16_RETAIL_CORRECTION_NOT_READY','Original finance source unavailable',409);
+    return reply.header('cache-control','private, no-store').send(await orderRead(actor,tx=>immediateCashCorrectionSourcesTx(tx,principal,invoiceId)));
+  });
   app.post('/api/shops/:shopId/orders/:invoiceId/payment-correction-review/preview',async(req,reply)=>{
     const {shopId,invoiceId}=invoiceParams.parse(req.params);
     const actor=await authenticate(req,shopId,deps,true,true),principal=originalPrincipal(req,actor);
