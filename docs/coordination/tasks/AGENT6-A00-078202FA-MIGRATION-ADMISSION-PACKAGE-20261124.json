@@ -1,0 +1,1584 @@
+{
+  "schemaVersion": 1,
+  "repo": "rahmatullahboss/ozzyl-billing-saas",
+  "exactA00Sha": "078202fa4bf704398343689b1052f10da1eda169",
+  "decision": "ADMISSION_HOLD",
+  "productionSqlAuthorized": false,
+  "producer": "Agent 6 independent SHA/hash/lineage verifier",
+  "approvals": {
+    "a00ForwardMigration": false,
+    "agent5FinalGo": false,
+    "agent2WarrantyFinalDependencies": false,
+    "allInstalledHistories": false,
+    "physicalOperatorDevice": false,
+    "pairedBackupRecovery": false
+  },
+  "registeredHistory": {
+    "count": 87,
+    "immutable": true,
+    "files": [
+      {
+        "ordinal": 1,
+        "filename": "001_init.sql",
+        "sha256": "0959763658bb8dffac2da20b9c7a9e3878beb1d959064e5f48896eee27a884d3",
+        "bytes": 6146
+      },
+      {
+        "ordinal": 2,
+        "filename": "002_platform.sql",
+        "sha256": "67bb9c8f994ee0ee2009f661bf98beba0cc00e137e2ecf42a9fac0025fdbae2f",
+        "bytes": 1307
+      },
+      {
+        "ordinal": 3,
+        "filename": "003_identity.sql",
+        "sha256": "ba56b60556a17b606536a92caacf12dd1257b5393fca03afb728c5ec3e39cac4",
+        "bytes": 1196
+      },
+      {
+        "ordinal": 4,
+        "filename": "005_catalog_receipts.sql",
+        "sha256": "5d6fb292fcf0efe35c3e7e799db2dcec1c296d62237ba58b127bb247af8a147f",
+        "bytes": 1910
+      },
+      {
+        "ordinal": 5,
+        "filename": "006_stock_barcodes.sql",
+        "sha256": "36497b975e02dd9e02fb8205b5bf0e743329b7fe8293edf7ee74dd011477ec38",
+        "bytes": 4754
+      },
+      {
+        "ordinal": 6,
+        "filename": "007_invoice_templates.sql",
+        "sha256": "b7967183d654d04814f7a3a41cdee5ee37cf125f3e46b232d82d4c718e497717",
+        "bytes": 462
+      },
+      {
+        "ordinal": 7,
+        "filename": "008_subscription_control.sql",
+        "sha256": "3a3cd52f12b79986114cedad785104ca6e4d9b4eb1bb48807f6e62f3a2f032a2",
+        "bytes": 3243
+      },
+      {
+        "ordinal": 8,
+        "filename": "009_google_identity.sql",
+        "sha256": "fde2d01501cd64f12722ed91289f7e6968edf6fcaf6e57e09c0b20e558a633af",
+        "bytes": 1578
+      },
+      {
+        "ordinal": 9,
+        "filename": "010_expense_management.sql",
+        "sha256": "02824d4db432cb4474647b7d1d9d8beaad20aa2e8302e77f72292ff5056db4d0",
+        "bytes": 4751
+      },
+      {
+        "ordinal": 10,
+        "filename": "011_retail_catalog.sql",
+        "sha256": "3850fe5bd8eab7454e3508ff848a344859a57b86c5e6031836735921fe2a7258",
+        "bytes": 2784
+      },
+      {
+        "ordinal": 11,
+        "filename": "012_product_media.sql",
+        "sha256": "6eb232724bb6a952b49f9d557c9f18ee290540c1140a7fae128643891a7af91f",
+        "bytes": 3162
+      },
+      {
+        "ordinal": 12,
+        "filename": "013_stock_intelligence.sql",
+        "sha256": "76d00861ce295b1805e467f279892bdbf9d604834e9333a5832681a057d8b4b6",
+        "bytes": 2208
+      },
+      {
+        "ordinal": 13,
+        "filename": "014_audit_ip.sql",
+        "sha256": "2b13325ef01481e86b239963ad903e36eb488d366033560657c5f241a9d7ed4a",
+        "bytes": 862
+      },
+      {
+        "ordinal": 14,
+        "filename": "015_refund_records.sql",
+        "sha256": "b807608053788a7294280313f5e95e9b44870d22a1bd5596f0749c629adce512",
+        "bytes": 3626
+      },
+      {
+        "ordinal": 15,
+        "filename": "016_tax_policy.sql",
+        "sha256": "cfcb9f9d357c672caa5ad46244ebc633514e1bb8841fbed1aa9f5a17180d29f4",
+        "bytes": 2535
+      },
+      {
+        "ordinal": 16,
+        "filename": "020_print_profile.sql",
+        "sha256": "381ebef67caa91479773d7314282f7670b974e88d1c820db23edf8e5e8a58f7c",
+        "bytes": 1756
+      },
+      {
+        "ordinal": 17,
+        "filename": "021_invoice_discount.sql",
+        "sha256": "08fe22399d2df6e1ab4e6b944ae34b4ccd607ac4c19ea148ee803063c56af2b4",
+        "bytes": 1047
+      },
+      {
+        "ordinal": 18,
+        "filename": "022_customer_management.sql",
+        "sha256": "721796d84a93c2cc8c5c99fd89b5b2d745172a0c8d02d5f81541661e9221774d",
+        "bytes": 2094
+      },
+      {
+        "ordinal": 19,
+        "filename": "023_order_delivery_credit.sql",
+        "sha256": "695ede8305585de5e9e9dcc55933b36e125867fd633500865603b48f77752eae",
+        "bytes": 12617
+      },
+      {
+        "ordinal": 20,
+        "filename": "024_invoice_counter_rls.sql",
+        "sha256": "f681b4a8159f14405edb0ed60c862f7220ab0bab4495da0a484c32642dbdac7e",
+        "bytes": 767
+      },
+      {
+        "ordinal": 21,
+        "filename": "025_tracked_order_returns.sql",
+        "sha256": "f40994c67604d9f1296281887492999e4f824c985ac445cab722edd89b99844d",
+        "bytes": 2453
+      },
+      {
+        "ordinal": 22,
+        "filename": "026_tracked_full_return_safety.sql",
+        "sha256": "8b20924296faafc7bf9ccb17b21d723c7b149d2d3317eca644a0c5d4c1472d36",
+        "bytes": 2963
+      },
+      {
+        "ordinal": 23,
+        "filename": "027_tracked_partial_return_events.sql",
+        "sha256": "064050ca7a8ab91f63d581dda806e40f274afc82a3737eb5219f404717a7562c",
+        "bytes": 5513
+      },
+      {
+        "ordinal": 24,
+        "filename": "028_catalog_sku_normalized_unique.sql",
+        "sha256": "0213c354c0fa6e58bf7eadae2f2acf708c7918fc0336df9b8ccb10a5460fcdfa",
+        "bytes": 712
+      },
+      {
+        "ordinal": 25,
+        "filename": "029_catalog_measured_units.sql",
+        "sha256": "ea75c262d15caca8a0fee1495502c2ae25062203fb4a6edcb74e4c4952c4c1e1",
+        "bytes": 1675
+      },
+      {
+        "ordinal": 26,
+        "filename": "030_supplier_purchase_drafts.sql",
+        "sha256": "448a1808589973567bb1eae4337e7be02d795531ea4bd7cba78139968f4b0dec",
+        "bytes": 5079
+      },
+      {
+        "ordinal": 27,
+        "filename": "031_label_print_preferences.sql",
+        "sha256": "b165ddf4278745367f0c436a2b120d2ea6aa99c9d886286b7bdf361d7515290a",
+        "bytes": 293
+      },
+      {
+        "ordinal": 28,
+        "filename": "032_purchase_goods_receiving.sql",
+        "sha256": "acc2e702447924df7bfb3f221efad4d16bcdfc17de15d8ce5d9c78ef4c6beb8f",
+        "bytes": 4112
+      },
+      {
+        "ordinal": 29,
+        "filename": "033_purchase_supplier_payables.sql",
+        "sha256": "b44e753b8432eb98c0d2859d554ac8ca70e56c6b66f1ae0e72dd3c0605376b53",
+        "bytes": 2734
+      },
+      {
+        "ordinal": 30,
+        "filename": "034_walkin_full_paid_policy.sql",
+        "sha256": "9a502a4ed0ebcdc168d44977d62c97581e1d856a46c6b9d5cdaefac1ff703986",
+        "bytes": 430
+      },
+      {
+        "ordinal": 31,
+        "filename": "035_purchase_supplier_returns.sql",
+        "sha256": "3e07bc04a6ff207b960df70fb89b0a5e63392dd4d02422b4aa85bfd3a51305dc",
+        "bytes": 3539
+      },
+      {
+        "ordinal": 32,
+        "filename": "036_cashier_drawer_shifts.sql",
+        "sha256": "9f8412b49e6879b1787de862892619ae33ed515f85cc21250cf74312d260c82a",
+        "bytes": 6704
+      },
+      {
+        "ordinal": 33,
+        "filename": "037_cash_drawer_source_guard.sql",
+        "sha256": "801160711d03e8a1608167e69bd5fec779d4f0b0820cc7c2df59e1f9605c9dd2",
+        "bytes": 2101
+      },
+      {
+        "ordinal": 34,
+        "filename": "038_physical_cash_refund_evidence.sql",
+        "sha256": "861bf493c9f9e6f99114c0b22056272ee5c93b2841988bb5aaeeaafec8eb3415",
+        "bytes": 13831
+      },
+      {
+        "ordinal": 35,
+        "filename": "039_supplier_paid_return_receivables.sql",
+        "sha256": "f665fd7d109bcaf35cdd756bbf0021a74a03c07e71f8983843cfe21708dbac55",
+        "bytes": 12690
+      },
+      {
+        "ordinal": 36,
+        "filename": "040_dealer_control_plane.sql",
+        "sha256": "d155d597cdb676d5bb550a2fa09f8ca2dacbcb19bd968d4a90f7aab334d90308",
+        "bytes": 14156
+      },
+      {
+        "ordinal": 37,
+        "filename": "041_manual_subscription_evidence.sql",
+        "sha256": "8e3d57925f4b27d8a2e569edc8218c1d0208df7f8566100ca5285d7519eeb97f",
+        "bytes": 3283
+      },
+      {
+        "ordinal": 38,
+        "filename": "042_manual_saas_finance_attestations.sql",
+        "sha256": "ba904d4b169e7ee6788bcc6e6c20a29249c71e097901aff37518634232c547fb",
+        "bytes": 4932
+      },
+      {
+        "ordinal": 39,
+        "filename": "043_manual_saas_subscription_allocation_candidates.sql",
+        "sha256": "3b10873eee53cf0c9bc95f318e6a3f8461bd49002beda9596cbb71098174f726",
+        "bytes": 3769
+      },
+      {
+        "ordinal": 40,
+        "filename": "044_dealer_commission_eligibility_previews.sql",
+        "sha256": "a7be8e8ff67a0c2c62054393273d3447c8972bb4d699a04f8f1e43d37fcc8829",
+        "bytes": 4335
+      },
+      {
+        "ordinal": 41,
+        "filename": "045_manual_saas_settlement_clearing_candidates.sql",
+        "sha256": "4c668ebabe3750036e94f3d144f4cf11167f39f71f7a3a4ea60884231bd2b77a",
+        "bytes": 5203
+      },
+      {
+        "ordinal": 42,
+        "filename": "046_owner_certified_manual_saas_receipts.sql",
+        "sha256": "0c04a646184017c3dbd3cfed01447689aed22d0a77a5cef9bf999af826553a4d",
+        "bytes": 7179
+      },
+      {
+        "ordinal": 43,
+        "filename": "047_owner_certified_manual_saas_refunds.sql",
+        "sha256": "9775cfd031054005593929542288e0d3ba50521d71207b02eb84251d0a1de4bf",
+        "bytes": 6317
+      },
+      {
+        "ordinal": 44,
+        "filename": "048_owner_approved_saas_entitlements.sql",
+        "sha256": "0fe05a16775ffdc9487d88fa6dd8fc225d0e663663c87d4c893847244a182dad",
+        "bytes": 7600
+      },
+      {
+        "ordinal": 45,
+        "filename": "049_saas_refund_review_case_intake.sql",
+        "sha256": "86fc3a6c3f6f4591cc92eee795306e586440e6e71f912492cc0e94fe3a8a06a8",
+        "bytes": 3630
+      },
+      {
+        "ordinal": 46,
+        "filename": "050_saas_settlement_proof_requests.sql",
+        "sha256": "36e0c65f4da161e0c7d3734a4625e0cf232438d36c92cf72b64ee5bfc25821aa",
+        "bytes": 3393
+      },
+      {
+        "ordinal": 47,
+        "filename": "051_saas_settlement_evidence_intake.sql",
+        "sha256": "a619511be8d4ae544e18f1871e44edab24db95ad9f544e21ebc0edbd5413fedc",
+        "bytes": 5435
+      },
+      {
+        "ordinal": 48,
+        "filename": "052_saas_settlement_evidence_independent_review.sql",
+        "sha256": "d185f2f0763e22acd71871f0391ce874c96fc4ffedc527bbe1c45aa4a2a8c920",
+        "bytes": 4847
+      },
+      {
+        "ordinal": 49,
+        "filename": "053_saas_provider_auth_risk_readiness.sql",
+        "sha256": "7346d552731338c513834d1b419fccf4bb3b402209f34b5b4dec3edd695bbddc",
+        "bytes": 2666
+      },
+      {
+        "ordinal": 50,
+        "filename": "054_marketing_consent_events.sql",
+        "sha256": "9d2942511dd37f873ef6eb22a53db3d4743c7321fb12e22bedec10fd2a9b4ab1",
+        "bytes": 4246
+      },
+      {
+        "ordinal": 51,
+        "filename": "055_cogs_evidence_sidecar.sql",
+        "sha256": "79fc69819beba4a3a223c3819c864a1096a42689a4599d7fc4871742b93499c2",
+        "bytes": 19122
+      },
+      {
+        "ordinal": 52,
+        "filename": "056_dealer_platform_acl_lockdown.sql",
+        "sha256": "368d9d02d80b6cab49ae68cae95d01f033c0efae85faf2fd78637592ed9e49bd",
+        "bytes": 7931
+      },
+      {
+        "ordinal": 53,
+        "filename": "057_dealer_platform_dedicated_role.sql",
+        "sha256": "4539eb816821017692b3f781dddd10337e6d716a53133cccb6ae6cb3ab51d0b1",
+        "bytes": 6637
+      },
+      {
+        "ordinal": 54,
+        "filename": "058_dealer_verified_identity_lock.sql",
+        "sha256": "88815e1a9f5e470b8fac9c5c7e43bba769132a8720161b1f097b320694a6f432",
+        "bytes": 797
+      },
+      {
+        "ordinal": 55,
+        "filename": "059_marketing_consent_authority_row_locks.sql",
+        "sha256": "831e7b92f7341a3dedbad2a00488c8b8106d533137f234e773c709372718aafa",
+        "bytes": 4054
+      },
+      {
+        "ordinal": 56,
+        "filename": "060_marketing_consent_generic_writer_lockdown.sql",
+        "sha256": "02e495fa787d64cb7ed41c0fb447fff7765f16061fd197f70a46393f6e89c51b",
+        "bytes": 1983
+      },
+      {
+        "ordinal": 57,
+        "filename": "061_auth_session_writer_boundary.sql",
+        "sha256": "9f49e7077be58eb06465d768421736a1a9c99496acc5cfee53ae36f4fb284df5",
+        "bytes": 2170
+      },
+      {
+        "ordinal": 58,
+        "filename": "062_auth_identity_control_acl_lockdown.sql",
+        "sha256": "714a68e8e9a5ea0484edd6bcea4cb8d872c7cde2f26a9dcbc9e9fb24b43f1730",
+        "bytes": 5695
+      },
+      {
+        "ordinal": 59,
+        "filename": "063_consent_authenticated_writer.sql",
+        "sha256": "640394b9117e27773fe9d37e80b789eb7cf0952cf4cbc8b95901028246c04743",
+        "bytes": 2385
+      },
+      {
+        "ordinal": 60,
+        "filename": "064_membership_row_lock_anchor.sql",
+        "sha256": "e66ef654498feaab4396531950c20884c43871c23aeeadd44b9ee63724ed4672",
+        "bytes": 1259
+      },
+      {
+        "ordinal": 61,
+        "filename": "065_g11_coupon_financial_ledger.sql",
+        "sha256": "6eb09bfc6e04c4f671093dc115ab3ba78341c6f59f471288eb51d6b1a65048e6",
+        "bytes": 20377
+      },
+      {
+        "ordinal": 62,
+        "filename": "066_storefront_requests.sql",
+        "sha256": "b8c4b09612a12059a476c982810cfeaaedd84a3dffef66b34ec9f4300c85fae3",
+        "bytes": 2979
+      },
+      {
+        "ordinal": 63,
+        "filename": "067_warranty_management.sql",
+        "sha256": "67d687a16ad354fd2ee7c85fddf8e7b824a19f68903ec82b5792c79ba2e28a96",
+        "bytes": 10548
+      },
+      {
+        "ordinal": 64,
+        "filename": "068_g07_cycle_count.sql",
+        "sha256": "2025c7fb98bec9061420ec00d650c6cff570ad4ac9648be91b2b6e0b96bc241b",
+        "bytes": 6638
+      },
+      {
+        "ordinal": 65,
+        "filename": "069_g08_product_variants.sql",
+        "sha256": "9ce31c0d78b485a53e95d4a05e407d3c42139b110bdaf1fd159df54f3e62e580",
+        "bytes": 6240
+      },
+      {
+        "ordinal": 66,
+        "filename": "080_product_manufacturer_barcode_aliases.sql",
+        "sha256": "4102f2c7ceac19100456561e32d7e5019b44dd25c2d9dfbffc26af71807f1df9",
+        "bytes": 1283
+      },
+      {
+        "ordinal": 67,
+        "filename": "081_retail_smart_pack_groups.sql",
+        "sha256": "4453b4c2e62cbfbf2406fb00c52150e62d07d328fb9a3ba1b3dea67c0b04836a",
+        "bytes": 2619
+      },
+      {
+        "ordinal": 68,
+        "filename": "082_storefront_courier.sql",
+        "sha256": "d99153fc0b2eaf38744b9e9b805c6e17d60deb4abbf4538a5a1311a5dc2d3169",
+        "bytes": 3480
+      },
+      {
+        "ordinal": 69,
+        "filename": "083_storefront_custom_domains.sql",
+        "sha256": "60026b42648333940fa514d61e7602cb969ef9a677f9c18dea23ad1f447402c0",
+        "bytes": 15743
+      },
+      {
+        "ordinal": 70,
+        "filename": "084_merchant_pathao_courier.sql",
+        "sha256": "9c2f13b9e1f919cf1f39a4859418364bc611f1936fa21004f22eb7744aba7f82",
+        "bytes": 2445
+      },
+      {
+        "ordinal": 71,
+        "filename": "085_courier_environment_evidence.sql",
+        "sha256": "6983f9b3cbe7cc9c1c9465633cec628d30091c90968bde5c335142bef11a57f1",
+        "bytes": 547
+      },
+      {
+        "ordinal": 72,
+        "filename": "086_auth_session_delete_lockdown.sql",
+        "sha256": "1b8bb4f1f63a3a95222c2c9d714232fcbccc145f92481b89e2eeada3fc920d95",
+        "bytes": 2472
+      },
+      {
+        "ordinal": 73,
+        "filename": "087_product_selling_unit_profiles.sql",
+        "sha256": "68c8714352479018758613feb91b726c372b07a933bcf298df620f5ca8fe5de5",
+        "bytes": 15072
+      },
+      {
+        "ordinal": 74,
+        "filename": "088_invoice_selling_unit_snapshots.sql",
+        "sha256": "cb7cc252b4e3252222ae2bed9c6f0b39d672fd83a4579cef029639ed6653da31",
+        "bytes": 4067
+      },
+      {
+        "ordinal": 75,
+        "filename": "089_physical_pack_allocations.sql",
+        "sha256": "7f510f908b9c4d3af3ea95d381937b46954a8470fb0358be374cacf01f185a0e",
+        "bytes": 12529
+      },
+      {
+        "ordinal": 76,
+        "filename": "090_mixed_bundle_invoice_snapshots.sql",
+        "sha256": "c85fb4b44840e0265a9c9c187d6b99a61ef37027263940588bb3e52610d6ae2f",
+        "bytes": 8736
+      },
+      {
+        "ordinal": 77,
+        "filename": "091_scale_plu_weight_checkout.sql",
+        "sha256": "8be7b711bba7d191a036ce7aeb630bbcdc322e69489700c059cb7560361aa7f2",
+        "bytes": 5740
+      },
+      {
+        "ordinal": 78,
+        "filename": "092_pharmacy_batch_custody.sql",
+        "sha256": "2fffc9404aec8c0bf996d40b2142b569f7e2997e134eaf2ce5983151747c2384",
+        "bytes": 19545
+      },
+      {
+        "ordinal": 79,
+        "filename": "093_pharmacy_supplier_grn_custody.sql",
+        "sha256": "e1091442c16ee52d64098b90a4457e883608a61d2897c6233227eaf68cad36c8",
+        "bytes": 4882
+      },
+      {
+        "ordinal": 80,
+        "filename": "094_pharmacy_partial_original_return.sql",
+        "sha256": "ac336745c955abb02c228e78f34d21e4ee08cdf29a4d5cad8ba368249150030d",
+        "bytes": 4283
+      },
+      {
+        "ordinal": 81,
+        "filename": "095_showroom_emi.sql",
+        "sha256": "798f2a89904a7a24d730efbc2c26b8b087b78353c129a15410ac75330b86feec",
+        "bytes": 8038
+      },
+      {
+        "ordinal": 82,
+        "filename": "096_customer_invoice_shares.sql",
+        "sha256": "46b25434419af99d88ac4a7ad6e3ca46311550bbf5a3e194cbe527d49bd550d8",
+        "bytes": 2875
+      },
+      {
+        "ordinal": 83,
+        "filename": "097_electronics_serial.sql",
+        "sha256": "5650bab935a97fac139547519b00b2402ef95ae9588b7913b150350dc8a2c522",
+        "bytes": 20273
+      },
+      {
+        "ordinal": 84,
+        "filename": "098_customer_invoice_nonrevoking_links.sql",
+        "sha256": "877e7e0c5d461ea5b798767a6c65329e037920e0ef413b9c0a8a8501cad29746",
+        "bytes": 883
+      },
+      {
+        "ordinal": 85,
+        "filename": "099_pos_transactional_sms.sql",
+        "sha256": "f74ff2454f655d6c79fc252cee1b9e519e0361ec035a741b0ba5c7e9bd4a87e1",
+        "bytes": 8981
+      },
+      {
+        "ordinal": 86,
+        "filename": "100_pos_sms_restricted_roles.sql",
+        "sha256": "cddb9ed5c95a48ea179ae1791e6cb5b9f67bd6145daafb116a684cc5cef18fab",
+        "bytes": 6463
+      },
+      {
+        "ordinal": 87,
+        "filename": "101_commerce_shop_capability_authority.sql",
+        "sha256": "a534c3cca44c0f6ff1ceebc30526db634f10a92216276ba07a88c1f3d471789a",
+        "bytes": 10803
+      }
+    ]
+  },
+  "candidateBaseline": {
+    "count": 110,
+    "manifestPath": "docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json",
+    "manifestSha256": "172e0467b0330018886209629897b8146c7dfed335b9b8244aea148780aab7ee",
+    "sourceManifestSha": "73d7015a12d86fbf4dd86a09a3751da18d941eec62cdd19dfa1bfae3efadfe53",
+    "status": "QA_ONLY_NOT_ADMITTED",
+    "files": [
+      {
+        "qaOrder": 1,
+        "path": "sql/candidates/g16_location_runtime_UNNUMBERED.sql",
+        "sha256": "790d535ab83f88e2a34b7bfad68ce929a6855c2fac1be14c16e6c83714d04946",
+        "bytes": 21333,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 2,
+        "path": "sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql",
+        "sha256": "29d7cf657c83ba3648c438d7ffa1425d52c933f0e7d4d822c6fea6ba7025fb0c",
+        "bytes": 14572,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 3,
+        "path": "sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql",
+        "sha256": "f2ab56625e0aef0915a2be155b17b350e3e1e83ba32f120146c1480abe592475",
+        "bytes": 6982,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 4,
+        "path": "sql/candidates/g16_tracked_order_UNNUMBERED.sql",
+        "sha256": "4748489092825784706859a1bb9ed50399a67a4851d2eaf4bcc91ec3a3c604ae",
+        "bytes": 18612,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 5,
+        "path": "sql/candidates/g16_original_grn_UNNUMBERED.sql",
+        "sha256": "3c2a2d00371d57720bbdf64f55b93300ad1eee81b11dfeae15a3a7e5b2e43a4c",
+        "bytes": 7627,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 6,
+        "path": "sql/candidates/g16_opening_certification_UNNUMBERED.sql",
+        "sha256": "550ae0a2d623aea8bfccbfe2d69209d7bebe53b4262e4c5b07bccc1a377fbcfa",
+        "bytes": 5601,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 7,
+        "path": "sql/candidates/serial_p0_physical_membership_UNNUMBERED.sql",
+        "sha256": "242ffe3f65a5741bb28484ea8baa6b8f7b018f16d68c2bd266bb886dffe6690c",
+        "bytes": 14891,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 8,
+        "path": "sql/candidates/a00_mus_serial_piece_counts_UNNUMBERED.sql",
+        "sha256": "1a0165bc7c673ae89fc643a59086bc5cdf6b30961181cbb69afd870ed9ac5048",
+        "bytes": 4431,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 9,
+        "path": "sql/candidates/serial_p0_original_loose_grn_UNNUMBERED.sql",
+        "sha256": "9ec077ce561b0837207cc495c3afb05796c5df0d7b0a89fcb0017c8a72670516",
+        "bytes": 8702,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 10,
+        "path": "sql/candidates/serial_p0_original_sealed_grn_UNNUMBERED.sql",
+        "sha256": "8b4235e00bb3c6ee5b8e58a6fce62d076fa3d32ccd6e97ebbf2472580335361a",
+        "bytes": 13850,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 11,
+        "path": "sql/candidates/serial_p0_pack_operations_UNNUMBERED.sql",
+        "sha256": "4fd2d59f16138de733657f7e4a64555b1334900649edfe84ecdea48f41429051",
+        "bytes": 14651,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 12,
+        "path": "sql/candidates/serial_p0_g16_loose_sale_UNNUMBERED.sql",
+        "sha256": "9c48ca0ba584a473bb999efab3720577c2e9d9df3d060f046bfc5427594cc4f8",
+        "bytes": 16800,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 13,
+        "path": "sql/candidates/g16_certified_opening_activation_UNNUMBERED.sql",
+        "sha256": "15d46d9e5e6a24928f3d26e39a116e90d05a82b7d00519ec2f651d69f2c04a57",
+        "bytes": 3571,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 14,
+        "path": "sql/candidates/g16_original_supplier_return_UNNUMBERED.sql",
+        "sha256": "1640936d1ca82b11ab085c4c61ab01a128cc8ac375efbdc250c65b160d266698",
+        "bytes": 10978,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 15,
+        "path": "sql/candidates/g16_original_cycle_count_UNNUMBERED.sql",
+        "sha256": "76ef4c5d395156345a665a61f30616ccba00705c2961975a7aafa5413997e8f3",
+        "bytes": 8681,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 16,
+        "path": "sql/candidates/g16_paid_unhanded_return_UNNUMBERED.sql",
+        "sha256": "afc2ed7fa09f4f2dd6bdb15b1c8064df00e1e5909aa8e7e0f677fe5f6580c182",
+        "bytes": 11083,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 17,
+        "path": "sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql",
+        "sha256": "59f499ba6128ab2c87e9c9e1d2a2714d6795caf95dcff832aed663568e5b12fe",
+        "bytes": 9606,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 18,
+        "path": "sql/candidates/g16_count_trigger_acl_UNNUMBERED.sql",
+        "sha256": "84f5a67aedd1bc46e7e1c64dd1e3ec46011bd58e2afd3cb398781e44f29946d4",
+        "bytes": 245,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 19,
+        "path": "sql/candidates/g16_original_full_tracked_return_UNNUMBERED.sql",
+        "sha256": "ad017b2e16a7c7f1a6e27cdd16d0e75c846c7bb8e570d0d004c1176ee1ee6d0e",
+        "bytes": 15855,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 20,
+        "path": "sql/candidates/serial_p0_g16_exact_transfer_UNNUMBERED.sql",
+        "sha256": "db57f4ca75e722682cb9d01f99000d71d30ad0bd83587c9bffc1e300736cd817",
+        "bytes": 41757,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 21,
+        "path": "sql/candidates/g16_original_shift_authority_UNNUMBERED.sql",
+        "sha256": "1d21e0016e11fae86993f5fa227d907789b5be4d01244863749ad37ee004c097",
+        "bytes": 6905,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 22,
+        "path": "sql/candidates/serial_p0_sealed_invoice_groups_UNNUMBERED.sql",
+        "sha256": "454fe55b81c1c1f6fc3185ff248c60888bdbf67a078c36f600faedc41852ad0a",
+        "bytes": 14941,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 23,
+        "path": "sql/candidates/serial_p0_sealed_sale_transfer_compat_UNNUMBERED.sql",
+        "sha256": "3eebdcd08b108e3d61cfcad64fa99656dd573534869e1423123f31088d976417",
+        "bytes": 25917,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 24,
+        "path": "sql/candidates/serial_p0_sealed_full_tracked_return_UNNUMBERED.sql",
+        "sha256": "e56d8d49189eef582a524dfd97eae0dea82401f6265cfbb1481c2eea99296543",
+        "bytes": 47654,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 25,
+        "path": "sql/candidates/serial_p0_sealed_return_reclass_UNNUMBERED.sql",
+        "sha256": "542c4413aaa638a1ee6307818033f01ee26fa7e039ce3a510978ca6e9e2cdf6f",
+        "bytes": 13082,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 26,
+        "path": "sql/candidates/serial_p0_sealed_paid_unhanded_return_UNNUMBERED.sql",
+        "sha256": "64c3a24a74dce32f7664ac9a75035ca45bd74de2a8ff4b30122ceb8a2999654b",
+        "bytes": 14813,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 27,
+        "path": "sql/candidates/serial_p0_g16_exact_full_return_UNNUMBERED.sql",
+        "sha256": "c382e350e691b620da5e393291ae48f0e28f8c39950191db33fbefd97a771f97",
+        "bytes": 41382,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 28,
+        "path": "sql/candidates/serial_p0_g16_exact_supplier_return_UNNUMBERED.sql",
+        "sha256": "e13c2c8f62678403c88fe5483d394136c5c4e57673f344e3f3ab75801ddc82eb",
+        "bytes": 37501,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 29,
+        "path": "sql/candidates/serial_p0_g16_quarantine_release_UNNUMBERED.sql",
+        "sha256": "3041cea04ed1ee617f84e6fe8140b731101fffad0cd6fd0dcc695e7972a16bab",
+        "bytes": 30523,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 30,
+        "path": "sql/candidates/g16_original_partial_tracked_return_UNNUMBERED.sql",
+        "sha256": "769c45b8321ec95e6463c747b0ed64d183d8a68cee1709db4c4bc95748ac3061",
+        "bytes": 18802,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 31,
+        "path": "sql/candidates/g16_original_supplier_cash_settlement_UNNUMBERED.sql",
+        "sha256": "a90723b57014dddcc894f4dbee8a9e0afce3a292b2bcb3ca7e4893b9c215ce64",
+        "bytes": 9251,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 32,
+        "path": "sql/candidates/g16_pcs_quarantine_UNNUMBERED.sql",
+        "sha256": "0df2885c826dbdbc1bbe376d36b30f7956f32b44d9691331967ec1adf7c5b1e0",
+        "bytes": 2260,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 33,
+        "path": "sql/candidates/serial_p0_combined_return_custody_UNNUMBERED.sql",
+        "sha256": "7f180763ac5d7b1be05ce07112737ebf6c80b19138dc9dbc83009749c7333be9",
+        "bytes": 48673,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 34,
+        "path": "sql/candidates/g16_original_manual_cash_adjustment_UNNUMBERED.sql",
+        "sha256": "6b67d984fe23b6b4f213115c9cd576ea039f80efd2ab14a41a3ece3113106bfc",
+        "bytes": 6051,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 35,
+        "path": "sql/candidates/g16_original_multilocation_return_UNNUMBERED.sql",
+        "sha256": "65964edae9a76427c72a17229210c79d8eb83c47b16df47be5e604503b4f4816",
+        "bytes": 16617,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 36,
+        "path": "sql/candidates/g16_original_reservation_expiry_UNNUMBERED.sql",
+        "sha256": "18a5527874d7a70dc89d607a42a5690a74237f04765b0d4439d3fb217c73c21a",
+        "bytes": 4742,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 37,
+        "path": "sql/candidates/serial_p0_canonical_mixed_returns_UNNUMBERED.sql",
+        "sha256": "fe2bcfbf0a6019de6f9fed7eb4452d61c77dbfcbbecec92ed0cd8336908b7675",
+        "bytes": 76556,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 38,
+        "path": "sql/candidates/serial_p0_exact_partial_return_UNNUMBERED.sql",
+        "sha256": "f8439eabd29d562653db67a0d5d53b528c9425a1b62ac274859857f20e937541",
+        "bytes": 89582,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 39,
+        "path": "sql/candidates/a00_exact_partial_nonstock_compat_UNNUMBERED.sql",
+        "sha256": "fef1c83cdc59d5d1f97a38a077b69370b48f09f33674e5cdc0f945d432eb6f2b",
+        "bytes": 49528,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 40,
+        "path": "sql/candidates/serial_p0_g16_warranty_repair_UNNUMBERED.sql",
+        "sha256": "b43505e4355e63ab9b019dd52aa0c8509adde51530061023a0b5957e8c32a1e5",
+        "bytes": 11475,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 41,
+        "path": "sql/candidates/a00_nonstock_disposition_compat_UNNUMBERED.sql",
+        "sha256": "265141be481c9d5cfdca5bb55c310d92f39a225cb2b1748012082523eb512adc",
+        "bytes": 8056,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 42,
+        "path": "sql/candidates/g16_original_return_payment_allocation_UNNUMBERED.sql",
+        "sha256": "fa78b8383efa22b811651b69870df9d46372052872e006df74c1b4eb099ea489",
+        "bytes": 7931,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 43,
+        "path": "sql/candidates/g16_original_pcs_disposal_UNNUMBERED.sql",
+        "sha256": "d886d0fdf5e1ca5ada8e04711aafaca4b0c406884874ba92acb902ef050c3e49",
+        "bytes": 10909,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 44,
+        "path": "sql/candidates/g16_closed_reservation_proof_read_UNNUMBERED.sql",
+        "sha256": "a4aae2cab72ac13ac05a411b35bab3eee8c6e8a974d78053ed87ca35dbefc163",
+        "bytes": 537,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 45,
+        "path": "sql/candidates/serial_p0_immediate_refund_UNNUMBERED.sql",
+        "sha256": "c14be9ae10c8dc3d8e929894d0bd46ecdf32483972be660a307033fab25ff57c",
+        "bytes": 81368,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 46,
+        "path": "sql/candidates/serial_p0_joint_stock_disposal_UNNUMBERED.sql",
+        "sha256": "972e20071c356fc777121c060e76f062f49e2ba6c648e00bfd28f9e57e974147",
+        "bytes": 61259,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 47,
+        "path": "sql/candidates/a00_immediate_refund_stock_disposal_compat_UNNUMBERED.sql",
+        "sha256": "282d3b58159baea5e4a40abde8e5f37262728e2d4d933471ac0e97fe1d7e488e",
+        "bytes": 46286,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 48,
+        "path": "sql/candidates/serial_p0_whole_pack_supplier_return_UNNUMBERED.sql",
+        "sha256": "cb47b218d071ead36a8978a6af3cd160d605a27e238efd02530d5ad601ee1f92",
+        "bytes": 76643,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 49,
+        "path": "sql/candidates/a00_pack_supplier_stock_custody_compat_UNNUMBERED.sql",
+        "sha256": "1b98d976de28a0a7503c1a06d836299ab9af2b318e45ca796c1a0cb2411c8c49",
+        "bytes": 36484,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 50,
+        "path": "sql/candidates/g16_authorization_helper_least_privilege_UNNUMBERED.sql",
+        "sha256": "344c32b9e7120a2582fe08bf1831ca597c36070e7c4755a0dceb017ae0715106",
+        "bytes": 6594,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 51,
+        "path": "sql/candidates/g16_owner_authorized_auto_expiry_UNNUMBERED.sql",
+        "sha256": "461b659773b0d9dd221c1637271ec68b9c4d7a32bda913ab460cdf271eac0823",
+        "bytes": 33734,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 52,
+        "path": "sql/candidates/g16_expiry_worker_scope_retry_UNNUMBERED.sql",
+        "sha256": "6234de8d23f99715c17dee480618908a9b237ca7dc5e2f6d7ca62d80017a59e6",
+        "bytes": 9697,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 53,
+        "path": "sql/candidates/a00_sealed_pack_transfer_UNNUMBERED.sql",
+        "sha256": "cc2d05316d5e9ab0a10cc88d2fd45d35e044f6da427d074abdbc7d2757b1d947",
+        "bytes": 139058,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 54,
+        "path": "sql/candidates/a00_opened_pack_loose_transfer_UNNUMBERED.sql",
+        "sha256": "7d88fc30f70933d8b1a19f52cfad79d76c5ab5918ecb04bb7e55f0940fa0ddf6",
+        "bytes": 13506,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 55,
+        "path": "sql/candidates/a00_sealed_pack_quarantine_UNNUMBERED.sql",
+        "sha256": "a2945972953d0d8ed51f4ea002028a361d26a0751e7fdd8a2e8c57e9403ef9ec",
+        "bytes": 20072,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 56,
+        "path": "sql/candidates/a00_pack_quarantine_opened_loose_compat_UNNUMBERED.sql",
+        "sha256": "5298e6c576ad715362279c1342b0f56c480dda8547de314dbb073bb7ba7ed44e",
+        "bytes": 10160,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 57,
+        "path": "sql/candidates/a00_pack_inspected_release_custody_UNNUMBERED.sql",
+        "sha256": "88e14458776ba47191d0b26067d65a9561d07ed60f323df8eee8fdcf6bc0032e",
+        "bytes": 46910,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 58,
+        "path": "sql/candidates/agent_a_damaged_pack_nonstock_return_UNNUMBERED.sql",
+        "sha256": "42ec36354ac9daef9d932350ea09faa5bc5adfd2399389421608e784d828a1e9",
+        "bytes": 71179,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 59,
+        "path": "sql/candidates/serial_p0_g16_warranty_claim_authority_UNNUMBERED.sql",
+        "sha256": "5f072efd48a86a21e3aea867b9861d2172a67619de7fa0b6c01a196f8137c63b",
+        "bytes": 6184,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 60,
+        "path": "sql/candidates/serial_p0_g16_warranty_receipt_key_UNNUMBERED.sql",
+        "sha256": "dc3e1ab61234cd81fcc01a92a639f3ae4db1823047a6468c418c537758c7b7dd",
+        "bytes": 7227,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 61,
+        "path": "sql/candidates/serial_p0_historical_release_metadata_reconciliation_UNNUMBERED.sql",
+        "sha256": "d00abb0e6e64a482a567c221869013cdd4dd4e1662e14f5f88d01a4805bb470f",
+        "bytes": 16650,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 62,
+        "path": "sql/candidates/g16_historical_procurement_proof_read_UNNUMBERED.sql",
+        "sha256": "0ae083a8e599b6573f341a33ba6d4755f0ecdbd97c2bb791d886bbf4b0b34897",
+        "bytes": 842,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 63,
+        "path": "sql/candidates/g16_historical_quarantine_proof_read_UNNUMBERED.sql",
+        "sha256": "a95bb2cee14eb37d48333bb6eadd1600ad0a4913afc34c23508b26c11b6f23e7",
+        "bytes": 229,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 64,
+        "path": "sql/candidates/g16_historical_cycle_count_proof_read_UNNUMBERED.sql",
+        "sha256": "2733cad66753158a17b96066b3d7418c765be8e5de1c40a14940bd2ed6a02608",
+        "bytes": 501,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 65,
+        "path": "sql/candidates/serial_p0_whole_pack_transfer_loss_UNNUMBERED.sql",
+        "sha256": "72a429ff69da69b7dc009f2a8b8207b44fdb0db16a3470614f5802696868d445",
+        "bytes": 37263,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 66,
+        "path": "sql/candidates/g16_historical_customer_return_proof_read_UNNUMBERED.sql",
+        "sha256": "fe7eb7ff838b519f942d65444dd7651b698953160cd8bf91e3da7d52b932e0f4",
+        "bytes": 1060,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 67,
+        "path": "sql/candidates/a00_immediate_damaged_pack_refund_UNNUMBERED.sql",
+        "sha256": "505d62957be54a91da11d722a6071d14e9b0f0b42cd48895d3e4cfb6b21fdcde",
+        "bytes": 68040,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 68,
+        "path": "sql/candidates/a00_g16_pharmacy_origin_location_fefo_UNNUMBERED.sql",
+        "sha256": "c0a904a596cfffa3fbd651339c8ff5dd6cf5f635aac0a684a7e49dddc5166120",
+        "bytes": 21420,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 69,
+        "path": "sql/candidates/serial_p0_g16_warranty_open_receipt_UNNUMBERED.sql",
+        "sha256": "7a789e95725e9a55a1ee94fb630ffef56810875d4b7c1bc4c45d2c3a992eb624",
+        "bytes": 4414,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 70,
+        "path": "sql/candidates/a00_g16_pharmacy_whole_unit_fefo_UNNUMBERED.sql",
+        "sha256": "5e8cfd03b8dfe923855f062d6374c97a6a21a009f3951edcd3d1f0c94afbc13a",
+        "bytes": 9520,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 71,
+        "path": "sql/candidates/a00_g16_pharmacy_whole_lot_transfer_UNNUMBERED.sql",
+        "sha256": "abcde0dee09d4bf09b46ace724d395adf2b41db6966f497adbd8a0a6a00f2284",
+        "bytes": 25160,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 72,
+        "path": "sql/candidates/agent_a_immediate_mixed_condition_refund_UNNUMBERED.sql",
+        "sha256": "6c903a5efb1e6b717fae444bfbe8f003f4eb6ec008387d9e38d8f35381af7a24",
+        "bytes": 41049,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 73,
+        "path": "sql/candidates/a00_g16_pharmacy_verifier_least_privilege_UNNUMBERED.sql",
+        "sha256": "8cd6e581985a811cf6453e339e3ef2d3271d74d0411bec670a29ac1cb7f3173a",
+        "bytes": 6109,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 74,
+        "path": "sql/candidates/agent_d_g16_cross_branch_order_UNNUMBERED.sql",
+        "sha256": "e575244afe3e96090acb3f97a2b7b57d52ee75949815e64fc5fa07e0302f662e",
+        "bytes": 52034,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 75,
+        "path": "sql/candidates/agent_c_g16_supplier_noncash_branch_UNNUMBERED.sql",
+        "sha256": "f86d0b32c7c4df0cc2331849db6179af8534c41f21dc37ce0499801b6d844f3e",
+        "bytes": 2528,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 76,
+        "path": "sql/candidates/agent_c_g16_immediate_refund_allocation_UNNUMBERED.sql",
+        "sha256": "d11aa41bc278af7253fd0b08f65bfa3b4bcfddbb784b524c6b5e7c5301b73b1c",
+        "bytes": 7483,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 77,
+        "path": "sql/candidates/agent_c_g16_cash_refund_session_branch_UNNUMBERED.sql",
+        "sha256": "38b0fb6606a442b3dd876b888b308263a9318f10314bf2fb2121f5d654b5ff62",
+        "bytes": 4181,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 78,
+        "path": "sql/candidates/a00_pharmacy_manufacturer_grn_cost_UNNUMBERED.sql",
+        "sha256": "bc53e0e641d0c43cced6ac0c30ad88d8ad1e7be8eeacdc66531618c49f464779",
+        "bytes": 4090,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 79,
+        "path": "sql/candidates/agent_a_sealed_pack_shortage_UNNUMBERED.sql",
+        "sha256": "d8411ae4e7dcea146ad68fbfef6554a2c6430700cf2700b945b849bbf0509157",
+        "bytes": 32966,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 80,
+        "path": "sql/candidates/serial_p0_warranty_carryover_UNNUMBERED.sql",
+        "sha256": "573dae6cb867ef84f6c687898749132fa6f8ddfdd8c0d8963ec223efae6ca880",
+        "bytes": 6327,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 81,
+        "path": "sql/candidates/agent_d_g16_cross_branch_partial_return_UNNUMBERED.sql",
+        "sha256": "551b31f7cae2a7b2ef5271967a0842280316901025d533ae26cbbfbe73c7ad6c",
+        "bytes": 20563,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 82,
+        "path": "sql/candidates/agent_a_damaged_supplier_return_UNNUMBERED.sql",
+        "sha256": "ac35ef0c11e4701f2b4e7de7e734c6613b20acadf41be75d717de7e01b7c0279",
+        "bytes": 17169,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 83,
+        "path": "sql/candidates/agent_c_g16_required_tracked_refund_allocation_UNNUMBERED.sql",
+        "sha256": "bfefe34bcb3b5072f85cc4269c71d926d96f784a1e44e48bcd5c57695229d554",
+        "bytes": 1874,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 84,
+        "path": "sql/candidates/agent_c_g16_pcs_disposal_wac_UNNUMBERED.sql",
+        "sha256": "eb05f598e74433cadab81815398e715104414dfd5220f7351ac3b0fc1b244877",
+        "bytes": 12099,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 85,
+        "path": "sql/candidates/a00_g16_pharmacy_whole_lot_quarantine_UNNUMBERED.sql",
+        "sha256": "d9e3c1bc99e924d765e09dc08ab1fd51623df324f6c9df04a1b7100f65967989",
+        "bytes": 31460,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 86,
+        "path": "sql/candidates/agent_a_nonstock_salvage_inspection_UNNUMBERED.sql",
+        "sha256": "5b1397360588ae7dd97c02feda8e166cf29eb50feb01acdfe211c47b3fd831bf",
+        "bytes": 11805,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 87,
+        "path": "sql/candidates/a00_partial_return_cross_branch_nonstock_compat_UNNUMBERED.sql",
+        "sha256": "fbe0814c2e96527db55544079bbb5e4f20fd598786327afae8c6a520b379fe10",
+        "bytes": 20215,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 88,
+        "path": "sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql",
+        "sha256": "543b53f296a7021f22fb98c503712c8b90a368b2b150ea0eefcc57befd84823d",
+        "bytes": 13099,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 89,
+        "path": "sql/candidates/agent_d_g16_cashier_remote_pickup_UNNUMBERED.sql",
+        "sha256": "b903c2ead42a332c18d1555992387e32a8ace77d9004471a4028c842aa718d4f",
+        "bytes": 21589,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 90,
+        "path": "sql/candidates/agent_a_tracked_mixed_pack_return_UNNUMBERED.sql",
+        "sha256": "3f83e9b97db437e5a8dadd393988cfb5bf94d84ee04325e01e8f71cb3da8ee99",
+        "bytes": 89022,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 91,
+        "path": "sql/candidates/agent_c_g16_immediate_refund_cost_UNNUMBERED.sql",
+        "sha256": "60a386e69c1840d0378df2574b5bd35b1a8fb0b345982998ed8547277d3cb3e7",
+        "bytes": 17146,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 92,
+        "path": "sql/candidates/agent_d_g16_all_remote_issue_UNNUMBERED.sql",
+        "sha256": "f62cc13a82997b4fbc1f5ac13275d058fd24308f43a3be0045d4d23a509b6c96",
+        "bytes": 17973,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 93,
+        "path": "sql/candidates/agent_a_nonstock_pack_open_UNNUMBERED.sql",
+        "sha256": "77a3080ecf05bf36ab4b3fb2f6275cc240fb306b5af56ce247c1a0c43f986754",
+        "bytes": 19451,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 94,
+        "path": "sql/candidates/agent_a_tracked_nonstock_salvage_UNNUMBERED.sql",
+        "sha256": "fd96ddcf0af051b3aecc1ba0723209161f8663871599944225c8df75263f59a5",
+        "bytes": 75682,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 95,
+        "path": "sql/candidates/agent_c_g16_original_transfer_loss_wac_UNNUMBERED.sql",
+        "sha256": "87eec2d2a2b63b58f446e96f0d45de4ea55467827a8f03a01d0a1d2409a85515",
+        "bytes": 23509,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 96,
+        "path": "sql/candidates/agent_a_immediate_nonstock_salvage_UNNUMBERED.sql",
+        "sha256": "5a1d2b264f1d18b0c030ce409f36a3b5a660bc935463e5f00e4676d8589bb318",
+        "bytes": 38221,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 97,
+        "path": "sql/candidates/agent_c_g16_pharmacy_whole_lot_loss_wac_UNNUMBERED.sql",
+        "sha256": "648b5a57fd21c01aa55349804b5f17eb0b9a8ac55eb8c881aea2d6e542a72b43",
+        "bytes": 53466,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 98,
+        "path": "sql/candidates/agent_c_g16_pharmacy_located_disposal_wac_UNNUMBERED.sql",
+        "sha256": "6b6667958fdfe0c25bcd5e995c5e6b185bc3985f07fe8cbf546d803dad061af0",
+        "bytes": 64988,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 99,
+        "path": "sql/candidates/agent_c_g16_pharmacy_supplier_return_salvage_wac_UNNUMBERED.sql",
+        "sha256": "f584e46df7f504261de9b52bfa9978f96fce1d3d4382e0585a1606a8d44bf407",
+        "bytes": 59131,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 100,
+        "path": "sql/candidates/a00_pharmacy_supplier_return_verifier_scope_UNNUMBERED.sql",
+        "sha256": "1f2d2244c20b7b0425f8476ac4b3aa54fe4585a7f91b13bc6a8af808121a3591",
+        "bytes": 2347,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 101,
+        "path": "sql/candidates/agent_c_g16_pharmacy_damaged_supplier_return_UNNUMBERED.sql",
+        "sha256": "0ede99ef428850736b75046087c8fec63967a5043f4d938a21f87fafa37a0fa9",
+        "bytes": 62760,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 102,
+        "path": "sql/candidates/agent_e_g16_located_lot_hold_UNNUMBERED.sql",
+        "sha256": "26f2757a61905c2805fbab029f3cfde7a3c40ff0514484345db391c773e7e9d6",
+        "bytes": 16249,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 103,
+        "path": "sql/candidates/a00_pharmacy_hold_damaged_supplier_compat_UNNUMBERED.sql",
+        "sha256": "be14f030e1ea1ae0236210b3e222a55a956853424f6e7f80793fcb0936a5b534",
+        "bytes": 8641,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 104,
+        "path": "sql/candidates/a00_pharmacy_held_lot_relocation_UNNUMBERED.sql",
+        "sha256": "eced8754a5e0fc93427bd260178664d5033ff1b01e4257b6e7bcc4a6988ba363",
+        "bytes": 27379,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 105,
+        "path": "sql/candidates/a00_pharmacy_relocated_supplier_return_UNNUMBERED.sql",
+        "sha256": "9241a5747e65b19a07bc9b551683ac05aa48df054e2e0f364abe6ccb880ac58d",
+        "bytes": 3559,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 106,
+        "path": "sql/candidates/agent_d_g16_reverse_origin_custody_UNNUMBERED.sql",
+        "sha256": "b37721fcc111c3614b5137cb24d15056853c5c90f0323c57ba31f1e3b479ca66",
+        "bytes": 13233,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 107,
+        "path": "sql/candidates/agent_e_pharmacy_recall_trace_index_UNNUMBERED.sql",
+        "sha256": "39161968a56b1a897970ecff50d82d66951ea1684ca4eb18638580aaa7998300",
+        "bytes": 480,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 108,
+        "path": "sql/candidates/g16_payment_correction_non_cash_posting_UNNUMBERED.sql",
+        "sha256": "8053864da0d994d990027932f5b03ba2738b0d837516e75ef075d64e9f05c64f",
+        "bytes": 11436,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 109,
+        "path": "sql/candidates/agent4_pharmacy_recall_manual_contact_UNNUMBERED.sql",
+        "sha256": "08059aedc222b05aa15d5daff2ee4a44442f3901d2fea0fbb57bf0f887824437",
+        "bytes": 4826,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      },
+      {
+        "qaOrder": 110,
+        "path": "sql/candidates/g16_payment_method_reclassification_UNNUMBERED.sql",
+        "sha256": "c3fb05b01f259f7a69183a7275e0589cd62c813a1cf92b494af05513c873c109",
+        "bytes": 9360,
+        "status": "QA_ONLY_NOT_ADMITTED"
+      }
+    ]
+  },
+  "stagedSuccessors": {
+    "count": 10,
+    "registered": false,
+    "source": "A00 exact pinned SHA",
+    "status": "QA_ONLY_NOT_ADMITTED",
+    "qaOrderOnlyNotProductionNumbering": true,
+    "files": [
+      {
+        "qaOrder": 1,
+        "path": "sql/candidates/agent1_g16_one_sided_serial_custody_UNNUMBERED.sql",
+        "sha256": "21b7764a05120c27cb80d0ea3a422804fd9b13e8c783b368931eb180a3107534",
+        "gitBlobSha": "7bfb2e7e86edfbe09091331d1eb35246097c07b0",
+        "bytes": 8951,
+        "after": [],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 2,
+        "path": "sql/candidates/agent3_original_cash_payment_reclassification_UNNUMBERED.sql",
+        "sha256": "1857153f5f24a25a61111690b8c7d33dccf2a3579acfab73ecef06a7b8a7da32",
+        "gitBlobSha": "3e2135a83e91880e85c2e350ec7cc2ffceae88f2",
+        "bytes": 37874,
+        "after": [],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 3,
+        "path": "sql/candidates/agent3_immediate_cash_method_successor_UNNUMBERED.sql",
+        "sha256": "c3d8f579166b253d9838f78562d21f06324b916bda475ba9e81d144285fa5a36",
+        "gitBlobSha": "6ac10f01b70b849c85ef8a01bb83158d24049247",
+        "bytes": 20042,
+        "after": [
+          "sql/candidates/agent3_original_cash_payment_reclassification_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 4,
+        "path": "sql/candidates/agent4_pharmacy_g16_claims_UNNUMBERED.sql",
+        "sha256": "44945f497d6dc82e4d561fa435c83c1589d43f01d6f0f13e64c2343e5dc34308",
+        "gitBlobSha": "7ad829a9bb10995500a5058150d09bfcc27315bb",
+        "bytes": 18194,
+        "after": [],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 5,
+        "path": "sql/candidates/agent4_pharmacy_g16_handover_UNNUMBERED.sql",
+        "sha256": "c7fbc31cc10ba609e3335473f6a3870bbbc7aa35e272d0cd38a99d71c2953e2f",
+        "gitBlobSha": "4812f528985671f8e83c90ab9ef4a742a8f2c71a",
+        "bytes": 11612,
+        "after": [
+          "sql/candidates/agent4_pharmacy_g16_claims_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 6,
+        "path": "sql/candidates/agent4_pharmacy_g16_partial_release_UNNUMBERED.sql",
+        "sha256": "4f6bea3899f80cf4580715bfc7dd649a6112a3aea66cad6e25a76427ddcf41b8",
+        "gitBlobSha": "5e9f947856eba2724e36094924839b9527af0de0",
+        "bytes": 4412,
+        "after": [
+          "sql/candidates/agent4_pharmacy_g16_handover_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 7,
+        "path": "sql/candidates/agent4_pharmacy_g16_customer_return_UNNUMBERED.sql",
+        "sha256": "6b88ea24cce60498f12998af30d5fe42ac49cc9421c84b727da8240bc3ebcf33",
+        "gitBlobSha": "0ff82bb767edbe076182eadc329ae378cd936b53",
+        "bytes": 18956,
+        "after": [
+          "sql/candidates/agent4_pharmacy_g16_partial_release_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 8,
+        "path": "sql/candidates/agent4_pharmacy_g16_owner_expiry_UNNUMBERED.sql",
+        "sha256": "ea3826a552c19e525d50811b5566d623106a838101bc706f4d2a594419ee96f6",
+        "gitBlobSha": "b4e61261f98ac8b5a7c8d73cb7d1324054ace730",
+        "bytes": 5889,
+        "after": [
+          "sql/candidates/agent4_pharmacy_g16_customer_return_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 9,
+        "path": "sql/candidates/a00_agent3_cash_drawer_acl_successor_UNNUMBERED.sql",
+        "sha256": "7ecb4609aaa0bddc4c3127e4138233a762c1d86115ef0f55f19e8386e4d65121",
+        "gitBlobSha": "47244ae0f921fa3b88731a0d6b7f3e8686cac2c6",
+        "bytes": 902,
+        "after": [
+          "sql/candidates/agent3_original_cash_payment_reclassification_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      },
+      {
+        "qaOrder": 10,
+        "path": "sql/candidates/a00_pharmacy_claim_provenance_writer_successor_UNNUMBERED.sql",
+        "sha256": "9cd5b59198ec86e453394401d7a4c344453b55b06232b3535a8675cab833030e",
+        "gitBlobSha": "3e60f5bd8e22731cb8e95dbd662c5e3a07c95a51",
+        "bytes": 3406,
+        "after": [
+          "sql/candidates/agent4_pharmacy_g16_owner_expiry_UNNUMBERED.sql",
+          "sql/candidates/a00_agent3_cash_drawer_acl_successor_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_NOT_ADMITTED",
+        "productionNumber": null
+      }
+    ]
+  },
+  "warrantyAdmission": {
+    "state": "AWAITING_FINAL_APPROVED_AUTHORITY_AND_SOURCE_SHA",
+    "latestBranchReviewed": "task/agent2-active-g16-original-posting-20261124",
+    "latestObservedBranchSha": "668a6883921c4f6a298126d1042d5be46528b869",
+    "approvedToStage": [],
+    "knownUnapprovedDependencies": [
+      {
+        "path": "sql/candidates/102_g10_non_cash_exchange_allocation.sql",
+        "requires": [
+          "110-candidate baseline"
+        ],
+        "kind": "legacy G10 prerequisite"
+      },
+      {
+        "path": "sql/candidates/103_g10_physical_cash_split_evidence.sql",
+        "requires": [
+          "102_g10_non_cash_exchange_allocation.sql"
+        ],
+        "kind": "legacy G10 physical cash prerequisite; original contains top-level transaction wrappers"
+      },
+      {
+        "path": "sql/candidates/agent2_g10_funded_full_return_UNNUMBERED.sql",
+        "requires": [
+          "G10 original allocation"
+        ],
+        "kind": "Agent2 legacy G10 funded return"
+      },
+      {
+        "path": "sql/candidates/agent2_g10_funded_positive_backing_UNNUMBERED.sql",
+        "requires": [
+          "agent2_g10_funded_full_return_UNNUMBERED.sql",
+          "103_g10_physical_cash_split_evidence.sql"
+        ],
+        "kind": "Agent2 legacy G10 backing"
+      },
+      {
+        "path": "sql/candidates/agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql",
+        "requires": [
+          "G16 original custody and source"
+        ],
+        "kind": "Agent2 warranty source locks"
+      },
+      {
+        "path": "sql/candidates/agent2_g16_warranty_return_commit_fence_UNNUMBERED.sql",
+        "requires": [
+          "agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql",
+          "G10 restricted money capability and atomic positive posting"
+        ],
+        "kind": "Agent2 abort-only commit fence"
+      }
+    ],
+    "unresolved": "Cross-principal G16 app session vs original G10 restricted exchange_writer. No approved positive ACTIVE old/new serial+G10 money+signed EMI atomic posting. Names 102/103 are source filenames, NOT reserved production numbers."
+  },
+  "installedLineage": {
+    "knownReadOnlyDatabase": "ozzyl-billing/ozzyl_billing",
+    "installed": 72,
+    "canonicalSource": 87,
+    "pending": 15,
+    "unknown": 0,
+    "checksumMismatch": 0,
+    "additionalInstallationsCertified": false,
+    "alternateElectronics087To092Proven": false
+  },
+  "historicalCollisionPairs": [
+    {
+      "filename": "087_showroom_emi.sql",
+      "sha256": "798f2a89904a7a24d730efbc2c26b8b087b78353c129a15410ac75330b86feec",
+      "collisionWith": "087_product_selling_unit_profiles.sql",
+      "proposed": "095_showroom_emi.sql",
+      "proposedSha256": "798f2a89904a7a24d730efbc2c26b8b087b78353c129a15410ac75330b86feec",
+      "byteEqual": true
+    },
+    {
+      "filename": "088_customer_invoice_shares.sql",
+      "sha256": "46b25434419af99d88ac4a7ad6e3ca46311550bbf5a3e194cbe527d49bd550d8",
+      "collisionWith": "088_invoice_selling_unit_snapshots.sql",
+      "proposed": "096_customer_invoice_shares.sql",
+      "proposedSha256": "46b25434419af99d88ac4a7ad6e3ca46311550bbf5a3e194cbe527d49bd550d8",
+      "byteEqual": true
+    },
+    {
+      "filename": "089_electronics_serial.sql",
+      "sha256": "5650bab935a97fac139547519b00b2402ef95ae9588b7913b150350dc8a2c522",
+      "collisionWith": "089_physical_pack_allocations.sql",
+      "proposed": "097_electronics_serial.sql",
+      "proposedSha256": "5650bab935a97fac139547519b00b2402ef95ae9588b7913b150350dc8a2c522",
+      "byteEqual": true
+    },
+    {
+      "filename": "090_customer_invoice_nonrevoking_links.sql",
+      "sha256": "877e7e0c5d461ea5b798767a6c65329e037920e0ef413b9c0a8a8501cad29746",
+      "collisionWith": "090_mixed_bundle_invoice_snapshots.sql",
+      "proposed": "098_customer_invoice_nonrevoking_links.sql",
+      "proposedSha256": "877e7e0c5d461ea5b798767a6c65329e037920e0ef413b9c0a8a8501cad29746",
+      "byteEqual": true
+    },
+    {
+      "filename": "091_pos_transactional_sms.sql",
+      "sha256": "f74ff2454f655d6c79fc252cee1b9e519e0361ec035a741b0ba5c7e9bd4a87e1",
+      "collisionWith": "091_scale_plu_weight_checkout.sql",
+      "proposed": "099_pos_transactional_sms.sql",
+      "proposedSha256": "f74ff2454f655d6c79fc252cee1b9e519e0361ec035a741b0ba5c7e9bd4a87e1",
+      "byteEqual": true
+    },
+    {
+      "filename": "092_pos_sms_restricted_roles.sql",
+      "sha256": "cddb9ed5c95a48ea179ae1791e6cb5b9f67bd6145daafb116a684cc5cef18fab",
+      "collisionWith": "092_pharmacy_batch_custody.sql",
+      "proposed": "100_pos_sms_restricted_roles.sql",
+      "proposedSha256": "cddb9ed5c95a48ea179ae1791e6cb5b9f67bd6145daafb116a684cc5cef18fab",
+      "byteEqual": true
+    }
+  ],
+  "qaEvidence": {
+    "pharmacyOriginalFastify": "31/31 PASS on exact A00 078 source, fresh PG18",
+    "originalSourceAttribution": "5/5 unchanged after valid-FK hostile same-tenant bill-poster INSERT denied 42501",
+    "a00RedGreen": "PASS; old broad ACL transaction-local red accepted then rolled back, current green 42501",
+    "independentAgent5RegressionRerun": "PASS, denied valid-FK hostile row 42501",
+    "originalLedger": "87 checksums unchanged; disposable database destroyed",
+    "warrantyAtomicPositive": "NOT CERTIFIED"
+  },
+  "mandatoryOrder": [
+    "verify EVERY authorized installed ledger read-only and alternate lineages",
+    "resolve all migration name/hash collisions and reserve forward numbers only after approval",
+    "approve true warranty physical+money+EMI atomic posting and narrowly scoped SQL/roles",
+    "freeze A00 exact final source; independently test combined full populated PG18 upgrade and rollback",
+    "verify current automatic paired encrypted DB+private media receipts and restore applicability",
+    "obtain Agent5 independent final-SHA GO/NO-GO and external hardware/operator approval",
+    "A00 alone may admit/deploy in dependency order after all gates"
+  ],
+  "hardHolds": [
+    "NO production SQL",
+    "NO final migration numbers assigned",
+    "NO source manifest modification",
+    "NO competing Pharmacy claim SQL",
+    "NO premature V1 GO"
+  ]
+}
