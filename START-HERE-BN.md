@@ -1,5 +1,10 @@
 # Ozzyl Billing SaaS — বাংলায় শুরু করুন
 
+## 2026-11-24 — OWNER OVERRIDE: POS first, ERP in parallel
+
+**Current commercial scope supersedes the 2026-11-23 blanket all-started-V1 rule.** Ordinary POS commercial release is independent of ERP/specialist completion. Read [POS/ERP roadmap](docs/coordination/tasks/OZZYL-POS-ERP-RELEASE-ROADMAP-20261124-BN.md), [POS commercial checklist](docs/coordination/tasks/OZZYL-POS-COMMERCIAL-RELEASE-CHECKLIST-20261124-BN.md), [ERP gap tracker](docs/coordination/tasks/OZZYL-TRADING-ERP-GAP-TRACKER-20261124-BN.md). Preserve every ongoing task, existing active capability and source evidence; do not declare unfinished work complete. Shared stock/money/auth/migration/recovery dependencies remain POS P0. Unfinished capabilities fail closed and are not marketed. A00 exclusively coordinates source-first POS dependency closure and parallel ERP integration; no duplicate engines, no blind A00 merge, no unadmitted SQL, no safety-gate bypass. **Both releases remain HOLD until independently qualified.** Historical instructions below demanding every advanced module before POS are superseded only for release scope, not safety.
+
+
 **হালনাগাদ নির্দেশনা:** ১১ নভেম্বর ২০২৬। বিদ্যমান Fastify + React/Vite + PostgreSQL সিস্টেমে **Capacitor Android source-ও GitHub `main`-এ merge হয়েছে**। সব নতুন কাজের আগে [Shared Web/Android Reuse-First & Update Runbook](docs/mobile/WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md) পড়ুন। বিদ্যমান কোনো feature, screen, API, scanner, financial flow বা Android app পুনরায় তৈরি নয়; single module owner-এর অধীনে একই code reuse/polish করতে হবে। পুরোনো planning document-এর “Android unmerged”, “কোড এখনও শুরু হয়নি” বা “কোনো catalog/stock নয়” বক্তব্য ঐতিহাসিক।
 
 ## নতুন এজেন্টের প্রথম কাজ
