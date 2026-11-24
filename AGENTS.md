@@ -1,5 +1,10 @@
 # Ozzyl Billing — Agent instructions (updated 2026-11-23)
 
+## 2026-11-24 — OWNER OVERRIDE: POS first, ERP in parallel
+
+**Current commercial scope supersedes the 2026-11-23 blanket all-started-V1 rule.** Ordinary POS commercial release is independent of ERP/specialist completion. Read [POS/ERP roadmap](docs/coordination/tasks/OZZYL-POS-ERP-RELEASE-ROADMAP-20261124-BN.md), [POS commercial checklist](docs/coordination/tasks/OZZYL-POS-COMMERCIAL-RELEASE-CHECKLIST-20261124-BN.md), [ERP gap tracker](docs/coordination/tasks/OZZYL-TRADING-ERP-GAP-TRACKER-20261124-BN.md). Preserve every ongoing task, existing active capability and source evidence; do not declare unfinished work complete. Shared stock/money/auth/migration/recovery dependencies remain POS P0. Unfinished capabilities fail closed and are not marketed. A00 exclusively coordinates source-first POS dependency closure and parallel ERP integration; no duplicate engines, no blind A00 merge, no unadmitted SQL, no safety-gate bypass. **Both releases remain HOLD until independently qualified.** Historical instructions below demanding every advanced module before POS are superseded only for release scope, not safety.
+
+
 ## LATEST OWNER OVERRIDE — finish ALL ongoing V1 functionality before release (2026-11-23)
 
 **This is the authoritative V1 policy for A00 and all Agents; it supersedes conflicting older "lean V1 / defer advanced work" language below.** The single master tracker is `docs/coordination/tasks/OZZYL-BILLING-MASTER-COMPLETION-TRACKER-20261123-BN.md` in `rahmatullahboss/ozzyl-billing-saas`; integration branch `integration/a00-final-complete-20261122`.
