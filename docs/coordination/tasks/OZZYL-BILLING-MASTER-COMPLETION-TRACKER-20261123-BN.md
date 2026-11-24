@@ -141,3 +141,15 @@ Next update must record exact work ID, branch/head, status, test command+result,
 
 **Concurrent source rule:** Agents must fetch this A00 tip and classify `ALREADY_INTEGRATED` versus genuinely missing before continuing. Do not remerge Agent1 scanner/stock-guard, Agent3 CASH changes, or Agent4 five proposals just because their original task branches are divergent. Stage source ≠ admit SQL ≠ production release.
 
+## A00 isolated qualified-slice continuation — 2026-11-24
+
+**Reconciliation base:** remote A00 `ce23d5ac8e71bb4dd02ced0e4c7d33fc68f165be`. The pre-existing dirty checkout at `/data/pos/ozzyl-a00-final-complete-20261122` (uncommitted `src/retail/purchase-routes.ts`, 47 local commits behind) remains untouched. Qualified changes are applied in a separate worktree and **do not constitute main/production release**.
+
+| Slice | Source and A00 integration commit | Actual A00-local evidence | State and remaining gates |
+| --- | --- | --- | --- |
+| A1-HISTORICAL-QA | Agent 1 exact `2638f790164000f8809180a4d5934838f18a09b0` docs-only handoff; isolated integration `a1fe5337` | `node --test tests/sec-p0-serial-pack-acl.test.mjs` **3 PASS / 0 FAIL / 0 SKIP** in the clean isolated integration checkout. Agent 1 reported disposable PG18 original 9/9, 13/13, 3/3, 6/6, 10/10; these **are not independently rerun or final certified** | **EVIDENCE_ONLY / QA_ONLY**. No feature rewrite, no changes to original 87 or pinned 110 candidates, no SQL admission. Exact final-SHA original-source PG18/role tests, installed ledgers, physical merchant acceptance and Android hardware still HOLD |
+
+**Remaining P0:** ACTIVE G16 warranty/serial + original cash/credit/refund and signed EMI atomic POST; original immediate CASH retail method correction and paid multi-source refund; canonical Pharmacy paid partial return and original supplier/claimed batch concurrency; audited lifetime COGS/P&L; migration number/ledger approval; independent combined clean SHA PostgreSQL/Fastify/Chromium/Android and external hardware/operator/recovery evidence. Agent 2 divergent branch is not authorized for whole-branch merge; Agent 3 immediate retail proposal has an extra NOT_ADMITTED SQL successor; Agent 4 UI handover fix requires A00 review and affected exact-source QA before acceptance.
+
+**Release decision: NO-GO.** No `main` merge, production migration, advanced activation or deploy from this checkpoint.
+
