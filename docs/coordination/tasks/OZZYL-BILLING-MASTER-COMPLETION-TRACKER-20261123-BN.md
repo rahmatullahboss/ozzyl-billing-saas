@@ -1,5 +1,10 @@
 # Ozzyl Billing — Full Project Completion & Release Tracker
 
+## 2026-11-24 — current commercial scope
+
+Owner direction: ordinary POS first, ERP parallel. [Roadmap](OZZYL-POS-ERP-RELEASE-ROADMAP-20261124-BN.md) · [POS gates](OZZYL-POS-COMMERCIAL-RELEASE-CHECKLIST-20261124-BN.md) · [ERP tracker](OZZYL-TRADING-ERP-GAP-TRACKER-20261124-BN.md). Older blanket “no V2 deferral / all started V1 before release” statements below are historical for commercial POS scope. All work/evidence retained, no promotion to DONE. Shared dependencies remain POS P0; advanced scope has separate ERP/specialist gates. A00 tracks P01–P12 and E01–E16 independently using exact SHA, no unadmitted SQL or existing live capability regression. POS HOLD; ERP HOLD.
+
+
 **Review date:** 2026-11-23 · **Repository:** rahmatullahboss/ozzyl-billing-saas
 
 ## Source truth / release boundaries
