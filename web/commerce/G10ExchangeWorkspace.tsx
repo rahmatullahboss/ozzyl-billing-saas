@@ -68,7 +68,8 @@ export function G10ExchangeWorkspace({
   const [busy,setBusy]=useState(false);
   const [problem,setProblem]=useState<string|null>(null);
   const [receipt,setReceipt]=useState<G10CommitReceipt|null>(null);
-  const [activeWarrantyPreview,setActiveWarrantyPreview]=useState<{fingerprint:string;claimId:string;result:{eligible:true;advisoryOnly:true;postingAllowed:false;originalSerialNumber:string;replacementSerialNumber:string;reason:string}}|null>(null);
+  type ActiveWarrantyAdvice={eligible:true;advisoryOnly:true;postingAllowed:false;originalSerialNumber:string;replacementSerialNumber:string;reason:string;originalEmi?:{schemaReady:boolean;activePlanId:string|null;effectiveStatus:string|null;remainingDueMinor:string|null;ownerReconciliationRequired:boolean}};
+  const [activeWarrantyPreview,setActiveWarrantyPreview]=useState<{fingerprint:string;claimId:string;result:ActiveWarrantyAdvice}|null>(null);
   const [handoffConfirmed,setHandoffConfirmed]=useState(false);
   const [ownerHandoffs,setOwnerHandoffs]=useState<G10OwnerHandoff[]|null>(null);
   const [recovery,setRecovery]=useState(()=>loadRecovery(shopId,actorUserId));
@@ -101,16 +102,29 @@ export function G10ExchangeWorkspace({
   const patch=(fields:Partial<G10ExchangeDraft>)=>{
     if('originalInvoiceId' in fields||'originalInvoiceLineId' in fields){
       setClaimSelection('');setNewSaleTerms('');
-      fields={...fields,warrantyReplacement:undefined,ownerConfirmedPhysicalCashHandover:false,physicalCashShiftId:undefined,physicalCashRefundReference:undefined,originalReturnInspected:false};
+      fields={...fields,warrantyReplacement:undefined,ownerConfirmedPhysicalCashHandover:false,physicalCashShiftId:undefined,physicalCashRefundReference:undefined,originalReturnInspected:false,emi:undefined};
     }
+    // Previously recorded owner agreement terms must not silently follow a
+    // changed physical selection, refund or external payment method to a
+    // different exchange. Unrelated UI edits keep the existing draft.
+    if(draft.emi&&['returnedQuantity','replacementProductId','replacementQuantity',
+      'replacementSellingUnitId','originalSerialNumbers','replacementSerialNumbers',
+      'originalPhysicalPackIds','replacementPhysicalPackIds','warrantyReplacement',
+      'returnRestockable','reason','collectedNowMinor','collectionMethod',
+      'physicalCashShiftId','ownerConfirmedPhysicalCashHandover',
+      'physicalCashRefundReference'].some(key=>key in fields))
+      fields={...fields,emi:undefined};
     setDraft(previous=>({...previous,...fields}));
-    const quoteInputs=['originalInvoiceId','originalInvoiceLineId',
+    const quoteInputs=['originalInvoiceId','originalInvoiceLineId','emi',
       'returnedQuantity','replacementProductId','replacementSellingUnitId',
       'replacementQuantity','originalSerialNumbers','replacementSerialNumbers','originalPhysicalPackIds','replacementPhysicalPackIds','warrantyReplacement',
       'reason','returnRestockable','originalReturnInspected'];
     if(quoteInputs.some(key=>key in fields))setQuoteState(null);
     setActiveWarrantyPreview(null);setProblem(null);setHandoffConfirmed(false);
   };
+  const updateEmi=(lane:'originalReschedule'|'replacementAgreement',
+    value:NonNullable<G10ExchangeDraft['emi']>['originalReschedule'])=>
+    patch({emi:{...draft.emi,[lane]:value}});
   async function loadApprovedClaims(){
     const source=uiScope;
     try{const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/warranty/claims?status=REPLACEMENT_APPROVED',{credentials:'same-origin',cache:'no-store'});
@@ -159,7 +173,7 @@ export function G10ExchangeWorkspace({
         !('advisoryOnly' in body)||body.advisoryOnly!==true)
         throw Error('G16_WARRANTY_PREFLIGHT_PROOF_INVALID');
       if(activeScope.current===sourceScope)
-        setActiveWarrantyPreview({fingerprint:snapshot,claimId:policy.claimId,result:body as {eligible:true;advisoryOnly:true;postingAllowed:false;originalSerialNumber:string;replacementSerialNumber:string;reason:string}});
+        setActiveWarrantyPreview({fingerprint:snapshot,claimId:policy.claimId,result:body as ActiveWarrantyAdvice});
     }catch(e){
       if(activeScope.current===sourceScope)setProblem(e instanceof Error?e.message:'G16_WARRANTY_PREFLIGHT_UNAVAILABLE');
     }finally{
@@ -361,6 +375,32 @@ export function G10ExchangeWorkspace({
           {claimSelection&&<label>ওয়ারেন্টি নীতি<select value={newSaleTerms} onChange={e=>{const policy=e.target.value as typeof newSaleTerms;setNewSaleTerms(policy);patch({warrantyReplacement:policy?{claimId:claimSelection,coveragePolicy:policy}:undefined});}}><option value="">নীতি নির্বাচন করুন</option><option value="REMAINING_ORIGINAL_TERMS">পুরোনো ওয়ারেন্টির অবশিষ্ট মেয়াদ (মেয়াদ বাড়বে না)</option><option value="NEW_SALE_TERMS">নতুন বিক্রয়ের ওয়ারেন্টি</option></select> সাধারণ replacement: একই পণ্য, সমমূল্য; পুরোনো পণ্য পুনরায় বিক্রয়যোগ্য নয়।</label>}
           {claimSelection&&newSaleTerms==='NEW_SALE_TERMS'&&<label><input type="checkbox" checked={draft.warrantyReplacement?.customerAgreedSubstituteOrUpgrade===true} onChange={e=>patch({warrantyReplacement:{claimId:claimSelection,coveragePolicy:'NEW_SALE_TERMS',...(e.target.checked?{customerAgreedSubstituteOrUpgrade:true as const}:{})}})}/> গ্রাহকের সম্মতিতে বিকল্প পণ্য; সম্পূর্ণ মূল্য পার্থক্য বাস্তবে আদায় বা অনুমোদিত নগদ ফেরতের মাধ্যমে সমন্বয় করুন। নগদ ফেরত কেবল অনুমোদিত writer ও প্রকৃত OPEN cash shift-এর ক্ষেত্রে।</label>}
         </fieldset>
+        <details aria-label="Signed original and replacement EMI agreements">
+          <summary>EMI সমন্বয় ও নতুন স্বাক্ষরিত কিস্তির শর্ত</summary>
+          <p>মূল EMI-এর পূর্বের টাকা নতুন মেমোতে স্থানান্তর হবে না। মূল রিটার্ন ও অতিরিক্ত আদায়ের পরে সার্ভার প্রকৃত বকেয়া যাচাই করবে। মূল EMI বকেয়া থাকলে নতুন revision এবং প্রতিস্থাপন EMI বকেয়া থাকলে নতুন agreement-এর শর্ত মালিককে দিতে হবে।</p>
+          {(['originalReschedule','replacementAgreement'] as const).map(lane=>{
+            const signed=draft.emi?.[lane];
+            return <fieldset key={lane} disabled={busy||Boolean(uncertain)}>
+              <legend>{lane==='originalReschedule'?'মূল EMI-এর নতুন schedule':'প্রতিস্থাপন মেমোর নতুন EMI'}</legend>
+              <label><input type="checkbox" checked={Boolean(signed)}
+                onChange={e=>updateEmi(lane,e.target.checked?{
+                  frequency:'MONTHLY',firstDueOn:'',installmentCount:1,reason:''
+                }:undefined)}/> এই মেমোর নতুন স্বাক্ষরিত কিস্তির শর্ত আছে</label>
+              {signed&&<>
+                <label>কিস্তির ধরন<select value={signed.frequency}
+                  onChange={e=>updateEmi(lane,{...signed,frequency:e.target.value as 'WEEKLY'|'MONTHLY'})}>
+                  <option value="WEEKLY">সাপ্তাহিক</option><option value="MONTHLY">মাসিক</option>
+                </select></label>
+                <label>প্রথম কিস্তির তারিখ<input type="date" value={signed.firstDueOn}
+                  onChange={e=>updateEmi(lane,{...signed,firstDueOn:e.target.value})}/></label>
+                <label>কিস্তির সংখ্যা<input type="number" min={1} max={60} step={1} value={signed.installmentCount}
+                  onChange={e=>updateEmi(lane,{...signed,installmentCount:Number(e.target.value)})}/></label>
+                <label>মালিকের স্বাক্ষরিত পরিবর্তনের কারণ<textarea maxLength={300} value={signed.reason}
+                  onChange={e=>updateEmi(lane,{...signed,reason:e.target.value})}/></label>
+              </>}
+            </fieldset>;
+          })}
+        </details>
         <details open={quote?.packQuote?true:undefined}>
           <summary>Sealed Box / Carton এক্সচেঞ্জ যাচাই</summary>
           <p>মূল প্যাকের ID ও নতুন প্যাকের ID স্ক্যান করুন; loose পণ্যকে sealed pack হিসেবে গণনা করা হবে না। যাচাইটি এখনো posting নয়।</p>
@@ -424,7 +464,7 @@ export function G10ExchangeWorkspace({
       {quote.serialRequirements&&<p role="status">{quote.serialRequirements.original?'ফেরত পণ্যের সঠিক Serial / IMEI আবশ্যক। ':''}{quote.serialRequirements.replacement?'নতুন পণ্যের সঠিক Serial / IMEI আবশ্যক।':''}</p>}
       {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&claimSelection&&draft.warrantyReplacement&&quote.locationStock&&<div>
         <button type="button" disabled={busy||Boolean(uncertain)||!draft.replacementSerialNumbers?.some(s=>s.trim())} onClick={()=>void checkActiveWarrantyReplacement()}>ACTIVE ওয়ারেন্টি Replacement Serial যাচাই</button>
-        {activeWarrantyPreview?.fingerprint===g10DraftFingerprint(draft)&&activeWarrantyPreview.claimId===claimSelection&&<p role="status">Approved claim ও Serial যাচাই: {activeWarrantyPreview.result.originalSerialNumber} → {activeWarrantyPreview.result.replacementSerialNumber}। এটি শুধু preflight; এখনো পোস্ট করা যাবে না।</p>}
+        {activeWarrantyPreview?.fingerprint===g10DraftFingerprint(draft)&&activeWarrantyPreview.claimId===claimSelection&&<div role="status"><p>Approved claim ও Serial যাচাই: {activeWarrantyPreview.result.originalSerialNumber} → {activeWarrantyPreview.result.replacementSerialNumber}। এটি শুধু preflight; এখনো পোস্ট করা যাবে না।</p>{activeWarrantyPreview.result.originalEmi&&<p>{!activeWarrantyPreview.result.originalEmi.schemaReady?'মূল EMI schema যাচাই সম্ভব হয়নি; owner review আবশ্যক।':activeWarrantyPreview.result.originalEmi.activePlanId?'মূল EMI: '+activeWarrantyPreview.result.originalEmi.effectiveStatus+' · বকেয়া '+money(activeWarrantyPreview.result.originalEmi.remainingDueMinor??'0')+' · নতুন signed reconciliation আবশ্যক।':'মূল মেমোতে সক্রিয় EMI নেই; পুরোনো payment/return আলাদাভাবে যাচাই হবে।'}</p>}</div>}
       </div>}
       {quote.reason==='G10_ACTIVE_LOCATION_WRITER_PENDING'&&
         <p role="status">শাখার মূল custody অনুযায়ী quotation; ACTIVE exchange writer অনুমোদিত না হওয়া পর্যন্ত লেনদেন বন্ধ।</p>}

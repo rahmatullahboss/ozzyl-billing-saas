@@ -7,11 +7,37 @@ import type {PoolClient} from 'pg';
 import type {ShopActor} from '../auth.js';
 import {g16RuntimeEnabled,prepareG16ImmediateFinanceSourceTx} from '../branch/g16-immediate-sale.js';
 import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy.js';
+import {normalizeSerialNumber} from '../electronics-serial-domain.js';
+import {readEmiPlan,type EmiDetail} from '../showroom-emi-repository.js';
 
 export class G16WarrantyPreflightError extends Error{
  constructor(readonly code:string,readonly statusCode=409){super(code);}
 }
 const deny=(code:string,status=409):never=>{throw new G16WarrantyPreflightError(code,status);};
+
+/**
+ * Original invoice EMI is NOT fungible exchange credit. An ACTIVE agreement,
+ * even when paid off, needs a separate owner-signed reconciliation before a
+ * replacement writer may alter the original invoice receivable. This is an
+ * advisory, shop-scoped read through the existing EMI repository, not a money
+ * posting, payment transfer, cancellation or schedule mutation.
+ */
+export async function readG16WarrantyOriginalEmiReviewTx(tx:PoolClient,shop:string,invoiceId:string){
+ const schema=(await tx.query<{ready:boolean}>(
+  "SELECT to_regclass('public.showroom_emi_plans') IS NOT NULL AS ready")).rows[0]?.ready===true;
+ if(!schema)return {schemaReady:false,activePlanId:null,effectiveStatus:null,
+  remainingDueMinor:null,ownerReconciliationRequired:true};
+ const active=await tx.query<{id:string}>(`SELECT id FROM showroom_emi_plans
+  WHERE shop_id=$1 AND invoice_id=$2 AND status='ACTIVE'
+  ORDER BY created_at DESC,id DESC LIMIT 2`,[shop,invoiceId]);
+ if(active.rows.length>1)deny('G16_WARRANTY_EMI_MULTIPLE_ACTIVE_PLANS');
+ if(!active.rows.length)return {schemaReady:true,activePlanId:null,effectiveStatus:null,
+  remainingDueMinor:null,ownerReconciliationRequired:false};
+ const plan:EmiDetail=await readEmiPlan(tx,shop,active.rows[0].id);
+ if(plan.invoiceId!==invoiceId)deny('G16_WARRANTY_EMI_INVOICE_MISMATCH');
+ return {schemaReady:true,activePlanId:plan.planId,effectiveStatus:plan.effectiveStatus,
+  remainingDueMinor:String(plan.finances.remainingDueMinor),ownerReconciliationRequired:true};
+}
 
 export async function readG16WarrantyReplacementPreflightTx(
  tx:PoolClient,actor:ShopActor,sessionHash:string|null,input:{
@@ -46,8 +72,13 @@ export async function readG16WarrantyReplacementPreflightTx(
      AND EXISTS(SELECT 1 FROM electronics_serial_events e WHERE e.shop_id=u.shop_id
        AND e.unit_id=u.id AND e.invoice_line_id=l.id AND e.event_type='DELIVERED'
        AND e.handover_line_id IS NOT DISTINCT FROM u.handover_line_id)
-     AND NOT EXISTS(SELECT 1 FROM invoice_order_partial_return_lines r WHERE r.shop_id=c.shop_id
-       AND r.invoice_line_id=l.id)
+     -- A return of ANOTHER serial on the same invoice line is permissible.
+     -- The selected serial must have no historical physical RETURNED event.
+     AND NOT EXISTS(SELECT 1 FROM electronics_serial_events e WHERE e.shop_id=u.shop_id
+       AND e.unit_id=u.id AND e.invoice_line_id=l.id AND e.event_type='RETURNED')
+     AND NOT EXISTS(SELECT 1 FROM warranty_claims other WHERE other.shop_id=c.shop_id
+       AND other.serial_unit_id=u.id AND other.id<>c.id
+       AND other.status IN ('OPEN','IN_REPAIR','REPLACEMENT_APPROVED'))
      AND NOT EXISTS(SELECT 1 FROM invoice_order_return_lines r WHERE r.shop_id=c.shop_id
        AND r.invoice_line_id=l.id)`,[shop,input.claimId]);
  if(original.rows.length!==1)deny('G16_WARRANTY_APPROVED_ORIGINAL_REQUIRED');
@@ -65,7 +96,7 @@ export async function readG16WarrantyReplacementPreflightTx(
     AND COALESCE(u.custody_location_id,m.location_id)=$3 AND m.box_id IS NULL
     AND loc.kind='SALEABLE' AND loc.active AND loc.branch_id=$4
     AND s.physical_base>s.reserved_base
-    AND u.id<>$5`,[shop,input.replacementSerialNumber.trim().toUpperCase(),input.sourceLocationId,source!.branchId,c.serial_unit_id]);
+    AND u.id<>$5`,[shop,normalizeSerialNumber(input.replacementSerialNumber),input.sourceLocationId,source!.branchId,c.serial_unit_id]);
  if(chosen.rows.length!==1)deny('G16_WARRANTY_REPLACEMENT_SERIAL_UNAVAILABLE');
  const replacement=chosen.rows[0];
  const agreed=input.customerAgreedSubstituteOrUpgrade===true;
@@ -78,6 +109,7 @@ export async function readG16WarrantyReplacementPreflightTx(
   const still=(await tx.query('SELECT 1 FROM electronics_serial_warranties WHERE shop_id=$1 AND id=$2 AND (brand_expires_at>transaction_timestamp() OR shop_expires_at>transaction_timestamp())',[shop,c.warranty_id])).rowCount;
   if(!still)deny('G16_WARRANTY_CARRYOVER_EXPIRED');
  }
+ const originalEmi=await readG16WarrantyOriginalEmiReviewTx(tx,shop,c.invoice_id);
  return {eligible:true,advisoryOnly:true,postingAllowed:false,
   claimId:c.claim_id,originalSerialUnitId:c.serial_unit_id,originalSerialNumber:c.serial_number,
   originalInvoiceId:c.invoice_id,originalInvoiceLineId:c.invoice_line_id,
@@ -85,6 +117,6 @@ export async function readG16WarrantyReplacementPreflightTx(
   replacementSerialUnitId:replacement.id,replacementSerialNumber:replacement.serial_number,
   replacementProductId:replacement.product_id,sourceLocationId:input.sourceLocationId,
   issueBranchId:source!.branchId,coveragePolicy:input.coveragePolicy,
-  customerAgreedSubstituteOrUpgrade:agreed,
+  customerAgreedSubstituteOrUpgrade:agreed,originalEmi,
   reason:'G10_ACTIVE_LOCATION_WRITER_PENDING'};
 }

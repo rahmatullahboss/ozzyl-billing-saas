@@ -13,6 +13,8 @@ import type {PoolClient} from 'pg';
 import {z} from 'zod';
 import type {ShopActor} from '../auth.js';
 import {orderIdempotent,recheckOrderActor} from '../order-delivery-repository.js';
+import {orderDate} from '../order-delivery-schema.js';
+import {reconcileExchangeEmiInTx} from './exchange-emi-settlement.js';
 import {previewVerifiedExchange,exchangeIntent,type VerifiedExchangeEvidence}
   from './exchange-preflight.js';
 import {quotePartialExchangeSettlement} from './agent06-preflight.js';
@@ -20,6 +22,9 @@ import type {ExchangeSerialReceipt} from './exchange-serial-evidence.js';
 
 const uuid=z.string().uuid();
 const minor=z.string().regex(/^(?:0|[1-9][0-9]{0,15})$/);
+const signedEmiTerms=z.strictObject({frequency:z.enum(['WEEKLY','MONTHLY']),
+  firstDueOn:orderDate,installmentCount:z.number().int().min(1).max(60),
+  reason:z.string().trim().min(8).max(300)});
 const postingRequest=z.strictObject({
   intent:exchangeIntent,
   // Additional physical collection or recorded manual refund, NOT a transfer.
@@ -33,6 +38,10 @@ const postingRequest=z.strictObject({
   physicalCashRefundReference:z.string().trim().min(1).max(120).optional(),
   returnRestockable:z.boolean(),
   originalReturnInspected:z.literal(true),
+  // Explicit signed original/replacement EMI revisions. Never transfer old
+  // invoice payments; canonical original receivable and credit are separate.
+  emi:z.strictObject({originalReschedule:signedEmiTerms.optional(),
+    replacementAgreement:signedEmiTerms.optional()}).optional(),
   // Coupon on the replacement is NOT compatible with tracked checkout.
   replacementCouponCode:z.never().optional(),
   replacementTaxConfirmation:z.never().optional()
@@ -137,7 +146,8 @@ export async function executeAtomicExchangeInTx(
     ownerConfirmedPhysicalCashHandover:body.ownerConfirmedPhysicalCashHandover??false,
     physicalCashRefundReference:body.physicalCashRefundReference??null,
     returnRestockable:body.returnRestockable,
-    originalReturnInspected:body.originalReturnInspected
+    originalReturnInspected:body.originalReturnInspected,
+    emi:body.emi??null
   };
   return orderIdempotent(tx,actor.shopId,actor.id,key,
     'g10_exchange:'+body.intent.originalInvoiceId,requestHashPayload,
@@ -186,6 +196,13 @@ export async function executeAtomicExchangeInTx(
         settled.refundEventIds.length!==(exact(body.recordedManualRefundNowMinor)>0n?1:0)||
         settled.collectionEventIds.some(id=>settled.refundEventIds.includes(id)))
         throw new ExchangeAtomicError('EXCHANGE_SETTLEMENT_POST_MISMATCH');
+      // Execute original EMI event writers only after canonical financial
+      // and stock settlement, in the caller's existing outer transaction.
+      const emi=await reconcileExchangeEmiInTx(tx,actor,{
+        originalInvoiceId:returned.originalInvoiceId,
+        replacementInvoiceId:replacement.replacementInvoiceId,
+        ...(body.emi??{})
+      });
       await tx.query(
         "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) "+
         "VALUES($1,$2,'EXCHANGE_ATOMIC_POSTED',$3,$4::jsonb)",
@@ -204,7 +221,7 @@ export async function executeAtomicExchangeInTx(
            physicalCashPayoutId:settled.physicalCashPayoutId??null,
            physicallyDisbursedCashMinor:settled.physicallyDisbursedCashMinor??'0',
           ...(settled.serialEvidence?{serialEvidence:settled.serialEvidence}:{}),
-          financialWriter:'EXISTING_RETAIL_ORDER_REFUND_AND_CHECKOUT'
+          emi,financialWriter:'EXISTING_RETAIL_ORDER_REFUND_AND_CHECKOUT'
         })]
       );
       return {
@@ -216,7 +233,7 @@ export async function executeAtomicExchangeInTx(
         collectionEventIds:settled.collectionEventIds,
         refundEventIds:settled.refundEventIds,
         ...(settled.serialEvidence?{serialEvidence:settled.serialEvidence}:{}),
-        recordedOnly:!settled.physicalCashPayoutId,externalReversalExecuted:false as const,
+        emi,recordedOnly:!settled.physicalCashPayoutId,externalReversalExecuted:false as const,
          physicalCashPayoutId:settled.physicalCashPayoutId??null,
          physicallyDisbursedCashMinor:settled.physicallyDisbursedCashMinor??'0'
       };

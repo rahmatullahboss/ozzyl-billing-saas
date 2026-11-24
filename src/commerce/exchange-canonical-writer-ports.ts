@@ -28,6 +28,7 @@ import {reserveTrackedOrderStock,handoverTrackedOrderStock,
 import {calculateLines} from '../money.js';
 import {lockExchangeSerials,proveExchangeSerials,verifyHistoricalExchangeSerials,type LockedExchangeSerials} from './exchange-serial-evidence.js';
 import type {OrderPaymentMethod} from '../../shared/order-delivery-contract.js';
+import {verifyExchangeEmiReceiptTx} from './exchange-emi-receipt-proof.js';
 import type {ExistingExchangeWriterPorts,AtomicExchangeRequest,
   LockedExchangeEvidence,ExchangeSettlement} from './exchange-atomic-workflow.js';
 
@@ -441,7 +442,7 @@ export async function readCommittedG10ReceiptTx(
   if(!idempotency.rows[0]?.response_json)return {committed:false as const};
   const response=idempotency.rows[0].response_json as {
     originalInvoiceId?:string;originalReturnEventId?:string;
-    replacementInvoiceId?:string;internalCreditAppliedMinor?:string;serialEvidence?:unknown
+    replacementInvoiceId?:string;internalCreditAppliedMinor?:string;serialEvidence?:unknown;emi?:unknown
   };
   if(response.originalInvoiceId!==originalInvoiceId||
     !response.originalReturnEventId||!response.replacementInvoiceId)
@@ -467,5 +468,13 @@ export async function readCommittedG10ReceiptTx(
     (serialAudit.rowCount!==1||serialAudit.rows[0].matches!==true))
     throw new G10PortError('G10_SERIAL_RECEIPT_AUDIT_MISMATCH');
   if(response.serialEvidence!==undefined)await verifyHistoricalExchangeSerials(tx,actor.shopId,saved.rows[0].actor_user_id,originalInvoiceId,response.originalReturnEventId,response.replacementInvoiceId,response.serialEvidence);
+  // An idempotency cache is not proof that original and replacement signed
+  // EMI agreements were atomically committed. Verify the original two audits.
+  await verifyExchangeEmiReceiptTx(tx,actor.shopId,{
+    originalInvoiceId,originalReturnEventId:response.originalReturnEventId,
+    replacementInvoiceId:response.replacementInvoiceId,
+    internalCreditAppliedMinor:response.internalCreditAppliedMinor??'',
+    emi:response.emi
+  },saved.rows[0]);
   return {committed:true as const,receipt:response,allocationId:saved.rows[0].id};
 }
