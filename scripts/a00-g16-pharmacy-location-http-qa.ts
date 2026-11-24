@@ -79,12 +79,12 @@ try{
  const manufacturerReady=(await admin.query("SELECT to_regclass('public.pharmacy_original_grn_cost_evidence') IS NOT NULL AS ready")).rows[0].ready===true;
  if(process.env.A00_PHARMACY_MANUFACTURER_QA==='YES')assert.equal(manufacturerReady,true);
  const costProofQa=process.env.AGENT_C_PHARMACY_COST_QA==='YES';
- const grn=async(loc:string,batch:string,days:number,pieces:number)=>{
+ const grn=async(loc:string,batch:string,days:number,pieces:number,targetProduct=product,targetName=name)=>{
   const cost=costProofQa&&batch==='A-LATE'?200:100;
   const order=randomUUID(),line=randomUUID();
   await scope(admin,async tx=>{
    await tx.query("INSERT INTO purchase_orders(shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at) VALUES($1,$2,$3,'ORDERED',$4,$5,$5,now())",[shop,order,supplier,pieces*cost,owner]);
-   await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,$6::bigint,$6::bigint,$8,$7)",[shop,line,order,product,name,pieces,pieces*cost,cost]);
+   await tx.query("INSERT INTO purchase_order_lines(shop_id,id,purchase_order_id,product_id,line_no,product_name,sale_unit_code,package_label,base_units_per_pack,pack_quantity,ordered_base_units,unit_cost_minor,line_total_minor) VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,$6::bigint,$6::bigint,$8,$7)",[shop,line,order,targetProduct,targetName,pieces,pieces*cost,cost]);
   });
   const expiresOn=new Date(Date.now()+days*86400000).toISOString().slice(0,10);
   const request={destinationLocationId:loc,reference:'Synthetic exact local pharmacy GRN',lines:[{purchaseOrderLineId:line,receivePacks:String(pieces),pharmacyBatch:{batchNumber:batch,expiresOn,sourceReference:'QA-LOT-'+batch+'-'+randomUUID()}}]};
@@ -159,9 +159,9 @@ try{
  pass('owner-only read, tenant RLS, no app stock or proof writer grant');
  if(process.env.AGENT4_PHARMACY_POSTING_QA==='YES'){
   let agent4InvoiceNo=500000000;
-  const create=async(qty:number,authorizeExpiry=false,sourceLocation=locA)=>scope(appDb,async tx=>{
+  const create=async(qty:number,authorizeExpiry=false,sourceLocation=locA,targetProduct=product,targetName=name)=>scope(appDb,async tx=>{
     const invoice=(await tx.query<{id:string}>("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$5,$2,'POSTED',$3,0,true,$4,'PENDING',$6) RETURNING id",[shop,owner,qty*100,sourceLocation===locA?branchA:branchB,++agent4InvoiceNo,authorizeExpiry?'PICKUP_LATER':'TAKE_NOW'])).rows[0].id;
-    const line=(await tx.query<{id:string}>("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,1,$3,$4,100,$5,$6,true,'PCS') RETURNING id",[shop,invoice,name,qty,qty*100,product])).rows[0].id;
+    const line=(await tx.query<{id:string}>("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code) VALUES($1,$2,1,$3,$4,100,$5,$6,true,'PCS') RETURNING id",[shop,invoice,targetName,qty,qty*100,targetProduct])).rows[0].id;
     await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,sourceLocation,owner,hash(token)]);
     if(authorizeExpiry){
       const day=(await tx.query<{day:string}>("SELECT (clock_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS day")).rows[0].day;
@@ -761,6 +761,59 @@ try{
       assert.equal(after.a,before.a-3);assert.equal(after.b,before.b+3);
       assert.deepEqual(await claims(destOrder.line),pending);
       pass('unclaimed original whole lot arrives at branch B without disturbing separate destination reserved medicine batch');
+       if(process.env.AGENT4_PHARMACY_RESERVE_DISPATCH_RACE_QA==='YES'){
+         const winners:string[]=[];
+         for(let round=1;round<=3;round++){
+           const raceProduct=randomUUID(),batchName='AGENT4-RESERVE-DISPATCH-RACE-'+round,raceName='Synthetic pharmacy dispatch race '+round;
+           await scope(admin,async tx=>{
+             await tx.query("INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,track_stock,active,stock_on_hand,reserved_pieces,unit_code) VALUES($1,$2,$3,100,true,true,0,0,'PCS')",[shop,raceProduct,raceName]);
+             await tx.query("INSERT INTO pharmacy_product_controls(shop_id,product_id,legal_class,regulatory_reference,regulatory_verified_by,regulatory_verified_at,enabled,approved_by,approved_at) VALUES($1,$2,'OTC','SYNTHETIC-QA-NOT-REGULATORY-APPROVAL',$3,now(),true,$3,now())",[shop,raceProduct,owner]);
+             for(const location of [locA,locB])await tx.query("INSERT INTO location_stock(shop_id,location_id,product_id) VALUES($1,$2,$3)",[shop,location,raceProduct]);
+           });
+           await grn(locA,batchName,700+round,3,raceProduct,raceName);
+           const lot=(await scope(appDb,tx=>tx.query<{id:string}>("SELECT id FROM pharmacy_batches WHERE shop_id=$1 AND product_id=$2 AND batch_number=$3",[shop,raceProduct,batchName]))).rows;
+           assert.equal(lot.length,1);
+           const opened=await send('POST','/inventory-transfers',{sourceLocationId:locA,destinationLocationId:locB,reason:'Concurrent original reserve versus exact batch transfer',lines:[{productId:raceProduct,requestedBase:3}]},key(),cashierToken);
+           assert.equal(opened.statusCode,200,opened.body);
+           const path='/inventory-transfers/'+opened.json().transferId;
+           const detail=await send('GET',path);assert.equal(detail.statusCode,200,detail.body);
+           const lineId=detail.json().lines[0].id;
+           const approved=await send('POST',path+'/approve',{expectedRevision:1,lines:[{lineId,approvedBase:3}]});
+           assert.equal(approved.statusCode,200,approved.body);
+           const payload={expectedRevision:2,lines:[{lineId,dispatchBase:3,dispatchBatchIds:[lot[0].id]}]},idem=key();
+           const [sent,reserved]=await Promise.allSettled([send('POST',path+'/dispatch',payload,idem),create(3,false,locA,raceProduct,raceName)]);
+           assert.equal(sent.status,'fulfilled',JSON.stringify(sent));
+           const dispatched=sent.value.statusCode===200,won=reserved.status==='fulfilled';
+           assert.ok([200,409].includes(sent.value.statusCode),sent.value.body);
+           assert.notEqual(dispatched,won,'same original lot cannot simultaneously dispatch and reserve');
+           const state=()=>scope(appDb,async tx=>{
+             const q=await tx.query<{source:number;global:number;claims:number;transit_line_id:string|null}>("SELECT s.physical_base::int source,p.stock_on_hand::int global, COALESCE((SELECT SUM(c.reserved_base) FROM pharmacy_g16_batch_claims c WHERE c.shop_id=b.shop_id AND c.batch_id=b.id),0)::int claims,v.transit_line_id FROM pharmacy_batches b JOIN catalog_products p ON p.shop_id=b.shop_id AND p.id=b.product_id JOIN location_stock s ON s.shop_id=b.shop_id AND s.product_id=b.product_id AND s.location_id=$3 JOIN g16_pharmacy_lot_location v ON v.shop_id=b.shop_id AND v.batch_id=b.id WHERE b.shop_id=$1 AND b.id=$2",[shop,lot[0].id,locA]);
+             assert.equal(q.rows.length,1);return q.rows[0];
+           });
+           const before=await state();assert.equal(before.global,3);
+           if(won){
+             const order=reserved.value;
+             assert.deepEqual(await claims(order.line),[{batch_number:batchName,reserved_base:'3'}]);
+             assert.equal(before.source,3);assert.equal(before.claims,3);assert.equal(before.transit_line_id,null);
+             await scope(appDb,async tx=>{
+               await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RELEASE',NULL,NULL)",[shop,order.invoice,order.line,locA,owner,hash(token)]);
+               await tx.query("UPDATE invoices SET status='VOIDED',delivery_stage='CANCELLED',voided_at=now(),voided_by=$3,void_reason='QA race cleanup',void_branch_id=$4 WHERE shop_id=$1 AND id=$2",[shop,order.invoice,owner,branchA]);
+             });
+             assert.deepEqual(await claims(order.line),[]);
+             const retry=await send('POST',path+'/dispatch',payload,key());assert.equal(retry.statusCode,200,retry.body);
+             winners.push('reservation');
+           }else{
+             assert.equal(before.source,0);assert.equal(before.claims,0);assert.equal(before.transit_line_id,lineId);
+             const replay=await send('POST',path+'/dispatch',payload,idem);assert.equal(replay.statusCode,200,replay.body);
+             winners.push('dispatch');
+           }
+           const final=await state();
+           assert.equal(final.source,0);assert.equal(final.global,3);assert.equal(final.claims,0);assert.equal(final.transit_line_id,lineId);
+           const cogs=await scope(appDb,tx=>tx.query<{n:number}>("SELECT count(*)::int n FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id AND m.id=c.stock_movement_id WHERE m.shop_id=$1 AND m.product_id=$2 AND m.kind='SALE'",[shop,raceProduct]));
+           assert.deepEqual(cogs.rows,[{n:0}],'transfer never fabricates SALE COGS');
+         }
+         pass('new reservation vs exact lot dispatch, 3 original independent PG18 races, no double posting; winners '+winners.join(','));
+       }
     }
   }
 
