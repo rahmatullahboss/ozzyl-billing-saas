@@ -1,0 +1,102 @@
+/* A00 exact combined funded and zero-backed warranty QA. Fresh isolated PG18 only.
+ * All candidate bytes pinned. No registered or live SQL admission.
+ */
+import assert from 'node:assert/strict';
+import {readFileSync} from 'node:fs';
+import {createHash,randomBytes} from 'node:crypto';
+import {createServer} from 'node:net';
+import {spawnSync} from 'node:child_process';
+import {createRequire} from 'node:module';
+import {join} from 'node:path';
+assert.equal(process.env.A00_FUNDED_EXPLICIT_DISPOSABLE_QA,'YES');
+assert.notEqual(process.env.NODE_ENV,'production');
+assert.ok(!process.env.GITHUB_ACTIONS);
+const root=process.cwd();
+const a00=root;
+const require=createRequire(join(root,'package.json'));const {Client}=require('pg');
+function cmd(exe,args,cwd=root,env=process.env,timeout=100000){
+ const r=spawnSync(exe,args,{cwd,env,encoding:'utf8',timeout,maxBuffer:15*1024*1024});
+ if(r.status!==0)throw Error(exe+' failed status '+r.status+' '+(r.stderr||r.stdout).slice(-7000));
+ return r.stdout.trim();
+}
+const hash=b=>createHash('sha256').update(b).digest('hex');
+const blob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+const testedSource='deaf5b7f8e48acc475ef274e5d453e7514fd0f2a';
+cmd('git',['merge-base','--is-ancestor',testedSource,'HEAD']);
+const allowed=new Set(['scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts','scripts/a00-funded-warranty-combined-pg18-qa.mjs','scripts/agent6-a00-880b-migration-readonly-preflight.mjs']);
+const delta=cmd('git',['diff','--name-only',testedSource,'HEAD']).split('\n').filter(Boolean);
+assert.ok(delta.every(path=>allowed.has(path)||path.startsWith('docs/coordination/tasks/')),'Business source has changed since this exact QA baseline; review and repin');
+assert.equal(blob(readFileSync(join(root,'scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'))),'e806d89435f0fd949a42b94a1b7d68dae492d885');
+cmd('git',['diff','--quiet','HEAD','--','.']);
+assert.equal(hash(readFileSync(join(root,'docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json'))),
+ '172e0467b0330018886209629897b8146c7dfed335b9b8244aea148780aab7ee');
+const ten=[
+ ['agent1_g16_one_sided_serial_custody_UNNUMBERED.sql','7bfb2e7e86edfbe09091331d1eb35246097c07b0'],
+ ['agent3_original_cash_payment_reclassification_UNNUMBERED.sql','3e2135a83e91880e85c2e350ec7cc2ffceae88f2'],
+ ['agent3_immediate_cash_method_successor_UNNUMBERED.sql','6ac10f01b70b849c85ef8a01bb83158d24049247'],
+ ['agent4_pharmacy_g16_claims_UNNUMBERED.sql','7ad829a9bb10995500a5058150d09bfcc27315bb'],
+ ['agent4_pharmacy_g16_handover_UNNUMBERED.sql','4812f528985671f8e83c90ab9ef4a742a8f2c71a'],
+ ['agent4_pharmacy_g16_partial_release_UNNUMBERED.sql','5e9f947856eba2724e36094924839b9527af0de0'],
+ ['agent4_pharmacy_g16_customer_return_UNNUMBERED.sql','0ff82bb767edbe076182eadc329ae378cd936b53'],
+ ['agent4_pharmacy_g16_owner_expiry_UNNUMBERED.sql','b4e61261f98ac8b5a7c8d73cb7d1324054ace730'],
+ ['a00_agent3_cash_drawer_acl_successor_UNNUMBERED.sql','47244ae0f921fa3b88731a0d6b7f3e8686cac2c6'],
+ ['a00_pharmacy_claim_provenance_writer_successor_UNNUMBERED.sql','3e60f5bd8e22731cb8e95dbd662c5e3a07c95a51']
+].map(([name,sha])=>{const b=readFileSync(join(a00,'sql/candidates',name));assert.equal(blob(b),sha);return {name,sql:b.toString()}});
+const extras=[
+ ['079_g10_non_cash_exchange_allocation.sql','cf4fad56ff93ebaf06ea791448de531d13c15133'],
+ ['agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql','db1cef2251058ab7274613d71faf0607dcfda34e'],
+ ['agent2_g16_warranty_return_commit_fence_UNNUMBERED.sql','b8efd1e17110a5f122df5fee6f39ae036739a785'],
+ ['agent2_g16_warranty_exchange_resolution_UNNUMBERED.sql','88a76ddef5ad6f80baa2ab6e5565a12b0dbac127'],
+ ['103_g10_physical_cash_split_evidence.sql','a4528894ab6c7e426eb411440d9930c9350c0e59'],
+ ['agent2_g10_funded_full_return_UNNUMBERED.sql','69aacf478dd1f399d954c285ec0154d23b2101fd'],
+ ['agent2_g10_funded_positive_backing_UNNUMBERED.sql','3bdc2e8926d4e0c26dcc939419c8c538ed5aa7f2'],
+ ['agent3_g16_warranty_paid_source_allocator_UNNUMBERED.sql','9ce1bb261e2f1e05e53e718f3c42945cfc78ff8e'],
+ ['agent3_g16_warranty_funded_refund_commit_guard_UNNUMBERED.sql','e5065aac02040386958f8e565656520e52b943ec'],
+ ['agent2_g16_claim_funded_same_tx_issuer_UNNUMBERED.sql','25be19325f6afe15f083c0298416e79b71d1c6da']
+].map(([name,sha])=>{const b=readFileSync(join(root,'sql/candidates',name));assert.equal(blob(b),sha);return {name,sql:b.toString()}});
+async function port(){for(let n=0;n<90;n++){const p=55600+Math.floor(Math.random()*310);const s=createServer();try{await new Promise((res,rej)=>{s.once('error',rej);s.listen(p,'127.0.0.1',res)});await new Promise(res=>s.close(res));return p}catch{try{s.close()}catch{}}}throw Error('No free port')}
+const p=await port(),name='a00-funded-explicit-'+randomBytes(5).toString('hex'),label='a00-funded-explicit-private';
+const env={...process.env,NODE_ENV:'test',A00_COMBINED_DISPOSABLE_QA:'YES',G16_QA_PORT:String(p),
+ AGENT2_ACTIVE_G16_BOUNDARY_QA:'YES',AGENT2_ACTIVE_G16_SERIAL_QA:'YES',AGENT2_G16_WARRANTY_RETURN_QA:'YES',AGENT2_G16_SOURCE_LOCK_QA:'YES',AGENT2_G16_RESOLUTION_QA:'YES',AGENT2_G16_ZERO_COMMIT_QA:'YES',AGENT2_G16_FUNDED_BRIDGE_QA:'YES'};
+for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','G10_EXCHANGE_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])delete env[key];
+let running=false,c;
+try{
+ cmd('docker',['run','--rm','-d','--name',name,'--label','ozzyl.qa='+label,
+ '-e','POSTGRES_HOST_AUTH_METHOD=trust','-e','POSTGRES_DB=g16qa',
+ '-p','127.0.0.1:'+p+':5432','postgres:18-alpine']);
+ running=true;
+ let ready=false;
+ for(let i=0;i<90;i++){
+  const r=spawnSync('docker',['exec',name,'pg_isready','-U','postgres','-d','g16qa'],{timeout:2000});
+  if(r.status===0){ready=true;break}
+  await new Promise(done=>setTimeout(done,200));
+ }
+ assert.ok(ready);
+ console.log('FRESH_PG18 '+JSON.stringify({p,name}));
+ const baseline=cmd('node',['--import','tsx','scripts/a00-combined-candidate-fresh-pg18-qa.ts'],root,env,110000);
+ assert.match(baseline,/COMBINED_SCHEMA_QA_PASS 110 candidates/);
+ console.log('ORIGINAL_87_PINNED_110_PASS');
+ c=new Client({connectionString:'postgres://postgres@127.0.0.1:'+p+'/g16qa'});await c.connect();
+ const ledger=(await c.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename')).rows;assert.equal(ledger.length,87);
+ for(const x of [...ten,...extras]){
+  await c.query(x.sql);
+  console.log('QA_ONLY_PINNED_SQL_APPLIED '+x.name);
+ }
+ assert.deepEqual((await c.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename')).rows,ledger);
+ console.log('EXACT_FUNDED_CANDIDATE_DEPENDENCIES_APPLIED_DISPOSABLE_ONLY');
+ const output=cmd('node',['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],root,env,115000);
+ assert.match(output,/PASS stale owner-approved due rejected; original return, serial and EMI rolled back/);
+ assert.match(output,/ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL\/UPGRADE\/DOWNGRADE 3\/3 PASS/);
+ assert.match(output,/FUNDED G10 EQUAL\/UPGRADE 2\/2 REAL COMMIT PASS/);
+ assert.match(output,/PASS FUNDED UPGRADE forced interruption/);
+ assert.match(output,/PASS FUNDED UPGRADE concurrent identical-key requests: exactly one COMMIT/);
+ console.log('FUNDED_CONCURRENT_EXACTLY_ONE_COMMIT_PASS');
+ const lines=output.split(/\r?\n/).filter(v=>/PASS REAL COMMITTED|AGENT2_ACTIVE_G16_BOUNDARY_PG18|PASS .*original|PASS .*tenant|PASS .*actor/.test(v));
+ console.log('A00_FUNDED_EXPLICIT_SOURCE_COMMIT_PASS '+JSON.stringify(lines.slice(-14)));
+ console.log('STALE_OWNER_APPROVED_DUE_ROLLBACK_PASS');
+ assert.deepEqual((await c.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename')).rows,ledger);
+ console.log('IMMUTABLE_87_LEDGER_AFTER_COMMITS_PASS');
+}finally{
+ if(c)await c.end().catch(()=>{});
+ if(running){const actual=cmd('docker',['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',name]);assert.equal(actual,label);cmd('docker',['stop','--time','1',name]);console.log('DISPOSABLE_PG18_DESTROYED');}
+}

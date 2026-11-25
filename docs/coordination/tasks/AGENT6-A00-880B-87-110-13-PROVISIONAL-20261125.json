@@ -1,0 +1,256 @@
+{
+  "schemaVersion": 1,
+  "reviewedSourceSha": "880b1356cc84faa90bc50b075269f4c8c0c03446",
+  "generated": "2026-11-25",
+  "decision": "SOURCE_COMPLETE_QA_ONLY_MIGRATION_ADMISSION_HOLD",
+  "productionSqlAuthorized": false,
+  "originalRegistered": {
+    "count": 87,
+    "shaManifest": "73d7015a12d86fbf4dd86a09a3751da18d941eec62cdd19dfa1bfae3efadfe53",
+    "mutated": false
+  },
+  "originalCandidateManifest": {
+    "count": 110,
+    "manifestPath": "docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json",
+    "manifestSha256": "172e0467b0330018886209629897b8146c7dfed335b9b8244aea148780aab7ee",
+    "mutated": false
+  },
+  "a00OriginalSuccessors": {
+    "count": 10,
+    "originPackagePath": "docs/coordination/tasks/AGENT6-A00-078202FA-MIGRATION-ADMISSION-PACKAGE-20261124.json",
+    "files": [
+      {
+        "order": 1,
+        "path": "sql/candidates/agent1_g16_one_sided_serial_custody_UNNUMBERED.sql",
+        "sha256": "21b7764a05120c27cb80d0ea3a422804fd9b13e8c783b368931eb180a3107534",
+        "blob": "7bfb2e7e86edfbe09091331d1eb35246097c07b0",
+        "bytes": 8951,
+        "deps": [],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 2,
+        "path": "sql/candidates/agent3_original_cash_payment_reclassification_UNNUMBERED.sql",
+        "sha256": "1857153f5f24a25a61111690b8c7d33dccf2a3579acfab73ecef06a7b8a7da32",
+        "blob": "3e2135a83e91880e85c2e350ec7cc2ffceae88f2",
+        "bytes": 37874,
+        "deps": [],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 3,
+        "path": "sql/candidates/agent3_immediate_cash_method_successor_UNNUMBERED.sql",
+        "sha256": "c3d8f579166b253d9838f78562d21f06324b916bda475ba9e81d144285fa5a36",
+        "blob": "6ac10f01b70b849c85ef8a01bb83158d24049247",
+        "bytes": 20042,
+        "deps": [
+          "sql/candidates/agent3_original_cash_payment_reclassification_UNNUMBERED.sql"
+        ],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 4,
+        "path": "sql/candidates/agent4_pharmacy_g16_claims_UNNUMBERED.sql",
+        "sha256": "44945f497d6dc82e4d561fa435c83c1589d43f01d6f0f13e64c2343e5dc34308",
+        "blob": "7ad829a9bb10995500a5058150d09bfcc27315bb",
+        "bytes": 18194,
+        "deps": [],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 5,
+        "path": "sql/candidates/agent4_pharmacy_g16_handover_UNNUMBERED.sql",
+        "sha256": "c7fbc31cc10ba609e3335473f6a3870bbbc7aa35e272d0cd38a99d71c2953e2f",
+        "blob": "4812f528985671f8e83c90ab9ef4a742a8f2c71a",
+        "bytes": 11612,
+        "deps": [
+          "sql/candidates/agent4_pharmacy_g16_claims_UNNUMBERED.sql"
+        ],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 6,
+        "path": "sql/candidates/agent4_pharmacy_g16_partial_release_UNNUMBERED.sql",
+        "sha256": "4f6bea3899f80cf4580715bfc7dd649a6112a3aea66cad6e25a76427ddcf41b8",
+        "blob": "5e9f947856eba2724e36094924839b9527af0de0",
+        "bytes": 4412,
+        "deps": [
+          "sql/candidates/agent4_pharmacy_g16_handover_UNNUMBERED.sql"
+        ],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 7,
+        "path": "sql/candidates/agent4_pharmacy_g16_customer_return_UNNUMBERED.sql",
+        "sha256": "6b88ea24cce60498f12998af30d5fe42ac49cc9421c84b727da8240bc3ebcf33",
+        "blob": "0ff82bb767edbe076182eadc329ae378cd936b53",
+        "bytes": 18956,
+        "deps": [
+          "sql/candidates/agent4_pharmacy_g16_partial_release_UNNUMBERED.sql"
+        ],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 8,
+        "path": "sql/candidates/agent4_pharmacy_g16_owner_expiry_UNNUMBERED.sql",
+        "sha256": "ea3826a552c19e525d50811b5566d623106a838101bc706f4d2a594419ee96f6",
+        "blob": "b4e61261f98ac8b5a7c8d73cb7d1324054ace730",
+        "bytes": 5889,
+        "deps": [
+          "sql/candidates/agent4_pharmacy_g16_customer_return_UNNUMBERED.sql"
+        ],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 9,
+        "path": "sql/candidates/a00_agent3_cash_drawer_acl_successor_UNNUMBERED.sql",
+        "sha256": "7ecb4609aaa0bddc4c3127e4138233a762c1d86115ef0f55f19e8386e4d65121",
+        "blob": "47244ae0f921fa3b88731a0d6b7f3e8686cac2c6",
+        "bytes": 902,
+        "deps": [
+          "sql/candidates/agent3_original_cash_payment_reclassification_UNNUMBERED.sql"
+        ],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      },
+      {
+        "order": 10,
+        "path": "sql/candidates/a00_pharmacy_claim_provenance_writer_successor_UNNUMBERED.sql",
+        "sha256": "9cd5b59198ec86e453394401d7a4c344453b55b06232b3535a8675cab833030e",
+        "blob": "3e60f5bd8e22731cb8e95dbd662c5e3a07c95a51",
+        "bytes": 3406,
+        "deps": [
+          "sql/candidates/agent4_pharmacy_g16_owner_expiry_UNNUMBERED.sql",
+          "sql/candidates/a00_agent3_cash_drawer_acl_successor_UNNUMBERED.sql"
+        ],
+        "admission": "QA_ONLY_NOT_ADMITTED",
+        "provenance": "A00 078 base 10"
+      }
+    ]
+  },
+  "a00AddedWarranty": {
+    "count": 3,
+    "fromAgent2Branch": "09d0b72f241e7db8acf311b273b1a948a58cd2d8",
+    "nowInA00": true,
+    "files": [
+      {
+        "order": 11,
+        "path": "sql/candidates/agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql",
+        "sha256": "9e622a71182e1a2ada3961cc0f088c51b463bdfc5079da9213058922d8f4fb78",
+        "blob": "db1cef2251058ab7274613d71faf0607dcfda34e",
+        "bytes": 9870,
+        "deps": [
+          "sql/candidates/agent1_g16_one_sided_serial_custody_UNNUMBERED.sql"
+        ],
+        "status": "QA_ONLY_UNNUMBERED_NOT_ADMITTED",
+        "meaning": "original exact claim+GRN+location locking"
+      },
+      {
+        "order": 12,
+        "path": "sql/candidates/agent2_g16_warranty_return_commit_fence_UNNUMBERED.sql",
+        "sha256": "d01f802d4dffd48377815f78c5a6d0a24746ef6a040ee437a5cfe3adb1f7c107",
+        "blob": "b8efd1e17110a5f122df5fee6f39ae036739a785",
+        "bytes": 13044,
+        "deps": [
+          "sql/candidates/agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql",
+          "external:079_g10_non_cash_exchange_allocation.sql"
+        ],
+        "status": "QA_ONLY_UNNUMBERED_NOT_ADMITTED",
+        "meaning": "original nonstock return+deferred same-transaction fence"
+      },
+      {
+        "order": 13,
+        "path": "sql/candidates/agent2_g16_warranty_exchange_resolution_UNNUMBERED.sql",
+        "sha256": "c47ecd2dbe8efe966ae9e290be57d49b15e3894b55c676f9c545726a13d103d8",
+        "blob": "88a76ddef5ad6f80baa2ab6e5565a12b0dbac127",
+        "bytes": 28514,
+        "deps": [
+          "sql/candidates/agent2_g16_warranty_return_commit_fence_UNNUMBERED.sql",
+          "external:079_g10_non_cash_exchange_allocation.sql"
+        ],
+        "status": "QA_ONLY_UNNUMBERED_NOT_ADMITTED",
+        "meaning": "restricted original claim resolution+zero-backed exception"
+      }
+    ],
+    "approvedProductionNumber": null
+  },
+  "unadmittedExternalG10": {
+    "path": "sql/candidates/079_g10_non_cash_exchange_allocation.sql",
+    "sha256": "dc0f0d48f002c349fba663bc4a9d7edc75e82dc907874bc6e68dab1f769e00dd",
+    "blob": "cf4fad56ff93ebaf06ea791448de531d13c15133",
+    "sourceFileAlias": "sql/candidates/102_g10_non_cash_exchange_allocation.sql",
+    "sourceFileNameNotProductionNumber": true,
+    "requiredForRunnableFullA00WarrantySchema": true,
+    "admitted": false
+  },
+  "currentProposals": {
+    "registered": 87,
+    "pinnedOriginal110": 110,
+    "stagedUnnumberedA00": 13,
+    "externalUnadmittedG10": 1,
+    "totalSchemaQAProposalsExcludingRegistered": 124
+  },
+  "independentlyExecuted": {
+    "exactSourceSha": "880b1356cc84faa90bc50b075269f4c8c0c03446",
+    "pgVersion": 18,
+    "original87": 87,
+    "baseline110": 110,
+    "originalTen": 10,
+    "warrantyThree": 3,
+    "externalG10": 1,
+    "zeroBackedBusinessCommits": [
+      "equal",
+      "upgrade",
+      "downgrade"
+    ],
+    "originalBoundaryGroups": "8/8 PASS",
+    "focusedSourceTests": "38/38 PASS",
+    "typecheck": "PASS",
+    "allSqlCommittedOnlyOnDisposableDB": true,
+    "originalLedgerUnchanged": true,
+    "qaDbCleaned": true
+  },
+  "fundedWarranty": {
+    "provenPositive": false,
+    "blocker": "original G16 app session_user and dedicated original G10 exchange money login cannot compose one authorized funded atomic PostgreSQL transaction; no genuine paid-backed allocation/refund/PAYOUT POSITIVE acceptance",
+    "remainingDeps": [
+      "final narrow approved G16↔G10 funded principal capability and original positive transaction",
+      "original 103 split cash evidence contract and corresponding Agent2 funded G10 successor reconciliation",
+      "full paid-backed equal/upgrade/downgrade, replay, rollback, cross-tenant and real finance/COGS checks"
+    ]
+  },
+  "installedLedgerLastObserved": {
+    "project": "ozzyl-billing",
+    "count": 72,
+    "originalManifestCount": 87,
+    "pending": 15,
+    "unknown": 0,
+    "mismatch": 0,
+    "allInstallationsChecked": false,
+    "alternateElectronics087To092": false
+  },
+  "requirements": [
+    "all authorized installation histories read-only",
+    "review every candidate source and conditional dependency",
+    "A00 approve and freeze final original funded money authority",
+    "independent final same-SHA PG18 positive and hostile acceptance",
+    "collision-free numbering and deployed-schema rollback/restore plan",
+    "Agent5 signed full release certificate",
+    "existing automatic DB+private-media backup applicability and external merchant/device approval"
+  ],
+  "safeguards": [
+    "No new production migration number assigned",
+    "No competing Pharmacy writer",
+    "No original SQL/hash edits",
+    "No production SQL",
+    "No release GO"
+  ]
+}

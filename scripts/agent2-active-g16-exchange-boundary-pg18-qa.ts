@@ -1577,8 +1577,17 @@ try{
     }),/AGENT2_EXPECTED_INTERRUPT_AFTER_ALL_FUNDED_WRITES/);
     assert.deepEqual(await beforeUpgrade(),before);
     console.log('PASS FUNDED UPGRADE forced interruption AFTER G10, payment source, real serial, EMI and claim: original 100% rollback');
-    const fundedUpgrade=await scopedTx(shop,tx=>
-      composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,upRequest));
+    // Two independent transactions race on the same original approved claim.
+    // Exactly one may commit; immutable payer attribution must not be duplicated.
+    const concurrentUpgrade=await Promise.allSettled([1,2].map(()=>
+      scopedTx(shop,tx=>composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,upRequest))));
+    const won=concurrentUpgrade.filter(x=>x.status==='fulfilled');
+    const denied=concurrentUpgrade.filter(x=>x.status==='rejected');
+    assert.equal(won.length,1,JSON.stringify(concurrentUpgrade));
+    assert.equal(denied.length,1);
+    assert.ok(['G16_WARRANTY_ORIGINAL_INVOICE_CHANGED','G16_WARRANTY_APPROVED_ORIGINAL_REQUIRED'].includes(denied[0].reason?.code),String(denied[0].reason));
+    const fundedUpgrade=won[0].value;
+    console.log('PASS FUNDED UPGRADE concurrent identical-key requests: exactly one COMMIT');
     assert.equal(fundedUpgrade.originalPaidBackedMinor,'2000');
     assert.equal(fundedUpgrade.internalCreditMinor,'2000');
     assert.equal(fundedUpgrade.replacementRemainingDueMinor,'3000');
