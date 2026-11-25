@@ -14,7 +14,9 @@ assert.ok(!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';
-assert.ok(['clean','upgrade87','upgrade72','rollback','early080'].includes(mode));
+assert.ok(['clean','upgrade87','upgrade72','rollback','early080','business72'].includes(mode));
+const business=mode==='business72';
+const dbName=business?'g16qa':'agent6qa';
 const stage=mkdtempSync(join(tmpdir(),'ozzyl-agent6-stage-'));
 const container='agent6-final-mig-'+randomBytes(5).toString('hex'),label='agent6-final-only';
 let started=false;
@@ -23,17 +25,26 @@ const run=(cmd,args,opts={})=>{
  if(r.status!==0||r.error)throw Error(cmd+' failed '+(r.stderr||r.stdout||r.error).slice(-5000));
  return r.stdout.trim();
 };
-const server=createServer();
-await new Promise((ok,bad)=>{server.once('error',bad);server.listen(0,'127.0.0.1',ok)});
-const port=server.address().port;
-await new Promise(ok=>server.close(ok));
+async function allocatePort(){
+ for(let i=0;i<80;i++){
+  const server=createServer();
+  try{
+   await new Promise((ok,bad)=>{server.once('error',bad);server.listen(business?55800+Math.floor(Math.random()*180):0,'127.0.0.1',ok)});
+   const selected=server.address().port;
+   await new Promise(ok=>server.close(ok));
+   return selected;
+  }catch(e){if(!business)throw e;try{server.close()}catch{}}
+ }
+ throw Error('No isolated QA port available');
+}
+const port=await allocatePort();
 const url=db=>{
  const u=new URL('postgresql://localhost');
  u.username='postgres';u.hostname='127.0.0.1';u.port=String(port);u.pathname='/'+db;
  return u.toString();
 };
 const qaMigrate=(dir,expectedSuccess=true)=>{
- const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:url('agent6qa'),DATABASE_URL:url('agent6qa')};
+ const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:url(dbName),DATABASE_URL:url(dbName)};
  const r=spawnSync(process.execPath,['--import','tsx','src/migrate.ts'],{cwd:dir,env,encoding:'utf8',timeout:108000,maxBuffer:4*1024*1024});
  if(!expectedSuccess){assert.notEqual(r.status,0,'expected migrator failure');return r.stderr.slice(-900);}
  assert.equal(r.status,0,'canonical migration failed '+r.stderr.slice(-4000));
@@ -41,7 +52,7 @@ const qaMigrate=(dir,expectedSuccess=true)=>{
  assert.ok(receipt,'canonical migrator receipt absent');
  return JSON.parse(receipt);
 };
-async function dbQuery(q,db='agent6qa'){
+async function dbQuery(q,db=dbName){
  const c=new pg.Client({connectionString:url(db),connectionTimeoutMillis:3000});
  await c.connect();try{return (await c.query(q)).rows;}finally{await c.end();}
 }
@@ -63,12 +74,12 @@ try{
    sourceManifest.replace(pattern,'export const MIGRATION_FILES='+JSON.stringify(files,null,1)+' as const;'));
  writeManifest(names);
  run('docker',['run','--rm','-d','--name',container,'--label','ozzyl.qa='+label,
- '-e','POSTGRES_HOST_AUTH_METHOD=trust','-e','POSTGRES_DB=agent6qa',
+ '-e','POSTGRES_HOST_AUTH_METHOD=trust','-e','POSTGRES_DB='+dbName,
  '-p','127.0.0.1:'+port+':5432','postgres:18-alpine']);
  started=true;
  let ready=false;
  for(let i=0;i<100;i++){
-  const r=spawnSync('docker',['exec',container,'pg_isready','-U','postgres','-d','agent6qa'],{timeout:2000});
+  const r=spawnSync('docker',['exec',container,'pg_isready','-U','postgres','-d',dbName],{timeout:2000});
   if(r.status===0){ready=true;break;}await new Promise(ok=>setTimeout(ok,150));
  }
  assert.ok(ready,'disposable PG18 not ready');
@@ -108,7 +119,7 @@ try{
   console.log('AGENT6_CANONICAL_CLEAN_221_REPLAY_PASS '+JSON.stringify({first,replay,afterRestart,strongGuard:true,
     checksumTamperDenied:true,namespaceCollisionDenied:true,disposableBackupRestoreLedger:221}));
  }else{
-  const prefix=mode==='upgrade72'?72:mode==='early080'?61:87;
+  const prefix=(mode==='upgrade72'||business)?72:mode==='early080'?61:87;
   writeManifest(originals.slice(0,prefix));
   const baseline=qaMigrate(runtime);
   assert.equal(baseline.ledgerEntries,prefix);
@@ -138,6 +149,35 @@ try{
   const replay=qaMigrate(runtime);
   assert.equal(replay.applied,0);
   console.log('AGENT6_CANONICAL_UPGRADE_REPLAY_PASS '+JSON.stringify({mode,baseline,upgrade,replay}));
+  if(business){
+   // Reuse the existing disposable fixture's runtime role setup, not a new writer.
+   const fixture=readFileSync(join(root,'scripts/a00-combined-candidate-fresh-pg18-qa.ts'),'utf8');
+   const setup=fixture.split('\n').filter(line=>/await admin\.query\('(CREATE ROLE (g16_writer|g16_fin_refund_qa)|GRANT (ozzyl_g16_executor|ozzyl_cash_refund_executor|USAGE ON SCHEMA public TO g16_(writer|fin_refund_qa)))/.test(line));
+   assert.equal(setup.length,6,'Existing QA fixture role setup drifted');
+   for(const line of setup){
+    const sql=line.match(/await admin\.query\('([^']+)'\);/);
+    assert.ok(sql);
+    await dbQuery(sql[1]);
+   }
+   const before=await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
+   const expected=[...m.registered.map(x=>[x.filename,x.sha256]),...m.forward.map(x=>[x.proposedFilename,x.sha256])].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+   assert.deepEqual(before.map(x=>[x.filename,x.checksum]),expected);
+   const env={...process.env,NODE_ENV:'test',A00_COMBINED_DISPOSABLE_QA:'YES',A00_FINAL_NUMBERED_BUSINESS_QA:'YES',
+    G16_QA_PORT:String(port),AGENT2_ACTIVE_G16_BOUNDARY_QA:'YES',AGENT2_ACTIVE_G16_SERIAL_QA:'YES',
+    AGENT2_G16_WARRANTY_RETURN_QA:'YES',AGENT2_G16_SOURCE_LOCK_QA:'YES',AGENT2_G16_RESOLUTION_QA:'YES',
+    AGENT2_G16_ZERO_COMMIT_QA:'YES',AGENT2_G16_FUNDED_BRIDGE_QA:'YES'};
+   const cash=run(process.execPath,['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'YES',A00_CASH_AUTH_BROWSER_QA:'YES'},timeout:108000});
+   assert.match(cash,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_CASH_DOWNGRADE_COMMIT_PASS/);
+   assert.match(cash,/A00_CASH_AUTH_BROWSER_READBACK_REPLAY_ROLLBACK_PASS/);
+   assert.ok(cash.includes('ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL/UPGRADE/DOWNGRADE 3/3 PASS'));
+   console.log('A00_NUMBERED_221_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS');
+   // A second browser fixture uses the same configured origin only after the first exits.
+   const funded=run(process.execPath,['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'NO',A00_CASH_AUTH_BROWSER_QA:'NO'},timeout:108000});
+   assert.ok(funded.includes('FUNDED G10 EQUAL/UPGRADE 2/2 REAL COMMIT PASS'));
+   assert.match(funded,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_EQUAL_COMMIT_PASS/);
+   assert.deepEqual(await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename'),before);
+   console.log('A00_NUMBERED_221_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS');
+  }
  }
 }finally{
  if(started){

@@ -41,7 +41,9 @@ try{
    to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)') IS NOT NULL AS g16`)).rows[0];
  assert.equal(schema.db,'g16qa');
  assert.equal(Math.floor(schema.ver/10000),18);
- assert.equal(schema.ledger,87);
+ // Only the dedicated canonical-migrator disposable rehearsal expects 221.
+ // All historical runners retain their original 87-entry guard.
+ assert.equal(schema.ledger,process.env.A00_FINAL_NUMBERED_BUSINESS_QA==='YES'?221:87);
  assert.equal(schema.g10,true);
  assert.equal(schema.g16,true);
  const seed=await ownerDb.connect();
