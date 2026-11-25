@@ -27,6 +27,8 @@ import {writeG16WarrantyReplacementDeliveredTx,
  from './exchange-g16-warranty-replacement-sale.js';
 import {resolveG16WarrantyAfterOriginalMoneyTx}
  from './exchange-g16-warranty-resolution.js';
+import {planG16FundedSettlement}
+ from './exchange-g16-funded-downgrade-contract.js';
 
 export class G16FundedWarrantyOriginalError extends Error{
  readonly statusCode=409;
@@ -97,17 +99,17 @@ export async function composeG16FundedWarrantyNoCashTx(
    expectedOriginalEmiRevision:input.expectedOriginalEmiRevision
  });
  const position=proof.financialPosition;
- const backing=minor(position.refundablePaidBackingMinor);
- const credit=minor(position.internalCreditPossibleMinor);
- const cash=minor(position.physicalRefundPossibleMinor);
- const oldDue=minor(position.originalRemainingDueAfterMinor);
- const newValue=minor(position.replacementTotalMinor);
- const originalCredit=minor(position.returnedCreditMinor);
  const external=input.actualExtraCollection?
    minor(input.actualExtraCollection.amountMinor):0n;
- if(backing<=0n||credit<=0n||originalCredit<backing||
-   oldDue!==0n||cash!==0n||credit!==backing||
-   credit>newValue||external>newValue-credit)
+ // One exact-money contract for equal, upgrade and cash downgrade.
+ // Until the single-session 038 executor is admitted, cash still fails closed.
+ const plan=planG16FundedSettlement(position,external.toString());
+ const backing=minor(plan.originalPaidBackingMinor);
+ const credit=minor(plan.internalCreditMinor);
+ const cash=minor(plan.physicalCashRefundMinor);
+ const oldDue=minor(position.originalRemainingDueAfterMinor);
+ const newValue=minor(plan.replacementTotalMinor);
+ if(oldDue!==0n||cash!==0n||credit!==backing)
    deny('G16_FUNDED_WARRANTY_CASH_OR_ORIGINAL_FINANCE_EXECUTOR_REQUIRED');
  if(!proof.originalEmi.ownerReconciliationRequired||
    proof.originalEmi.activePlanId===null||
