@@ -27,10 +27,11 @@ const suites=Object.freeze({
   serial:['OZZYL_ELEC05_PG_QA','tests/pos-elec05-canonical-pg.test.ts'],
   sms:['POS_SMS_PG_TEST','tests/pos-sms-e2e-pg.test.ts'],
   elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs'],
-  'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs']
+  'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs'],
+  'skipped-acceptance':['OZZYL_A00_SKIPPED_ACCEPTANCE_QA','scripts/verify-weighted-stock-qa.mjs']
 });
 if(!Object.hasOwn(suites,suite)&&!nativeShard){
-  console.error('Use migration, capability, serial, sms, elec06, android-real, native-1..6 or native-5a/5b/6a/6b');
+  console.error('Use migration, capability, serial, sms, elec06, android-real, skipped-acceptance, native-1..6 or native-5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
@@ -131,7 +132,7 @@ try{
     ...(nativeShard?.[2]?{OZZYL_RETAIL_NATIVE_QA_PART:nativeShard[2].toUpperCase()}:{}),
     [flag]:nativeShard ? nativeShard[1]+'/6' : 'YES',
     ORDER_AGENT01_QA_PORT:'55492'};
-  const args=(suite==='elec06'||suite==='android-real'||nativeShard)?
+  const args=(suite==='elec06'||suite==='android-real'||suite==='skipped-acceptance'||nativeShard)?
      ['--import','tsx',path]:['--import','tsx','--test',path];
   const result=spawnSync(process.execPath,args,{
     cwd:process.cwd(),env,encoding:'utf8',timeout:110000,
@@ -171,6 +172,12 @@ try{
       assert.match(out,/PASS disposed QA database/,
         'Android real Fastify synthetic DB must be removed');
       console.log('A00_ANDROID_REAL_FASTIFY_EVIDENCE '+JSON.stringify(evidence));
+    }else if(suite==='skipped-acceptance'){
+      assert.match(out,/A00_PREVIOUSLY_SKIPPED_ACCEPTANCE_EXECUTED/);
+      const totals=[...out.matchAll(/^# pass (\d+)$/gm)].map(m=>Number(m[1]));
+      assert.deepEqual(totals,[4,1]);
+      assert.deepEqual([...out.matchAll(/^# skipped (\d+)$/gm)].map(m=>Number(m[1])),[0,0]);
+      assert.deepEqual([...out.matchAll(/^# fail (\d+)$/gm)].map(m=>Number(m[1])),[0,0]);
     }else if(suite==='elec06'){
       const accepted=out.match(/ELEC06_PASS /g)?.length??0;
       assert.ok(accepted>=10,'Chromium + PG18 must pass at least 10 real checks');

@@ -50,6 +50,15 @@ try{
     step('npm',['run','db:migrate'],env);
   }
   const integration=envFor(names[0]),weighted=envFor(names[1]);
+  if(process.env.OZZYL_A00_SKIPPED_ACCEPTANCE_QA==='YES'){
+    // Run the previously skipped real PG assertions against their exact
+    // pre-existing isolated database naming and connection contracts.
+    // No fixture/authentication or runtime gates are changed.
+    step('node',['--import','tsx','--test','--test-concurrency=1',
+      'tests/billing-discount.test.ts','tests/finance-integrity.test.ts'],integration,{compact:true});
+    step('node',['--import','tsx','--test','tests/weighted-tracked-stock.test.ts'],weighted,{compact:true});
+    console.log('A00_PREVIOUSLY_SKIPPED_ACCEPTANCE_EXECUTED');
+  }else{
   if(process.env.OZZYL_AGENT01_WEIGHT_ONLY!=='1') step('npm',['run','test:serial'],integration,{compact:true});
   step('node',['--import','tsx','--test','tests/weighted-units.test.ts',
     'tests/pos-stock-guard.test.ts','tests/stock.test.ts','tests/weighted-tracked-stock.test.ts'],weighted);
@@ -57,6 +66,7 @@ try{
   console.log(process.env.OZZYL_AGENT01_WEIGHT_ONLY==='1' ?
     'WEIGHT_QA_PASS: two disposable databases; dedicated weighted native and Chrome checks; full 71-file matrix separately executed' :
     'WEIGHT_QA_PASS: two disposable databases; full serial regression, weighted stock and Chrome merchant checkout');
+  }
 }catch(e){console.error('WEIGHT_QA_FAIL',String(e));process.exitCode=1;}
 finally{
   for(const name of created.reverse()){
