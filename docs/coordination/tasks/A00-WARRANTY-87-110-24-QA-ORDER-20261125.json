@@ -1,0 +1,236 @@
+{
+  "schemaVersion": 1,
+  "reviewedApplicationSource": "b9fec92fc9b256fce75ebe1e81cdfd86b7c6764a",
+  "originalRegistered": 87,
+  "originalPinnedCandidates": 110,
+  "provisionalOverlaySteps": 24,
+  "uniqueOverlaySources": 23,
+  "productionSqlAuthorized": false,
+  "decision": "ADMISSION_HOLD",
+  "sourceRunner": "scripts/agent3-warranty-cash-pg18-qa.mjs",
+  "sourceRunnerBlob": "7f2820ad413d28f37a11d9f54a78efce6d13a94f",
+  "previousManifest": "docs/coordination/tasks/AGENT6-A00-880B-87-110-13-PROVISIONAL-20261125.json",
+  "notes": [
+    "This is the exact already exercised disposable rehearsal order, not production numbering or an independently admitted migration chain.",
+    "Step 23 deliberately reapplies the original step 19 deferred validation source after later successors; production packaging must preserve semantics through an explicit reviewed forward successor, not register the same historical file twice.",
+    "Installation-specific lineage, collision-free numbering, existing-baseline upgrade, applicable backup/restore and independent final QA remain pending."
+  ],
+  "entries": [
+    {
+      "step": 1,
+      "path": "sql/candidates/agent1_g16_one_sided_serial_custody_UNNUMBERED.sql",
+      "blob": "7bfb2e7e86edfbe09091331d1eb35246097c07b0",
+      "sha256": "21b7764a05120c27cb80d0ea3a422804fd9b13e8c783b368931eb180a3107534",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 2,
+      "path": "sql/candidates/agent3_original_cash_payment_reclassification_UNNUMBERED.sql",
+      "blob": "3e2135a83e91880e85c2e350ec7cc2ffceae88f2",
+      "sha256": "1857153f5f24a25a61111690b8c7d33dccf2a3579acfab73ecef06a7b8a7da32",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 3,
+      "path": "sql/candidates/agent3_immediate_cash_method_successor_UNNUMBERED.sql",
+      "blob": "6ac10f01b70b849c85ef8a01bb83158d24049247",
+      "sha256": "c3d8f579166b253d9838f78562d21f06324b916bda475ba9e81d144285fa5a36",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 4,
+      "path": "sql/candidates/agent4_pharmacy_g16_claims_UNNUMBERED.sql",
+      "blob": "7ad829a9bb10995500a5058150d09bfcc27315bb",
+      "sha256": "44945f497d6dc82e4d561fa435c83c1589d43f01d6f0f13e64c2343e5dc34308",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 5,
+      "path": "sql/candidates/agent4_pharmacy_g16_handover_UNNUMBERED.sql",
+      "blob": "4812f528985671f8e83c90ab9ef4a742a8f2c71a",
+      "sha256": "c7fbc31cc10ba609e3335473f6a3870bbbc7aa35e272d0cd38a99d71c2953e2f",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 6,
+      "path": "sql/candidates/agent4_pharmacy_g16_partial_release_UNNUMBERED.sql",
+      "blob": "5e9f947856eba2724e36094924839b9527af0de0",
+      "sha256": "4f6bea3899f80cf4580715bfc7dd649a6112a3aea66cad6e25a76427ddcf41b8",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 7,
+      "path": "sql/candidates/agent4_pharmacy_g16_customer_return_UNNUMBERED.sql",
+      "blob": "0ff82bb767edbe076182eadc329ae378cd936b53",
+      "sha256": "6b88ea24cce60498f12998af30d5fe42ac49cc9421c84b727da8240bc3ebcf33",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 8,
+      "path": "sql/candidates/agent4_pharmacy_g16_owner_expiry_UNNUMBERED.sql",
+      "blob": "b4e61261f98ac8b5a7c8d73cb7d1324054ace730",
+      "sha256": "ea3826a552c19e525d50811b5566d623106a838101bc706f4d2a594419ee96f6",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 9,
+      "path": "sql/candidates/a00_agent3_cash_drawer_acl_successor_UNNUMBERED.sql",
+      "blob": "47244ae0f921fa3b88731a0d6b7f3e8686cac2c6",
+      "sha256": "7ecb4609aaa0bddc4c3127e4138233a762c1d86115ef0f55f19e8386e4d65121",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 10,
+      "path": "sql/candidates/a00_pharmacy_claim_provenance_writer_successor_UNNUMBERED.sql",
+      "blob": "3e60f5bd8e22731cb8e95dbd662c5e3a07c95a51",
+      "sha256": "9cd5b59198ec86e453394401d7a4c344453b55b06232b3535a8675cab833030e",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 11,
+      "path": "sql/candidates/079_g10_non_cash_exchange_allocation.sql",
+      "blob": "cf4fad56ff93ebaf06ea791448de531d13c15133",
+      "sha256": "dc0f0d48f002c349fba663bc4a9d7edc75e82dc907874bc6e68dab1f769e00dd",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 12,
+      "path": "sql/candidates/agent2_g16_warranty_exchange_source_locks_UNNUMBERED.sql",
+      "blob": "db1cef2251058ab7274613d71faf0607dcfda34e",
+      "sha256": "9e622a71182e1a2ada3961cc0f088c51b463bdfc5079da9213058922d8f4fb78",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 13,
+      "path": "sql/candidates/agent2_g16_warranty_return_commit_fence_UNNUMBERED.sql",
+      "blob": "b8efd1e17110a5f122df5fee6f39ae036739a785",
+      "sha256": "d01f802d4dffd48377815f78c5a6d0a24746ef6a040ee437a5cfe3adb1f7c107",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 14,
+      "path": "sql/candidates/agent2_g16_warranty_exchange_resolution_UNNUMBERED.sql",
+      "blob": "88a76ddef5ad6f80baa2ab6e5565a12b0dbac127",
+      "sha256": "c47ecd2dbe8efe966ae9e290be57d49b15e3894b55c676f9c545726a13d103d8",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 15,
+      "path": "sql/candidates/103_g10_physical_cash_split_evidence.sql",
+      "blob": "a4528894ab6c7e426eb411440d9930c9350c0e59",
+      "sha256": "1e35d976c1379519cdb36a88bd56009572d07339253d3ac4f7b310ba5f662a96",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 16,
+      "path": "sql/candidates/agent2_g10_funded_full_return_UNNUMBERED.sql",
+      "blob": "69aacf478dd1f399d954c285ec0154d23b2101fd",
+      "sha256": "218e4132e1b3cb86e75cbda4882deb5e2ea66fef6f1d8d783957958cf13d4723",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 17,
+      "path": "sql/candidates/agent2_g10_funded_positive_backing_UNNUMBERED.sql",
+      "blob": "3bdc2e8926d4e0c26dcc939419c8c538ed5aa7f2",
+      "sha256": "a7b3a94f780dfed19a7dd1648d5d2f7c224cfaa020f681860eec14ef7c78afe0",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 18,
+      "path": "sql/candidates/agent3_g16_warranty_paid_source_allocator_UNNUMBERED.sql",
+      "blob": "9ce1bb261e2f1e05e53e718f3c42945cfc78ff8e",
+      "sha256": "000ef0af78155ac3be95ba935dfd500d23636b9d691dcc3796d8922d98c8fbcf",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 19,
+      "path": "sql/candidates/agent3_g16_warranty_funded_refund_commit_guard_UNNUMBERED.sql",
+      "blob": "e5065aac02040386958f8e565656520e52b943ec",
+      "sha256": "a7956e64ce9c565932bf6ff8677f72e5113b298c52cb7be2a7ad6e5d64b4b6e8",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 20,
+      "path": "sql/candidates/agent2_g16_claim_funded_same_tx_issuer_UNNUMBERED.sql",
+      "blob": "25be19325f6afe15f083c0298416e79b71d1c6da",
+      "sha256": "b61d791b69f44c2fddb2a586ef8ff943b3f6ab615c18c277abce8c1647680b24",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 21,
+      "path": "sql/candidates/agent3_g16_same_tx_funded_cash_downgrade_UNNUMBERED.sql",
+      "blob": "5a59ae05d5f23abaa1978d211240d6f2362e6b02",
+      "sha256": "e934fece1e4f104a68aa18c60382cc899bd935c048144c4fdf17216445950cb0",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 22,
+      "path": "sql/candidates/agent3_g16_original_cash_principal_bridge_UNNUMBERED.sql",
+      "blob": "c08602cea786edf8c222ed4f126a9cc819d383c8",
+      "sha256": "e911667f2f6623f2346ad0aa10b16953f4a2935a96ef1d538596d076422a1b54",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 23,
+      "path": "sql/candidates/agent3_g16_warranty_funded_refund_commit_guard_UNNUMBERED.sql",
+      "blob": "e5065aac02040386958f8e565656520e52b943ec",
+      "sha256": "a7956e64ce9c565932bf6ff8677f72e5113b298c52cb7be2a7ad6e5d64b4b6e8",
+      "repeatOf": 19,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    },
+    {
+      "step": 24,
+      "path": "sql/candidates/agent3_g16_cash_deferred_guard_role_UNNUMBERED.sql",
+      "blob": "ca7203fd81a259f044021cdf6502c21e14f7b62c",
+      "sha256": "86be1cd97947816b7cd47aa79a164dc8d69bbe23e28c7adf269f642230f0a9b9",
+      "repeatOf": null,
+      "productionNumber": null,
+      "status": "QA_ONLY_NOT_ADMITTED"
+    }
+  ]
+}
