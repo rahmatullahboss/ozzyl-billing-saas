@@ -944,14 +944,24 @@ try{
   const staleRevision=await send('/orders/'+partialInvoice+'/returns',{
     ...ordinaryEmiReturn,emiReconciliation:{
       action:'RESCHEDULE',planId:partialPlan.planId,expectedRevision:2,
-      ownerConfirmed:true,terms:{...signed,reason:'Owner signed exact partial original EMI correction'}
+      ownerConfirmed:true,expectedRemainingDueMinor:3000,terms:{...signed,reason:'Owner signed exact partial original EMI correction'}
     }});
   assert.equal(staleRevision.statusCode,409,staleRevision.body);
   assert.equal(staleRevision.json().code,'EMI_RETURN_STALE_AGREEMENT');
   const emiBody={...ordinaryEmiReturn,emiReconciliation:{
     action:'RESCHEDULE',planId:partialPlan.planId,expectedRevision:1,
-    ownerConfirmed:true,terms:{...signed,reason:'Owner signed exact partial original EMI correction'}
+    ownerConfirmed:true,expectedRemainingDueMinor:3000,terms:{...signed,reason:'Owner signed exact partial original EMI correction'}
   }};
+  const staleDue=await send('/orders/'+partialInvoice+'/returns',{
+    ...emiBody,emiReconciliation:{...emiBody.emiReconciliation,expectedRemainingDueMinor:4000}});
+  assert.equal(staleDue.statusCode,409,staleDue.body);
+  assert.equal(staleDue.json().code,'EMI_RETURN_STALE_APPROVED_DUE');
+  assert.deepEqual((await ownerDb.query(`SELECT
+    (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2) original_state,
+    (SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND invoice_id=$3) returns,
+    (SELECT count(*)::int FROM showroom_emi_events WHERE shop_id=$1 AND invoice_id=$3) emi_events`,
+    [shop,partialOther,partialInvoice])).rows[0],{original_state:'DELIVERED',returns:0,emi_events:1});
+  console.log('PASS stale owner-approved due rejected; original return, serial and EMI rolled back');
   const signedKey=randomUUID();
   const signedPair=await Promise.all([
     send('/orders/'+partialInvoice+'/returns',emiBody,ownerToken,signedKey),
@@ -1036,7 +1046,7 @@ try{
   assert.equal(fullUnsigned.statusCode,409,fullUnsigned.body);
   assert.equal(fullUnsigned.json().code,'EMI_RETURN_OWNER_RECONCILIATION_REQUIRED');
   const fullSigned={...fullBody,emiReconciliation:{action:'CANCEL',
-    ownerConfirmed:true,planId:fullPlan.planId,expectedRevision:1,
+    ownerConfirmed:true,planId:fullPlan.planId,expectedRevision:1,expectedRemainingDueMinor:0,
     reason:'Owner signed original complete EMI cancellation'}};
   const fullKey=randomUUID();
   const fullPair=await Promise.all([

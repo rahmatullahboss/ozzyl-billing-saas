@@ -27,14 +27,19 @@ test('tracked original EMI return accepts only explicit owner-confirmed immutabl
   const terms={frequency:'MONTHLY',firstDueOn:'2027-01-15',installmentCount:3,
     reason:'Owner approved remaining original EMI'};
   const signed={action:'RESCHEDULE',planId,expectedRevision:1,
-    ownerConfirmed:true,terms};
+    ownerConfirmed:true,expectedRemainingDueMinor:3000,terms};
   assert.equal(orderReturnInput.safeParse({...original,emiReconciliation:signed}).success,true);
   assert.equal(orderReturnInput.safeParse({...original,emiReconciliation:{
-    action:'CANCEL',planId,expectedRevision:1,ownerConfirmed:true,
+    action:'CANCEL',planId,expectedRevision:1,ownerConfirmed:true,expectedRemainingDueMinor:0,
     reason:'Owner signed full original cancellation'}}).success,true);
   for(const invalid of [
     {...signed,ownerConfirmed:false},{...signed,ownerConfirmed:undefined},
     {...signed,expectedRevision:0},{...signed,planId:'another tenant'},
+    {...signed,expectedRemainingDueMinor:undefined},{...signed,expectedRemainingDueMinor:0},
+    {...signed,expectedRemainingDueMinor:-1},{...signed,expectedRemainingDueMinor:1.5},
+    {...signed,expectedRemainingDueMinor:Number.MAX_SAFE_INTEGER+1},
+    {action:'CANCEL',planId,expectedRevision:1,ownerConfirmed:true,expectedRemainingDueMinor:1,
+      reason:'Owner approved cancellation'},
     {...signed,terms:{...terms,frequency:'DAILY'}},
     {...signed,terms:{...terms,installmentCount:61}},
     {...signed,terms:{...terms,firstDueOn:'2027-02-31'}},
