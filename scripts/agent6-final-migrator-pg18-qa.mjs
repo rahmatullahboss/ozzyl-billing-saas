@@ -7,6 +7,7 @@ import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {createServer} from 'node:net';
 import pg from 'pg';
+import {fingerprintHistoricalBilling,seedHistoricalBilling72} from './qa-fixtures/historical-billing-72.mjs';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_MIGRATOR_DISPOSABLE_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
@@ -14,8 +15,9 @@ assert.ok(!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';
-assert.ok(['clean','upgrade87','upgrade72','rollback','early080','business72'].includes(mode));
+assert.ok(['clean','upgrade87','upgrade72','rollback','early080','business72','populated72'].includes(mode));
 const business=mode==='business72';
+const populated=mode==='populated72';
 const dbName=business?'g16qa':'agent6qa';
 const stage=mkdtempSync(join(tmpdir(),'ozzyl-agent6-stage-'));
 const container='agent6-final-mig-'+randomBytes(5).toString('hex'),label='agent6-final-only';
@@ -119,10 +121,27 @@ try{
   console.log('AGENT6_CANONICAL_CLEAN_221_REPLAY_PASS '+JSON.stringify({first,replay,afterRestart,strongGuard:true,
     checksumTamperDenied:true,namespaceCollisionDenied:true,disposableBackupRestoreLedger:221}));
  }else{
-  const prefix=(mode==='upgrade72'||business)?72:mode==='early080'?61:87;
+  const prefix=(mode==='upgrade72'||business||populated)?72:mode==='early080'?61:87;
   writeManifest(originals.slice(0,prefix));
   const baseline=qaMigrate(runtime);
   assert.equal(baseline.ledgerEntries,prefix);
+  let historicalBefore=null;
+  let historicalLedger=null;
+  if(populated){
+   const c=new pg.Client({connectionString:url(dbName)});
+   await c.connect();
+   try{
+    await c.query('BEGIN');
+    try{await seedHistoricalBilling72(c);await c.query('COMMIT');}
+    catch(e){await c.query('ROLLBACK');throw e;}
+    historicalBefore=await fingerprintHistoricalBilling(c,true);
+    assert.equal(historicalBefore.shops.n,2);
+    for(const table of ['users','memberships','customers','invoices','invoice_lines','invoice_payments','catalog_products'])assert.equal(historicalBefore[table].n,2);
+    assert.equal(historicalBefore.stock_movements.n,4);
+    historicalLedger=(await c.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+    assert.equal(historicalLedger.length,72);
+   }finally{await c.end();}
+  }
   if(mode==='early080'){
    const v=originals.indexOf('080_product_manufacturer_barcode_aliases.sql');
    assert.equal(v,65);
@@ -149,6 +168,25 @@ try{
   const replay=qaMigrate(runtime);
   assert.equal(replay.applied,0);
   console.log('AGENT6_CANONICAL_UPGRADE_REPLAY_PASS '+JSON.stringify({mode,baseline,upgrade,replay}));
+  if(populated){
+   const expected=[...m.registered.map(x=>[x.filename,x.sha256]),...m.forward.map(x=>[x.proposedFilename,x.sha256])].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
+   async function verifyHistorical(db){
+    const c=new pg.Client({connectionString:url(db)});
+    await c.connect();
+    try{
+     assert.deepEqual(await fingerprintHistoricalBilling(c,true),historicalBefore);
+     const history=(await c.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+     assert.deepEqual(history.map(x=>[x.filename,x.checksum]),expected);
+     assert.deepEqual(history.filter(x=>historicalLedger.some(y=>x.filename===y.filename)),historicalLedger);
+    }finally{await c.end();}
+   }
+   await verifyHistorical(dbName);
+   run('docker',['exec',container,'pg_dump','-U','postgres','-Fc','-f','/tmp/agent6-populated.pgc',dbName]);
+   run('docker',['exec',container,'createdb','-U','postgres','agent6restore']);
+   run('docker',['exec',container,'pg_restore','-U','postgres','--no-owner','-d','agent6restore','/tmp/agent6-populated.pgc']);
+   await verifyHistorical('agent6restore');
+   console.log('A00_NUMBERED_221_POPULATED_72_HISTORY_AND_RESTORE_PASS '+JSON.stringify({groups:Object.keys(historicalBefore).length,tenants:2,originalLedger:72,finalLedger:221,rows:Object.fromEntries(Object.entries(historicalBefore).map(([k,v])=>[k,v.n]))}));
+  }
   if(business){
    // Reuse the existing disposable fixture's runtime role setup, not a new writer.
    const fixture=readFileSync(join(root,'scripts/a00-combined-candidate-fresh-pg18-qa.ts'),'utf8');
