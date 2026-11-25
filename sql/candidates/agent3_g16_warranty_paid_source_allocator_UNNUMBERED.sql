@@ -22,6 +22,7 @@ END $preflight$;
 
 GRANT SELECT ON public.warranty_claims,public.g10_exchange_allocations,
  public.cash_refund_payouts,public.cash_drawer_events,
+ public.g10_exchange_cash_refund_links,
  public.invoice_order_partial_return_lines,
  public.electronics_serial_partial_return_units,public.electronics_serial_units,
  public.electronics_serial_events,public.electronics_serial_warranties,
@@ -32,6 +33,10 @@ GRANT SELECT ON public.warranty_claims,public.g10_exchange_allocations,
 CREATE POLICY agent3_warranty_g10_original_source_read
  ON public.g10_exchange_allocations FOR SELECT TO ozzyl_g16_refund_allocation_writer
  USING (shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
+
+CREATE POLICY agent3_warranty_g10_cash_split_source_read
+ ON public.g10_exchange_cash_refund_links FOR SELECT TO ozzyl_g16_refund_allocation_writer
+ USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
 
 CREATE FUNCTION public.g16_allocate_original_warranty_paid_source(
  p_shop uuid,p_claim uuid,p_return uuid,p_refund uuid,
@@ -104,9 +109,11 @@ BEGIN
  THEN RAISE EXCEPTION 'G16_WARRANTY_PAID_SOURCE_PHYSICAL_COGS_MISSING'
    USING ERRCODE='23514'; END IF;
  SELECT * INTO inv FROM public.invoices
-   WHERE shop_id=p_shop AND id=ret.invoice_id AND status='POSTED' AND tracked_order
+   WHERE shop_id=p_shop AND id=ret.invoice_id AND status IN('POSTED','REFUNDED') AND tracked_order
    FOR UPDATE;
  IF NOT FOUND OR inv.paid_minor<=0 OR inv.paid_minor>inv.total_minor
+    OR (ret.credit_minor=inv.total_minor AND (inv.status<>'REFUNDED' OR inv.delivery_stage<>'CANCELLED'))
+    OR (ret.credit_minor<inv.total_minor AND (inv.status<>'POSTED' OR inv.delivery_stage<>'FULFILLED'))
  THEN RAISE EXCEPTION 'G16_WARRANTY_PAID_SOURCE_ORIGINAL_INVOICE_INVALID' USING ERRCODE='23514'; END IF;
 
  -- Only the first approved original warranty exchange may consume backed

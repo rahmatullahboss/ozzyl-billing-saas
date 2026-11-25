@@ -26,7 +26,8 @@ const files=[
  'agent2_g16_warranty_exchange_resolution_UNNUMBERED.sql',
  'agent2_g10_funded_full_return_UNNUMBERED.sql',
  'agent2_g10_funded_positive_backing_UNNUMBERED.sql',
- 'agent3_g16_warranty_paid_source_allocator_UNNUMBERED.sql'
+ 'agent3_g16_warranty_paid_source_allocator_UNNUMBERED.sql',
+ 'agent3_g16_warranty_funded_refund_commit_guard_UNNUMBERED.sql'
 ] as const;
 try{
  await client.connect();
@@ -48,12 +49,37 @@ try{
       'g16_refund_payment_allocations','INSERT') AS original_writer_insert,
     has_table_privilege('ozzyl_g16_refund_allocation_writer',
       'g10_exchange_allocations','INSERT') AS origin_g10_insert,
+    has_table_privilege('ozzyl_g16_refund_allocation_writer','g10_exchange_cash_refund_links','SELECT') AS original_cash_link_read,
+    has_table_privilege('ozzyl_g16_refund_allocation_writer','g10_exchange_cash_refund_links','INSERT') AS original_cash_link_insert,
+    (SELECT count(*)::int FROM pg_policies WHERE schemaname='public' AND tablename='g10_exchange_cash_refund_links' AND policyname='agent3_warranty_g10_cash_split_source_read' AND cmd='SELECT') AS exact_cash_split_policy,
     (SELECT count(*)::int FROM schema_migrations) AS originals`)).rows[0];
  assert.deepEqual(permission,{app_command:true,app_allocation_insert:false,
-   app_g10_insert:false,original_writer_insert:true,origin_g10_insert:false,originals:87});
+   app_g10_insert:false,original_writer_insert:true,origin_g10_insert:false,
+    original_cash_link_read:true,original_cash_link_insert:false,exact_cash_split_policy:1,originals:87});
  console.log('PASS 87 original registered immutable; 110+9+1 A00 and 079/103/Agent2/Agent3 QA proposals ONLY');
  console.log('PASS app cannot insert money allocation/G10, original allocator retains narrow existing writer');
- // The real ordinary application LOGIN can execute this original source
+ const restricted=(await client.query(`SELECT
+    (SELECT NOT rolcanlogin AND NOT rolinherit AND NOT rolsuper AND NOT rolbypassrls
+      FROM pg_roles WHERE rolname='ozzyl_g16_refund_allocation_writer') AS no_login,
+    pg_has_role('ozzyl_app','ozzyl_g16_refund_allocation_writer','MEMBER') AS app_inherits,
+    EXISTS(SELECT 1 FROM pg_trigger t
+      WHERE t.tgrelid='public.refund_records'::regclass
+        AND t.tgname='g16_tracked_refund_allocation_complete_guard'
+        AND t.tgfoid='public.g16_tracked_refund_allocation_complete_guard()'::regprocedure
+        AND NOT t.tgisinternal) AS original_refund_trigger,
+    (position('G16_WARRANTY_REFUND_G10_ORIGINAL_PAIR_REQUIRED'
+      IN pg_get_functiondef('public.g16_tracked_refund_allocation_complete_guard()'::regprocedure))>0)
+      AS claim_bound_forward_guard`)).rows[0];
+  assert.deepEqual(restricted,{no_login:true,app_inherits:false,
+    original_refund_trigger:true,claim_bound_forward_guard:true});
+  await client.query('BEGIN');
+  try {
+    await client.query('SET LOCAL ROLE ozzyl_g16_refund_allocation_writer');
+    await client.query("SELECT set_config('app.shop_id',$1,true)",[randomUUID()]);
+    assert.equal((await client.query('SELECT count(*)::int n FROM g10_exchange_cash_refund_links')).rows[0].n,0);
+  } finally { await client.query('ROLLBACK'); }
+  console.log('PASS NOLOGIN original allocator can tenant-read CASH links and original deferred claim-bound refund gate is installed');
+  // The real ordinary application LOGIN can execute this original source
  // command, but an arbitrary tenant/actor/claim has NO original payment to
  // attribute. Its failure must not leave either original allocation journal.
  const ordinary=new pg.Client({connectionString:'postgres://ozzyl_app@127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa'});
