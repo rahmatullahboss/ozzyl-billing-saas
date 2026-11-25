@@ -52,7 +52,13 @@ export async function writeG16WarrantyReplacementDeliveredTx(
        AND (r.refund_minor=0 OR EXISTS(SELECT 1 FROM refund_records f
          WHERE f.shop_id=r.shop_id AND f.invoice_id=r.invoice_id
            AND f.partial_return_id=r.id AND f.method='EXCHANGE_CREDIT'
-           AND f.amount_minor=r.refund_minor
+           AND f.amount_minor BETWEEN 1 AND r.refund_minor
+            AND (f.amount_minor=r.refund_minor OR EXISTS(
+              SELECT 1 FROM refund_records cash WHERE cash.shop_id=r.shop_id
+                AND cash.invoice_id=r.invoice_id AND cash.partial_return_id=r.id
+                AND cash.method='CASH' AND cash.amount_minor=r.refund_minor-f.amount_minor
+                AND cash.actor_user_id=r.actor_user_id
+                AND cash.xmin::text=pg_current_xact_id()::text))
            AND f.xmin::text=pg_current_xact_id()::text))
        AND u.state='RETURN_NONSTOCK'
        AND r.xmin::text=pg_current_xact_id()::text

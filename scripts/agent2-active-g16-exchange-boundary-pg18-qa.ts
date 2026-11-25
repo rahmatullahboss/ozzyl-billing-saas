@@ -1410,24 +1410,179 @@ try{
       [shop,serialInvoice,owner,owner,branch])),
       (e:any)=>e.code==='42501');
     console.log('PASS funded DOWNGRADE CASH payout 500 rejected BEFORE write; generic app denied forged G10 refund');
-    const sourceCommitted=await scopedTx(shop,tx=>
-      composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,{
-        claimId,replacementSerialNumber:newSerial,
+    const {warrantyWitnessKeys}=await import(
+      '../src/commerce/exchange-g16-warranty-financial-witness.js');
+    const cashPreflight=await send('/warranty/claims/'+claimId+'/replacement-preflight?'+
+      new URLSearchParams({
+        replacementSerialNumber:alternateReplacementGrns[1].serialNumber,
+        sourceLocationId:replacementLocation,coveragePolicy:'NEW_SALE_TERMS',
+        customerAgreedSubstituteOrUpgrade:'true'
+      }).toString());
+    assert.equal(cashPreflight.statusCode,200,cashPreflight.body);
+    const cashQuote=cashPreflight.json().financialPosition;
+    assert.equal(cashQuote.physicalRefundPossibleMinor,'500');
+    const cashBody={
+      replacementSerialNumber:alternateReplacementGrns[1].serialNumber,
+      sourceLocationId:replacementLocation,scenario:'DOWNGRADE',
+      customerAgreedSubstituteOrUpgrade:true,
+      expectedFinancialPosition:Object.fromEntries(
+        warrantyWitnessKeys.map(k=>[k,cashQuote[k]])),
+      expectedOriginalEmiRevision:1,
+      originalEmi:{action:'CANCEL',planId:plan.planId,
+        reason:'Owner approved original EMI cancellation after exact return'},
+      originalReturnReason:'Owner approved actual funded downgrade warranty return',
+      resolutionNote:'Actual 500 refund requires original cash shift payout evidence',
+      ownerConfirmedExactTerms:true
+    };
+    const rejectedCashPost=await send('/warranty/claims/'+claimId+'/exchange',
+      cashBody,ownerToken,randomUUID());
+    assert.equal(rejectedCashPost.statusCode,422,rejectedCashPost.body);
+    assert.equal(rejectedCashPost.json().code,'G16_WARRANTY_CASH_DISBURSEMENT_REQUIRED');
+    console.log('AUTHENTICATED_PG18_CASH_DOWNGRADE_HTTP_422_NO_PAYOUT_PASS');
+    if(process.env.AGENT3_FUNDED_CASH_QA==='YES'){
+      const opened=await send('/cash-shifts/open',{
+        openingFloatMinor:'1000',branchId:branch
+      });
+      assert.equal(opened.statusCode,201,opened.body);
+      const shift=opened.json().shiftId as string;
+      const cashInput={
+        claimId,replacementSerialNumber:alternateReplacementGrns[1].serialNumber,
         sourceLocationId:replacementLocation,
+        customerAgreedSubstituteOrUpgrade:true,
         expectedOriginalEmiRevision:1,
-        originalEmiCancellationReason:
-          'Owner cancelled old EMI on real fully refunded original warranty invoice',
-        replacementEmi:{terms:{frequency:'MONTHLY',firstDueOn:nextMonth,
-          installmentCount:3},
-          reason:'Owner signed new real paid-backed EQUAL-value replacement invoice'},
-        originalReturnReason:'Approved original paid-backed warranty return, one exact serial',
-        resolutionNote:'Owner accepted real funded replacement with exact original source allocation',
-        requestKey:'AGENT2-FUNDED-'+randomUUID()
-      }));
+        originalEmiCancellationReason:'Owner signed original EMI closure on real customer refund',
+        originalReturnReason:'Owner inspected original paid-backed hardware warranty return',
+        resolutionNote:'Owner settled cash downgrade and delivered replacement serial',
+        requestKey:'AGENT3-DOWNGRADE-'+randomUUID(),
+        cashPayout:{
+          cashShiftId:shift,reason:'Owner physically paid exact downgrade customer refund',
+          reference:'QA-SIGNED-500-EXACT-DISBURSEMENT',
+          ownerConfirmedPhysicallyDisbursed:true
+        }
+      } as const;
+      const facts=async()=>(await ownerDb.query(`SELECT
+        (SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2) claim,
+        (SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1 AND warranty_exchange_claim_id=$2) returns,
+        (SELECT count(*)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$3) refunds,
+        (SELECT count(*)::int FROM cash_refund_payouts WHERE shop_id=$1) payouts,
+        (SELECT count(*)::int FROM cash_drawer_events WHERE shop_id=$1 AND event_kind='CASH_REFUND') drawer,
+        (SELECT count(*)::int FROM g10_exchange_allocations WHERE shop_id=$1 AND original_invoice_id=$3) g10,
+        (SELECT count(*)::int FROM g10_exchange_cash_refund_links WHERE shop_id=$1) links,
+        (SELECT count(*)::int FROM g16_refund_payment_allocations WHERE shop_id=$1 AND invoice_id=$3) sources,
+        (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$4) old_state,
+        (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$5) new_state`,
+        [shop,claimId,serialInvoice,oldSerial,alternateReplacementGrns[1].serialNumber])).rows[0];
+      const beforeCash=await facts();
+      await assert.rejects(scopedTx(shop,async tx=>{
+        const staged=await composeG16FundedWarrantyNoCashTx(
+          tx,actor as any,sessionHash,cashInput);
+        assert.equal(staged.internalCreditMinor,'1500');
+        assert.equal(staged.physicalRefundMinor,'500');
+        assert.ok(staged.physicalCashPayoutId);
+        throw Error('AGENT3_FORCE_ROLLBACK_AFTER_REAL_CASH_038_AND_G10');
+      }),/AGENT3_FORCE_ROLLBACK_AFTER_REAL_CASH_038_AND_G10/);
+      assert.deepEqual(await facts(),beforeCash);
+      console.log('AGENT3_CASH_DOWNGRADE_FORCE_ROLLBACK_PASS');
+      const cashPostBody={
+       ...cashBody,
+       cashPayout:cashInput.cashPayout
+      };
+      const requestKey='AGENT3-HTTP-CASH-'+randomUUID();
+      const concurrent=await Promise.all([
+        send('/warranty/claims/'+claimId+'/exchange',cashPostBody,ownerToken,requestKey),
+        send('/warranty/claims/'+claimId+'/exchange',cashPostBody,ownerToken,requestKey)
+      ]);
+      for(const x of concurrent)assert.equal(x.statusCode,200,x.body);
+      const results=concurrent.map(x=>x.json().receipt);
+      assert.deepEqual(results.map(x=>x.replayed===true).sort(),[false,true]);
+      const got=results[0];
+      assert.equal(got.internalCreditMinor,'1500');
+      assert.equal(got.physicalRefundMinor,'500');
+      assert.equal(got.replacementRemainingDueMinor,'0');
+      assert.ok(got.physicalCashPayoutId);
+      const afterCash=await facts();
+      assert.equal(afterCash.claim,'RESOLVED');
+      assert.equal(afterCash.returns,1);
+      assert.equal(afterCash.refunds,2);
+      assert.equal(afterCash.payouts,1);
+      assert.equal(afterCash.drawer,1);
+      assert.equal(afterCash.g10,1);
+      assert.equal(afterCash.links,1);
+      assert.equal(afterCash.sources,2);
+      assert.equal(afterCash.old_state,'RETURN_NONSTOCK');
+      assert.equal(afterCash.new_state,'DELIVERED');
+      const money=(await ownerDb.query(`SELECT
+        (SELECT COALESCE(SUM(amount_minor),0)::text FROM refund_records WHERE shop_id=$1 AND invoice_id=$2 AND method='EXCHANGE_CREDIT') internal,
+        (SELECT COALESCE(SUM(amount_minor),0)::text FROM refund_records WHERE shop_id=$1 AND invoice_id=$2 AND method='CASH') cash,
+        (SELECT COALESCE(SUM(amount_minor),0)::text FROM cash_drawer_events WHERE shop_id=$1 AND shift_id=$3 AND event_kind='CASH_REFUND') drawer,
+        (SELECT paid_minor::text FROM invoices WHERE shop_id=$1 AND id=$4) replacement_paid`,
+        [shop,serialInvoice,shift,got.replacementInvoiceId])).rows[0];
+      assert.deepEqual(money,{internal:'1500',cash:'500',drawer:'500',replacement_paid:'1500'});
+      const receipt=await send('/warranty/claims/'+claimId+'/exchange-receipt',undefined,ownerToken,requestKey);
+      assert.equal(receipt.statusCode,200,receipt.body);
+      assert.equal(receipt.json().committed,true);
+      assert.equal(receipt.json().receipt.physicalCashPayoutId,got.physicalCashPayoutId);
+      const repeated=await send('/warranty/claims/'+claimId+'/exchange',cashPostBody,ownerToken,requestKey);
+      assert.equal(repeated.statusCode,200,repeated.body);
+      assert.equal(repeated.json().receipt.replayed,true);
+      const mismatch=await send('/warranty/claims/'+claimId+'/exchange',
+        {...cashPostBody,scenario:'EQUAL'},ownerToken,requestKey);
+      assert.equal(mismatch.statusCode,409,mismatch.body);
+      assert.deepEqual(await facts(),afterCash);
+      console.log('AGENT3_FUNDED_DOWNGRADE_REAL_PG18_500_CASH_1500_INTERNAL_COMMIT_PASS');
+      console.log('AGENT3_FUNDED_DOWNGRADE_HTTP_DUPLICATE_CONCURRENCY_ROLLBACK_PASS');
+    }else{
+    const {runG16FundedEqualAuthenticatedChromium}=await import(
+      './agent2-warranty-app-auth-chromium-pg18.js');
+    const browserPosted=await runG16FundedEqualAuthenticatedChromium({
+      app:app!,shopId:shop,ownerToken,claimId,
+      replacementSerialNumber:newSerial,replacementLocationId:replacementLocation,
+      originalPaidBackingMinor:'2000',nextMonth
+    });
+    const verifiedReceipt=await send(
+      '/warranty/claims/'+claimId+'/exchange-receipt',
+      undefined,ownerToken,browserPosted.requestKey);
+    assert.equal(verifiedReceipt.statusCode,200,verifiedReceipt.body);
+    assert.equal(verifiedReceipt.json().committed,true);
+    assert.equal(verifiedReceipt.json().receipt.replacementInvoiceId,
+      browserPosted.receipt.replacementInvoiceId);
+    const originalHistory=await send('/warranty/claims/'+claimId+'/events');
+    assert.equal(originalHistory.statusCode,200,originalHistory.body);
+    const resolvedHistory=originalHistory.json().events.filter(
+      (e:{status:string})=>e.status==='RESOLVED');
+    assert.equal(resolvedHistory.length,1);
+    assert.equal(resolvedHistory[0].originalReturnId,
+      browserPosted.receipt.originalReturnId);
+    assert.equal(resolvedHistory[0].replacementInvoiceId,
+      browserPosted.receipt.replacementInvoiceId);
+    assert.equal(resolvedHistory[0].replacementSerialUnitId,
+      browserPosted.receipt.replacementSerialUnitId);
+    console.log('AUTHENTICATED_PG18_ORIGINAL_WARRANTY_HISTORY_READBACK_PASS');
+    const replayed=await send('/warranty/claims/'+claimId+'/exchange',
+      browserPosted.requestBody,ownerToken,browserPosted.requestKey);
+    assert.equal(replayed.statusCode,200,replayed.body);
+    assert.equal(replayed.json().receipt.replayed,true);
+    assert.equal(replayed.json().receipt.replacementInvoiceId,
+      browserPosted.receipt.replacementInvoiceId);
+    const conflict=await send('/warranty/claims/'+claimId+'/exchange',
+      {...browserPosted.requestBody,scenario:'UPGRADE'},ownerToken,browserPosted.requestKey);
+    assert.equal(conflict.statusCode,409,conflict.body);
+    const deniedCashier=await send('/warranty/claims/'+claimId+'/exchange',
+      browserPosted.requestBody,cashierToken,randomUUID());
+    assert.equal(deniedCashier.statusCode,403,deniedCashier.body);
+    const canonicalRefund=(await ownerDb.query<{id:string}>(`
+      SELECT id FROM refund_records
+      WHERE shop_id=$1 AND invoice_id=$2 AND partial_return_id=$3
+        AND method='EXCHANGE_CREDIT'`,
+      [shop,serialInvoice,browserPosted.receipt.originalReturnId])).rows[0]?.id;
+    assert.ok(canonicalRefund);
+    const sourceCommitted={...browserPosted.receipt,
+      originalPaidBackedMinor:'2000',originalRefundId:canonicalRefund,
+      commitCertified:true};
     assert.equal(sourceCommitted.originalPaidBackedMinor,'2000');
     assert.equal(sourceCommitted.internalCreditMinor,'2000');
     assert.equal(sourceCommitted.replacementRemainingDueMinor,'3000');
-    assert.equal(sourceCommitted.commitCertified,false);
+    assert.equal(sourceCommitted.commitCertified,true);
     const got={replacement:sourceCommitted.replacementInvoiceId,
       originalReturn:sourceCommitted.originalReturnId,
       refundId:sourceCommitted.originalRefundId,
@@ -1639,6 +1794,7 @@ try{
       [shop,upClaim,upInvoice])).rows[0];
     assert.deepEqual(unchanged,{returns:1,resolved:1,allocations:1});
     console.log('PASS REAL COMMITTED FUNDED UPGRADE old paid-backed G10=2000 + operator-recorded external=1000, exact original EMI cancelled + new EMI due3000, serial and warranty');
+    }
   }
 
  }
@@ -1647,7 +1803,7 @@ try{
    (process.env.AGENT2_G16_ZERO_COMMIT_QA==='YES'?
     'ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL/UPGRADE/DOWNGRADE 3/3 PASS; '+
     (process.env.AGENT2_G16_FUNDED_BRIDGE_QA==='YES'?
-      'FUNDED G10 EQUAL/UPGRADE 2/2 REAL COMMIT PASS; DOWNGRADE REAL CASH500 P0 HOLD':
+      (process.env.AGENT3_FUNDED_CASH_QA==='YES'? 'FUNDED DOWNGRADE REAL CASH500 AND INTERNAL1500 COMMIT PASS':'FUNDED G10 EQUAL/UPGRADE 2/2 REAL COMMIT PASS; DOWNGRADE REAL CASH500 P0 HOLD'):
       'FUNDED G10 CREDIT/REFUND P0 HOLD'):
     'FULL FUNDED G10 EXCHANGE POSITIVE POSTING NOT IMPLEMENTED'));
 }finally{

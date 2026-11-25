@@ -7,6 +7,7 @@ import type {
 import {mayTransitionWarrantyClaim} from '../src/warranty-contract.js';
 import './warranty-management.css';
 import {ElectronicsSerialPanel} from './ElectronicsSerialPanel.js';
+import {WarrantyExchangePanel} from './WarrantyExchangePanel.js';
 
 type Tab='policies'|'coverages'|'claims'|'serials';
 type CoverageRow=WarrantyCoverage&{invoiceStatus:string};
@@ -79,6 +80,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
   const [serial,setSerial]=useState(''),[workingClaim,setWorkingClaim]=useState<string|null>(null);
   const [statusTo,setStatusTo]=useState<WarrantyClaimStatus>('IN_REPAIR'),[statusNote,setStatusNote]=useState('');
   const [historyId,setHistoryId]=useState<string|null>(null),[events,setEvents]=useState<WarrantyClaimEvent[]>([]);
+  const [exchangeClaim,setExchangeClaim]=useState<string|null>(null);
   const [repairLocations,setRepairLocations]=useState<{id:string;name:string;kind:string;active:boolean}[]>([]);
   const [repairSerial,setRepairSerial]=useState(''),[repairLocation,setRepairLocation]=useState(''),[repairConfirmed,setRepairConfirmed]=useState(false);
   const repairAttempt=useRef<{shop:string;claim:string;key:string;body:string}|null>(null);
@@ -179,7 +181,7 @@ export function WarrantyManagement({shopId}:{shopId:string}){
       .then(x=>{if(current)setSerialEnabled(x.enabled);}).catch(()=>undefined);
     ++requestSerial.current;
     setPolicies([]);setCoverages([]);setClaims([]);setSelectedId('');setClaimFor(null);
-    setWorkingClaim(null);setHistoryId(null);setError('');setNotice('');
+    setWorkingClaim(null);setHistoryId(null);setExchangeClaim(null);setError('');setNotice('');
     void load(tab);
     return ()=>{current=false;++requestSerial.current;};
   },[shopId]);
@@ -323,13 +325,20 @@ export function WarrantyManagement({shopId}:{shopId:string}){
           <p>{c.complaint}</p><p className="warranty-muted">{w.started}: {date(c.createdAt)}</p>
           <div className="warranty-actions">
             <button className="secondary" type="button" onClick={()=>void showHistory(c.id)}>{w.history}</button>
+            {c.status==='REPLACEMENT_APPROVED'&&c.serialReplacementRequired&&
+              <button className="primary" type="button" onClick={()=>{setExchangeClaim(c.id);setWorkingClaim(null);}}>
+                {language==='bn'?'এক্সচেঞ্জ সম্পন্ন করুন':'Complete exchange'}
+              </button>}
             {allStatuses.some(s=>mayTransitionWarrantyClaim(c.status,s))&&
               <button className="primary" type="button" onClick={()=>{
                 setWorkingClaim(c.id);setStatusTo(allStatuses.find(s=>mayTransitionWarrantyClaim(c.status,s)&&!((c.physicalRepairRequired||c.serialReplacementRequired)&&c.status==='REPLACEMENT_APPROVED'&&s==='RESOLVED'))!);
                 setStatusNote('');
               }}>{w.update}</button>}
           </div>
-          {historyId===c.id&&<ol className="warranty-history">{events.map(e=><li key={e.id}><strong>{w[e.status]}</strong> · {date(e.recordedAt)}<p>{e.note}</p>{e.physicalAction&&<small>{e.physicalAction==='RECEIVE'?'Physical receipt':'Physical handback'} · {date(e.recordedAt)}</small>}</li>)}</ol>}
+          {historyId===c.id&&<ol className="warranty-history">{events.map(e=><li key={e.id}><strong>{w[e.status]}</strong> · {date(e.recordedAt)}<p>{e.note}</p>{e.originalReturnId&&<p><small>{language==='bn'?'অরিজিনাল রিটার্ন':'Original return'}: {e.originalReturnId}</small></p>}
+               {e.replacementInvoiceId&&<p><small>{language==='bn'?'রিপ্লেসমেন্ট মেমো':'Replacement invoice'}: {e.replacementInvoiceId}</small></p>}
+               {e.replacementSerialUnitId&&<p><small>{language==='bn'?'নতুন সিরিয়াল ইউনিট':'Replacement serial unit'}: {e.replacementSerialUnitId}</small></p>}
+               {e.physicalAction&&<small>{e.physicalAction==='RECEIVE'?'Physical receipt':'Physical handback'} · {date(e.recordedAt)}</small>}</li>)}</ol>}
           {workingClaim===c.id&&<form className="warranty-form warranty-inline" onSubmit={e=>{void changeStatus(e);}}>
             {nextStatuses.length>0?<><label>{w.selectStatus}<select value={statusTo} onChange={e=>{setStatusTo(e.target.value as WarrantyClaimStatus);setRepairConfirmed(false);}}>
               {nextStatuses.map(s=><option value={s} key={s}>{w[s]}</option>)}</select></label>
@@ -348,6 +357,10 @@ export function WarrantyManagement({shopId}:{shopId:string}){
           </form>}
         </article>)}
       </div>
+      {exchangeClaim&&claims.find(c=>c.id===exchangeClaim)&&
+        <WarrantyExchangePanel shopId={shopId} claim={claims.find(c=>c.id===exchangeClaim)!}
+          api={warrantyApi} language={language} onClose={()=>setExchangeClaim(null)}
+          onComplete={()=>void load('claims')}/>}
       {!loading&&claims.length===0&&<p className="warranty-muted">{w.empty}</p>}
     </>}
   </section>;

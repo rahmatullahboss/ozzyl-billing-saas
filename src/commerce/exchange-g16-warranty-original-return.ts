@@ -24,6 +24,7 @@ type OriginalReceipt={
   originalReturnEffects:{effects:Array<{invoiceLineId:string;creditMinor:string;
     returnedQuantity:string;restockedPieces:number}>};
   originalRefundId?:string|null;paidBackedMinor?:number|string;
+  cashRefundId?:string|null;cashRefundMinor?:number|string;
   postingAllowed:boolean;commitUncertified:boolean;
 };
 const positive=(value:string):bigint=>{
@@ -60,8 +61,8 @@ export async function writeOriginalApprovedWarrantyNonstockTx(
  if(!/^(0|[1-9][0-9]*)$/.test(remainingDue)||
     BigInt(remainingDue)>BigInt(Number.MAX_SAFE_INTEGER))
    deny('G16_WARRANTY_ORIGINAL_DUE_INVALID');
- if(proof.financialPosition.physicalRefundPossibleMinor!=='0')
-   deny('G16_WARRANTY_ORIGINAL_REFUND_WRITER_REQUIRED');
+ // Original deferred fence still forbids commit until the real 038 payout
+ // and exact source allocation are written in the same transaction.
  const ready=await tx.query<{ready:boolean}>(`
    SELECT to_regprocedure(
    'public.g16_apply_approved_warranty_nonstock_return(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,bigint,bigint,text)'
@@ -96,12 +97,15 @@ export async function writeOriginalApprovedWarrantyNonstockTx(
    String(r.paidBackedMinor??'0')!==proof.financialPosition.refundablePaidBackingMinor||
    (proof.financialPosition.refundablePaidBackingMinor!=='0'&&
      !r.originalRefundId)||
+   String(r.cashRefundMinor??'0')!==proof.financialPosition.physicalRefundPossibleMinor||
+   (proof.financialPosition.physicalRefundPossibleMinor!=='0'&&!r.cashRefundId)||
    r.postingAllowed!==false||r.commitUncertified!==true)
    deny('G16_WARRANTY_ORIGINAL_NONSTOCK_RECEIPT_UNPROVEN');
  return Object.freeze({returnId:r.returnId,originalInvoiceId:r.originalInvoiceId,
    originalUnitId:r.originalUnitId,claimId:r.claimId,
    sourceLockProof:r.sourceLockProof,originalReturnEffects:r.originalReturnEffects,
    originalRefundId:r.originalRefundId??null,
+   cashRefundId:r.cashRefundId??null,cashRefundMinor:String(r.cashRefundMinor??'0'),
    originalPaidBackingMinor:String(r.paidBackedMinor??'0'),
    physicalStepExecutedInOpenTransaction:true as const,
    postingAllowed:false as const,commitCertified:false as const});

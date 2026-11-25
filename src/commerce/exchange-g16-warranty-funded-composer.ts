@@ -13,6 +13,8 @@
  * the original 038 dedicated real CASH executor must be integrated into the
  * SAME authorized transaction without impersonating the separate LOGIN.
  */
+import {assertG16WarrantyFinancialWitness,type G16WarrantyFinancialWitness}
+ from './exchange-g16-warranty-financial-witness.js';
 import type {PoolClient} from 'pg';
 import type {ShopActor} from '../auth.js';
 import type {EmiTerms} from '../showroom-emi-repository.js';
@@ -29,6 +31,10 @@ import {resolveG16WarrantyAfterOriginalMoneyTx}
  from './exchange-g16-warranty-resolution.js';
 import {planG16FundedSettlement}
  from './exchange-g16-funded-downgrade-contract.js';
+import {executeG16Original038CashSplitTx,type G16ActualCashDisbursement}
+ from './exchange-g16-funded-cash-executor.js';
+import {allocateG16FundedDowngradeOriginalPaymentsTx}
+ from './exchange-g16-funded-downgrade-sources.js';
 
 export class G16FundedWarrantyOriginalError extends Error{
  readonly statusCode=409;
@@ -43,6 +49,7 @@ const minor=(raw:string):bigint=>{
 };
 type ExternalCollection=Parameters<typeof recordG16WarrantyReplacementCollectionTx>[5];
 export type G16FundedWarrantyNoCashInput=Readonly<{
+  expectedFinancialPosition?:G16WarrantyFinancialWitness;
  claimId:string;
  replacementSerialNumber:string;
  sourceLocationId:string;
@@ -51,6 +58,7 @@ export type G16FundedWarrantyNoCashInput=Readonly<{
  originalEmiCancellationReason:string;
  replacementEmi?:{terms:EmiTerms;reason:string};
  actualExtraCollection?:ExternalCollection;
+ cashPayout?:G16ActualCashDisbursement;
  originalReturnReason:string;
  resolutionNote:string;
  requestKey:string;
@@ -99,17 +107,21 @@ export async function composeG16FundedWarrantyNoCashTx(
    expectedOriginalEmiRevision:input.expectedOriginalEmiRevision
  });
  const position=proof.financialPosition;
+ if(input.expectedFinancialPosition)
+   assertG16WarrantyFinancialWitness(position,input.expectedFinancialPosition);
  const external=input.actualExtraCollection?
    minor(input.actualExtraCollection.amountMinor):0n;
  // One exact-money contract for equal, upgrade and cash downgrade.
- // Until the single-session 038 executor is admitted, cash still fails closed.
+ // Original 038 executes only after owner cash-shift confirmation, same PoolClient.
  const plan=planG16FundedSettlement(position,external.toString());
  const backing=minor(plan.originalPaidBackingMinor);
  const credit=minor(plan.internalCreditMinor);
  const cash=minor(plan.physicalCashRefundMinor);
  const oldDue=minor(position.originalRemainingDueAfterMinor);
  const newValue=minor(plan.replacementTotalMinor);
- if(oldDue!==0n||cash!==0n||credit!==backing)
+ if(oldDue!==0n||credit+cash!==backing||credit>newValue||
+    (cash>0n&&(!input.cashPayout||input.cashPayout.ownerConfirmedPhysicallyDisbursed!==true))||
+    (cash===0n&&input.cashPayout))
    deny('G16_FUNDED_WARRANTY_CASH_OR_ORIGINAL_FINANCE_EXECUTOR_REQUIRED');
  if(!proof.originalEmi.ownerReconciliationRequired||
    proof.originalEmi.activePlanId===null||
@@ -152,6 +164,14 @@ export async function composeG16FundedWarrantyNoCashTx(
    String(pair.internalCreditMinor)!==credit.toString()||
    pair.postingAllowed!==false||pair.commitCertified!==false)
    deny('G16_FUNDED_WARRANTY_G10_CANONICAL_PAIR_NOT_VERIFIED');
+ const actualCash=cash>0n?await executeG16Original038CashSplitTx(
+   tx,actor,sessionHash,plan,{
+    claimId:proof.claimId,originalReturnId:original.returnId,
+    originalRefundId:pair.originalRefundId,
+    originalInternalAllocationId:pair.originalInternalAllocationId,
+    observedAuthorityEpoch:locked.observedAuthorityEpoch!,
+    cashRefundId:original.cashRefundId
+   },input.cashPayout!):null;
  let externalReceipt:
     Awaited<ReturnType<typeof recordG16WarrantyReplacementCollectionTx>>|null=null;
  if(input.actualExtraCollection){
@@ -170,20 +190,36 @@ export async function composeG16FundedWarrantyNoCashTx(
    deny('G16_FUNDED_WARRANTY_ORIGINAL_FULL_REFUND_MISSING');
  // Existing original Agent3 NOLOGIN source writer; immutable receipts from
  // genuine original customer CASH/MANUAL_BANK/MANUAL_MOBILE only.
- const funding=(await tx.query<{receipt:OriginalAttributedSource}>(`
-   SELECT public.g16_allocate_original_warranty_paid_source(
-     $1,$2,$3,$4,$5,$6) AS receipt`,[
-   actor.shopId,proof.claimId,original.returnId,
-   pair.originalRefundId,actor.id,sessionHash])).rows[0]?.receipt;
- if(!funding||funding.claimId!==proof.claimId||
-   funding.originalReturnId!==original.returnId||
-   funding.originalInvoiceId!==original.originalInvoiceId||
-   funding.refundId!==pair.originalRefundId||
-   String(funding.allocatedMinor)!==credit.toString()||
-   !funding.sourcePayments?.length||
-   funding.providerSettlementVerified!==false||
-   funding.cashPayoutRecordVerified!==false)
-   deny('G16_FUNDED_WARRANTY_ORIGINAL_PAID_PROVENANCE_UNSAFE');
+ if(cash===0n){
+   const funding=(await tx.query<{receipt:OriginalAttributedSource}>(`
+    SELECT public.g16_allocate_original_warranty_paid_source(
+      $1,$2,$3,$4,$5,$6) AS receipt`,[
+    actor.shopId,proof.claimId,original.returnId,
+    pair.originalRefundId,actor.id,sessionHash])).rows[0]?.receipt;
+   if(!funding||funding.claimId!==proof.claimId||
+      funding.originalReturnId!==original.returnId||
+      funding.originalInvoiceId!==original.originalInvoiceId||
+      funding.refundId!==pair.originalRefundId||
+      String(funding.allocatedMinor)!==credit.toString()||
+      !funding.sourcePayments?.length||
+      funding.providerSettlementVerified!==false||
+      funding.cashPayoutRecordVerified!==false)
+      deny('G16_FUNDED_WARRANTY_ORIGINAL_PAID_PROVENANCE_UNSAFE');
+ }else{
+   const split=await allocateG16FundedDowngradeOriginalPaymentsTx(
+    tx,actor,sessionHash,{
+      claimId:proof.claimId,originalInvoiceId:original.originalInvoiceId,
+      originalReturnId:original.returnId,
+      originalInternalRefundId:pair.originalRefundId,
+      cashRefundId:actualCash!.cashRefundId,
+      originalInternalAllocationId:pair.originalInternalAllocationId,
+      shiftId:actualCash!.shiftId
+    },plan);
+   if(split.actualCashRefundMinor!==cash.toString()||
+      split.internalCreditMinor!==credit.toString()||
+      split.payoutId!==actualCash!.payoutId)
+      deny('G16_FUNDED_DOWNGRADE_BOTH_ORIGINAL_SOURCES_REQUIRED');
+ }
  const oldPlan=await cancelEmiPlan(tx,actor.shopId,
    proof.originalEmi.activePlanId!,actor.id,
    input.originalEmiCancellationReason);
@@ -232,7 +268,10 @@ export async function composeG16FundedWarrantyNoCashTx(
    collectionId:externalReceipt?.paymentId??null,
    originalRemainingDueMinor:'0' as const,
    replacementRemainingDueMinor:due.toString(),
-   physicalRefundMinor:'0' as const,
+   physicalRefundMinor:cash.toString(),
+    cashRefundId:actualCash?.cashRefundId??null,
+    physicalCashPayoutId:actualCash?.payoutId??null,
+    cashDrawerEventId:actualCash?.drawerEventId??null,
    actualBankProviderSettlementVerified:false as const,
    ownerAndTenantAuthorizedInOpenTransaction:true as const,
    postingAllowed:false as const,commitCertified:false as const});

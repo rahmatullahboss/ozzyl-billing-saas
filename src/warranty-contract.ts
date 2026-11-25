@@ -68,4 +68,6 @@ export type WarrantyClaim={
 export type WarrantyClaimEvent={
   id:string;status:WarrantyClaimStatus;note:string;recordedAt:string;
   physicalAction?:'RECEIVE'|'HAND_BACK'|null;serviceLocationId?:string|null;
+  originalReturnId?:string|null;replacementInvoiceId?:string|null;
+  replacementSerialUnitId?:string|null;
 };
