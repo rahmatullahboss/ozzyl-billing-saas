@@ -27,9 +27,9 @@ export type TrackedPartialItem={
 };
 export type RefundPaymentAllocation={paymentId:string;amountMinor:number};
 export type OriginalReturnEmiIntent=
- |{action:'RESCHEDULE';planId:string;expectedRevision:number;ownerConfirmed:true;
+ |{action:'RESCHEDULE';planId:string;expectedRevision:number;ownerConfirmed:true;expectedRemainingDueMinor:number;
    terms:{frequency:'WEEKLY'|'MONTHLY';firstDueOn:string;installmentCount:number;reason:string}}
- |{action:'CANCEL';planId:string;expectedRevision:number;ownerConfirmed:true;reason:string};
+ |{action:'CANCEL';planId:string;expectedRevision:number;ownerConfirmed:true;expectedRemainingDueMinor:0;reason:string};
 export type OriginalReturnEmiContext=
  |{schemaReady:false;active:false}
  |{schemaReady:true;active:false}
@@ -440,6 +440,7 @@ export async function returnTrackedOrder(shopId:string,id:string,body:TrackedRet
       receipt.revisionNo!==expected.expectedRevision+
         (expected.action==='RESCHEDULE'?1:0)||
       receipt.remainingDueMinor!==result.dueMinor||
+      receipt.remainingDueMinor!==expected.expectedRemainingDueMinor||
       receipt.eventCount!==1||receipt.ownerApproved!==true)
       throw new Error('Original return and signed EMI receipt could not be verified. Retry the same request key.');
   }

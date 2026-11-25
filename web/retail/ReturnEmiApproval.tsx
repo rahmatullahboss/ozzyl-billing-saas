@@ -21,7 +21,7 @@ export function ReturnEmiApproval({open,shopId,invoiceId,creditMinor,refundMinor
 }){
   const [context,setContext]=useState<OriginalReturnEmiContext|null>(null);
   const [failure,setFailure]=useState<string|null>(null);
-  const [confirmed,setConfirmed]=useState(false);
+  const [approval,setApproval]=useState<{credit:number|null;refund:number|null;due:number;planId:string;revision:number}|null>(null);
   const [reason,setReason]=useState('');
   const [frequency,setFrequency]=useState<'WEEKLY'|'MONTHLY'>('MONTHLY');
   const [firstDueOn,setFirstDueOn]=useState('');
@@ -29,7 +29,7 @@ export function ReturnEmiApproval({open,shopId,invoiceId,creditMinor,refundMinor
   useEffect(()=>{
     if(!open)return;
     let live=true;
-    setContext(null);setFailure(null);setConfirmed(false);setReason('');
+    setContext(null);setFailure(null);setApproval(null);setReason('');
     setFirstDueOn('');
     onChange({loading:true,active:false,ready:false,error:null});
     void getOriginalReturnEmiContext(shopId,invoiceId).then(value=>{
@@ -44,7 +44,7 @@ export function ReturnEmiApproval({open,shopId,invoiceId,creditMinor,refundMinor
     });
     return()=>{live=false;};
   },[open,shopId,invoiceId,onChange]);
-  useEffect(()=>{setConfirmed(false);},[creditMinor,refundMinor]);
+  useEffect(()=>{setApproval(null);},[creditMinor,refundMinor]);
 
   const due=context?.schemaReady&&context.active&&creditMinor!==null&&refundMinor!==null&&
     Number.isSafeInteger(creditMinor)&&Number.isSafeInteger(refundMinor)?
@@ -55,12 +55,15 @@ export function ReturnEmiApproval({open,shopId,invoiceId,creditMinor,refundMinor
   const reasonValid=signedReason.length>=8&&signedReason.length<=300;
   const termsValid=frequency!==undefined&&/^\d{4}-\d{2}-\d{2}$/.test(firstDueOn)&&
     Number.isSafeInteger(count)&&count>=1&&count<=60;
+  const confirmed=!!approval&&context?.schemaReady===true&&context.active===true&&
+    approval.planId===context.planId&&approval.revision===context.revisionNo&&
+    approval.credit===creditMinor&&approval.refund===refundMinor&&approval.due===due;
   const intent:OriginalReturnEmiIntent|undefined=context?.schemaReady&&context.active&&
     confirmed&&reasonValid&&dueValid?
     (due===0?{action:'CANCEL',planId:context.planId,
-      expectedRevision:context.revisionNo,ownerConfirmed:true,reason:signedReason}:
+      expectedRevision:context.revisionNo,ownerConfirmed:true,expectedRemainingDueMinor:0,reason:signedReason}:
       termsValid?{action:'RESCHEDULE',planId:context.planId,
-        expectedRevision:context.revisionNo,ownerConfirmed:true,
+        expectedRevision:context.revisionNo,ownerConfirmed:true,expectedRemainingDueMinor:due!,
         terms:{frequency,firstDueOn,installmentCount:count,reason:signedReason}}:undefined):
     undefined;
 
@@ -74,7 +77,7 @@ export function ReturnEmiApproval({open,shopId,invoiceId,creditMinor,refundMinor
     onChange({loading:false,active:true,ready:!!intent&&dueValid,
       error:dueValid?null:due===null?'Original return quote required':'Original due evidence mismatch',
       ...(intent?{intent}:{})});
-  },[open,context,failure,intent?.action,intent?.planId,intent?.expectedRevision,
+  },[open,context,failure,intent?.action,intent?.planId,intent?.expectedRevision,intent?.expectedRemainingDueMinor,
     intent?.action==='RESCHEDULE'?intent.terms.firstDueOn:undefined,
     intent?.action==='RESCHEDULE'?intent.terms.installmentCount:undefined,
     intent?.action==='RESCHEDULE'?intent.terms.frequency:undefined,
@@ -98,18 +101,18 @@ export function ReturnEmiApproval({open,shopId,invoiceId,creditMinor,refundMinor
     {dueValid&&due!>0&&<div className="tool-fields">
       <p>{language==='bn'?'অবশিষ্ট বকেয়ার নতুন signed EMI বাধ্যতামূলক।':'A new signed schedule is required for the remaining balance.'}</p>
       <label>{language==='bn'?'কিস্তির ধরন':'Frequency'}
-        <select value={frequency} onChange={e=>{setFrequency(e.target.value as 'WEEKLY'|'MONTHLY');setConfirmed(false);}}>
+        <select value={frequency} onChange={e=>{setFrequency(e.target.value as 'WEEKLY'|'MONTHLY');setApproval(null);}}>
           <option value="MONTHLY">{language==='bn'?'মাসিক':'Monthly'}</option>
           <option value="WEEKLY">{language==='bn'?'সাপ্তাহিক':'Weekly'}</option>
         </select>
       </label>
       <label>{language==='bn'?'প্রথম কিস্তির তারিখ':'First due date'}
         <input type="date" value={firstDueOn}
-          onChange={e=>{setFirstDueOn(e.target.value);setConfirmed(false);}}/>
+          onChange={e=>{setFirstDueOn(e.target.value);setApproval(null);}}/>
       </label>
       <label>{language==='bn'?'মোট কিস্তি':'Installment count'}
         <input type="number" min={1} max={60} step={1} value={installments}
-          onChange={e=>{setInstallments(e.target.value);setConfirmed(false);}}/>
+          onChange={e=>{setInstallments(e.target.value);setApproval(null);}}/>
       </label>
     </div>}
     {dueValid&&due===0&&<p>{language==='bn'?
@@ -117,15 +120,15 @@ export function ReturnEmiApproval({open,shopId,invoiceId,creditMinor,refundMinor
       'No receivable remains; the original agreement will be cancelled in the same transaction.'}</p>}
     <label>{language==='bn'?'EMI সংশোধন/বাতিলের কারণ':'Reason for signed EMI change'}
       <textarea rows={2} minLength={8} maxLength={300} value={reason}
-        onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/>
+        onChange={e=>{setReason(e.target.value);setApproval(null);}}/>
     </label>
     <label className="retail-refund-check">
       <input type="checkbox" checked={confirmed} disabled={!dueValid||!reasonValid||
         (due!>0&&!termsValid)}
-        onChange={e=>setConfirmed(e.target.checked)}/>
+        onChange={e=>setApproval(e.target.checked&&dueValid?{credit:creditMinor,refund:refundMinor,due:due!,planId:context.planId,revision:context.revisionNo}:null)}/>
       {language==='bn'?
-        'আমি দোকানের মালিক হিসেবে এই নতুন EMI শর্ত বা বাতিল নিশ্চিত করছি।':
-        'As owner, I approve these signed EMI terms or cancellation.'}
+        'আমি দোকানের মালিক হিসেবে উপরে দেখানো সঠিক অবশিষ্ট বকেয়া ও নতুন EMI শর্ত বা বাতিল নিশ্চিত করছি।':
+        'As owner, I approve the exact remaining due shown above and these EMI terms or cancellation.'}
     </label>
     {!dueValid&&<p role="alert">{language==='bn'?
       'রিটার্নের নির্ভরযোগ্য credit quote না পাওয়া পর্যন্ত EMI অনুমোদন দেওয়া যাবে না।':

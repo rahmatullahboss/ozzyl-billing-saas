@@ -71,6 +71,7 @@ try{
   assert.equal(s.intent.planId,plan);
   assert.equal(s.intent.expectedRevision,1);
   assert.equal(s.intent.ownerConfirmed,true);
+  assert.equal(s.intent.expectedRemainingDueMinor,3000);
   assert.deepEqual(s.intent.terms,{frequency:'MONTHLY',firstDueOn:'2027-01-15',
     installmentCount:3,reason:'Owner approves original due after physical return'});
 
@@ -84,6 +85,7 @@ try{
   await page.waitForFunction(()=>JSON.parse(document.querySelector('[data-testid="selection"]').textContent).ready===true);
   s=await selection();
   assert.equal(s.intent.action,'CANCEL');
+  assert.equal(s.intent.expectedRemainingDueMinor,0);
   assert.equal(s.intent.reason,'Owner approves original due after physical return');
   assert.equal(s.intent.expectedRevision,1);
 

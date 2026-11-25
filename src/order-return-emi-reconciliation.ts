@@ -74,6 +74,11 @@ export async function reconcileOriginalReturnEmiInTx(
     orderFail('EMI_RETURN_STALE_AGREEMENT',
       'Original EMI agreement was revised; review latest signed terms',409);
   const before=await invoiceEmiEvidence(tx,shop,invoiceId);
+  // The invoice-locked return has already calculated the authoritative due.
+  // Never sign a different amount than the owner explicitly confirmed.
+  if(before.remainingDueMinor!==intent.expectedRemainingDueMinor)
+    orderFail('EMI_RETURN_STALE_APPROVED_DUE',
+      'Remaining due changed; refresh the return quote and approve the exact amount again',409);
   if(before.remainingDueMinor>0){
     if(intent.action!=='RESCHEDULE'||before.invoiceStatus!=='POSTED')
       orderFail('EMI_RETURN_SIGNED_RESCHEDULE_REQUIRED',
