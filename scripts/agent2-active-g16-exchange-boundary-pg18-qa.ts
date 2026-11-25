@@ -1483,19 +1483,28 @@ try{
       }),/AGENT3_FORCE_ROLLBACK_AFTER_REAL_CASH_038_AND_G10/);
       assert.deepEqual(await facts(),beforeCash);
       console.log('AGENT3_CASH_DOWNGRADE_FORCE_ROLLBACK_PASS');
-      const cashPostBody={
-       ...cashBody,
-       cashPayout:cashInput.cashPayout
-      };
-      const requestKey='AGENT3-HTTP-CASH-'+randomUUID();
-      const concurrent=await Promise.all([
-        send('/warranty/claims/'+claimId+'/exchange',cashPostBody,ownerToken,requestKey),
-        send('/warranty/claims/'+claimId+'/exchange',cashPostBody,ownerToken,requestKey)
-      ]);
-      for(const x of concurrent)assert.equal(x.statusCode,200,x.body);
-      const results=concurrent.map(x=>x.json().receipt);
-      assert.deepEqual(results.map(x=>x.replayed===true).sort(),[false,true]);
-      const got=results[0];
+      let cashPostBody:any={...cashBody,cashPayout:cashInput.cashPayout};
+      let requestKey='AGENT3-HTTP-CASH-'+randomUUID();
+      let got:any;
+      if(process.env.A00_CASH_AUTH_BROWSER_QA==='YES'){
+        const {runG16FundedEqualAuthenticatedChromium}=await import('./agent2-warranty-app-auth-chromium-pg18.js');
+        const posted=await runG16FundedEqualAuthenticatedChromium({
+          app:app!,shopId:shop,ownerToken,claimId,
+          replacementSerialNumber:alternateReplacementGrns[1].serialNumber,
+          replacementLocationId:replacementLocation,originalPaidBackingMinor:'2000',nextMonth,
+          cashDowngrade:{shiftId:shift,reason:cashInput.cashPayout.reason,reference:cashInput.cashPayout.reference}
+        });
+        cashPostBody=posted.requestBody;requestKey=posted.requestKey;got=posted.receipt;
+      }else{
+        const concurrent=await Promise.all([
+          send('/warranty/claims/'+claimId+'/exchange',cashPostBody,ownerToken,requestKey),
+          send('/warranty/claims/'+claimId+'/exchange',cashPostBody,ownerToken,requestKey)
+        ]);
+        for(const x of concurrent)assert.equal(x.statusCode,200,x.body);
+        const results=concurrent.map(x=>x.json().receipt);
+        assert.deepEqual(results.map(x=>x.replayed===true).sort(),[false,true]);
+        got=results[0];
+      }
       assert.equal(got.internalCreditMinor,'1500');
       assert.equal(got.physicalRefundMinor,'500');
       assert.equal(got.replacementRemainingDueMinor,'0');
@@ -1530,7 +1539,7 @@ try{
       assert.equal(mismatch.statusCode,409,mismatch.body);
       assert.deepEqual(await facts(),afterCash);
       console.log('AGENT3_FUNDED_DOWNGRADE_REAL_PG18_500_CASH_1500_INTERNAL_COMMIT_PASS');
-      console.log('AGENT3_FUNDED_DOWNGRADE_HTTP_DUPLICATE_CONCURRENCY_ROLLBACK_PASS');
+      console.log(process.env.A00_CASH_AUTH_BROWSER_QA==='YES'?'A00_CASH_AUTH_BROWSER_READBACK_REPLAY_ROLLBACK_PASS':'AGENT3_FUNDED_DOWNGRADE_HTTP_DUPLICATE_CONCURRENCY_ROLLBACK_PASS');
     }else{
     const {runG16FundedEqualAuthenticatedChromium}=await import(
       './agent2-warranty-app-auth-chromium-pg18.js');

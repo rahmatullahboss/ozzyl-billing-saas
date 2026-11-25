@@ -110,7 +110,12 @@ try{
  assert.match(output,/ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL\/UPGRADE\/DOWNGRADE 3\/3 PASS/);
  assert.match(output,/AGENT3_CASH_DOWNGRADE_FORCE_ROLLBACK_PASS/);
  assert.match(output,/AGENT3_FUNDED_DOWNGRADE_REAL_PG18_500_CASH_1500_INTERNAL_COMMIT_PASS/);
- assert.match(output,/AGENT3_FUNDED_DOWNGRADE_HTTP_DUPLICATE_CONCURRENCY_ROLLBACK_PASS/);
+ if(process.env.A00_CASH_AUTH_BROWSER_QA==='YES'){
+  assert.match(output,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_CASH_DOWNGRADE_COMMIT_PASS/);
+  assert.match(output,/A00_CASH_AUTH_BROWSER_READBACK_REPLAY_ROLLBACK_PASS/);
+  console.log('A00_AUTHENTICATED_CHROMIUM_CASH_REAL_COMMIT_RECEIPT_REPLAY_PASS');
+ }else{
+  assert.match(output,/AGENT3_FUNDED_DOWNGRADE_HTTP_DUPLICATE_CONCURRENCY_ROLLBACK_PASS/);
  console.log('AGENT3_ACTUAL_CASH_REFUND_POSITIVE_ROLLBACK_CONCURRENCY_PASS');
  const noCashEnv={...env,AGENT3_FUNDED_CASH_QA:'NO'};
  const noncash=cmd('node',['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],root,noCashEnv,115000);
@@ -118,6 +123,7 @@ try{
  assert.match(noncash,/PASS FUNDED UPGRADE forced interruption/);
  assert.match(noncash,/PASS FUNDED UPGRADE concurrent identical-key requests: exactly one COMMIT/);
  console.log('AGENT3_EXISTING_FUNDED_EQUAL_UPGRADE_2_OF_2_STILL_PASS');
+ }
  const lines=output.split(/\r?\n/).filter(v=>/AGENT3_|PASS REAL COMMITTED|AGENT2_ACTIVE_G16_BOUNDARY_PG18/.test(v));
  console.log('AGENT3_ACTUAL_038_COMMIT_EVIDENCE '+JSON.stringify(lines.slice(-10)));
  console.log('STALE_OWNER_APPROVED_DUE_ROLLBACK_PASS');
