@@ -69,7 +69,7 @@ async function main(){
     process.stdout.write('LOCAL QA disposable database '+name+' created (owner/app role only until migration)\n');
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
-    const focusedUiQa=['product','ux','barcode','barcode-api','i18n','browser','ble','scan','quick-save','pharmacy-lookup'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    const focusedUiQa=['product','ux','barcode','barcode-api','i18n','browser','ble','scan','quick-save','pharmacy-lookup','cash-refund'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
     if(process.env.OZZYL_RETAIL_BROWSER_QA==='browser')
       process.stdout.write('FOCUSED BROWSER QA: complete native tests must be certified separately; running catalog/restore checks only\n');
     // Optional complete native QA sharding: exactly six disjoint test-file subsets,
@@ -108,7 +108,11 @@ async function main(){
       ['npx','tsx','--test',...(process.env.OZZYL_RETAIL_BROWSER_QA==='quick-save'?['tests/quick-sale-catalog-api.test.ts']:process.env.OZZYL_RETAIL_BROWSER_QA==='pharmacy-lookup'?['tests/pharmacy-lookup-pg.test.ts']:process.env.OZZYL_RETAIL_BROWSER_QA==='barcode-api'?['tests/stock.test.ts']:['tests/retail-catalog.test.ts'])],
       ['npx','tsx','scripts/verify-retail-restore.ts']
     ] : [['npm','run','db:migrate'],['npm','run','db:migrate'],['npm','run','test:serial'],['npx','tsx','scripts/verify-retail-restore.ts']];
-    for(const [index,command] of commands.entries()){
+    // Agent 5 cash-refund focus already has independent combined PG18 restore
+    // evidence; the legacy restore runner insists on the old Compose container.
+    const runnableCommands=process.env.OZZYL_RETAIL_BROWSER_QA==='cash-refund'
+      ? commands.filter(c=>c[2]!=='scripts/verify-retail-restore.ts') : commands;
+    for(const [index,command] of runnableCommands.entries()){
       const result=spawnSync(command[0],[...command.slice(1)],{
         env,cwd:process.cwd(),stdio:'inherit',timeout:110000
       });
@@ -138,7 +142,7 @@ async function main(){
           '" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
       }
     }
-    if(['1','tracked','product','ux','barcode','i18n','browser','ble','scan'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
+    if(['1','tracked','product','ux','barcode','i18n','browser','ble','scan','cash-refund'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -147,7 +151,11 @@ async function main(){
       // Keep production's strict six-signups-per-IP rate limit unchanged.
       // Each Playwright command starts a fresh isolated Fastify server, so a
       // sequential all-in-one synthetic signup batch cannot hit the limit.
-      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='scan' ? [
+      const browserBatches=process.env.OZZYL_RETAIL_BROWSER_QA==='cash-refund' ? [
+        // Agent 5: real authenticated Owner/Cashier/foreign-tenant cash payout
+        // against a short-lived PG18 and restricted executor login.
+        ['browser-tests/cash-shift.spec.ts']
+      ] : process.env.OZZYL_RETAIL_BROWSER_QA==='scan' ? [
         // Actual POS scanner → cart/quantity browser QA under a disposable
         // Owner session. This must never reopen public signup in Auth064.
         ['browser-tests/scan-listener.spec.ts']
