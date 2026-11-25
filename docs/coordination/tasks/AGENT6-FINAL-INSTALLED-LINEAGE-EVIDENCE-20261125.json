@@ -1,0 +1,19 @@
+{
+  "schemaVersion": 1,
+  "observedAtUtc": "2026-11-25T14:31:51.997Z",
+  "source": "canonical Docker ozzyl-billing-postgres-1 READ ONLY",
+  "productionDatabaseChanged": false,
+  "readOnlyTransaction": true,
+  "registeredExpected": 87,
+  "installedRows": 72,
+  "canonicalPrefixBySet": true,
+  "appliedSequenceCanonical": false,
+  "missing": 15,
+  "unknown": [],
+  "mismatched": [],
+  "collision": [],
+  "installedLastFilename": "086_auth_session_delete_lockdown.sql",
+  "allInstallationsInspected": false,
+  "productionSqlAuthorized": false,
+  "admission": "A00_HOLD_UNTIL_ALL_INSTALLATIONS_RECONCILED"
+}
