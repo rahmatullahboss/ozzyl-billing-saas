@@ -11,6 +11,8 @@
  * The distinct restricted G10 issuer belongs to Agent 3/A00, and MUST be
  * integrated only after actual same-transaction positive funded evidence.
  */
+import {assertG16WarrantyFinancialWitness,type G16WarrantyFinancialWitness}
+ from './exchange-g16-warranty-financial-witness.js';
 import type {PoolClient} from 'pg';
 import type {ShopActor} from '../auth.js';
 import type {EmiTerms} from '../showroom-emi-repository.js';
@@ -34,6 +36,7 @@ const reject=(code:string):never=>{throw new G16ZeroBackedWarrantyExchangeError(
 
 type ActualCollection=Parameters<typeof recordG16WarrantyReplacementCollectionTx>[5];
 export type G16ZeroBackedExchangeInput=Readonly<{
+  expectedFinancialPosition?:G16WarrantyFinancialWitness;
   claimId:string;
   replacementSerialNumber:string;
   sourceLocationId:string;
@@ -93,6 +96,8 @@ export async function composeG16ZeroBackedWarrantyExchangeTx(
     expectedOriginalEmiRevision:request.expectedOriginalEmiRevision
   });
   const financing=evidence.financialPosition;
+  if(request.expectedFinancialPosition)
+    assertG16WarrantyFinancialWitness(financing,request.expectedFinancialPosition);
   const refundable=safeMoney(financing.refundablePaidBackingMinor);
   const internal=safeMoney(financing.internalCreditPossibleMinor);
   const refund=safeMoney(financing.physicalRefundPossibleMinor);

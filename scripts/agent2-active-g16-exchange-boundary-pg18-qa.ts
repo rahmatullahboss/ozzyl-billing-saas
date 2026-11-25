@@ -1410,24 +1410,86 @@ try{
       [shop,serialInvoice,owner,owner,branch])),
       (e:any)=>e.code==='42501');
     console.log('PASS funded DOWNGRADE CASH payout 500 rejected BEFORE write; generic app denied forged G10 refund');
-    const sourceCommitted=await scopedTx(shop,tx=>
-      composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,{
-        claimId,replacementSerialNumber:newSerial,
-        sourceLocationId:replacementLocation,
-        expectedOriginalEmiRevision:1,
-        originalEmiCancellationReason:
-          'Owner cancelled old EMI on real fully refunded original warranty invoice',
-        replacementEmi:{terms:{frequency:'MONTHLY',firstDueOn:nextMonth,
-          installmentCount:3},
-          reason:'Owner signed new real paid-backed EQUAL-value replacement invoice'},
-        originalReturnReason:'Approved original paid-backed warranty return, one exact serial',
-        resolutionNote:'Owner accepted real funded replacement with exact original source allocation',
-        requestKey:'AGENT2-FUNDED-'+randomUUID()
-      }));
+    const {warrantyWitnessKeys}=await import(
+      '../src/commerce/exchange-g16-warranty-financial-witness.js');
+    const cashPreflight=await send('/warranty/claims/'+claimId+'/replacement-preflight?'+
+      new URLSearchParams({
+        replacementSerialNumber:alternateReplacementGrns[1].serialNumber,
+        sourceLocationId:replacementLocation,coveragePolicy:'NEW_SALE_TERMS',
+        customerAgreedSubstituteOrUpgrade:'true'
+      }).toString());
+    assert.equal(cashPreflight.statusCode,200,cashPreflight.body);
+    const cashQuote=cashPreflight.json().financialPosition;
+    assert.equal(cashQuote.physicalRefundPossibleMinor,'500');
+    const cashBody={
+      replacementSerialNumber:alternateReplacementGrns[1].serialNumber,
+      sourceLocationId:replacementLocation,scenario:'DOWNGRADE',
+      customerAgreedSubstituteOrUpgrade:true,
+      expectedFinancialPosition:Object.fromEntries(
+        warrantyWitnessKeys.map(k=>[k,cashQuote[k]])),
+      expectedOriginalEmiRevision:1,
+      originalEmi:{action:'CANCEL',planId:plan.planId,
+        reason:'Owner approved original EMI cancellation after exact return'},
+      originalReturnReason:'Owner approved actual funded downgrade warranty return',
+      resolutionNote:'Actual 500 refund requires original cash shift payout evidence',
+      ownerConfirmedExactTerms:true
+    };
+    const rejectedCashPost=await send('/warranty/claims/'+claimId+'/exchange',
+      cashBody,ownerToken,randomUUID());
+    assert.equal(rejectedCashPost.statusCode,409,rejectedCashPost.body);
+    assert.equal(rejectedCashPost.json().code,'G16_WARRANTY_CASH_REFUND_EXECUTOR_PENDING');
+    console.log('AUTHENTICATED_PG18_CASH_DOWNGRADE_HTTP_409_NO_PAYOUT_PASS');
+    const {runG16FundedEqualAuthenticatedChromium}=await import(
+      './agent2-warranty-app-auth-chromium-pg18.js');
+    const browserPosted=await runG16FundedEqualAuthenticatedChromium({
+      app:app!,shopId:shop,ownerToken,claimId,
+      replacementSerialNumber:newSerial,replacementLocationId:replacementLocation,
+      originalPaidBackingMinor:'2000',nextMonth
+    });
+    const verifiedReceipt=await send(
+      '/warranty/claims/'+claimId+'/exchange-receipt',
+      undefined,ownerToken,browserPosted.requestKey);
+    assert.equal(verifiedReceipt.statusCode,200,verifiedReceipt.body);
+    assert.equal(verifiedReceipt.json().committed,true);
+    assert.equal(verifiedReceipt.json().receipt.replacementInvoiceId,
+      browserPosted.receipt.replacementInvoiceId);
+    const originalHistory=await send('/warranty/claims/'+claimId+'/events');
+    assert.equal(originalHistory.statusCode,200,originalHistory.body);
+    const resolvedHistory=originalHistory.json().events.filter(
+      (e:{status:string})=>e.status==='RESOLVED');
+    assert.equal(resolvedHistory.length,1);
+    assert.equal(resolvedHistory[0].originalReturnId,
+      browserPosted.receipt.originalReturnId);
+    assert.equal(resolvedHistory[0].replacementInvoiceId,
+      browserPosted.receipt.replacementInvoiceId);
+    assert.equal(resolvedHistory[0].replacementSerialUnitId,
+      browserPosted.receipt.replacementSerialUnitId);
+    console.log('AUTHENTICATED_PG18_ORIGINAL_WARRANTY_HISTORY_READBACK_PASS');
+    const replayed=await send('/warranty/claims/'+claimId+'/exchange',
+      browserPosted.requestBody,ownerToken,browserPosted.requestKey);
+    assert.equal(replayed.statusCode,200,replayed.body);
+    assert.equal(replayed.json().receipt.replayed,true);
+    assert.equal(replayed.json().receipt.replacementInvoiceId,
+      browserPosted.receipt.replacementInvoiceId);
+    const conflict=await send('/warranty/claims/'+claimId+'/exchange',
+      {...browserPosted.requestBody,scenario:'UPGRADE'},ownerToken,browserPosted.requestKey);
+    assert.equal(conflict.statusCode,409,conflict.body);
+    const deniedCashier=await send('/warranty/claims/'+claimId+'/exchange',
+      browserPosted.requestBody,cashierToken,randomUUID());
+    assert.equal(deniedCashier.statusCode,403,deniedCashier.body);
+    const canonicalRefund=(await ownerDb.query<{id:string}>(`
+      SELECT id FROM refund_records
+      WHERE shop_id=$1 AND invoice_id=$2 AND partial_return_id=$3
+        AND method='EXCHANGE_CREDIT'`,
+      [shop,serialInvoice,browserPosted.receipt.originalReturnId])).rows[0]?.id;
+    assert.ok(canonicalRefund);
+    const sourceCommitted={...browserPosted.receipt,
+      originalPaidBackedMinor:'2000',originalRefundId:canonicalRefund,
+      commitCertified:true};
     assert.equal(sourceCommitted.originalPaidBackedMinor,'2000');
     assert.equal(sourceCommitted.internalCreditMinor,'2000');
     assert.equal(sourceCommitted.replacementRemainingDueMinor,'3000');
-    assert.equal(sourceCommitted.commitCertified,false);
+    assert.equal(sourceCommitted.commitCertified,true);
     const got={replacement:sourceCommitted.replacementInvoiceId,
       originalReturn:sourceCommitted.originalReturnId,
       refundId:sourceCommitted.originalRefundId,

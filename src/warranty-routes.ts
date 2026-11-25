@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {scopedTx} from './db.js';
 import {readG16WarrantyReplacementPreflightTx,G16WarrantyPreflightError} from './commerce/exchange-g16-warranty-preflight.js';
 import {G16ExchangeFinancePreviewError} from './commerce/exchange-g16-financial-quote.js';
+import {registerWarrantyExchangeRoutes} from './warranty-exchange-routes.js';
 import {
   warrantyId,warrantyPolicyInput,warrantyClaimInput,warrantyStatusInput,
   warrantySearchInput,warrantyClaimFilter,mayTransitionWarrantyClaim,
@@ -138,6 +139,10 @@ async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
       return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if(error instanceof WarrantyError)
       return reply.code(error.statusCode).send({code:error.code,message:error.message});
+    if(error instanceof Error&&'statusCode' in error&&'code' in error&&
+       typeof error.statusCode==='number'&&typeof error.code==='string'&&
+       error.code.startsWith('G16_'))
+      return reply.code(error.statusCode).send({code:error.code,message:error.message});
     if(error instanceof ZodError)
       return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
     if(error&&typeof error==='object'&&'code' in error&&error.code==='23505')
@@ -149,6 +154,7 @@ const number=(value:unknown)=>String(value).padStart(6,'0');
 const iso=(value:unknown):string|null=>value==null?null:new Date(String(value)).toISOString();
 
 export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
+  registerWarrantyExchangeRoutes(app,{ownerFromRequest,recheckWrite,guarded,fail,audit});
   // Owner-only: customer PII and all historical invoices must never leak to cashiers.
   app.get('/api/shops/:shopId/warranty/policies',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=shopParams.parse(request.params);
@@ -297,10 +303,18 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
         if(!exists.rowCount)fail(404,'CLAIM_NOT_FOUND','ক্লেইম পাওয়া যায়নি');
         const ready=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g16_apply_warranty_repair(uuid,uuid,uuid,text,text,text,text,uuid,boolean)') IS NOT NULL AS ready")).rows[0]?.ready;
         const r=await tx.query(
-          'SELECT id,status,note,recorded_at'+(ready?',physical_action,service_location_id':'')+' FROM warranty_claim_events '+
+          'SELECT id,status,note,recorded_at'+(ready?',physical_action,service_location_id':'')+
+           ",to_jsonb(warranty_claim_events)->>'original_warranty_return_id' AS original_return_id"+
+           ",to_jsonb(warranty_claim_events)->>'replacement_warranty_invoice_id' AS replacement_invoice_id"+
+           ",to_jsonb(warranty_claim_events)->>'replacement_warranty_serial_unit_id' AS replacement_serial_unit_id"+
+           ' FROM warranty_claim_events '+
           'WHERE shop_id=$1 AND claim_id=$2 ORDER BY recorded_at,id',[shopId,claimId]);
         return {events:r.rows.map(row=>({
-          id:row.id,status:row.status,note:row.note,recordedAt:iso(row.recorded_at),...(ready?{physicalAction:row.physical_action,serviceLocationId:row.service_location_id}:{})
+          id:row.id,status:row.status,note:row.note,recordedAt:iso(row.recorded_at),
+           originalReturnId:row.original_return_id??null,
+           replacementInvoiceId:row.replacement_invoice_id??null,
+           replacementSerialUnitId:row.replacement_serial_unit_id??null,
+           ...(ready?{physicalAction:row.physical_action,serviceLocationId:row.service_location_id}:{})
         }))};
       },{readOnly:true});
     })

@@ -13,6 +13,8 @@
  * the original 038 dedicated real CASH executor must be integrated into the
  * SAME authorized transaction without impersonating the separate LOGIN.
  */
+import {assertG16WarrantyFinancialWitness,type G16WarrantyFinancialWitness}
+ from './exchange-g16-warranty-financial-witness.js';
 import type {PoolClient} from 'pg';
 import type {ShopActor} from '../auth.js';
 import type {EmiTerms} from '../showroom-emi-repository.js';
@@ -41,6 +43,7 @@ const minor=(raw:string):bigint=>{
 };
 type ExternalCollection=Parameters<typeof recordG16WarrantyReplacementCollectionTx>[5];
 export type G16FundedWarrantyNoCashInput=Readonly<{
+  expectedFinancialPosition?:G16WarrantyFinancialWitness;
  claimId:string;
  replacementSerialNumber:string;
  sourceLocationId:string;
@@ -97,6 +100,8 @@ export async function composeG16FundedWarrantyNoCashTx(
    expectedOriginalEmiRevision:input.expectedOriginalEmiRevision
  });
  const position=proof.financialPosition;
+  if(input.expectedFinancialPosition)
+    assertG16WarrantyFinancialWitness(position,input.expectedFinancialPosition);
  const backing=minor(position.refundablePaidBackingMinor);
  const credit=minor(position.internalCreditPossibleMinor);
  const cash=minor(position.physicalRefundPossibleMinor);
