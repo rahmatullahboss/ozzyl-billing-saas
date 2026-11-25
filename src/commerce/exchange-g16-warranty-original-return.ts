@@ -23,6 +23,7 @@ type OriginalReceipt={
     authorityEpoch:number;postingAllowed:boolean};
   originalReturnEffects:{effects:Array<{invoiceLineId:string;creditMinor:string;
     returnedQuantity:string;restockedPieces:number}>};
+  originalRefundId?:string|null;paidBackedMinor?:number|string;
   postingAllowed:boolean;commitUncertified:boolean;
 };
 const positive=(value:string):bigint=>{
@@ -92,11 +93,16 @@ export async function writeOriginalApprovedWarrantyNonstockTx(
    r.originalReturnEffects.effects[0].creditMinor!==credit.toString()||
    Number(r.originalReturnEffects.effects[0].returnedQuantity)!==1||
    Number(r.originalReturnEffects.effects[0].restockedPieces)!==0||
+   String(r.paidBackedMinor??'0')!==proof.financialPosition.refundablePaidBackingMinor||
+   (proof.financialPosition.refundablePaidBackingMinor!=='0'&&
+     !r.originalRefundId)||
    r.postingAllowed!==false||r.commitUncertified!==true)
    deny('G16_WARRANTY_ORIGINAL_NONSTOCK_RECEIPT_UNPROVEN');
  return Object.freeze({returnId:r.returnId,originalInvoiceId:r.originalInvoiceId,
    originalUnitId:r.originalUnitId,claimId:r.claimId,
    sourceLockProof:r.sourceLockProof,originalReturnEffects:r.originalReturnEffects,
+   originalRefundId:r.originalRefundId??null,
+   originalPaidBackingMinor:String(r.paidBackedMinor??'0'),
    physicalStepExecutedInOpenTransaction:true as const,
    postingAllowed:false as const,commitCertified:false as const});
 }

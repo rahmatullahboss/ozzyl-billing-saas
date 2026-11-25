@@ -447,7 +447,7 @@ try{
         '../src/commerce/exchange-g16-warranty-preflight.js');
     const {writeOriginalApprovedWarrantyNonstockTx}=await import(
         '../src/commerce/exchange-g16-warranty-original-return.js');
-    for(const bad of [
+    if(process.env.AGENT2_G16_FUNDED_BRIDGE_QA!=='YES')for(const bad of [
       {name:'EQUAL',serialNumber:newSerial,consent:false,
         code:'23514',message:'G16_PARTIAL_RETURN_MONEY_HISTORY_INVALID'},
       {name:'UPGRADE',serialNumber:alternateReplacementGrns[0].serialNumber,
@@ -1372,11 +1372,274 @@ try{
         ': original serial nonstock + new delivered serial + existing signed EMI + claim resolved + no phantom G10 credit/refund');
     }
   }
+  if(process.env.AGENT2_G16_FUNDED_BRIDGE_QA==='YES'){
+    // Genuine original single-serial, paid-backed (5000 sale, 2000 actually
+    // collected): no manual refund or fake credit, same app PoolClient/XID.
+    // This is a QUARANTINED additional QA-only issuer, not production posting.
+    const {lockG16WarrantyExchangeEvidenceTx,lockG16WarrantyProtectedSourcesTx}=await import(
+      '../src/commerce/exchange-g16-warranty-preflight.js');
+    const {writeOriginalApprovedWarrantyNonstockTx}=await import(
+      '../src/commerce/exchange-g16-warranty-original-return.js');
+    const {writeG16WarrantyReplacementDeliveredTx}=await import(
+      '../src/commerce/exchange-g16-warranty-replacement-sale.js');
+    const {resolveG16WarrantyAfterOriginalMoneyTx}=await import(
+      '../src/commerce/exchange-g16-warranty-resolution.js');
+    const {cancelEmiPlan}=await import('../src/showroom-emi-repository.js');
+    const {composeG16FundedWarrantyNoCashTx}=await import(
+      '../src/commerce/exchange-g16-warranty-funded-composer.js');
+    // The user-visible original ACTIVE downgrade has actually paid-backed
+    // customer money 2000 but only a 1500 replacement; original 038 CASH
+    // payout+103 split proof 500 is mandatory. Do not forge a second LOGIN.
+    await assert.rejects(scopedTx(shop,tx=>
+      composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,{
+        claimId,replacementSerialNumber:alternateReplacementGrns[1].serialNumber,
+        sourceLocationId:replacementLocation,
+        customerAgreedSubstituteOrUpgrade:true,expectedOriginalEmiRevision:1,
+        originalEmiCancellationReason:'Approved owner original paid EMI closure',
+        originalReturnReason:'Approved exact serial old nonstock return',
+        resolutionNote:'Original funded downgrade must have real cash payout',
+        requestKey:'AGENT2-FUNDED-CASH-REJECT-'+randomUUID()
+      })),(e:any)=>e.code==='G16_FUNDED_WARRANTY_CASH_OR_ORIGINAL_FINANCE_EXECUTOR_REQUIRED');
+    // Ordinary app SQL cannot forge the internal refund method, even while
+    // an original claim is APPROVED and source invoices are authentic.
+    await assert.rejects(scopedTx(shop,tx=>tx.query(`
+      INSERT INTO refund_records(shop_id,invoice_id,actor_user_id,
+        original_cashier_user_id,amount_minor,method,reason,refund_branch_id)
+      VALUES($1,$2,$3,$4,2000,'EXCHANGE_CREDIT',
+        'Forged without original protected claim transaction',$5)`,
+      [shop,serialInvoice,owner,owner,branch])),
+      (e:any)=>e.code==='42501');
+    console.log('PASS funded DOWNGRADE CASH payout 500 rejected BEFORE write; generic app denied forged G10 refund');
+    const sourceCommitted=await scopedTx(shop,tx=>
+      composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,{
+        claimId,replacementSerialNumber:newSerial,
+        sourceLocationId:replacementLocation,
+        expectedOriginalEmiRevision:1,
+        originalEmiCancellationReason:
+          'Owner cancelled old EMI on real fully refunded original warranty invoice',
+        replacementEmi:{terms:{frequency:'MONTHLY',firstDueOn:nextMonth,
+          installmentCount:3},
+          reason:'Owner signed new real paid-backed EQUAL-value replacement invoice'},
+        originalReturnReason:'Approved original paid-backed warranty return, one exact serial',
+        resolutionNote:'Owner accepted real funded replacement with exact original source allocation',
+        requestKey:'AGENT2-FUNDED-'+randomUUID()
+      }));
+    assert.equal(sourceCommitted.originalPaidBackedMinor,'2000');
+    assert.equal(sourceCommitted.internalCreditMinor,'2000');
+    assert.equal(sourceCommitted.replacementRemainingDueMinor,'3000');
+    assert.equal(sourceCommitted.commitCertified,false);
+    const got={replacement:sourceCommitted.replacementInvoiceId,
+      originalReturn:sourceCommitted.originalReturnId,
+      refundId:sourceCommitted.originalRefundId,
+      newPlan:sourceCommitted.replacementEmiPlanId};
+    const actual=(await ownerDb.query(`SELECT
+      (SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2) claim_status,
+      (SELECT status FROM invoices WHERE shop_id=$1 AND id=$3) old_invoice_status,
+      (SELECT paid_minor::text FROM invoices WHERE shop_id=$1 AND id=$4) replacement_paid,
+      (SELECT count(*)::int FROM g10_exchange_allocations
+       WHERE shop_id=$1 AND original_return_id=$5) allocation_count,
+      (SELECT count(*)::int FROM g16_refund_payment_allocations
+       WHERE shop_id=$1 AND refund_id=$6) original_backing_count,
+      (SELECT state FROM electronics_serial_units
+       WHERE shop_id=$1 AND serial_key=$7) old_serial_state,
+      (SELECT state FROM electronics_serial_units
+       WHERE shop_id=$1 AND serial_key=$8) replacement_serial_state`,[
+      shop,claimId,serialInvoice,got.replacement,got.originalReturn,
+      got.refundId,oldSerial,newSerial])).rows[0];
+    assert.deepEqual(actual,{claim_status:'RESOLVED',old_invoice_status:'REFUNDED',
+      replacement_paid:'2000',allocation_count:1,original_backing_count:1,
+      old_serial_state:'RETURN_NONSTOCK',replacement_serial_state:'DELIVERED'});
+    assert.equal((await scopedTx(shop,tx=>readEmiPlan(tx,shop,plan.planId))).planStatus,
+      'CANCELLED');
+    assert.equal((await scopedTx(shop,tx=>readEmiPlan(tx,shop,got.newPlan))).finances.remainingDueMinor,
+      3000);
+    const equalCash=(await ownerDb.query(`SELECT
+      COALESCE(SUM(actual_collection_minor),0)::text actual,
+      COALESCE(SUM(internal_credit_applied_minor),0)::text internal
+      FROM g10_classified_financial_events
+      WHERE shop_id=$1 AND invoice_id=$2`,[shop,got.replacement])).rows[0];
+    assert.deepEqual(equalCash,{actual:'0',internal:'2000'});
+    console.log('PASS REAL COMMITTED FUNDED EQUAL original 2000 paid-backed G10 pair, exact original source allocation, serial, EMI and warranty');
+    // Separate genuine funded UPGRADE fixture; the original EQUAL claim has
+    // already COMMITTED and can never be reused or silently replayed.
+    const upOldProd=randomUUID(),upNewProd=randomUUID();
+    const upOldSerial='AGENT2-FUNDED-UPGRADE-ORIG-'+randomUUID().toUpperCase();
+    const upNewSerial='AGENT2-FUNDED-UPGRADE-NEW-'+randomUUID().toUpperCase();
+    for(const [productId,name,price] of [
+      [upOldProd,'Agent2 genuine funded upgrade old',5000],
+      [upNewProd,'Agent2 genuine funded upgrade new',6000]
+    ] as const){
+      await ownerDb.query(`INSERT INTO catalog_products
+        (shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,unit_code)
+        VALUES($1,$2,$3,$4,true,true,0,'PCS')`,[shop,productId,name,price]);
+      await ownerDb.query(`INSERT INTO location_stock
+        (shop_id,location_id,product_id,physical_base,reserved_base)
+        VALUES($1,$2,$3,0,0),($1,$4,$3,0,0)`,
+        [shop,location,productId,replacementLocation]);
+      await ownerDb.query(`INSERT INTO electronics_product_profiles
+        (shop_id,product_id,serial_tracking_enabled,brand_warranty_months,
+         shop_warranty_months,updated_by) VALUES($1,$2,true,12,6,$3)`,
+        [shop,productId,owner]);
+      const policy=await app!.inject({method:'PUT',
+        url:'/api/shops/'+shop+'/warranty/policies/'+productId,
+        headers:{cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1'},
+        payload:{durationMonths:12,provider:'SHOP',
+          terms:'Original genuine funded upgrade warranty coverage'}});
+      assert.equal(policy.statusCode,200,policy.body);
+    }
+    for(const item of [
+      {prod:upOldProd,serial:upOldSerial,dest:location,tag:'OLD'},
+      {prod:upNewProd,serial:upNewSerial,dest:replacementLocation,tag:'NEW'}
+    ]){
+      const poId=randomUUID(),lineId=randomUUID();
+      await ownerDb.query(`INSERT INTO purchase_orders
+        (shop_id,id,supplier_id,status,total_minor,created_by,confirmed_by,confirmed_at)
+        VALUES($1,$2,$3,'ORDERED',100,$4,$4,now())`,
+        [shop,poId,supplier,owner]);
+      await ownerDb.query(`INSERT INTO purchase_order_lines
+        (shop_id,id,purchase_order_id,product_id,line_no,product_name,
+         sale_unit_code,package_label,base_units_per_pack,pack_quantity,
+         ordered_base_units,unit_cost_minor,line_total_minor)
+        VALUES($1,$2,$3,$4,1,$5,'PCS','Piece',1,1,1,100,100)`,
+        [shop,lineId,poId,item.prod,'Funded '+item.tag+' purchase']);
+      const grn=await send('/purchases/'+poId+'/receipts',{
+        destinationLocationId:item.dest,reference:'Funded upgrade '+item.tag+' GRN',
+        lines:[{purchaseOrderLineId:lineId,receivePacks:'1',
+          serialNumbers:[item.serial],physicalPack:{locationId:item.dest,
+            cartons:[],boxes:[],looseSerialNumbers:[item.serial]}}]});
+      assert.equal(grn.statusCode,201,grn.body);
+    }
+    const upOriginalPost=await send('/orders',{
+      sourceLocationId:location,
+      customer:{name:'Funded authenticated upgrade buyer',phone:'01712345678'},
+      lines:[{description:'Agent2 genuine funded upgrade old',quantity:'1',
+        unitPriceMinor:5000,productId:upOldProd,requiresDelivery:true,
+        serialNumbers:[upOldSerial]}],handoverMethod:'TAKE_NOW',
+      initialPayments:[{amountMinor:2000,method:'MANUAL_BANK',
+        receivedOn:day,branchId:branch}]
+    });
+    assert.equal(upOriginalPost.statusCode,201,upOriginalPost.body);
+    const upInvoice=upOriginalPost.json().order.invoiceId,
+      upInvoiceLine=upOriginalPost.json().order.lineItems[0].id;
+    const upOldPlan=await scopedTx(shop,tx=>createEmiPlan(tx,shop,upInvoice,owner,signed));
+    assert.equal(upOldPlan.finances.remainingDueMinor,3000);
+    const upCoverage=(await ownerDb.query<{id:string}>(
+      'SELECT id FROM warranty_coverages WHERE shop_id=$1 AND invoice_line_id=$2',
+      [shop,upInvoiceLine])).rows[0]?.id;
+    assert.ok(upCoverage);
+    const openedUp=await send('/warranty/claims',{
+      coverageId:upCoverage,serialNumber:upOldSerial,
+      complaint:'Original paid-backed serial failed and upgrade requested'});
+    assert.equal(openedUp.statusCode,201,openedUp.body);
+    const upClaim=openedUp.json().id;
+    const upApproved=await send('/warranty/claims/'+upClaim+'/status',{
+      status:'REPLACEMENT_APPROVED',
+      note:'Owner inspected and approved actual paid-backed upgrade'});
+    assert.equal(upApproved.statusCode,200,upApproved.body);
+    const upRequest={
+        claimId:upClaim,replacementSerialNumber:upNewSerial,
+        sourceLocationId:replacementLocation,
+        customerAgreedSubstituteOrUpgrade:true,
+        expectedOriginalEmiRevision:1,
+        originalEmiCancellationReason:
+          'Owner closed original paid-backed EMI on genuine returned serial',
+        replacementEmi:{terms:{frequency:'MONTHLY',firstDueOn:nextMonth,
+          installmentCount:3},
+          reason:'Owner accepted new paid-backed upgrade original invoice debt'},
+        actualExtraCollection:{amountMinor:'1000',method:'MANUAL_BANK',
+          receivedOn:day,
+          reference:'QA synthetic owner-attested upgrade collection source',
+          branchId:branch,ownerConfirmedActuallyReceived:true},
+        originalReturnReason:'Original inspected paid-backed serial upgrade return',
+        resolutionNote:'Owner approved source-paid upgraded original warranty replacement',
+        requestKey:'AGENT2-UPGRADE-'+randomUUID()
+      } as const;
+    const beforeUpgrade=async()=>(await ownerDb.query(`SELECT
+      (SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2) claim,
+      (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$3) old,
+      (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$4) replacement,
+      (SELECT count(*)::int FROM invoice_order_partial_returns
+        WHERE shop_id=$1 AND invoice_id=$5) returns,
+      (SELECT count(*)::int FROM refund_records
+        WHERE shop_id=$1 AND invoice_id=$5) refunds,
+      (SELECT count(*)::int FROM g10_exchange_allocations
+        WHERE shop_id=$1 AND original_invoice_id=$5) allocations,
+      (SELECT count(*)::int FROM showroom_emi_events
+        WHERE shop_id=$1 AND invoice_id=$5) emi_events`,
+      [shop,upClaim,upOldSerial,upNewSerial,upInvoice])).rows[0];
+    const before=await beforeUpgrade();
+    await assert.rejects(scopedTx(shop,async tx=>{
+      const staged=await composeG16FundedWarrantyNoCashTx(
+        tx,actor as any,sessionHash,upRequest);
+      assert.equal(staged.internalCreditMinor,'2000');
+      assert.equal(staged.replacementRemainingDueMinor,'3000');
+      throw Error('AGENT2_EXPECTED_INTERRUPT_AFTER_ALL_FUNDED_WRITES');
+    }),/AGENT2_EXPECTED_INTERRUPT_AFTER_ALL_FUNDED_WRITES/);
+    assert.deepEqual(await beforeUpgrade(),before);
+    console.log('PASS FUNDED UPGRADE forced interruption AFTER G10, payment source, real serial, EMI and claim: original 100% rollback');
+    const fundedUpgrade=await scopedTx(shop,tx=>
+      composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,upRequest));
+    assert.equal(fundedUpgrade.originalPaidBackedMinor,'2000');
+    assert.equal(fundedUpgrade.internalCreditMinor,'2000');
+    assert.equal(fundedUpgrade.replacementRemainingDueMinor,'3000');
+    assert.ok(fundedUpgrade.collectionId);
+    assert.equal(fundedUpgrade.actualBankProviderSettlementVerified,false);
+    assert.equal(fundedUpgrade.commitCertified,false);
+    const upCommit={invoice:fundedUpgrade.replacementInvoiceId,
+      returnId:fundedUpgrade.originalReturnId,
+      oldSerialUnitId:fundedUpgrade.originalSerialUnitId,
+      newUnitId:fundedUpgrade.replacementSerialUnitId,
+      refundId:fundedUpgrade.originalRefundId,
+      newPlanId:fundedUpgrade.replacementEmiPlanId};
+    const actualUpgrade=(await ownerDb.query(`SELECT
+      (SELECT status FROM warranty_claims WHERE shop_id=$1 AND id=$2) claim,
+      (SELECT status FROM invoices WHERE shop_id=$1 AND id=$3) old_invoice,
+      (SELECT paid_minor::text FROM invoices WHERE shop_id=$1 AND id=$4) new_paid,
+      (SELECT count(*)::int FROM g10_exchange_allocations
+       WHERE shop_id=$1 AND original_return_id=$5) paired,
+      (SELECT count(*)::int FROM g16_refund_payment_allocations
+       WHERE shop_id=$1 AND refund_id=$6) original_backed,
+      (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND id=$7) old_state,
+      (SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND id=$8) new_state`,[
+      shop,upClaim,upInvoice,upCommit.invoice,upCommit.returnId,
+      upCommit.refundId,upCommit.oldSerialUnitId,upCommit.newUnitId])).rows[0];
+    assert.deepEqual(actualUpgrade,{claim:'RESOLVED',old_invoice:'REFUNDED',
+      new_paid:'3000',paired:1,original_backed:1,
+      old_state:'RETURN_NONSTOCK',new_state:'DELIVERED'});
+    const upgradeCash=(await ownerDb.query(`SELECT
+      COALESCE(SUM(actual_collection_minor),0)::text actual,
+      COALESCE(SUM(internal_credit_applied_minor),0)::text internal
+      FROM g10_classified_financial_events
+      WHERE shop_id=$1 AND invoice_id=$2`,[shop,upCommit.invoice])).rows[0];
+    assert.deepEqual(upgradeCash,{actual:'1000',internal:'2000'});
+    assert.equal((await scopedTx(shop,tx=>readEmiPlan(tx,shop,upOldPlan.planId))).planStatus,
+      'CANCELLED');
+    assert.equal((await scopedTx(shop,tx=>readEmiPlan(tx,shop,upCommit.newPlanId))).finances.remainingDueMinor,
+      3000);
+    await assert.rejects(scopedTx(shop,tx=>
+      composeG16FundedWarrantyNoCashTx(tx,actor as any,sessionHash,upRequest)),
+      (e:any)=>e.code==='G16_WARRANTY_ORIGINAL_INVOICE_CHANGED'||
+        e.code==='G16_WARRANTY_APPROVED_ORIGINAL_REQUIRED');
+    const unchanged=(await ownerDb.query(`SELECT
+      (SELECT count(*)::int FROM invoice_order_partial_returns
+        WHERE shop_id=$1 AND warranty_exchange_claim_id=$2) returns,
+      (SELECT count(*)::int FROM warranty_claim_events
+        WHERE shop_id=$1 AND claim_id=$2 AND status='RESOLVED') resolved,
+      (SELECT count(*)::int FROM g10_exchange_allocations
+        WHERE shop_id=$1 AND original_invoice_id=$3) allocations`,
+      [shop,upClaim,upInvoice])).rows[0];
+    assert.deepEqual(unchanged,{returns:1,resolved:1,allocations:1});
+    console.log('PASS REAL COMMITTED FUNDED UPGRADE old paid-backed G10=2000 + operator-recorded external=1000, exact original EMI cancelled + new EMI due3000, serial and warranty');
+  }
+
  }
  console.log('AGENT2_ACTIVE_G16_BOUNDARY_PG18 '+(process.env.AGENT2_ACTIVE_G16_SERIAL_QA==='YES'?'8/8':'3/3')+
    ' PASS (restricted authority, original signed EMI, exact stock locations, pricing); '+
    (process.env.AGENT2_G16_ZERO_COMMIT_QA==='YES'?
-    'ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL/UPGRADE/DOWNGRADE 3/3 PASS; FUNDED G10 CREDIT/REFUND P0 HOLD':
+    'ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL/UPGRADE/DOWNGRADE 3/3 PASS; '+
+    (process.env.AGENT2_G16_FUNDED_BRIDGE_QA==='YES'?
+      'FUNDED G10 EQUAL/UPGRADE 2/2 REAL COMMIT PASS; DOWNGRADE REAL CASH500 P0 HOLD':
+      'FUNDED G10 CREDIT/REFUND P0 HOLD'):
     'FULL FUNDED G10 EXCHANGE POSITIVE POSTING NOT IMPLEMENTED'));
 }finally{
  if(app)await app.close();

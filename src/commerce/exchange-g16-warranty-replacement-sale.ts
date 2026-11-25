@@ -48,12 +48,18 @@ export async function writeG16WarrantyReplacementDeliveredTx(
      JOIN electronics_serial_units u ON u.shop_id=x.shop_id AND u.id=x.unit_id
      WHERE r.shop_id=$1 AND r.id=$2 AND r.invoice_id=$3
        AND r.warranty_exchange_claim_id=$4 AND r.actor_user_id=$5
-       AND r.refund_minor=0 AND x.unit_id=$6 AND x.action='RECEIVED'
+       AND r.refund_minor=$7::bigint AND x.unit_id=$6 AND x.action='RECEIVED'
+       AND (r.refund_minor=0 OR EXISTS(SELECT 1 FROM refund_records f
+         WHERE f.shop_id=r.shop_id AND f.invoice_id=r.invoice_id
+           AND f.partial_return_id=r.id AND f.method='EXCHANGE_CREDIT'
+           AND f.amount_minor=r.refund_minor
+           AND f.xmin::text=pg_current_xact_id()::text))
        AND u.state='RETURN_NONSTOCK'
        AND r.xmin::text=pg_current_xact_id()::text
        AND x.xmin::text=pg_current_xact_id()::text) AS ready`,[
     actor.shopId,physicalReturn.returnId,sources.originalInvoiceId,
-    sources.claimId,actor.id,sources.originalSerialUnitId
+    sources.claimId,actor.id,sources.originalSerialUnitId,
+    sources.financialPosition.refundablePaidBackingMinor
  ]);
  if(matched.rows[0]?.ready!==true)
    deny('G16_WARRANTY_REPLACEMENT_FRESH_RETURN_MISSING');
