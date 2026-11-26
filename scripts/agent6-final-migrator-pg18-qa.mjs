@@ -256,13 +256,13 @@ try{
     G16_QA_PORT:String(port),AGENT2_ACTIVE_G16_BOUNDARY_QA:'YES',AGENT2_ACTIVE_G16_SERIAL_QA:'YES',
     AGENT2_G16_WARRANTY_RETURN_QA:'YES',AGENT2_G16_SOURCE_LOCK_QA:'YES',AGENT2_G16_RESOLUTION_QA:'YES',
     AGENT2_G16_ZERO_COMMIT_QA:'YES',AGENT2_G16_FUNDED_BRIDGE_QA:'YES'};
-   const cash=run(process.execPath,['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'YES',A00_CASH_AUTH_BROWSER_QA:'YES'},timeout:108000});
+   const cash=run(process.execPath,financeSuccessor?['scripts/agent6-warranty-222-adapter.mjs', 'cash']:['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'YES',A00_CASH_AUTH_BROWSER_QA:'YES'},timeout:108000});
    assert.match(cash,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_CASH_DOWNGRADE_COMMIT_PASS/);
    assert.match(cash,/A00_CASH_AUTH_BROWSER_READBACK_REPLAY_ROLLBACK_PASS/);
    assert.ok(cash.includes('ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL/UPGRADE/DOWNGRADE 3/3 PASS'));
    console.log('A00_NUMBERED_'+totalMigrationFiles+'_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS');
    // A second browser fixture uses the same configured origin only after the first exits.
-   const funded=run(process.execPath,['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'NO',A00_CASH_AUTH_BROWSER_QA:'NO'},timeout:108000});
+   const funded=run(process.execPath,financeSuccessor?['scripts/agent6-warranty-222-adapter.mjs', 'funded']:['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'NO',A00_CASH_AUTH_BROWSER_QA:'NO'},timeout:108000});
    assert.ok(funded.includes('FUNDED G10 EQUAL/UPGRADE 2/2 REAL COMMIT PASS'));
    assert.match(funded,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_EQUAL_COMMIT_PASS/);
    assert.deepEqual(await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename'),before);
