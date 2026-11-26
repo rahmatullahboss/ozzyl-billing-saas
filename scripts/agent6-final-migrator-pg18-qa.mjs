@@ -188,6 +188,32 @@ try{
    console.log('A00_NUMBERED_221_POPULATED_72_HISTORY_AND_RESTORE_PASS '+JSON.stringify({groups:Object.keys(historicalBefore).length,tenants:2,originalLedger:72,finalLedger:221,rows:Object.fromEntries(Object.entries(historicalBefore).map(([k,v])=>[k,v.n]))}));
   }
   if(business){
+   // With ALL 221 forward SQL entries already installed, resolve the actual
+   // COGS/nonstock salvage source query against this database's final tables.
+   // This is a read-only schema/predicate probe, NOT a fabricated positive
+   // physical salvage posting or merchant acceptance.
+   const cogsSource=readFileSync(join(root,'src/retail/cogs-physical-evidence-audit.ts'),'utf8');
+   const cogsMatch=cogsSource.match(/export const COGS_PHYSICAL_PROOF_SQL=`([\s\S]*?)`;/);
+   assert.ok(cogsMatch,'COGS source SQL export changed');
+   const cogsSql=cogsMatch[1];
+   assert.match(cogsSql,/se\.event_type='NONSTOCK_SALVAGED'/);
+   assert.match(cogsSql,/origin\.event_type='RETURNED'/);
+   assert.match(cogsSql,/se\.actor_user_id=m\.actor_user_id/);
+   assert.match(cogsSql,/to_jsonb\(se\)->>'nonstock_destination_id'=to_jsonb\(m\)->>'location_id'/);
+   const cogsClient=new pg.Client({connectionString:url(dbName)});
+   await cogsClient.connect();
+   try{
+    await cogsClient.query('BEGIN TRANSACTION READ ONLY');
+    const empty='00000000-0000-0000-0000-000000000000';
+    const probe=await cogsClient.query(cogsSql,[empty,empty,1]);
+    assert.equal(probe.rowCount,0,'synthetic all-zero shop must not produce COGS');
+    await cogsClient.query('ROLLBACK');
+   }finally{await cogsClient.query('ROLLBACK').catch(()=>undefined);await cogsClient.end();}
+   const costUnit=run(process.execPath,['--import','tsx','--test','tests/ri-exact-source-proof.test.ts'],
+    {cwd:root,timeout:60000});
+   assert.match(costUnit,/# fail 0\b/);
+   assert.match(costUnit,/# skipped 0\b/);
+   console.log('AGENT6_NUMBERED_221_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS');
    // Reuse the existing disposable fixture's runtime role setup, not a new writer.
    const fixture=readFileSync(join(root,'scripts/a00-combined-candidate-fresh-pg18-qa.ts'),'utf8');
    const setup=fixture.split('\n').filter(line=>/await admin\.query\('(CREATE ROLE (g16_writer|g16_fin_refund_qa)|GRANT (ozzyl_g16_executor|ozzyl_cash_refund_executor|USAGE ON SCHEMA public TO g16_(writer|fin_refund_qa)))/.test(line));
