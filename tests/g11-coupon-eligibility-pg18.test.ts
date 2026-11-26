@@ -11,7 +11,10 @@ import {quoteG11CouponInCheckoutTx} from '../src/g11-coupon-pg-repository.js';
 import {readG11CouponScopeTx,configureG11CouponScopeTx} from
   '../src/g11-coupon-eligibility-repository.js';
 const ready=process.env.G11_SCOPE_PG18_QA==='YES'&&process.env.NODE_ENV==='test';
-const db='postgresql://ozzyl_owner@127.0.0.1:55583/ozzyl_09l_realhttp_qa';
+const qaPort=process.env.AGENT5_G11_QA_PG_PORT??'55583';
+if(!/^[1-9][0-9]{1,4}$/.test(qaPort)||Number(qaPort)>65535)
+  throw Error('G11_COUPON_QA_LOOPBACK_PORT_INVALID');
+const db='postgresql://ozzyl_owner@127.0.0.1:'+qaPort+'/ozzyl_09l_realhttp_qa';
 const code='G11SCOPE'+randomUUID().replaceAll('-','').slice(0,9).toUpperCase();
 test('G11 coupon targeting: actual PostgreSQL18 scope, immutable activation and RLS',{
   skip:ready?false:'Explicit disposable G11_SCOPE_PG18_QA=YES NODE_ENV=test not supplied',
