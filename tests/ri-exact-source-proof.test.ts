@@ -172,6 +172,8 @@ test('Source RLS queries remain one-shop scoped and never query editable prices,
   assert.match(COGS_PHYSICAL_PROOF_SQL,/e\.invoice_line_id IS NOT DISTINCT FROM m\.invoice_line_id/);
   assert.match(COGS_PHYSICAL_PROOF_SQL,/reversed\.id=m\.reverses_id/);
   assert.match(COGS_PHYSICAL_PROOF_SQL,/d\.reverses_id=m\.reverses_id/);
+  assert.match(COGS_PHYSICAL_PROOF_SQL,/to_jsonb\(se\)->>'nonstock_destination_id'=to_jsonb\(m\)->>'location_id'/);
+  assert.doesNotMatch(COGS_PHYSICAL_PROOF_SQL,/m\.location_id\b/);
   const calls:string[]=[];
   const tx={query:async(sql:string,args:unknown[])=>{
     calls.push(sql);

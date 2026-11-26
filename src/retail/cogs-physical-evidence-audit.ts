@@ -92,7 +92,10 @@ export const COGS_PHYSICAL_PROOF_SQL=`
     JOIN electronics_serial_units u ON u.shop_id=se.shop_id AND u.id=se.unit_id AND u.product_id=m.product_id
     WHERE se.shop_id=m.shop_id AND se.id::text=to_jsonb(m)->>'nonstock_salvage_event_id'
       AND se.event_type='NONSTOCK_SALVAGED' AND se.invoice_line_id=m.invoice_line_id AND origin.invoice_line_id=m.invoice_line_id
-      AND se.actor_user_id=m.actor_user_id AND to_jsonb(se)->>'nonstock_destination_id'=m.location_id::text
+      AND se.actor_user_id=m.actor_user_id
+      -- Older registered schemas have no location_id. Absent evidence is NULL,
+      -- never an equality match or proof of a protected salvage restoration.
+      AND to_jsonb(se)->>'nonstock_destination_id'=to_jsonb(m)->>'location_id'
       AND m.kind='RETURN' AND m.delta_pieces=1),false) AS nonstock_salvage_proven,
   pr.id AS receipt_id,pr.received_base_units::text AS receipt_base,
   pr.received_cost_minor::text AS receipt_cost_minor,

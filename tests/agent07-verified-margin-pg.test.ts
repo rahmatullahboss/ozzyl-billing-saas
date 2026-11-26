@@ -389,8 +389,8 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
     {isolation:'REPEATABLE READ',readOnly:true});
   assert.equal(crossTenant.rowCount,0);
   // Canonical FULL cash refund uses stock kind REFUND (not inspected RETURN).
-  // SQL 055 intentionally DOES NOT create its original-cost compensation:
-  // this is a documented A00-authorized forward-writer gap, not free profit.
+  // SQL 055 does not certify inventory asset restoration. A unique full
+  // reversal can still prove original SALE cost, not a verified net margin.
   const lossProduct=uuid(),lossInvoice=uuid(),lossLine=uuid();
   await stockFixture(shopA,lossProduct,ownerA,lossInvoice,lossLine,703,
     1,2,4000,1000);
@@ -426,10 +426,12 @@ test('Agent07 PG18: 2-shop source COGS, refund-adjusted margin and Owner-only co
   assert.equal(refundProof.statusCode,200,refundProof.body);
   const refundEvidence=refundProof.json().events.find(
     (evt:{movementKind:string})=>evt.movementKind==='REFUND');
-  assert.equal(refundEvidence?.status,'UNKNOWN_PHYSICAL_COST');
-  assert.equal(refundEvidence?.verifiedPhysicalCostMinor,null);
+  assert.equal(refundEvidence?.status,'ORIGINAL_SALE_REFUND_COST_VERIFIED');
+  assert.equal(refundEvidence?.verifiedPhysicalCostMinor,'2000');
+  assert.equal(refundEvidence?.inventoryAssetDeltaVerified,false);
   assert.ok(refundEvidence?.underlyingUnknownReason,
-    'SQL 055 must not pretend full REFUND has original cost compensation');
+    'SQL 055 must not pretend full REFUND has verified inventory asset restoration');
+  assert.equal(refundEvidence?.netProfitMinor,null);
   const afterFullRefund=await call('owner-a',margin(shopA));
   assert.equal(afterFullRefund.statusCode,200,afterFullRefund.body);
   const refunded=afterFullRefund.json().invoices.find(
