@@ -503,6 +503,78 @@
       "semanticEquivalenceCertified": false
     }
   ],
+  "activeReplacementCatalog": {
+    "functions": [
+      {
+        "name": "g16_restore_original_full_tracked_return",
+        "present": true,
+        "keyInvariantMarkers": {
+          "sealedDispatch": false,
+          "looseDispatch": false
+        }
+      },
+      {
+        "name": "g16_restore_original_sealed_full_return",
+        "present": true
+      },
+      {
+        "name": "g16_restore_original_loose_full_return",
+        "present": true
+      },
+      {
+        "name": "g16_serial_combined_partial_line_complete",
+        "present": true,
+        "keyInvariantMarkers": {
+          "countBound": true,
+          "eventMatch": true,
+          "replaySameTx": true
+        }
+      },
+      {
+        "name": "g16_partial_mixed_return_complete",
+        "present": true
+      },
+      {
+        "name": "g16_serial_partial_return_evidence_guard",
+        "present": true
+      },
+      {
+        "name": "g16_serial_nonstock_event_guard",
+        "present": true
+      },
+      {
+        "name": "g16_serial_unit_custody_guard",
+        "present": true
+      },
+      {
+        "name": "cogs_record_stock_movement",
+        "present": true
+      }
+    ],
+    "triggers": [
+      {
+        "name": "g16_serial_combined_partial_line_complete",
+        "present": true,
+        "attachedTo": "invoice_order_partial_return_lines",
+        "deferred": true,
+        "deferrable": true
+      },
+      {
+        "name": "g16_partial_mixed_return_complete",
+        "present": true,
+        "attachedTo": "invoice_order_partial_return_lines",
+        "deferred": true,
+        "deferrable": true
+      },
+      {
+        "name": "serial_partial_return_evidence_guard",
+        "present": true,
+        "attachedTo": "electronics_serial_partial_return_units",
+        "deferred": false,
+        "deferrable": false
+      }
+    ]
+  },
   "productionSqlAuthorized": false,
   "status": "REVIEW_REQUIRED_NOT_ADMITTED"
 }

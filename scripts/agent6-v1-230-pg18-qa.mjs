@@ -172,8 +172,75 @@ try{
       overlappingNumberedWriterNames:x.overlappingNumberedWriterNames,
       semanticEquivalenceCertified:false};
   });
+  // Pin effective installed guard alternatives as a review aid. Exact catalog
+  // presence is not itself semantic proof, so admission remains HOLD.
+  const requiredGuardFunctions=[
+    'g16_restore_original_full_tracked_return',
+    'g16_restore_original_sealed_full_return',
+    'g16_restore_original_loose_full_return',
+    'g16_serial_combined_partial_line_complete',
+    'g16_partial_mixed_return_complete',
+    'g16_serial_partial_return_evidence_guard',
+    'g16_serial_nonstock_event_guard',
+    'g16_serial_unit_custody_guard',
+    'cogs_record_stock_movement'
+  ];
+  const guardFunctions=await query(
+    "SELECT proname,pg_get_functiondef(oid) AS body FROM pg_proc"+
+    " WHERE pronamespace='public'::regnamespace AND proname IN ("+
+    requiredGuardFunctions.map(n=>"'"+n+"'").join(',')+")");
+  const requiredGuardTriggers=[
+    'g16_serial_combined_partial_line_complete',
+    'g16_partial_mixed_return_complete',
+    'serial_partial_return_evidence_guard'
+  ];
+  const guardTriggers=await query(
+    "SELECT tgname,tgrelid::regclass::text AS attached_to,tgdeferrable,tginitdeferred,"+
+    " pg_get_triggerdef(oid) AS definition FROM pg_trigger WHERE NOT tgisinternal"+
+    " AND tgname IN ("+requiredGuardTriggers.map(n=>"'"+n+"'").join(',')+")");
+  const functionProof=requiredGuardFunctions.map(n=>{
+    const f=guardFunctions.find(x=>x.proname===n);
+    return {name:n,present:!!f,
+      keyInvariantMarkers:n==='g16_serial_combined_partial_line_complete'?
+      {countBound:/received_count\s*<>\s*NEW\.received_quantity\s*\*\s*factor/i.test(f?.body??''),
+       eventMatch:/event_received\s*<>\s*received_count/i.test(f?.body??''),
+       replaySameTx:/pg_current_xact_id\(\)/i.test(f?.body??'')}:
+      n==='g16_restore_original_full_tracked_return'?
+      {sealedDispatch:/g16_restore_original_sealed_full_return/i.test(f?.body??''),
+       looseDispatch:/g16_restore_original_loose_full_return/i.test(f?.body??'')}:
+      undefined};
+  });
+  const triggerProof=requiredGuardTriggers.map(n=>{
+    const t=guardTriggers.find(x=>x.tgname===n);
+    return {name:n,present:!!t,attachedTo:t?.attached_to??null,
+      deferred:t?.tginitdeferred??false,
+      deferrable:t?.tgdeferrable??false};
+  });
+  // Fail the QA audit if these actual replacement constraints disappear. This
+  // verifies installed structure only; positive/negative merchant flows still
+  // require G16 owner acceptance.
+  const mandatoryPartial=['g16_serial_combined_partial_line_complete',
+    'g16_partial_mixed_return_complete'];
+  for(const name of mandatoryPartial){
+    const t=triggerProof.find(x=>x.name===name);
+    assert.ok(t?.present && t.deferrable && t.deferred &&
+      t.attachedTo==='invoice_order_partial_return_lines',
+      'Required exact partial return deferred constraint trigger absent: '+name);
+  }
+  const evidenceTrigger=triggerProof.find(x=>x.name==='serial_partial_return_evidence_guard');
+  assert.ok(evidenceTrigger?.present &&
+    evidenceTrigger.attachedTo==='electronics_serial_partial_return_units',
+    'Canonical per-unit evidence trigger missing');
+  const countFunction=functionProof.find(x=>x.name==='g16_serial_combined_partial_line_complete');
+  assert.ok(countFunction?.present &&
+    Object.values(countFunction.keyInvariantMarkers??{}).every(Boolean),
+    'Canonical serial partial exact-count proof missing from effective function');
+  // The sealed and loose helper names exist, but the *current* full-return
+  // public function need not delegate by literal name; no equivalence claimed.
   const effectiveAudit={schema:'FULL_NUMBERED_230_DISPOSABLE_PG18',historicalOriginals:87,
-    migrationLedger:230,alternatives:details,productionSqlAuthorized:false,
+    migrationLedger:230,alternatives:details,
+    activeReplacementCatalog:{functions:functionProof,triggers:triggerProof},
+    productionSqlAuthorized:false,
     status:'REVIEW_REQUIRED_NOT_ADMITTED'};
   if(process.env.AGENT6_EFFECTIVE_AUDIT_WRITE==='YES')
     writeFileSync(join(root,'docs/coordination/tasks/AGENT6-V1-230-CUSTODY-EFFECTIVE-SCHEMA-AUDIT-20261127.json'),

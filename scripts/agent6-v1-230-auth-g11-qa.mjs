@@ -97,6 +97,15 @@ try{
   assert.equal(r.app_insert,false);
   assert.equal(r.app_delete,false);
   assert.equal(r.generic_scope,false);
+   if(process.env.AGENT6_G11_G16_RESTRICTED_FIX_QA==='YES'){
+    const sql=readFileSync(join(root,'docs/coordination/tasks/AGENT6-G11-CLOSED-INVOICE-LEAST-PRIVILEGE-REVIEW-20261127.sql'),'utf8');
+    await admin.query('BEGIN');
+    try{await admin.query(sql);await admin.query('COMMIT')}
+    catch(e){await admin.query('ROLLBACK').catch(()=>{});throw e}
+    const contract=(await admin.query("SELECT prosecdef,proowner::regrole::text AS role FROM pg_proc WHERE oid='public.g11_loyalty_closed_invoice_guard()'::regprocedure")).rows[0];
+    assert.deepEqual(contract,{prosecdef:true,role:'ozzyl_g11_invoice_close_guard'});
+    console.log('AGENT6_G11_230_RESTRICTED_GUARD_QA_SIDECAR_APPLIED');
+   }
  }finally{await admin.end()}
  const harnessEnv={...process.env,NODE_ENV:'test',
   G11_AGENT09L_REAL_HTTP_QA:'YES',

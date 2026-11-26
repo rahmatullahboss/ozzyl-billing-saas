@@ -84,6 +84,26 @@ test('packager is deterministic and read-only preflight refuses unreviewed drift
  assert.match(result.stdout,/AGENT6_V1_COMPLETE_SOURCE_PROPOSAL_PASS/);
 });
 
+test('G11 invoice-close least-privilege fix is review-only and preserves 230/26 source audit',()=>{
+ const path='docs/coordination/tasks/AGENT6-G11-CLOSED-INVOICE-LEAST-PRIVILEGE-REVIEW-20261127.sql';
+ const sql=readFileSync(new URL('../'+path,import.meta.url),'utf8');
+ assert.equal(sha(path),'792a9a3451e8e67171bddf69063601a3e792fb2ed76f216695e60b35a583845e');
+ assert.ok(!next.forward.some(x=>x.sourcePath===path));
+ assert.equal(next.targetRange.last,244);
+ assert.equal(audit.reviewedPaths.length,26);
+ for(const pattern of [
+  /NOLOGIN NOINHERIT NOSUPERUSER/,
+  /NOBYPASSRLS/,
+  /GRANT SELECT\(shop_id,source_invoice_id,kind,id,customer_id,source_event_id\)/,
+  /SECURITY DEFINER/,
+  /SET search_path=pg_catalog,public/,
+  /G11_LOYALTY_CLOSED_SCOPE_DENIED/,
+  /G11_LOYALTY_CLOSED_WITHOUT_FULL_REVERSAL/,
+  /REVOKE ALL ON FUNCTION public\.g11_loyalty_closed_invoice_guard/
+ ])assert.match(sql,pattern);
+ assert.doesNotMatch(sql,/GRANT SELECT(?:\s|,)ON public\.g11_points_events TO ozzyl_g16/);
+});
+
 test('effective PG18-230 custody audit pins seven alternates and keeps semantic HOLD',()=>{
  const proof=read('docs/coordination/tasks/AGENT6-V1-230-CUSTODY-EFFECTIVE-SCHEMA-AUDIT-20261127.json');
  assert.equal(proof.schema,'FULL_NUMBERED_230_DISPOSABLE_PG18');
@@ -95,5 +115,22 @@ test('effective PG18-230 custody audit pins seven alternates and keeps semantic 
  for(const item of proof.alternatives)assert.equal(sha(item.path),item.sha256);
  assert.equal(proof.alternatives.reduce((n,x)=>n+x.absentIn230.functions.length,0),4);
  assert.equal(proof.alternatives.reduce((n,x)=>n+x.absentIn230.triggers.length,0),3);
+ const guards=proof.activeReplacementCatalog;
+ assert.ok(guards);
+ for(const name of ['g16_serial_combined_partial_line_complete','g16_partial_mixed_return_complete']){
+  const t=guards.triggers.find(x=>x.name===name);
+  assert.ok(t?.present && t.deferrable && t.deferred);
+  assert.equal(t.attachedTo,'invoice_order_partial_return_lines');
+ }
+ const perUnit=guards.triggers.find(x=>x.name==='serial_partial_return_evidence_guard');
+ assert.ok(perUnit?.present);
+ assert.equal(perUnit.attachedTo,'electronics_serial_partial_return_units');
+ const count=guards.functions.find(x=>x.name==='g16_serial_combined_partial_line_complete');
+ assert.deepEqual(count?.keyInvariantMarkers,{countBound:true,eventMatch:true,replaySameTx:true});
+ for(const name of ['g16_restore_original_full_tracked_return',
+   'g16_restore_original_sealed_full_return','g16_restore_original_loose_full_return']){
+  assert.equal(guards.functions.find(x=>x.name===name)?.present,true);
+ }
+
 
 });
