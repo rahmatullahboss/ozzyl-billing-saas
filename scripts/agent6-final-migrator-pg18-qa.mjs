@@ -188,6 +188,32 @@ try{
    console.log('A00_NUMBERED_221_POPULATED_72_HISTORY_AND_RESTORE_PASS '+JSON.stringify({groups:Object.keys(historicalBefore).length,tenants:2,originalLedger:72,finalLedger:221,rows:Object.fromEntries(Object.entries(historicalBefore).map(([k,v])=>[k,v.n]))}));
   }
   if(business){
+   // With ALL 221 forward SQL entries already installed, resolve the actual
+   // COGS/nonstock salvage source query against this database's final tables.
+   // This is a read-only schema/predicate probe, NOT a fabricated positive
+   // physical salvage posting or merchant acceptance.
+   const cogsSource=readFileSync(join(root,'src/retail/cogs-physical-evidence-audit.ts'),'utf8');
+   const cogsMatch=cogsSource.match(/export const COGS_PHYSICAL_PROOF_SQL=`([\s\S]*?)`;/);
+   assert.ok(cogsMatch,'COGS source SQL export changed');
+   const cogsSql=cogsMatch[1];
+   assert.match(cogsSql,/se\.event_type='NONSTOCK_SALVAGED'/);
+   assert.match(cogsSql,/origin\.event_type='RETURNED'/);
+   assert.match(cogsSql,/se\.actor_user_id=m\.actor_user_id/);
+   assert.match(cogsSql,/to_jsonb\(se\)->>'nonstock_destination_id'=to_jsonb\(m\)->>'location_id'/);
+   const cogsClient=new pg.Client({connectionString:url(dbName)});
+   await cogsClient.connect();
+   try{
+    await cogsClient.query('BEGIN TRANSACTION READ ONLY');
+    const empty='00000000-0000-0000-0000-000000000000';
+    const probe=await cogsClient.query(cogsSql,[empty,empty,1]);
+    assert.equal(probe.rowCount,0,'synthetic all-zero shop must not produce COGS');
+    await cogsClient.query('ROLLBACK');
+   }finally{await cogsClient.query('ROLLBACK').catch(()=>undefined);await cogsClient.end();}
+   const costUnit=run(process.execPath,['--import','tsx','--test','tests/ri-exact-source-proof.test.ts'],
+    {cwd:root,timeout:60000});
+   assert.match(costUnit,/# fail 0\b/);
+   assert.match(costUnit,/# skipped 0\b/);
+   console.log('AGENT6_NUMBERED_221_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS');
    // Reuse the existing disposable fixture's runtime role setup, not a new writer.
    const fixture=readFileSync(join(root,'scripts/a00-combined-candidate-fresh-pg18-qa.ts'),'utf8');
    const setup=fixture.split('\n').filter(line=>/await admin\.query\('(CREATE ROLE (g16_writer|g16_fin_refund_qa)|GRANT (ozzyl_g16_executor|ozzyl_cash_refund_executor|USAGE ON SCHEMA public TO g16_(writer|fin_refund_qa)))/.test(line));
@@ -197,6 +223,30 @@ try{
     assert.ok(sql);
     await dbQuery(sql[1]);
    }
+   // A real non-owner login must be able to read COGS with a tenant scope,
+   // but must not read the migration ledger or assume cash payout authority.
+   const appUrl=new URL(url(dbName));appUrl.username='ozzyl_app';
+   const appCogs=new pg.Client({connectionString:appUrl.toString()});
+   await appCogs.connect();
+   try{
+    const zero='00000000-0000-0000-0000-000000000000';
+    await appCogs.query('BEGIN TRANSACTION READ ONLY');
+    await appCogs.query("SELECT set_config('app.shop_id',$1,true)",[zero]);
+    const result=await appCogs.query(cogsSql,[zero,zero,1]);
+    assert.equal(result.rowCount,0,'restricted app role must not see foreign COGS evidence');
+    await appCogs.query('ROLLBACK');
+    let migrationDenied=false;
+    try{await appCogs.query('SELECT count(*) FROM public.schema_migrations');}
+    catch(e){migrationDenied=e.code==='42501';}
+    assert.ok(migrationDenied,'app role may not read migration-control ledger');
+    const payoutRole=await dbQuery("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ozzyl_cash_refund_executor') AS exists");
+    assert.equal(payoutRole[0].exists,true,'cash authority role absent from final schema');
+    let payoutRoleDenied=false;
+    try{await appCogs.query('SET ROLE ozzyl_cash_refund_executor');}
+    catch(e){payoutRoleDenied=e.code==='42501';}
+    assert.ok(payoutRoleDenied,'generic app session cannot escalate to cash authority');
+    console.log('AGENT6_NUMBERED_221_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS');
+   }finally{await appCogs.query('ROLLBACK').catch(()=>undefined);await appCogs.end();}
    const before=await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
    const expected=[...m.registered.map(x=>[x.filename,x.sha256]),...m.forward.map(x=>[x.proposedFilename,x.sha256])].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
    assert.deepEqual(before.map(x=>[x.filename,x.checksum]),expected);

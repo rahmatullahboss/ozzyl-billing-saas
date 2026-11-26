@@ -1,0 +1,11 @@
+{
+  "schemaVersion": 1,
+  "exampleOnly": true,
+  "inventoryDeclaredComplete": false,
+  "installations": [
+    {
+      "id": "canonical_compose",
+      "evidenceFile": "canonical-compose-readonly.json"
+    }
+  ]
+}
