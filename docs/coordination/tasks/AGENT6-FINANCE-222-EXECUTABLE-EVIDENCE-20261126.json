@@ -1,0 +1,100 @@
+{
+  "schemaVersion": 1,
+  "preparedDate": "2026-11-26",
+  "repo": "rahmatullahboss/ozzyl-billing-saas",
+  "baseIntegrationSha": "005b9e16ab17ae34946c086d095d519479102acb",
+  "scope": "Agent6 review-only Finance-corrected proposed 222 migration packet",
+  "sourceOfTruth": {
+    "priorImmutableManifest": "docs/coordination/tasks/AGENT6-FINAL-MIGRATION-FORWARD-MANIFEST-20261125.json",
+    "proposedManifest": "docs/coordination/tasks/AGENT6-FINANCE-CORRECTED-FORWARD-MANIFEST-20261126.json",
+    "successorSource": "sql/candidates/agent6_g16_manual_partial_refund_select_successor_UNNUMBERED.sql",
+    "successorSha256": "2f10964ed9094eeb60a2241b8581ebf0479b83609b5602de744a2eeb10fb3763",
+    "originalRegistered": 87,
+    "priorForward": 134,
+    "proposedForward": 135,
+    "proposedTotal": 222,
+    "historicalChecksumModified": false,
+    "activeMigratorModified": false,
+    "activeRegisteredManifestModified": false
+  },
+  "executions": [
+    {
+      "name": "canonical_222_business72_finance_cogs",
+      "testedCodeSha": "9fb0c6c5239fe02773321ca90cf343db86871321",
+      "command": "AGENT6_MIGRATOR_DISPOSABLE_QA=YES node scripts/agent6-final-migrator-pg18-qa.mjs business222",
+      "exitCode": 0,
+      "pgVersion": "18",
+      "disposable": true,
+      "observed": {
+        "baselineApplied": 72,
+        "upgradeApplied": 150,
+        "upgradeSkipped": 72,
+        "finalLedger": 222,
+        "replayApplied": 0,
+        "replaySkipped": 222
+      },
+      "markers": [
+        "AGENT6_NUMBERED_222_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS",
+        "AGENT6_NUMBERED_222_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS",
+        "A00_NUMBERED_222_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS",
+        "A00_NUMBERED_222_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS",
+        "AGENT6_222_POSITIVE_PERSISTED_SALVAGE_PG18_PASS",
+        "AGENT6_CANONICAL_DISPOSABLE_DESTROYED"
+      ]
+    },
+    {
+      "name": "canonical_222_forced_final_236_rollback",
+      "testedCodeSha": "6ff3fc3d652e7dde1cbdac508050208ddf902246",
+      "command": "AGENT6_MIGRATOR_DISPOSABLE_QA=YES node scripts/agent6-final-migrator-pg18-qa.mjs rollback222",
+      "exitCode": 0,
+      "pgVersion": "18",
+      "disposable": true,
+      "observed": {
+        "beforeFaultLedger": 87,
+        "afterFailedMigrationLedger": 87,
+        "retryApplied": 135,
+        "retrySkipped": 87,
+        "afterRetryLedger": 222,
+        "replayApplied": 0,
+        "replaySkipped": 222
+      },
+      "markers": [
+        "AGENT6_222_FINAL_236_ATOMIC_ROLLBACK_PASS",
+        "AGENT6_CANONICAL_DISPOSABLE_DESTROYED"
+      ]
+    },
+    {
+      "name": "lineage_manifest_contracts",
+      "testedCodeSha": "139776a7af45d4821be24a6cbdbb00dfdc2cb048",
+      "command": "node --test tests/agent6-reconcile-installations.test.mjs tests/agent6-forward-manifest-contract.test.mjs tests/agent6-finance-successor-222-contract.test.mjs",
+      "exitCode": 0,
+      "passed": 13,
+      "failed": 0,
+      "skipped": 0
+    },
+    {
+      "name": "intentionally_incomplete_owner_roster",
+      "testedCodeSha": "139776a7af45d4821be24a6cbdbb00dfdc2cb048",
+      "command": "node scripts/agent6-reconcile-installations-offline.mjs docs/coordination/tasks/AGENT6-FINANCE-222-INSTALLATION-ROSTER-20261126.json",
+      "exitCode": 2,
+      "expectedHold": true,
+      "findings": [
+        "INSTALLATION_CENSUS_NOT_ATTESTED",
+        "READ_ONLY_SNAPSHOT_UNAVAILABLE"
+      ],
+      "admission": "A00_REVIEW_HOLD_NO_PRODUCTION_SQL"
+    }
+  ],
+  "remainingOwnerDependencies": [
+    "Complete actual installation census including offline/alternate databases",
+    "Authorized per-installation raw read-only migration-ledger snapshots",
+    "Agent3 original Finance semantic review and G16/serial custody review",
+    "A00 reserved forward-number and derivative approval",
+    "Independent exact final integrated-SHA certification",
+    "Production paired DB/private-media backup/restore and operator cutover approval"
+  ],
+  "productionSqlExecuted": false,
+  "productionDeployment": false,
+  "mainMerged": false,
+  "productionAdmission": "HOLD"
+}
