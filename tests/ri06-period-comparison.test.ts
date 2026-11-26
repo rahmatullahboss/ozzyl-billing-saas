@@ -7,6 +7,8 @@ import {summarizeG14Compare180Days,loadVerifiedMarginComparisons,
 const asOf='2026-11-11T12:00:00.000Z';
 const local='2026-11-11';
 const atAge=(age:number)=>new Date(Date.UTC(2026,10,11-age,6)).toISOString();
+// PostgreSQL keyset timestamps preserve six fractional digits, unlike JS Date.
+const exactAtAge=(age:number)=>atAge(age).replace(/Z$/,'123Z');
 const known=(age:number,invoiceId='invoice-'+age,margin='100')=>({
   invoiceId,issuedAt:atAge(age),coverage:'KNOWN' as const,
   netRevenueMinor:margin,netPhysicalCogsMinor:'0',grossMarginMinor:margin
@@ -131,6 +133,7 @@ test('G14 full comparison service reads two pages under shop scope and reconcile
   const provenance=[{kind:'APPROVED_OPENING',referenceId:'opening-1',sourceVersion:'v1'}];
   const fakeInvoice=(n:number)=>({
     id:'invoice-'+n,invoice_no:String(1000+n),created_at:atAge(n%180),
+    created_at_exact:exactAtAge(n%180),
     status:'POSTED',original_minor:'1000',discount_minor:'0',tax_minor:'0',
     tax_total_minor:null,credit_minor:'0',refunded_minor:'0'
   });
@@ -180,7 +183,7 @@ test('G14 full comparison service reads two pages under shop scope and reconcile
   assert.ok(statements.slice(1).every(q=>!q.includes(' OFFSET ')));
   assert.ok(statements.filter(q=>q.includes('ORDER BY i.created_at DESC')).every(q=>q.includes('(i.created_at,i.id)<')));
   assert.equal(parameters[1][2],null);
-  assert.equal(parameters[4][2],atAge(24));
+  assert.equal(parameters[4][2],exactAtAge(24));
   assert.equal(parameters[4][3],'invoice-24');
   assert.ok(statements.every(q=>!/\b(?:INSERT|UPDATE|DELETE)\b/i.test(q)));
 });
