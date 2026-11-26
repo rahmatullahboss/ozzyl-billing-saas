@@ -17,7 +17,7 @@ assert.notEqual(process.env.NODE_ENV,'production');
 // Some managed local development terminals set CI=1; explicit local-only opt-in,
 // a fresh labeled Docker container and loopback-only network remain mandatory.
 assert.ok(!process.env.GITHUB_ACTIONS,'Never run on GitHub Actions/hosted runners');
-const integrated='005b9e16ab17ae34946c086d095d519479102acb';
+const integrated='cbf4bb0a1f86c259b0f574e31e6f5ecf82fe5dae';
 const label='ozzyl.qa=agent5-g11-independent';
 const container='ozzyl-agent09l-pg18-a5-'+randomBytes(6).toString('hex');
 const primaryDb='ozzyl_09l_realhttp_qa';
@@ -68,7 +68,7 @@ function runTest(file,extra,expectedAtLeast){
 let port=0;
 try{
   const tip=command('git',['rev-parse','HEAD']);
-  assert.equal(tip,integrated,'This acceptance is pinned to the pre-correction combined 005b SHA');
+  assert.equal(tip,integrated,'This acceptance is pinned to the second-wave combined cbf4 SHA');
   docker(['run','--detach','--rm','--pull=never','--name',container,
     '--label',label,'--publish','127.0.0.1::5432',
     '--tmpfs','/var/lib/postgresql:rw,size=1536m',
