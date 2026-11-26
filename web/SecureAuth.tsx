@@ -97,7 +97,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
   const tokenMode=mode==='invite'||mode==='reset';
   const title=t(mode==='login'?'app.authLogin':mode==='register'?'app.authSignup':mode==='google-shop'?'auth.googleShop':mode==='forgot'?'auth.forgot':mode==='pending'?'auth.pending':mode==='invite'?'auth.invite':mode==='reset'?'auth.reset':'auth.verifying');
   return <div className="auth-page">
-    <aside className="auth-side"><div className="auth-brand"><img className="ozzyl-brand-icon" src="/branding/ozzyl-icon.svg" width="42" height="42" alt="" /> OZZYL BILLING</div>
+    <aside className="auth-side"><div className="auth-brand"><img className="ozzyl-wordmark" src="/branding/ozzyl-wordmark.svg" width="180" height="45" alt="Ozzyl Billing" /></div>
       <div><div className="eyebrow">SIMPLE · SMART · SECURE</div><h1>{t('app.authHero')}<br/><em>{t('app.authEasy')}</em></h1>
         <p>{t('app.authDescription')}</p><p>{number(trialDays)} {t('auth.trialDays')} · {t('auth.separate')}</p></div>
       <div className="auth-footer">© Ozzyl Billing</div></aside>

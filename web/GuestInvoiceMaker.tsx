@@ -302,7 +302,7 @@ export function GuestInvoiceMaker(){
         Android PrintManager. Let long documents flow onto subsequent pages. */}
     <style media="print">{`@page { size: ${invoice.paper==='LETTER'?'letter':invoice.paper==='A5'?'A5':'A4'}; margin: 10mm; }`}</style>
     <header className="guest-header"><a href="/" className="guest-back"><ArrowLeft size={17}/> {t.back}</a>
-      <div className="guest-brand"><img src="/branding/ozzyl-icon.svg" width="31" height="31" alt=""/>Ozzyl Billing</div>
+      <div className="guest-brand"><img className="ozzyl-wordmark" src="/branding/ozzyl-wordmark.svg" width="148" height="37" alt="Ozzyl Billing" /></div>
       <div className="guest-header-actions"><LanguageSwitcher compact/>
         <a href="/login" className="guest-signin">{language==='bn'?'লগইন':'Sign in'}</a>
       </div>

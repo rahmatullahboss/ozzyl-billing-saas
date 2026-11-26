@@ -103,7 +103,7 @@ export function LandingPage() {
             <div className="lp-glow lp-glow-b"/>
             <div className="lp-demo">
               <div className="lp-demo-sidebar">
-                <div className="lp-demo-logo"><span>O</span><b>OZZYL</b></div>
+                <div className="lp-demo-logo"><img className="ozzyl-wordmark" src="/branding/ozzyl-wordmark.svg" width="100" height="25" alt="Ozzyl Billing" /></div>
                 <div className="lp-demo-menu lp-demo-menu-active"><ReceiptText size={16}/> {t('nav.billing')}</div>
                 <div className="lp-demo-menu"><BarChart3 size={16}/> {t('nav.reports')}</div>
                 <div className="lp-demo-menu"><Package size={16}/> {t('nav.catalog')}</div>
