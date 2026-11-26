@@ -83,13 +83,13 @@ async function main(){
         throw Error('OZZYL_RETAIL_NATIVE_QA_SHARD requires 1/6..6/6; optional browser mode must be a single OZZYL_RETAIL_BROWSER_QA=1 batch');
       const files=readdirSync('tests').filter(file=>file.endsWith('.test.ts')).sort();
       shardFiles=files.filter((_,i)=>i%6===Number(parsed[1])-1).map(file=>'tests/'+file);
-      // Long shard 5/6 can be certified in two disjoint disposable passes.
+      // Long shards 4/6, 5/6 and 6/6 can be certified in two disjoint disposable passes.
       // The lexically sorted test-file list is partitioned at the same
       // deterministic midpoint in both runs; never drop a test path.
       const part=process.env.OZZYL_RETAIL_NATIVE_QA_PART;
       if(part!==undefined){
-        if(!['5/6','6/6'].includes(shardText)||(part!=='A'&&part!=='B'))
-          throw Error('NATIVE_QA_PART_ONLY_SHARD_5_OR_6_A_OR_B');
+        if(!['4/6','5/6','6/6'].includes(shardText)||(part!=='A'&&part!=='B'))
+          throw Error('NATIVE_QA_PART_ONLY_SHARD_4_5_OR_6_A_OR_B');
         const all=shardFiles.length;
         const midpoint=Math.ceil(all/2);
         shardFiles=part==='A'?shardFiles.slice(0,midpoint):shardFiles.slice(midpoint);

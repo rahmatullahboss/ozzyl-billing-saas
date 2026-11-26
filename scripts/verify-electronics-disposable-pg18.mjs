@@ -19,8 +19,8 @@ import pg from 'pg';
 
 const suite=process.argv[2];
 const nativeShard=/^native-([1-6])([ab])?$/.exec(suite??'');
-if(nativeShard?.[2]&&!['5','6'].includes(nativeShard[1]))
-  throw Error('PARTITION_ONLY_SUPPORTED_FOR_SHARD_5_OR_6');
+if(nativeShard?.[2]&&!['4','5','6'].includes(nativeShard[1]))
+  throw Error('PARTITION_ONLY_SUPPORTED_FOR_SHARD_4_5_OR_6');
 const suites=Object.freeze({
   migration:['OZZYL_A00_MIGRATION_QA','tests/a00-electronics-migration-pg.test.ts'],
   capability:['OZZYL_A00_CAPABILITY_PG_QA','tests/a00-commerce-shop-capability-pg.test.ts'],
@@ -31,7 +31,7 @@ const suites=Object.freeze({
   'skipped-acceptance':['OZZYL_A00_SKIPPED_ACCEPTANCE_QA','scripts/verify-weighted-stock-qa.mjs']
 });
 if(!Object.hasOwn(suites,suite)&&!nativeShard){
-  console.error('Use migration, capability, serial, sms, elec06, android-real, skipped-acceptance, native-1..6 or native-5a/5b/6a/6b');
+  console.error('Use migration, capability, serial, sms, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
