@@ -9,7 +9,12 @@ import {randomUUID} from 'node:crypto';
 if(process.env.G11_AGENT09L_REAL_HTTP_QA!=='YES')
   throw Error('G11_QA_OPT_IN_REQUIRED');
 const host='127.0.0.1';
-const port=55583;
+const port=Number(process.env.AGENT5_G11_QA_PG_PORT??'55583');
+const apiPort=Number(process.env.AGENT5_G11_QA_HTTP_PORT??'58757');
+const smtpPort=Number(process.env.AGENT5_G11_QA_SMTP_PORT??'55494');
+for(const p of [port,apiPort,smtpPort])
+  if(!Number.isInteger(p)||p<1024||p>65535)
+    throw Error('G11_AUTH_QA_LOOPBACK_PORT_INVALID');
 const database='ozzyl_09l_realhttp_qa';
 const target=(user:string)=>{
   const url=new URL(`postgresql://${host}:${port}/${database}`);
@@ -21,8 +26,8 @@ process.env.DATABASE_URL=target('ozzyl_app');
 process.env.DATABASE_OWNER_URL=target('ozzyl_owner');
 process.env.AUTH_CONTROL_DATABASE_URL=target('ozzyl_09l_control');
 process.env.AUTH_SESSION_DATABASE_URL=target('ozzyl_09l_session');
-process.env.APP_ORIGIN='http://127.0.0.1:58757';
-process.env.SMTP_URL='smtp://127.0.0.1:55494';
+process.env.APP_ORIGIN='http://127.0.0.1:'+apiPort;
+process.env.SMTP_URL='smtp://127.0.0.1:'+smtpPort;
 process.env.SMTP_FROM='Ozzyl Local QA <no-reply@ozzyl.invalid>';
 process.env.EMAIL_PROVIDER='smtp';
 process.env.G11_LOYALTY_SCHEMA_PRESENT='true';
@@ -50,7 +55,7 @@ app.addHook('onError',async(_request,_reply,error)=>{
   console.error(JSON.stringify({qaErrorCode:(error as {code?:string}).code,
     qaErrorMessage:error.message.slice(0,160)}));
 });
-const base=await app.listen({host,port:58757});
+const base=await app.listen({host,port:apiPort});
 type Customer={id:string;name:string;phone:string;address:null};
 type Owner={shopId:string;userId:string;cookie:string;email:string};
 const tag=randomUUID().replaceAll('-','').slice(0,10);

@@ -4,11 +4,14 @@ import {Client} from 'pg';
 import {loyaltyOwnerDashboardTx,balanceLoyaltyPointsTx} from
   '../src/g11-loyalty-repository.js';
 const ready=process.env.G11_DASHBOARD_PG18_QA==='YES'&&process.env.NODE_ENV==='test';
+const qaPort=process.env.AGENT5_G11_QA_PG_PORT??'55583';
+if(!/^[1-9][0-9]{1,4}$/.test(qaPort)||Number(qaPort)>65535)
+  throw Error('G11_DASHBOARD_QA_LOOPBACK_PORT_INVALID');
 test('G11 dashboard: actual two-shop PostgreSQL18 aggregate equals exact per-customer balances',{
   skip:ready?false:'Requires isolated explicit G11_DASHBOARD_PG18_QA=YES PG18'
 },async t=>{
   const client=new Client({connectionString:
-    'postgresql://ozzyl_owner@127.0.0.1:55583/ozzyl_09l_realhttp_qa'});
+    'postgresql://ozzyl_owner@127.0.0.1:'+qaPort+'/ozzyl_09l_realhttp_qa'});
   await client.connect();
   try{
     const shops=await client.query(`SELECT shop_id FROM memberships WHERE role='OWNER'

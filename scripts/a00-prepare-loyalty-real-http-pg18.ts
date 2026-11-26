@@ -8,7 +8,10 @@ import {readFile} from 'node:fs/promises';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 if(process.env.A00_G11L_REAL_HTTP_QA_PREP!=='YES'||process.env.NODE_ENV!=='test')
   throw Error('A00_REAL_HTTP_EXPLICIT_OPT_IN_REQUIRED');
-const connectionString='postgresql://ozzyl_owner@127.0.0.1:55583/ozzyl_09l_realhttp_qa';
+const qaPort=process.env.AGENT5_G11_QA_PG_PORT??'55583';
+if(!/^[1-9][0-9]{1,4}$/.test(qaPort)||Number(qaPort)>65535)
+  throw Error('G11_PG18_LOOPBACK_PORT_INVALID');
+const connectionString='postgresql://ozzyl_owner@127.0.0.1:'+qaPort+'/ozzyl_09l_realhttp_qa';
 const db=new pg.Client({connectionString,connectionTimeoutMillis:3500});
 try{
   await db.connect();
