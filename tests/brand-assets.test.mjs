@@ -11,7 +11,12 @@ test('Ozzyl brand references exactly one canonical mark and wordmark',()=>{
     assert.ok(page.includes(href),href);
   }
   const landing=read('web/LandingPage.tsx').toString();
-  assert.equal((landing.match(/branding\/ozzyl-wordmark.svg/g)||[]).length,2);
+  // Header, in-page product preview, and footer all use the approved wordmark.
+  assert.equal((landing.match(/branding\/ozzyl-wordmark\.svg/g)||[]).length,3);
+  assert.match(landing,/className="lp-demo-logo"><img[^>]+src="\/branding\/ozzyl-wordmark\.svg"/);
+  for(const path of ['web/GuestInvoiceMaker.tsx','web/PlatformOnlyApp.tsx','web/SecureAuth.tsx','web/main.tsx']){
+    assert.match(read(path).toString(),/className="ozzyl-wordmark" src="\/branding\/ozzyl-wordmark\.svg"/,path);
+  }
 });
 test('favicon, iOS, PWA and share image have correct intrinsic dimensions',async()=>{
   const sizes={
