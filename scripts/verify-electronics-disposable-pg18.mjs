@@ -26,12 +26,13 @@ const suites=Object.freeze({
   capability:['OZZYL_A00_CAPABILITY_PG_QA','tests/a00-commerce-shop-capability-pg.test.ts'],
   serial:['OZZYL_ELEC05_PG_QA','tests/pos-elec05-canonical-pg.test.ts'],
   sms:['POS_SMS_PG_TEST','tests/pos-sms-e2e-pg.test.ts'],
+  emi:['EMI_PG_TEST','tests/showroom-emi-pg.test.ts'],
   elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs'],
   'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs'],
   'skipped-acceptance':['OZZYL_A00_SKIPPED_ACCEPTANCE_QA','scripts/verify-weighted-stock-qa.mjs']
 });
 if(!Object.hasOwn(suites,suite)&&!nativeShard){
-  console.error('Use migration, capability, serial, sms, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
+  console.error('Use migration, capability, serial, sms, emi, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
@@ -98,6 +99,13 @@ try{
   const owner='postgres://ozzyl_owner:'+ownerPassword+'@127.0.0.1:'+port+'/ozzyl_billing';
   const app='postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/ozzyl_billing';
   await connected(owner);
+  if(suite==='emi'){
+    // Dedicated schema tests expect a pre-existing unprivileged app login.
+    const client=new pg.Client({connectionString:owner});
+    await client.connect();
+    try{await client.query("CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '"+appPassword+"'");}
+    finally{await client.end();}
+  }
   if(nativeShard){
     await assertFreePort(55493);
     await assertFreePort(55494);
@@ -130,7 +138,7 @@ try{
     ...(nativeShard?{SMTP_URL:'smtp://127.0.0.1:55494',SMTP_FROM:'QA <qa@example.invalid>',EMAIL_PROVIDER:'smtp'}:{}),
     ...(nativeShard?{OZZYL_QA_PG_SOURCE_CONTAINER:name}:{}),
     ...(nativeShard?.[2]?{OZZYL_RETAIL_NATIVE_QA_PART:nativeShard[2].toUpperCase()}:{}),
-    [flag]:nativeShard ? nativeShard[1]+'/6' : 'YES',
+    [flag]:nativeShard ? nativeShard[1]+'/6' : suite==='emi'?'1':'YES',
     ORDER_AGENT01_QA_PORT:'55492'};
   const args=(suite==='elec06'||suite==='android-real'||suite==='skipped-acceptance'||nativeShard)?
      ['--import','tsx',path]:['--import','tsx','--test',path];
