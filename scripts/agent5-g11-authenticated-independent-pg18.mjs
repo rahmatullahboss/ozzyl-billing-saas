@@ -1,5 +1,5 @@
 /**
- * Independent actual authenticated Fastify/G11 flow on exact A00 005b source.
+ * Independent actual authenticated Fastify/G11 flow on exact A00 cbf4 candidate.
  * One ephemeral PostgreSQL18 + one ephemeral Mailpit; random loopback ports.
  * Never shared QA ports, production, real mail or external provider.
  */
@@ -12,7 +12,7 @@ import pg from 'pg';
 assert.equal(process.env.AGENT5_G11_AUTH_LOCAL_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
 assert.ok(!process.env.GITHUB_ACTIONS);
-const sha='005b9e16ab17ae34946c086d095d519479102acb';
+const sha='cbf4bb0a1f86c259b0f574e31e6f5ecf82fe5dae';
 const tag=randomBytes(6).toString('hex');
 const pgName='ozzyl-agent5-g11-http-pg-'+tag;
 const mailName='ozzyl-agent5-g11-http-mail-'+tag;
