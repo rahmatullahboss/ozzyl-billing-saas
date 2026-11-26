@@ -223,6 +223,30 @@ try{
     assert.ok(sql);
     await dbQuery(sql[1]);
    }
+   // A real non-owner login must be able to read COGS with a tenant scope,
+   // but must not read the migration ledger or assume cash payout authority.
+   const appUrl=new URL(url(dbName));appUrl.username='ozzyl_app';
+   const appCogs=new pg.Client({connectionString:appUrl.toString()});
+   await appCogs.connect();
+   try{
+    const zero='00000000-0000-0000-0000-000000000000';
+    await appCogs.query('BEGIN TRANSACTION READ ONLY');
+    await appCogs.query("SELECT set_config('app.shop_id',$1,true)",[zero]);
+    const result=await appCogs.query(cogsSql,[zero,zero,1]);
+    assert.equal(result.rowCount,0,'restricted app role must not see foreign COGS evidence');
+    await appCogs.query('ROLLBACK');
+    let migrationDenied=false;
+    try{await appCogs.query('SELECT count(*) FROM public.schema_migrations');}
+    catch(e){migrationDenied=e.code==='42501';}
+    assert.ok(migrationDenied,'app role may not read migration-control ledger');
+    const payoutRole=await dbQuery("SELECT EXISTS(SELECT 1 FROM pg_roles WHERE rolname='ozzyl_cash_refund_executor') AS exists");
+    assert.equal(payoutRole[0].exists,true,'cash authority role absent from final schema');
+    let payoutRoleDenied=false;
+    try{await appCogs.query('SET ROLE ozzyl_cash_refund_executor');}
+    catch(e){payoutRoleDenied=e.code==='42501';}
+    assert.ok(payoutRoleDenied,'generic app session cannot escalate to cash authority');
+    console.log('AGENT6_NUMBERED_221_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS');
+   }finally{await appCogs.query('ROLLBACK').catch(()=>undefined);await appCogs.end();}
    const before=await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
    const expected=[...m.registered.map(x=>[x.filename,x.sha256]),...m.forward.map(x=>[x.proposedFilename,x.sha256])].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
    assert.deepEqual(before.map(x=>[x.filename,x.checksum]),expected);
