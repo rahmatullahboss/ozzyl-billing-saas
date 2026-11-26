@@ -88,6 +88,17 @@ try{
   await new Promise(ok=>setTimeout(ok,150));
  }
  assert.ok(ready,'Disposable PG18 not ready');
+ // The postgres image temporarily starts/stops its init database server.
+ // pg_isready can succeed during that transient server, before final startup.
+ let fullyStarted=false;
+ for(let i=0;i<120;i++){
+  const x=invoke('docker',['logs','--tail','120',container],{timeout:3000});
+  const log=String(x.stdout??'')+'\n'+String(x.stderr??'');
+  if(x.status===0&&log.includes('PostgreSQL init process complete; ready for start up.')&&
+      log.split('database system is ready to accept connections').length>=3){fullyStarted=true;break}
+  await new Promise(ok=>setTimeout(ok,150));
+ }
+ assert.ok(fullyStarted,'Final PG18 startup (after init stop/restart) was not observed');
  assert.equal(Math.floor((await query("SELECT current_setting('server_version_num')::int AS v"))[0].v/10000),18);
  await query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
  // Prove upgrading original installed history, never applying a free-standing QA sidecar.
@@ -139,12 +150,50 @@ try{
  run('docker',['exec',container,'createdb','-U','postgres','v1restore']);
  run('docker',['exec',container,'pg_restore','-U','postgres','--no-owner','-d','v1restore','/tmp/v1qa.pgc']);
  assert.equal((await query('SELECT COUNT(*)::int n FROM schema_migrations','v1restore'))[0].n,230);
- console.log('AGENT6_V1_CANONICAL_230_PG18_PASS '+JSON.stringify({
+ // Effective-schema source coverage: compare seven excluded custody/COGS
+  // candidates to actual final PostgreSQL function and trigger definitions.
+  const sourceReview=JSON.parse(readFileSync(join(root,
+    'docs/coordination/tasks/AGENT6-COMPLETE-V1-OMITTED-SQL-REVIEW-20261126.json'),'utf8'));
+  const alternatives=sourceReview.reviewedPaths.filter(x=>x.disposition.endsWith('_SEMANTIC_REVIEW'));
+  assert.equal(alternatives.length,7);
+  const effectiveFunctions=new Set((await query(
+    "SELECT DISTINCT proname FROM pg_proc WHERE pronamespace='public'::regnamespace")).map(x=>x.proname.toLowerCase()));
+  const effectiveTriggers=new Set((await query(
+    "SELECT tgname FROM pg_trigger WHERE NOT tgisinternal")).map(x=>x.tgname.toLowerCase()));
+  const details=alternatives.map(x=>{
+    const sql=readFileSync(join(root,x.path),'utf8');
+    const functions=[...new Set([...sql.matchAll(
+      /CREATE\s+(?:OR\s+REPLACE\s+)?FUNCTION\s+(?:public\.)?([a-z_0-9]+)\s*\(/ig)].map(m=>m[1].toLowerCase()))];
+    const triggers=[...new Set([...sql.matchAll(
+      /CREATE\s+(?:CONSTRAINT\s+)?TRIGGER\s+([a-z_0-9]+)/ig)].map(m=>m[1].toLowerCase()))];
+    return {path:x.path,sha256:x.sha256,declaredFunctions:functions,declaredTriggers:triggers,
+      absentIn230:{functions:functions.filter(n=>!effectiveFunctions.has(n)),
+        triggers:triggers.filter(n=>!effectiveTriggers.has(n))},
+      overlappingNumberedWriterNames:x.overlappingNumberedWriterNames,
+      semanticEquivalenceCertified:false};
+  });
+  const effectiveAudit={schema:'FULL_NUMBERED_230_DISPOSABLE_PG18',historicalOriginals:87,
+    migrationLedger:230,alternatives:details,productionSqlAuthorized:false,
+    status:'REVIEW_REQUIRED_NOT_ADMITTED'};
+  if(process.env.AGENT6_EFFECTIVE_AUDIT_WRITE==='YES')
+    writeFileSync(join(root,'docs/coordination/tasks/AGENT6-V1-230-CUSTODY-EFFECTIVE-SCHEMA-AUDIT-20261127.json'),
+      JSON.stringify(effectiveAudit,null,2)+'\n');
+  console.log('AGENT6_CUSTODY_230_EFFECTIVE_SCHEMA_AUDIT_PASS '+JSON.stringify({
+    checked:details.length,absentFunctions:details.reduce((n,x)=>n+x.absentIn230.functions.length,0),
+    absentTriggers:details.reduce((n,x)=>n+x.absentIn230.triggers.length,0),
+    status:effectiveAudit.status}));
+  console.log('AGENT6_V1_CANONICAL_230_PG18_PASS '+JSON.stringify({
   baseline:original.ledgerEntries,prefix:prefix.ledgerEntries,
   failedStep:244,rolledBackTo:229,final:finish.ledgerEntries,replayed:replay.skipped,
   historicalHashesPreserved:87,checksumTamperDenied:true,
   restoredLedger:230,verifiedRelations:relation.map(x=>x.relname),
   marketingProviderActivated:false,productionSqlAuthorized:false}));
+}catch(error){
+ if(started){
+  const log=invoke('docker',['logs','--tail','35',container],{timeout:12000});
+  console.error('AGENT6_V1_PG18_DISPOSABLE_DIAGNOSTIC '+String(log.stderr||log.stdout).slice(-4200));
+ }
+ throw error;
 }finally{
  if(started){
   const x=invoke('docker',['rm','-f',container],{timeout:30000});

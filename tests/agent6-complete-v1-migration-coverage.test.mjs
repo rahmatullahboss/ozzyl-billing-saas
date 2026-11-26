@@ -83,3 +83,17 @@ test('packager is deterministic and read-only preflight refuses unreviewed drift
  assert.equal(result.status,0,result.stderr);
  assert.match(result.stdout,/AGENT6_V1_COMPLETE_SOURCE_PROPOSAL_PASS/);
 });
+
+test('effective PG18-230 custody audit pins seven alternates and keeps semantic HOLD',()=>{
+ const proof=read('docs/coordination/tasks/AGENT6-V1-230-CUSTODY-EFFECTIVE-SCHEMA-AUDIT-20261127.json');
+ assert.equal(proof.schema,'FULL_NUMBERED_230_DISPOSABLE_PG18');
+ assert.equal(proof.migrationLedger,230);
+ assert.equal(proof.alternatives.length,7);
+ assert.equal(proof.status,'REVIEW_REQUIRED_NOT_ADMITTED');
+ assert.equal(proof.productionSqlAuthorized,false);
+ assert.ok(proof.alternatives.every(x=>x.semanticEquivalenceCertified===false));
+ for(const item of proof.alternatives)assert.equal(sha(item.path),item.sha256);
+ assert.equal(proof.alternatives.reduce((n,x)=>n+x.absentIn230.functions.length,0),4);
+ assert.equal(proof.alternatives.reduce((n,x)=>n+x.absentIn230.triggers.length,0),3);
+
+});
