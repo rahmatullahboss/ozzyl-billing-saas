@@ -42,6 +42,15 @@ export async function disconnectClassicPrinter():Promise<void>{
   if(!hasNativeClassicPrinter())return;
   await printer.disconnect();
 }
+/** Shared bounded ESC/POS packets for native Bluetooth Classic and Android USB. */
+export function* nativeEscPosChunks(canvas:HTMLCanvasElement,cutMode:ReceiptCutMode='OFF'):Generator<Uint8Array>{
+  for(const command of receiptEscPosCommands(canvas,cutMode)){
+    for(let offset=0;offset<command.length;offset+=4096){
+      yield command.subarray(offset,offset+4096);
+    }
+  }
+}
+
 /** Each packet is sent exactly once; never retry a failed receipt automatically. */
 export async function printClassicReceipt(bill:PrintableInvoice,paper:'POS58'|'POS80',
   options:{template?:ReceiptTemplate;cutMode?:ReceiptCutMode;onProgress?:(sent:number,total:number)=>void}={}):Promise<void>{
@@ -55,13 +64,7 @@ export async function printClassicCanvas(
   options:{cutMode?:ReceiptCutMode;onProgress?:(sent:number,total:number)=>void}={}
 ):Promise<void>{
   if(!hasNativeClassicPrinter())throw new Error('Android app is required');
-  const commands=[...receiptEscPosCommands(canvas,options.cutMode)];
-  const chunks:Uint8Array[]=[];
-  for(const command of commands){
-    for(let offset=0;offset<command.length;offset+=4096){
-      chunks.push(command.subarray(offset,offset+4096));
-    }
-  }
+  const chunks=[...nativeEscPosChunks(canvas,options.cutMode)];
   for(let i=0;i<chunks.length;i++){
     await printer.write({base64:encodeClassicPrinterChunk(chunks[i])});
     options.onProgress?.(i+1,chunks.length);
