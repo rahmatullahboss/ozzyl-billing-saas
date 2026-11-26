@@ -1,0 +1,51 @@
+/**
+ * Actual authenticated G11 27-case Fastify/PG18 checkout on full proposed
+ * 231 schema, reusing the source-owned 230 fixture with only migration-stage
+ * and immutable expected ledger-number adaptations.
+ */
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {spawnSync} from 'node:child_process';
+assert.equal(process.env.A00_G11_AUTH_231_QA,'YES','Explicit G11 source QA opt-in');
+assert.equal(process.env.NODE_ENV,'test');
+assert.ok(!process.env.GITHUB_ACTIONS);
+for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
+ assert.ok(!process.env[name],'Existing DB denied: '+name);
+const root=resolve(new URL('..',import.meta.url).pathname);
+const tag=randomBytes(7).toString('hex');
+const temp=join(root,'scripts','.a00-g11-231-auth-'+tag+'.mjs');
+const original=readFileSync(join(root,'scripts/agent6-v1-230-auth-g11-qa.mjs'),'utf8');
+function replaceOnce(text,from,to){
+ assert.equal(text.split(from).length,2,'G11 original fixture changed: '+from);
+ return text.replace(from,to);
+}
+let source=original;
+source=replaceOnce(source,'scripts/agent6-entire-v1-migration-package.mjs',
+ 'scripts/a00-g11-g16-231-review-package.mjs');
+source=replaceOnce(source,'assert.equal(manifest.registered.length+manifest.forward.length,230);',
+ 'assert.equal(manifest.registered.length+manifest.forward.length,231);');
+source=replaceOnce(source,"assert.match(applied,/\"ledgerEntries\":230/);",
+ "assert.match(applied,/\"ledgerEntries\":231/);");
+source=replaceOnce(source,
+ "assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,230);",
+ "assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,231);");
+source=replaceOnce(source,"'AGENT6_V1_230_AUTHENTICATED_FASTIFY_G11_PASS '",
+ "'A00_G11_231_AUTHENTICATED_FASTIFY_PASS '");
+source=replaceOnce(source,'sqlLedger:230,actualAuthenticatedCases:', 'sqlLedger:231,actualAuthenticatedCases:');
+try{
+ writeFileSync(temp,source);
+ const run=spawnSync(process.execPath,['--import','tsx','scripts/'+temp.split('/').at(-1)],{
+  cwd:root,encoding:'utf8',timeout:110000,maxBuffer:15*1024*1024,
+  env:{...process.env,NODE_ENV:'test',AGENT6_V1_AUTH_230_QA:'YES'}});
+ const output=String(run.stdout||'')+'\n'+String(run.stderr||'');
+ for(const line of output.split('\n').filter(x=>/A00_G11_231|CLEANUP|ERROR|Error/.test(x)).slice(-25))
+  console.log(line.slice(0,1200));
+ assert.equal(run.status,0,'G11 authenticated 231 QA failed: '+output.slice(-12500));
+ assert.match(output,/A00_G11_231_AUTHENTICATED_FASTIFY_PASS/);
+ assert.match(output,/"actualAuthenticatedCases":27/);
+ assert.match(output,/"sqlLedger":231/);
+ console.log('A00_231_G11_FINANCE_COMPAT_AUTHENTICATED_27_PASS');
+}catch(e){process.exitCode=1;console.error('A00_231_G11_AUTH_FAIL '+String(e).slice(0,13500))}
+finally{try{unlinkSync(temp)}catch{}}
