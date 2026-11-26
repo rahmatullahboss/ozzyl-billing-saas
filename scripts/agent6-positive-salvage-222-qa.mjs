@@ -34,7 +34,15 @@ const inserted=[
 "   assert.equal(salvage?.netProfitMinor,null);",
 "   console.log('AGENT6_222_ACTUAL_SALVAGE_COGS_PROVENANCE_PASS');",
 ].join('\n')+'\n';
+const passAnchor="const pass=async(label:string,fn:()=>Promise<void>)=>{await fn();console.log('AGENT_A_SEALED_PASS',++passed,label);};";
+const passOnly="const pass=async(label:string,fn:()=>Promise<void>)=>{"+
+ "if(!['new group metadata FORCE RLS, app no DML, definer restricted',"+
+ "'authentic sealed carton, four boxes, and loose GRN',"+
+ "'tracked same-line mixed whole packs and remaining reservation cancellation'].includes(label))return;"+
+ "await fn();console.log('AGENT_A_SEALED_PASS',++passed,label);};";
+assert.equal(original.split(passAnchor).length,2,'Existing named pass runner drift');
 const program=original.replace(expectation,"assert.equal(proof.rows[0].ledger,222);")
+ .replace(passAnchor,passOnly)
  .replace(sourceAnchor,inserted+sourceAnchor);
 const dest=join(root,'scripts/.agent6-positive-salvage-'+randomBytes(7).toString('hex')+'.ts');
 try{
