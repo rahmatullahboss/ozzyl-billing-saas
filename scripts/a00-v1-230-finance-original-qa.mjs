@@ -54,6 +54,19 @@ try{
  "financeSuccessor?['"+warrantyPath+"', 'funded']");
  runner=substitute(runner,"['scripts/agent6-positive-salvage-222-qa.mjs']",
  "['"+salvagePath+"']");
+ if(process.env.A00_FINANCE_236_REAL_NEGATIVE_QA==='YES'){
+  // The ORIGINAL authenticated Agent2 suite already creates a real approved
+  // paid warranty claim, then attempts an unauthorized payout-less downgrade
+  // via HTTP and a forged G10 refund via scoped app SQL before positive payout.
+  // Require those genuine original receipts, not text-only guard inspection.
+  runner=substitute(runner,
+   "assert.match(cash,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_CASH_DOWNGRADE_COMMIT_PASS/);",
+   `assert.match(cash,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_CASH_DOWNGRADE_COMMIT_PASS/);
+    assert.match(cash,/AUTHENTICATED_PG18_CASH_DOWNGRADE_HTTP_422_NO_PAYOUT_PASS/);
+    assert.match(cash,/PASS funded DOWNGRADE CASH payout 500 rejected BEFORE write; generic app denied forged G10 refund/);
+    assert.match(cash,/AGENT3_CASH_DOWNGRADE_FORCE_ROLLBACK_PASS/);
+    console.log('A00_V1_REAL_CLAIM_APPROVED_PAYOUTLESS_AND_APP_G10_FORGERY_DENIED_PASS');`);
+ }
  if(process.env.A00_V1_G11_READ_GRANT_QA==='YES'){
   // Review-only candidate executes inside the self-owned disposable DB, never
   // against any user/production database; no registered SQL edited.
