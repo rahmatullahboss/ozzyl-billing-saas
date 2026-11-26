@@ -15,9 +15,9 @@ assert.ok(!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';
-assert.ok(['clean','upgrade87','upgrade72','rollback','early080','business72','business222','populated72'].includes(mode));
+assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72'].includes(mode));
 const business=mode==='business72'||mode==='business222';
-const financeSuccessor=mode==='business222';
+const financeSuccessor=mode==='business222'||mode==='rollback222';
 const totalMigrationFiles=financeSuccessor?222:221;
 const populated=mode==='populated72';
 const dbName=business?'g16qa':'agent6qa';
@@ -155,7 +155,7 @@ try{
    assert.equal(n[0].n,62);
   }
   writeManifest(names);
-  if(mode==='rollback'){
+  if(mode==='rollback'||mode==='rollback222'){
    const last=join(runtime,'sql',names.at(-1)),saved=readFileSync(last);
    writeFileSync(last,Buffer.concat([saved,Buffer.from('\nSELECT 1/0;\n')]));
    const error=qaMigrate(runtime,false);
@@ -163,6 +163,7 @@ try{
    assert.equal(n[0].n,87,'rollback failure: non-atomic SQL');
    writeFileSync(last,saved);
    console.log('AGENT6_FORCED_ROLLBACK_RETAINED_87_PASS '+error.slice(-300));
+   if(financeSuccessor)console.log('AGENT6_222_FINAL_236_ATOMIC_ROLLBACK_PASS');
   }
   const upgrade=qaMigrate(runtime);
   assert.equal(upgrade.ledgerEntries,totalMigrationFiles);
