@@ -2,6 +2,12 @@
 
 **Review date:** 2026-11-23 · **Repository:** rahmatullahboss/ozzyl-billing-saas
 
+## 2026-11-27 — A00 full sealed/loose return acceptance on proposed 231
+
+- Integrated only Agent6 follow-up commit `eaf95720287fdaca0d92d421e2f03527629d4a59` as `d3721f51`. It independently reproduced the same G11/G16 ACL regression and provides another review-only correction using a dedicated non-login trigger owner with scoped reads. Its alternative SQL remains outside the 231 manifest. **Do not register or apply both corrections**; proposed 245 remains the A00 column-read candidate pending G11/Finance owner comparison and selection. The dedicated trigger owner has narrower responsibility and explicit scope validation, but changes execution context and requires separate authorization/review.
+- New A00 script `scripts/a00-v1-231-g16-full-returns-qa.mjs` reuses Agent6's original 11 authenticated sealed/loose return cases with only the proposed 231 stage/ledger substitutions; the alternative guard sidecar is explicitly prohibited. **Fresh disposable PostgreSQL18 exit 0: 11/11**, original sale/purchase, pack custody and paid full return, mixed sealed+loose full return, original money/stock/serial event integrity, idempotency and concurrency; cleanup PASS. This is positive behavioral evidence for the full-return compatibility concern, not proof that all seven omitted alternatives are equivalent. Source/governance and G11 contract checks: **19/19 PASS**.
+- Agent6 effective-schema audit also identifies active combined partial-line completion and mixed return constraint triggers, providing structural successor evidence. Remaining semantic review includes partial-return immutable custody, exact-once nonstock/COGS and Finance 236 claim/method pairing. All earlier installation roster, final independent SHA, physical device/signing and owner approval gates remain. SMS OFF; no Main merge, production SQL or deployment.
+
 ## 2026-11-27 — A00 reproduced and repaired cross-module G11/G16 refund ACL in full proposed 231 schema
 
 - **Actual new cross-module defect reproduced** in complete 230-schema disposable PostgreSQL18: original authenticated G16 warranty/cash settlement attempted deferred G11 invoice-close compensation trigger and failed **42501 permission denied for g11_points_events**, causing Fastify **500/500** and atomic rollback. The same original Finance tests had passed against 222 because G11 loyalty schema was absent. Not a mere stale fixture.
