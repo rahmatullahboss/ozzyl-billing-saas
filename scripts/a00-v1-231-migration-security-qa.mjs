@@ -49,6 +49,20 @@ const accessCheck=[
  '  const rls=await query("SELECT relrowsecurity,relforcerowsecurity FROM pg_class WHERE oid=\'public.g11_points_events\'::regclass");',
  '  assert.deepEqual(rls,[{relrowsecurity:true,relforcerowsecurity:true}]);',
  "  console.log('A00_231_G11_G16_COLUMN_ONLY_NOESCALATION_AND_FORCE_RLS_PASS');",
+ ...((process.env.A00_FINANCE_236_SOURCE_CHAIN_QA==='YES')?[
+  "  const fsql=(await query(\"SELECT pg_get_functiondef('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)'::regprocedure) AS body\"))[0].body;",
+  "  assert.match(fsql,/method IN\\('CASH','MANUAL_BANK','MANUAL_MOBILE','EXCHANGE_CREDIT'\\)/);",
+  "  assert.match(fsql,/f.method IN\\('CASH','MANUAL_BANK','MANUAL_MOBILE'\\)/);",
+  "  assert.match(fsql,/f.method='EXCHANGE_CREDIT' AND r.warranty_exchange_claim_id IS NOT NULL/);",
+  "  const deferred=(await query(\"SELECT tgname,tgenabled,tgdeferrable,tginitdeferred,tgrelid::regclass::text AS relation FROM pg_trigger WHERE tgfoid='public.g16_tracked_refund_allocation_complete_guard()'::regprocedure AND NOT tgisinternal\"));",
+  "  assert.ok(deferred.some(t=>t.relation==='refund_records'&&t.tgdeferrable&&t.tginitdeferred&&['O','A'].includes(t.tgenabled)),'Refund commit guard missing or disabled');",
+  "  const gsql=(await query(\"SELECT pg_get_functiondef('public.g16_tracked_refund_allocation_complete_guard()'::regprocedure) AS body\"))[0].body;",
+  "  for(const token of ['G16_WARRANTY_REFUND_FULL_SOURCE_PROOF_REQUIRED','G16_WARRANTY_REFUND_G10_ORIGINAL_PAIR_REQUIRED','G16_WARRANTY_REFUND_PHYSICAL_CASH_REQUIRED','G16_WARRANTY_REFUND_CONSERVATION_MISMATCH'])assert.ok(gsql.includes(token),'Missing commit fence '+token);",
+  "  assert.match(gsql,/v_row.claim_status\s*<>\s*'RESOLVED'/);",
+  "  assert.ok(gsql.includes(\"NEW.method IN('MANUAL_BANK','MANUAL_MOBILE')\"));",
+  "  assert.ok(gsql.includes('pg_current_xact_id()'));",
+  "  console.log('A00_FINANCE_236_EFFECTIVE_SELECTOR_AND_DEFERRED_WARRANTY_G10_FENCE_PASS '+JSON.stringify({activeDeferred:deferred.filter(t=>t.relation==='refund_records').length,claimBoundManualCashSelectorPermissive:true,cashOnlyWithoutG10MustFailAtCommit:true,realForbiddenPostingNotDirectlyExercised:true}));"
+ ]:[]),
  '  const replay=migrate();'
 ].join('\n');
 qa=once(qa,' const replay=migrate();',accessCheck);
