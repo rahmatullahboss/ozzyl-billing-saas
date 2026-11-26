@@ -209,12 +209,12 @@ try{
    'Original warranty coverages')).json().coverages;
  const coverage=coverages.find((x:{invoiceId:string})=>x.invoiceId===trackedId);
  assert.ok(coverage,'Original invoice entitlement recorded');
- await check(send('POST',base+'/warranty/claims',owner,{
+ const ordinaryReturnClaim=(await check(send('POST',base+'/warranty/claims',owner,{
    coverageId:coverage.id,serialNumber:serials[1],complaint:'Display flickers'
- }),201,'Claim must prove the delivered exact serial');
+ },key()),201,'Claim must prove the delivered exact serial')).json();
  const bogusClaim=await send('POST',base+'/warranty/claims',owner,{
    coverageId:coverage.id,serialNumber:serials[2],complaint:'Wrong undelivered unit'
- });
+ },key());
  assert.equal(bogusClaim.statusCode,409,'Cannot claim for allocated undelivered serial');
 
  const cancel=(await check(send('POST',base+'/orders',owner,trackedBody([serials[3]]),key()),
@@ -224,11 +224,19 @@ try{
  assert.equal((await db('SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2',
    [owner.shopId,serials[3]]))[0].state,'AVAILABLE');
 
- const returned=await check(send('POST',base+'/orders/'+trackedId+'/returns',owner,{
+ const fullReturnDraft={
    confirmed:true,scope:'FULL_RETURN',reason:'Buyer returns both original devices',
    expectedCreditMinor:100000,refundAmountMinor:0,
    receivedItems:[{invoiceLineId:lineId,quantity:'1',inspected:true,serialNumbers:[serials[1]]}]
- },key()),201,'Full return after partial handover must restock exact received unit');
+ };
+ const blocked=await check(send('POST',base+'/orders/'+trackedId+'/returns',owner,fullReturnDraft,key()),
+   409,'Open warranty claim must prevent ordinary physical return');
+ assert.equal(blocked.json().code,'SERIAL_OPEN_WARRANTY_CLAIM');
+ await check(send('POST',base+'/warranty/claims/'+ordinaryReturnClaim.id+'/status',owner,{
+   status:'REJECTED',note:'Owner closes the synthetic service claim before ordinary return'
+ },key()),200,'Owner terminal claim disposition');
+ const returned=await check(send('POST',base+'/orders/'+trackedId+'/returns',owner,fullReturnDraft,key()),
+   201,'Full return after partial handover must restock exact received unit');
  assert.equal(returned.json().scope,'FULL_RETURN');
  assert.equal((await db('SELECT state FROM electronics_serial_units WHERE shop_id=$1 AND serial_key=$2',
    [owner.shopId,serials[1]]))[0].state,'AVAILABLE');
@@ -347,17 +355,17 @@ try{
    serial_key='FRIDGE-IMEI-0001'`,[owner.shopId]))[0];
  const claim=(await check(send('POST',base+'/warranty/serial-claims',owner,{
    serialUnitId:unit.id,complaint:'Fridge compressor is not running'
- }),201,'Serial warranty without synthetic legacy coverage')).json();
+ },key()),201,'Serial warranty without synthetic legacy coverage')).json();
  assert.equal(claim.serialUnitId,unit.id);
  const repeated=await send('POST',base+'/warranty/serial-claims',owner,{
    serialUnitId:unit.id,complaint:'Duplicate complaint'
- });
+ },key());
  assert.equal(repeated.statusCode,409,'One active claim per original physical unit');
  const allClaims=(await check(send('GET',base+'/warranty/claims',owner),200,
    'Serial-only claims appear in existing service list')).json();
  assert.ok(allClaims.claims.some((c:{id:string})=>c.id===claim.id));
  const crossClaim=await send('POST','/api/shops/'+other.shopId+'/warranty/serial-claims',
-   other,{serialUnitId:unit.id,complaint:'Cross tenant spoofed service'});
+   other,{serialUnitId:unit.id,complaint:'Cross tenant spoofed service'},key());
  assert.equal(crossClaim.statusCode,404,'A foreign shop cannot claim this physical unit');
  const unproven=await db(`SELECT COUNT(*)::int AS n FROM warranty_coverages
    WHERE shop_id=$1 AND invoice_id=$2`,[owner.shopId,fridgeBill.id]);
@@ -366,6 +374,9 @@ try{
    [owner.shopId,fridgeBill.id]))[0].invoice_no as number;
  const originalFridgeLine=(await db('SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',
    [owner.shopId,fridgeBill.id]))[0].id as string;
+ await check(send('POST',base+'/warranty/claims/'+claim.id+'/status',owner,{
+   status:'REJECTED',note:'Owner terminates the synthetic claim before refund and resale'
+ },key()),200,'Terminal claim disposition before refund');
  await check(send('POST',base+'/bills/'+fridgeBill.id+'/refund',owner,{
    confirmed:true,reason:'Original fridge physically returned after inspection',
    method:'CASH',expectedAmountMinor:60000,
