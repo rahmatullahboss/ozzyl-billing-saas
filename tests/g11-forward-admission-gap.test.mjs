@@ -29,6 +29,17 @@ test('CLI is a release-blocking read-only gate; no false migration PASS',()=>{
     {cwd:root,encoding:'utf8'});
   assert.equal(run.status,2);
   const report=JSON.parse(run.stdout);
+  assert.equal(report.status,'G11_CORE_SOURCES_PRESENT_ADMISSION_REVIEW_HOLD');
+  assert.equal(report.sourceProposal.total,230);
+  assert.deepEqual(report.mandatoryCoreMissing,[]);
+  assert.deepEqual(report.providerDependentMarketingMissing,[]);
+  assert.equal(report.productionAdmissionCertified,false);
+});
+test('finance-only 222 proposal still reports the three missing G11 core sources',()=>{
+  const run=spawnSync(process.execPath,['scripts/g11-forward-admission-gap.mjs',
+    '--manifest=docs/coordination/tasks/AGENT6-FINANCE-CORRECTED-FORWARD-MANIFEST-20261126.json'],{cwd:root,encoding:'utf8'});
+  assert.equal(run.status,2);
+  const report=JSON.parse(run.stdout);
   assert.equal(report.status,'G11_CORE_FORWARD_ADMISSION_GAP_HOLD');
   assert.equal(report.sourceProposal.total,222);
   assert.deepEqual(report.mandatoryCoreMissing,G11_MANDATORY_SOURCES.map(x=>x.path));

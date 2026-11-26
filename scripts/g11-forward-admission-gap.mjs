@@ -60,14 +60,14 @@ export function verifyPinnedG11Sources(base=root){
   return true;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  // The current finance-corrected proposal supersedes the 221 source for this
-  // release check. An explicit reviewed packet can be audited without changing
-  // either immutable manifest or opening a database.
+  // The complete 230-source proposal supersedes the finance-only 222 review.
+  // This remains an admission HOLD even with all G11 sources present.
+  // An explicit historic packet can be audited without modifying SQL.
   const args=process.argv.slice(2);
   if(args.length>1||(args.length===1&&!/^--manifest=docs\/coordination\/tasks\/[A-Za-z0-9_-]+\.json$/.test(args[0])))
     throw Error('G11_MANIFEST_ARGUMENT_INVALID');
   const path=args.length?args[0].slice('--manifest='.length):
-    'docs/coordination/tasks/AGENT6-FINANCE-CORRECTED-FORWARD-MANIFEST-20261126.json';
+    'docs/coordination/tasks/AGENT6-COMPLETE-V1-FORWARD-MANIFEST-20261126.json';
   const manifest=JSON.parse(readFileSync(resolve(root,path),'utf8'));
   verifyPinnedG11Sources();
   const result=evaluateG11ForwardPackage(manifest);
