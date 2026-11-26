@@ -30,6 +30,16 @@ test('CLI is a release-blocking read-only gate; no false migration PASS',()=>{
   assert.equal(run.status,2);
   const report=JSON.parse(run.stdout);
   assert.equal(report.status,'G11_CORE_FORWARD_ADMISSION_GAP_HOLD');
+  assert.equal(report.sourceProposal.total,222);
+  assert.deepEqual(report.mandatoryCoreMissing,G11_MANDATORY_SOURCES.map(x=>x.path));
+  assert.equal(report.productionAdmissionCertified,false);
+});
+test('historical proposal may be audited explicitly and remains on HOLD',()=>{
+  const run=spawnSync(process.execPath,['scripts/g11-forward-admission-gap.mjs',
+    '--manifest=docs/coordination/tasks/AGENT6-FINAL-MIGRATION-FORWARD-MANIFEST-20261125.json'],{cwd:root,encoding:'utf8'});
+  assert.equal(run.status,2);
+  const report=JSON.parse(run.stdout);
+  assert.equal(report.sourceProposal.total,221);
   assert.equal(report.productionAdmissionCertified,false);
 });
 test('wrong G11 forward order is blocked even when all candidates appear',()=>{

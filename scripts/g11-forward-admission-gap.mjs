@@ -60,7 +60,15 @@ export function verifyPinnedG11Sources(base=root){
   return true;
 }
 if(process.argv[1]&&resolve(process.argv[1])===fileURLToPath(import.meta.url)){
-  const manifest=JSON.parse(readFileSync(resolve(root,'docs/coordination/tasks/AGENT6-FINAL-MIGRATION-FORWARD-MANIFEST-20261125.json'),'utf8'));
+  // The current finance-corrected proposal supersedes the 221 source for this
+  // release check. An explicit reviewed packet can be audited without changing
+  // either immutable manifest or opening a database.
+  const args=process.argv.slice(2);
+  if(args.length>1||(args.length===1&&!/^--manifest=docs\/coordination\/tasks\/[A-Za-z0-9_-]+\.json$/.test(args[0])))
+    throw Error('G11_MANIFEST_ARGUMENT_INVALID');
+  const path=args.length?args[0].slice('--manifest='.length):
+    'docs/coordination/tasks/AGENT6-FINANCE-CORRECTED-FORWARD-MANIFEST-20261126.json';
+  const manifest=JSON.parse(readFileSync(resolve(root,path),'utf8'));
   verifyPinnedG11Sources();
   const result=evaluateG11ForwardPackage(manifest);
   console.log(JSON.stringify(result));
