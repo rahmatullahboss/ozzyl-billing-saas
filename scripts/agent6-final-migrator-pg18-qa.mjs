@@ -270,7 +270,7 @@ try{
    if(financeSuccessor){
     const fresh=run(process.execPath,['scripts/agent6-positive-salvage-222-qa.mjs'],
      {cwd:root,env:{...env,AGENT6_POSITIVE_SALVAGE_QA:'YES',AGENT_A_TRACKED_MIXED_PACK_QA:'YES',
-       AGENT_A_TRACKED_NONSTOCK_RESTORE_QA:'YES'},timeout:108000,maxBuffer:8*1024*1024});
+       AGENT_A_TRACKED_NONSTOCK_RESTORE_QA:'YES',AGENT_A_TRACKED_MIXED_PAID_QA:'YES'},timeout:108000,maxBuffer:8*1024*1024});
     assert.match(fresh,/AGENT6_222_ACTUAL_SALVAGE_COGS_PROVENANCE_PASS/);
     console.log('AGENT6_222_POSITIVE_PERSISTED_SALVAGE_PG18_PASS');
    }
