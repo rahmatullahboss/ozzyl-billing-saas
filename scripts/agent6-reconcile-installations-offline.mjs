@@ -1,7 +1,7 @@
 /**
  * Agent 6: fail-closed, OFFLINE installed-lineage reconciliation for A00 review.
  * No network, Docker, PostgreSQL, migrations, or production writes.
- * Prior 87 SQL identities are never mutated. Forward 102–235 are QA-only.
+ * Prior 87 SQL identities are never mutated. Forward 102–236 are QA-only.
  */
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
@@ -9,7 +9,7 @@ import {dirname, isAbsolute, join, relative, resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 
 const ROOT=resolve(fileURLToPath(new URL('..',import.meta.url)));
-const MANIFEST=join(ROOT,'docs/coordination/tasks/AGENT6-FINAL-MIGRATION-FORWARD-MANIFEST-20261125.json');
+const MANIFEST=join(ROOT,'docs/coordination/tasks/AGENT6-FINANCE-CORRECTED-FORWARD-MANIFEST-20261126.json');
 const HEX=/^[a-f0-9]{64}$/;
 const NAME=/^([0-9]{3})_[a-z0-9_]+\.sql$/;
 const hasOwn=(value,key)=>Object.prototype.hasOwnProperty.call(value,key);
@@ -79,19 +79,26 @@ export function inspectSnapshot(manifest,snapshot,now=Date.now()){
 
 export function reconcileInstallations(manifest,roster,load,now=Date.now()){
  const issues=[];
+ const forwardCount=manifest.forward?.length??0;
+ const allowedCount=forwardCount===134||forwardCount===135;
  if(manifest.schemaVersion!==1||manifest.registeredCount!==87||
-   manifest.registered?.length!==87||manifest.forward?.length!==134||
+   manifest.registered?.length!==87||!allowedCount||
    manifest.productionSqlAuthorized!==false||manifest.a00NumberReservationApproved!==false)
-  issues.push(issue('FORWARD_PACKAGE_NOT_REVIEW_ONLY','Expected immutable 87 + proposed 134, not admitted'));
+  issues.push(issue('FORWARD_PACKAGE_NOT_REVIEW_ONLY','Expected immutable 87 + proposed 134/135, not admitted'));
+ if(forwardCount===135&&(manifest.forward.at(-1)?.proposedNumber!==236||
+   manifest.forward.at(-1)?.sourceKind!=='AGENT3_REVIEW_REQUIRED_MANUAL_REFUND_SUCCESSOR'||
+   manifest.addedSuccessor?.after!==235||
+   manifest.addedSuccessor?.sourcePath!==manifest.forward.at(-1)?.sourcePath))
+  issues.push(issue('FINANCE_SUCCESSOR_236_DEPENDENCY_INVALID','Final 236 must follow 235 exactly'));
  const numbers=new Set();
  for(const f of manifest.forward||[]){
-  if(!Number.isInteger(f.proposedNumber)||f.proposedNumber<102||f.proposedNumber>235||
+  if(!Number.isInteger(f.proposedNumber)||f.proposedNumber<102||f.proposedNumber>101+forwardCount||
     numbers.has(f.proposedNumber)||!HEX.test(f.sha256)||!HEX.test(f.sourceSha256)||
     !NAME.test(f.proposedFilename)||f.admission!=='A00_REVIEW_REQUIRED_NOT_ADMITTED')
    issues.push(issue('FORWARD_IDENTITY_INVALID',String(f.proposedFilename)));
   numbers.add(f.proposedNumber);
  }
- if(numbers.size!==134)issues.push(issue('FORWARD_DEPENDENCY_ORDER_UNRESOLVED','134 unique ordered steps required'));
+ if(numbers.size!==forwardCount)issues.push(issue('FORWARD_DEPENDENCY_ORDER_UNRESOLVED','Unique ordered steps required'));
  for(let i=0;i<(manifest.forward||[]).length;i++)
   if(manifest.forward[i].proposedNumber!==102+i||manifest.forward[i].forwardOrder!==i+1)
    issues.push(issue('FORWARD_SEQUENCE_GAP','Forward index '+i));
@@ -116,7 +123,7 @@ export function reconcileInstallations(manifest,roster,load,now=Date.now()){
   results.push({installationId:entry.id,verified:findings.length===0,findings});
  }
  const technicalReconciliationPassed=issues.length===0&&results.length>0&&results.every(r=>r.verified);
- return {schemaVersion:1,registeredExpected:87,proposedForward:134,proposedTotal:221,
+ return {schemaVersion:1,registeredExpected:87,proposedForward:forwardCount,proposedTotal:87+forwardCount,
   technicalReconciliationPassed,issues,installations:results,
   admission:'A00_REVIEW_HOLD_NO_PRODUCTION_SQL',
   productionSqlAuthorized:false};
