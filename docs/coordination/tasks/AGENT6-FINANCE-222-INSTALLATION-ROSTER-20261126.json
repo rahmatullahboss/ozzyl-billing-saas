@@ -1,0 +1,51 @@
+{
+  "schemaVersion": 1,
+  "preparedAtUtc": "2026-11-26",
+  "scope": "Ozzyl Billing POS/SaaS production and every historically independently installed POSNEXT/Dealer/Electronics line",
+  "inventoryDeclaredComplete": false,
+  "allInstallationsInspected": false,
+  "sourceApplicationSha": "005b9e16ab17ae34946c086d095d519479102acb",
+  "proposedManifest": "AGENT6-FINANCE-CORRECTED-FORWARD-MANIFEST-20261126.json",
+  "installations": [
+    {
+      "id": "canonical_billing_compose",
+      "evidenceFile": "AGENT6-RAW-CANONICAL-LEDGER-OWNER-REQUIRED.json",
+      "locationScope": "known canonical local Docker Compose deployment",
+      "composeProject": "ozzyl-billing",
+      "databaseContainer": "ozzyl-billing-postgres-1",
+      "lastAggregatedReadOnlyObservation": "2026-11-25T14:31:51.997Z",
+      "lastObservedRows": 72,
+      "registeredBaselineExpected": 87,
+      "historicalMissing": 15,
+      "unknownFilenames": 0,
+      "checksumMismatches": 0,
+      "numericCollisions": 0,
+      "evidenceStatus": "AGGREGATED_ONLY_RAW_ROWS_NOT_IN_ROSTER",
+      "currentReadOnlyLineageAuthorized": false,
+      "productionSqlAuthorized": false
+    }
+  ],
+  "unenumeratedInstallations": [
+    {
+      "identity": "historical POSNEXT or Dealer independent installations",
+      "status": "UNKNOWN_REQUIRES_OWNER_CENSUS",
+      "installedLedger": "NOT_COLLECTED"
+    },
+    {
+      "identity": "Electronics and branch-specific independently installed variants",
+      "status": "UNKNOWN_REQUIRES_OWNER_CENSUS",
+      "installedLedger": "NOT_COLLECTED"
+    }
+  ],
+  "missingOwnerPrerequisites": [
+    "Attest complete installation census including currently offline/archived individually deployed databases",
+    "Authorize and capture each actual installation raw filename/checksum ledger in read-only mode; no credentials shared in report",
+    "Confirm alternate 087-092 lineages and exact version collisions, assign reviewed forward reconciliation per installation",
+    "Independently approve finance method and mixed damaged-pack custody semantics of proposed step 236",
+    "A00 review and reserve 102-236 namespace and all migration dependencies",
+    "Sign off exact final integrated SHA, independent negative-role and original Finance/COGS/stock QA",
+    "Before any live cutover, verify existing paired DB/private-media backup+restore scope and approve recovery window"
+  ],
+  "admission": "A00_HOLD_UNTIL_COMPLETE_RAW_LINEAGE_AND_OWNER_APPROVAL",
+  "productionSqlAuthorized": false
+}

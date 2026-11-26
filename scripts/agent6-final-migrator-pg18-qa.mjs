@@ -15,8 +15,10 @@ assert.ok(!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';
-assert.ok(['clean','upgrade87','upgrade72','rollback','early080','business72','populated72'].includes(mode));
-const business=mode==='business72';
+assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72'].includes(mode));
+const business=mode==='business72'||mode==='business222';
+const financeSuccessor=mode==='business222'||mode==='rollback222';
+const totalMigrationFiles=financeSuccessor?222:221;
 const populated=mode==='populated72';
 const dbName=business?'g16qa':'agent6qa';
 const stage=mkdtempSync(join(tmpdir(),'ozzyl-agent6-stage-'));
@@ -59,7 +61,7 @@ async function dbQuery(q,db=dbName){
  await c.connect();try{return (await c.query(q)).rows;}finally{await c.end();}
 }
 try{
- run(process.execPath,['scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
+ run(process.execPath,[financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
  const m=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));
  const originals=m.registered.map(x=>x.filename);
  const names=[...originals,...m.forward.map(x=>x.proposedFilename)];
@@ -153,7 +155,7 @@ try{
    assert.equal(n[0].n,62);
   }
   writeManifest(names);
-  if(mode==='rollback'){
+  if(mode==='rollback'||mode==='rollback222'){
    const last=join(runtime,'sql',names.at(-1)),saved=readFileSync(last);
    writeFileSync(last,Buffer.concat([saved,Buffer.from('\nSELECT 1/0;\n')]));
    const error=qaMigrate(runtime,false);
@@ -161,10 +163,11 @@ try{
    assert.equal(n[0].n,87,'rollback failure: non-atomic SQL');
    writeFileSync(last,saved);
    console.log('AGENT6_FORCED_ROLLBACK_RETAINED_87_PASS '+error.slice(-300));
+   if(financeSuccessor)console.log('AGENT6_222_FINAL_236_ATOMIC_ROLLBACK_PASS');
   }
   const upgrade=qaMigrate(runtime);
-  assert.equal(upgrade.ledgerEntries,221);
-  assert.equal(upgrade.applied,221-prefix-(mode==='early080'?1:0));
+  assert.equal(upgrade.ledgerEntries,totalMigrationFiles);
+  assert.equal(upgrade.applied,totalMigrationFiles-prefix-(mode==='early080'?1:0));
   const replay=qaMigrate(runtime);
   assert.equal(replay.applied,0);
   console.log('AGENT6_CANONICAL_UPGRADE_REPLAY_PASS '+JSON.stringify({mode,baseline,upgrade,replay}));
@@ -213,7 +216,7 @@ try{
     {cwd:root,timeout:60000});
    assert.match(costUnit,/# fail 0\b/);
    assert.match(costUnit,/# skipped 0\b/);
-   console.log('AGENT6_NUMBERED_221_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS');
+   console.log('AGENT6_NUMBERED_'+totalMigrationFiles+'_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS');
    // Reuse the existing disposable fixture's runtime role setup, not a new writer.
    const fixture=readFileSync(join(root,'scripts/a00-combined-candidate-fresh-pg18-qa.ts'),'utf8');
    const setup=fixture.split('\n').filter(line=>/await admin\.query\('(CREATE ROLE (g16_writer|g16_fin_refund_qa)|GRANT (ozzyl_g16_executor|ozzyl_cash_refund_executor|USAGE ON SCHEMA public TO g16_(writer|fin_refund_qa)))/.test(line));
@@ -245,7 +248,7 @@ try{
     try{await appCogs.query('SET ROLE ozzyl_cash_refund_executor');}
     catch(e){payoutRoleDenied=e.code==='42501';}
     assert.ok(payoutRoleDenied,'generic app session cannot escalate to cash authority');
-    console.log('AGENT6_NUMBERED_221_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS');
+    console.log('AGENT6_NUMBERED_'+totalMigrationFiles+'_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS');
    }finally{await appCogs.query('ROLLBACK').catch(()=>undefined);await appCogs.end();}
    const before=await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename');
    const expected=[...m.registered.map(x=>[x.filename,x.sha256]),...m.forward.map(x=>[x.proposedFilename,x.sha256])].sort((a,b)=>a[0]<b[0]?-1:a[0]>b[0]?1:0);
@@ -254,17 +257,24 @@ try{
     G16_QA_PORT:String(port),AGENT2_ACTIVE_G16_BOUNDARY_QA:'YES',AGENT2_ACTIVE_G16_SERIAL_QA:'YES',
     AGENT2_G16_WARRANTY_RETURN_QA:'YES',AGENT2_G16_SOURCE_LOCK_QA:'YES',AGENT2_G16_RESOLUTION_QA:'YES',
     AGENT2_G16_ZERO_COMMIT_QA:'YES',AGENT2_G16_FUNDED_BRIDGE_QA:'YES'};
-   const cash=run(process.execPath,['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'YES',A00_CASH_AUTH_BROWSER_QA:'YES'},timeout:108000});
+   const cash=run(process.execPath,financeSuccessor?['scripts/agent6-warranty-222-adapter.mjs', 'cash']:['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'YES',A00_CASH_AUTH_BROWSER_QA:'YES'},timeout:108000});
    assert.match(cash,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_CASH_DOWNGRADE_COMMIT_PASS/);
    assert.match(cash,/A00_CASH_AUTH_BROWSER_READBACK_REPLAY_ROLLBACK_PASS/);
    assert.ok(cash.includes('ZERO-PAID-BACKED REAL ATOMIC COMMIT EQUAL/UPGRADE/DOWNGRADE 3/3 PASS'));
-   console.log('A00_NUMBERED_221_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS');
+   console.log('A00_NUMBERED_'+totalMigrationFiles+'_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS');
    // A second browser fixture uses the same configured origin only after the first exits.
-   const funded=run(process.execPath,['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'NO',A00_CASH_AUTH_BROWSER_QA:'NO'},timeout:108000});
+   const funded=run(process.execPath,financeSuccessor?['scripts/agent6-warranty-222-adapter.mjs', 'funded']:['--import','tsx','scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts'],{cwd:root,env:{...env,AGENT3_FUNDED_CASH_QA:'NO',A00_CASH_AUTH_BROWSER_QA:'NO'},timeout:108000});
    assert.ok(funded.includes('FUNDED G10 EQUAL/UPGRADE 2/2 REAL COMMIT PASS'));
    assert.match(funded,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_EQUAL_COMMIT_PASS/);
    assert.deepEqual(await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename'),before);
-   console.log('A00_NUMBERED_221_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS');
+   console.log('A00_NUMBERED_'+totalMigrationFiles+'_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS');
+   if(financeSuccessor){
+    const fresh=run(process.execPath,['scripts/agent6-positive-salvage-222-qa.mjs'],
+     {cwd:root,env:{...env,AGENT6_POSITIVE_SALVAGE_QA:'YES',AGENT_A_TRACKED_MIXED_PACK_QA:'YES',
+       AGENT_A_TRACKED_NONSTOCK_RESTORE_QA:'YES',AGENT_A_TRACKED_MIXED_PAID_QA:'YES',AGENT_A_NONSTOCK_PACK_OPEN_QA:'YES'},timeout:108000,maxBuffer:8*1024*1024});
+    assert.match(fresh,/AGENT6_222_ACTUAL_SALVAGE_COGS_PROVENANCE_PASS/);
+    console.log('AGENT6_222_POSITIVE_PERSISTED_SALVAGE_PG18_PASS');
+   }
   }
  }
 }finally{
