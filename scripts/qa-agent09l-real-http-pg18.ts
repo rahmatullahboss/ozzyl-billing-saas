@@ -6,11 +6,14 @@
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 
-if(process.env.G11_AGENT09L_REAL_HTTP_QA!=='YES')
+if(process.env.G11_AGENT09L_REAL_HTTP_QA!=='YES'||process.env.NODE_ENV==='production')
   throw Error('G11_QA_OPT_IN_REQUIRED');
 const host='127.0.0.1';
-const port=55583;
-const database='ozzyl_09l_realhttp_qa';
+// Second fully isolated QA target: 221 proposed migrations + 3 G11 sources.
+// Fixed loopback constants, never arbitrary external database parameters.
+const numberedSchemaQa=process.env.G11_AGENT09L_221_QA==='YES';
+const port=numberedSchemaQa?55586:55583;
+const database=numberedSchemaQa?'g11qa':'ozzyl_09l_realhttp_qa';
 const target=(user:string)=>{
   const url=new URL(`postgresql://${host}:${port}/${database}`);
   url.username=user;
@@ -538,7 +541,13 @@ try{
   await enroll(A,expiryBuyer);
   const expirySale=must(await purchase(A,expiryBuyer,2000),201,'expiry source earn');
   const pg=(await import('pg')).default;
-  const ownerDb=new pg.Client({connectionString:process.env.DATABASE_OWNER_URL});
+  // QA-only expiry time travel requires ownership of synthetic event tables.
+  // The 221 disposable migrator creates those tables as postgres, whereas
+  // the older 87+3 disposable fixture uses ozzyl_owner. Never use this
+  // elevated connection for application bill/stock/payment operations.
+  const fixtureAdmin=numberedSchemaQa?
+    'postgresql://postgres@127.0.0.1:55586/g11qa':process.env.DATABASE_OWNER_URL;
+  const ownerDb=new pg.Client({connectionString:fixtureAdmin});
   await ownerDb.connect();
   try{
     await ownerDb.query('BEGIN');

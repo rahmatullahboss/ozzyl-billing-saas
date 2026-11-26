@@ -1,0 +1,28 @@
+{"case":"real registered verified password login a","status":"PASS"}
+{"case":"real registered verified password login b","status":"PASS"}
+{"case":"two-shop authenticated isolation","status":"PASS"}
+{"case":"authenticated invoice paid and points EARN atomic","status":"PASS"}
+{"case":"authenticated invoice REDEEM exact discount and points evidence","status":"PASS"}
+{"case":"concurrent authenticated redeem: one commit, one 409, identical-key replay","status":"PASS"}
+{"case":"coupon + points and manual + tier cannot stack in real HTTP checkout","status":"PASS"}
+{"case":"owner VOID atomically reverses EARN and restores redeemed points, replay safe","status":"PASS"}
+{"case":"actual receipt GET: committed, voided, unresolved and foreign-shop denied","status":"PASS"}
+{"case":"real HTTP full refund writes exactly one immutable point reversal","status":"PASS"}
+{"case":"DB deferred guard blocks refund/void when loyalty flag accidentally OFF","status":"PASS"}
+{"case":"authenticated referral: legitimate first purchase only, replay/self/foreign denied","status":"PASS"}
+{"case":"real HTTP referral invoice refund reverses buyer earn plus referrer bonus","status":"PASS"}
+{"case":"SILVER/GOLD/VIP tier, server price quote and immutable invoice snapshot","status":"PASS"}
+{"case":"wholesale price server authority, forged client price denied","status":"PASS"}
+{"case":"real HTTP bundle + manual discount + original refund + stock conservation","status":"PASS"}
+{"case":"real HTTP bundle + points earn/redeem + single invoice/stock/idempotency","status":"PASS"}
+{"case":"real HTTP selected selling unit + loyalty points + physical stock","status":"PASS"}
+{"case":"cross-program coupon and loyalty points cannot stack or mutate stock","status":"PASS"}
+{"case":"real HTTP owner immutable coupon activation and two-shop scope denial","status":"PASS"}
+{"case":"real HTTP scoped coupon + expanded bundle + exact invoice/payments/ledger/replay","status":"PASS"}
+{"case":"real HTTP coupon refund compensates full immutable discount and original stock","status":"PASS"}
+{"case":"real HTTP canonical selected BOX + targeted coupon exact price and stock","status":"PASS"}
+{"case":"real HTTP terminal refund restores redeemed points, reverses earn/coupon and conserves all physical stock","status":"PASS"}
+{"case":"time-travel expiry fixture rejects HTTP spend and materializes immutable EXPIRE","status":"PASS"}
+{"case":"real HTTP refund after expiry uses zero reversal without double debit","status":"PASS"}
+{"case":"restricted Auth Control writer logout and old cookie denied","status":"PASS"}
+{"status":"AGENT09L_REAL_HTTP_PG18_FULL_PASS","tests":27,"qaDb":"g11qa","production":false}
