@@ -24,7 +24,8 @@ const env={...process.env,NODE_ENV:'test',DATABASE_URL:db(app,dbName),
   DATABASE_OWNER_URL:db(owner,dbName),DATABASE_APP_PASSWORD:config.appPassword,
   OZZYL_INTEGRATION_QA:'1',OZZYL_R09_INTEGRATION:'1',AGENT05_G02_CROSS_PG:'1',
   ORDER_AGENT01_QA_PORT:'55492'};
-const files=[
+const files=process.env.OZZYL_A00_G02_ONLY_QA==='YES'
+  ? ['tests/agent05-g02-pack-order-return-pg.test.ts'] : [
   'tests/supplier-purchase-api.test.ts',
   'tests/catalog-import-api.test.ts',
   'tests/supplier-paid-return-api.test.ts',
