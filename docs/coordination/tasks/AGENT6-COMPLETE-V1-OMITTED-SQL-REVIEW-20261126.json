@@ -1,0 +1,839 @@
+{
+  "auditBase": "e8a0deda8f44abb9faefe0c75b08f53e63ae5836",
+  "previousCount": 222,
+  "newCount": 230,
+  "omittedCount": 26,
+  "reviewedPaths": [
+    {
+      "path": "sql/074_g13_manual_settlement_reconciliation.sql",
+      "sha256": "936835e486f856926c951bc0bb053d109a2379d99fb5631f9dc25bb0b49dafa3",
+      "gitBlob": "9d1c44e87930450bb41c8a845e1e241406636592",
+      "bytes": 15703,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G13_MANUAL_UNVERIFIED_RECONCILIATION",
+      "declaredFunctions": [
+        "g13_reject_evidence_rewrite",
+        "g13_lock_statement_account",
+        "g13_validate_statement_import",
+        "g13_validate_statement_line",
+        "g13_validate_match_event"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/070_g12_held_carts.sql",
+      "sha256": "013ba1dc42d31bd5c042c16d95ffa8267efbdc63e50562575b5ca05303cd8025",
+      "gitBlob": "522a9870225a077d739bf4c66ec0dae1ca2a838a",
+      "bytes": 4545,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G12_HELD_CARTS_AUTH_SESSION",
+      "declaredFunctions": [
+        "g12_held_authorized",
+        "g12_held_immutable_identity"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/102_g10_non_cash_exchange_allocation.sql",
+      "sha256": "dc0f0d48f002c349fba663bc4a9d7edc75e82dc907874bc6e68dab1f769e00dd",
+      "gitBlob": "cf4fad56ff93ebaf06ea791448de531d13c15133",
+      "bytes": 11176,
+      "disposition": "DUPLICATE_BYTES",
+      "evidence": "sql/candidates/079_g10_non_cash_exchange_allocation.sql",
+      "declaredFunctions": [
+        "g10_assert_exchange_writer",
+        "g10_assert_exchange_allocation",
+        "g10_credit_pair_at_commit"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g10_assert_exchange_writer",
+          "numbers": [
+            222,
+            231,
+            232
+          ]
+        },
+        {
+          "name": "g10_assert_exchange_allocation",
+          "numbers": [
+            222,
+            226,
+            227,
+            228,
+            231,
+            232
+          ]
+        },
+        {
+          "name": "g10_credit_pair_at_commit",
+          "numbers": [
+            222
+          ]
+        }
+      ],
+      "exactByteIdentityVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/UNNUMBERED_auth_p0_session_delete_lockdown.sql",
+      "sha256": "b39740049adeec9ffee1ec1f91d0502323c066586b52f1ae5c2260ffa7b97857",
+      "gitBlob": "3bc56278c332f8e82db26d9e888076318fb430e5",
+      "bytes": 2409,
+      "disposition": "SEMANTIC_DUPLICATE_COMMENTS_ONLY",
+      "evidence": "sql/086_auth_session_delete_lockdown.sql",
+      "declaredFunctions": [],
+      "overlappingNumberedWriterNames": [],
+      "commentFreeStatementIdentityVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/a00_sealed_loose_return_compat_UNNUMBERED.sql",
+      "sha256": "0dbce5ef29ab45f62b03b2d710038545343782ed5c2e60161cfc702a9e0672ca",
+      "gitBlob": "0661fc8ae2cde0f30249b1ee854398325885124c",
+      "bytes": 47814,
+      "disposition": "SERIAL_CUSTODY_SEMANTIC_REVIEW",
+      "evidence": "effective numbered pack/return writers",
+      "declaredFunctions": [
+        "g16_serial_unit_custody_guard",
+        "g16_serial_location_event_guard",
+        "g16_serial_verify_location_event",
+        "g16_restore_original_sealed_return_internal",
+        "g16_restore_original_full_tracked_return"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_location_event_guard",
+          "numbers": [
+            113,
+            121,
+            125,
+            128,
+            129,
+            130,
+            134,
+            139,
+            146,
+            147,
+            148,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_verify_location_event",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            130,
+            134,
+            138,
+            139,
+            146,
+            147,
+            148,
+            149,
+            150,
+            158,
+            195
+          ]
+        },
+        {
+          "name": "g16_restore_original_full_tracked_return",
+          "numbers": [
+            120,
+            125,
+            128,
+            134,
+            138
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/agent09l_pricing_unreserved.sql",
+      "sha256": "1d1096872f6ffb850a80552fbcbb11c9cf4a247bd17c937d6d34de3caa523485",
+      "gitBlob": "3cd81e34dcdfdf497d3df57a4ecc4d8a68f87625",
+      "bytes": 5308,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G11_PRICING_AFTER_LOYALTY",
+      "declaredFunctions": [
+        "g11_invoice_price_evidence_guard"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/agent09l_rewards_unreserved.sql",
+      "sha256": "8ba97d89ad5b390a0425a2a38bb8a508d724a41b90ef081c69df380f1c3398a7",
+      "gitBlob": "52ed2547ef7c0d015fee13e0aa5509ef3afea64b",
+      "bytes": 19870,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G11_LOYALTY",
+      "declaredFunctions": [
+        "g11_loyalty_immutable",
+        "g11_points_insert_guard",
+        "g11_points_redemption_complete",
+        "g11_referral_claim_guard",
+        "g11_loyalty_closed_invoice_guard"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/agent09m_g11_campaign_completion_m5.sql",
+      "sha256": "62830f6b231a4a4df8e929d57fbd165dc646a31c2c412ebc09e1e317217d1b0a",
+      "gitBlob": "a272ff362d79ab6947da577f2cd55684d9fa8a9f",
+      "bytes": 3348,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G11_MARKETING_M5_PROVIDER_OFF",
+      "declaredFunctions": [
+        "g11_guard_send_started_at"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/agent09m_g11_marketing_campaigns.sql",
+      "sha256": "1602bc5d661f6a10317db9caca6acd2966fa0a4a664fd19f3813e8429c0961ce",
+      "gitBlob": "50bb3f293cd9b6e8a0d5fe5a01feba20a7b64a55",
+      "bytes": 10316,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G11_MARKETING_SCHEMA_PROVIDER_OFF",
+      "declaredFunctions": [
+        "g11_campaign_event_immutable",
+        "g11_campaign_insert_owner"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/agent09m_g11_verified_marketing_m4.sql",
+      "sha256": "72ba5e36f01aa7c2dfbecfb07873374555b1feb10c4055b54d771d806803a027",
+      "gitBlob": "7a46eaa41bbe16e37dc3b5ff7f9d0a97f72935a0",
+      "bytes": 9588,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G11_MARKETING_M4_PROVIDER_OFF",
+      "declaredFunctions": [
+        "g11_marketing_provider_account_guard",
+        "assert_marketing_consent_append"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/agent3_g16_partial_refund_method_repair_UNNUMBERED.sql",
+      "sha256": "0dc0a669a6d7e7a77b215c6d84c9534ccbc5fabeaa2b3cd27db3fad6bf1133bd",
+      "gitBlob": "f151019aa3084c143c2d416fba429de595e98e4d",
+      "bytes": 24680,
+      "disposition": "FINANCE_ALTERNATE_AGENT3_REVIEW",
+      "evidence": "proposed:236",
+      "declaredFunctions": [
+        "g16_apply_original_partial_return"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_apply_original_partial_return",
+          "numbers": [
+            131,
+            139,
+            140,
+            159,
+            182,
+            188,
+            191,
+            231,
+            232,
+            236
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql",
+      "sha256": "063634539a266d9927fe793c495a975227d4e01e99fb5945a03b5945ead177fd",
+      "gitBlob": "fd8dcc0249ae3fd6427902a4c4373258b99ac983",
+      "bytes": 23403,
+      "disposition": "COGS_PHARMACY_SEMANTIC_REVIEW",
+      "evidence": "effective numbered claim/salvage writer",
+      "declaredFunctions": [
+        "cogs_record_stock_movement"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "cogs_record_stock_movement",
+          "numbers": [
+            185,
+            189,
+            192,
+            196,
+            197,
+            198,
+            199,
+            200,
+            202
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/g11_coupon_eligibility_unreserved.sql",
+      "sha256": "7eee4375a524ac39c2364de831f7600516f267385a9361a898129298bdc87f2b",
+      "gitBlob": "d6ca281772dd13712aa1019b6e9c25a448711c33",
+      "bytes": 8808,
+      "disposition": "ADD_TO_QA_ONLY_FORWARD_PACKET",
+      "evidence": "G11_COUPON_AFTER_LEDGER_065",
+      "declaredFunctions": [
+        "g11_coupon_scope_immutable_after_activation",
+        "g11_coupon_scope_activation_guard",
+        "g11_coupon_scoped_redemption_proof"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/g12_held_carts_forward_only.sql",
+      "sha256": "87c53e0f525463594f8e49fe648a47009ef9b974d4eacf6062e29aa66dfbd8d1",
+      "gitBlob": "a2392e361a936c49f7074e5a32f7f5e0d6517389",
+      "bytes": 403,
+      "disposition": "RETIRED_INSECURE_DRAFT",
+      "evidence": "sql/candidates/070_g12_held_carts.sql",
+      "declaredFunctions": [],
+      "overlappingNumberedWriterNames": [],
+      "retirementMarkerVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/g16_original_manual_drawer_authority_UNNUMBERED.sql",
+      "sha256": "9a950cef2da046bb6bcffd4d2dab90e220d312e204a97b0cddd3b9ace7912b09",
+      "gitBlob": "ca596be6332370ff12de9d08e9bca3275d92af33",
+      "bytes": 6102,
+      "disposition": "RETIRED_ALTERNATE_FINANCIAL_WRITER",
+      "evidence": "proposed:220",
+      "declaredFunctions": [
+        "g16_guard_original_drawer_adjustment",
+        "g16_adjust_original_cash_drawer"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_adjust_original_cash_drawer",
+          "numbers": [
+            213
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/pos-elec05-electronics-serial.sql",
+      "sha256": "5650bab935a97fac139547519b00b2402ef95ae9588b7913b150350dc8a2c522",
+      "gitBlob": "abd727bd2951bf3f2df54747bf30ff8358abeb94",
+      "bytes": 20273,
+      "disposition": "DUPLICATE_BYTES",
+      "evidence": "sql/097_electronics_serial.sql",
+      "declaredFunctions": [
+        "electronics_serial_provenance_guard",
+        "electronics_serial_event_immutable",
+        "electronics_serial_warranty_activation_guard",
+        "electronics_serial_profile_guard",
+        "electronics_receipt_serial_count_guard",
+        "electronics_invoice_serial_count_guard",
+        "electronics_handover_serial_count_guard",
+        "electronics_physical_serial_count_guard",
+        "electronics_serial_event_required"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "electronics_serial_provenance_guard",
+          "numbers": [
+            121,
+            130,
+            147,
+            195
+          ]
+        },
+        {
+          "name": "electronics_invoice_serial_count_guard",
+          "numbers": [
+            109
+          ]
+        },
+        {
+          "name": "electronics_handover_serial_count_guard",
+          "numbers": [
+            109
+          ]
+        },
+        {
+          "name": "electronics_serial_event_required",
+          "numbers": [
+            121,
+            130,
+            147,
+            195
+          ]
+        }
+      ],
+      "exactByteIdentityVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/pos_emi_01_forward_only_UNNUMBERED.sql",
+      "sha256": "798f2a89904a7a24d730efbc2c26b8b087b78353c129a15410ac75330b86feec",
+      "gitBlob": "c8702c300376e675a1e4d43604bbba4092242bb1",
+      "bytes": 8038,
+      "disposition": "DUPLICATE_BYTES",
+      "evidence": "sql/095_showroom_emi.sql",
+      "declaredFunctions": [
+        "showroom_emi_immutable",
+        "showroom_emi_plan_original_immutable"
+      ],
+      "overlappingNumberedWriterNames": [],
+      "exactByteIdentityVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/pos_invoice_03_customer_shares.sql",
+      "sha256": "46b25434419af99d88ac4a7ad6e3ca46311550bbf5a3e194cbe527d49bd550d8",
+      "gitBlob": "865d4634ac78a62d3af9cbae996d4e4319324fc3",
+      "bytes": 2875,
+      "disposition": "DUPLICATE_BYTES",
+      "evidence": "sql/096_customer_invoice_shares.sql",
+      "declaredFunctions": [],
+      "overlappingNumberedWriterNames": [],
+      "exactByteIdentityVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/pos_sms_04_forward_only_UNNUMBERED.sql",
+      "sha256": "f74ff2454f655d6c79fc252cee1b9e519e0361ec035a741b0ba5c7e9bd4a87e1",
+      "gitBlob": "da8e4af7ea19e08138620fd8bbfa3eb8b13c73a8",
+      "bytes": 8981,
+      "disposition": "DUPLICATE_BYTES",
+      "evidence": "sql/099_pos_transactional_sms.sql",
+      "declaredFunctions": [],
+      "overlappingNumberedWriterNames": [],
+      "exactByteIdentityVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/pos_sms_04_restricted_roles_UNNUMBERED.sql",
+      "sha256": "14094a85b2ce548705d8adfe0f88f055c30fe66fcdb52dbc26fca81000c2248b",
+      "gitBlob": "237000b274a4101167fd0aa7e8a76ff55da1aa4b",
+      "bytes": 4032,
+      "disposition": "SMS_DEFERRED_DIVERGENT_ACL",
+      "evidence": "sql/100_pos_sms_restricted_roles.sql",
+      "declaredFunctions": [],
+      "overlappingNumberedWriterNames": [],
+      "nonidenticalToRegistered100": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/pos_sms_04_share_links_nonrevoking_UNNUMBERED.sql",
+      "sha256": "877e7e0c5d461ea5b798767a6c65329e037920e0ef413b9c0a8a8501cad29746",
+      "gitBlob": "2d7d12242a63e4f479cb66ed1cd674fc22f56c1c",
+      "bytes": 883,
+      "disposition": "DUPLICATE_BYTES",
+      "evidence": "sql/098_customer_invoice_nonrevoking_links.sql",
+      "declaredFunctions": [],
+      "overlappingNumberedWriterNames": [],
+      "exactByteIdentityVerified": true,
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/serial_p0_g16_exact_partial_return_UNNUMBERED.sql",
+      "sha256": "27845e6383668b96a38042c77fa974a42083854c3e626bf9875c894818c8cdff",
+      "gitBlob": "c45f86c9e1f7cd3d13c04855509a980080f984d7",
+      "bytes": 64758,
+      "disposition": "SERIAL_CUSTODY_SEMANTIC_REVIEW",
+      "evidence": "effective numbered partial return writer",
+      "declaredFunctions": [
+        "g16_serial_partial_return_history_guard",
+        "g16_serial_partial_line_complete",
+        "g16_serial_location_event_guard",
+        "g16_serial_unit_custody_guard",
+        "g16_serial_verify_location_event",
+        "g16_apply_original_partial_return"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_location_event_guard",
+          "numbers": [
+            113,
+            121,
+            125,
+            128,
+            129,
+            130,
+            134,
+            139,
+            146,
+            147,
+            148,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_verify_location_event",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            130,
+            134,
+            138,
+            139,
+            146,
+            147,
+            148,
+            149,
+            150,
+            158,
+            195
+          ]
+        },
+        {
+          "name": "g16_apply_original_partial_return",
+          "numbers": [
+            131,
+            139,
+            140,
+            159,
+            182,
+            188,
+            191,
+            231,
+            232,
+            236
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/serial_p0_g16_nonstock_disposition_UNNUMBERED.sql",
+      "sha256": "8a8c9cbbc497f94f6bc40f9a2d969225487ef4b3fefa961c260ecdafff4300d7",
+      "gitBlob": "3a6476e2df53e584ad601b23cd5197b814ad3900",
+      "bytes": 7396,
+      "disposition": "COGS_DISPOSITION_SEMANTIC_REVIEW",
+      "evidence": "effective numbered nonstock disposition",
+      "declaredFunctions": [
+        "g16_serial_nonstock_event_guard",
+        "g16_serial_nonstock_disposition"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_nonstock_event_guard",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        },
+        {
+          "name": "g16_serial_nonstock_disposition",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/serial_p0_joint_nonstock_disposition_UNNUMBERED.sql",
+      "sha256": "1ccd068002f6ddafbcc0f52fb2b5274e0dd51d1772656807e6a5cd012a8e701c",
+      "gitBlob": "f49f3d5644e59364ac91ec3aabe3154c3345b80c",
+      "bytes": 7959,
+      "disposition": "COGS_DISPOSITION_SEMANTIC_REVIEW",
+      "evidence": "effective numbered nonstock disposition",
+      "declaredFunctions": [
+        "g16_serial_nonstock_event_guard",
+        "g16_serial_nonstock_disposition"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_nonstock_event_guard",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        },
+        {
+          "name": "g16_serial_nonstock_disposition",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/serial_p0_joint_partial_nonstock_UNNUMBERED.sql",
+      "sha256": "c9d248e4633c3722619d5e5f7a3f15f237570f6d2092e266806f8d4b9ff91220",
+      "gitBlob": "8e6138acc9c152465093ba950748cca466535d4b",
+      "bytes": 47175,
+      "disposition": "COGS_DISPOSITION_SEMANTIC_REVIEW",
+      "evidence": "effective numbered partial nonstock writer",
+      "declaredFunctions": [
+        "g16_serial_partial_return_evidence_guard",
+        "g16_apply_exact_serial_partial_return",
+        "g16_apply_original_partial_return",
+        "g16_serial_unit_custody_guard",
+        "g16_joint_serial_partial_complete"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_partial_return_evidence_guard",
+          "numbers": [
+            139,
+            140,
+            159
+          ]
+        },
+        {
+          "name": "g16_apply_exact_serial_partial_return",
+          "numbers": [
+            139,
+            140,
+            154,
+            159,
+            191
+          ]
+        },
+        {
+          "name": "g16_apply_original_partial_return",
+          "numbers": [
+            131,
+            139,
+            140,
+            159,
+            182,
+            188,
+            191,
+            231,
+            232,
+            236
+          ]
+        },
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    },
+    {
+      "path": "sql/candidates/serial_p0_sealed_sale_custody_UNNUMBERED.sql",
+      "sha256": "203c5c57fbaaf4706dae44bcd2e302b20f75df4cd47979ba3d095092b337d315",
+      "gitBlob": "a2820926799ff0f2db5b8930232dd0ba25060b77",
+      "bytes": 23700,
+      "disposition": "SERIAL_CUSTODY_SEMANTIC_REVIEW",
+      "evidence": "effective numbered sealed sale writer",
+      "declaredFunctions": [
+        "g16_serial_unit_custody_guard",
+        "g16_serial_verify_location_event",
+        "electronics_pack_capacity_check",
+        "electronics_pack_sale_guard",
+        "electronics_pack_verify_whole_transition"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_verify_location_event",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            130,
+            134,
+            138,
+            139,
+            146,
+            147,
+            148,
+            149,
+            150,
+            158,
+            195
+          ]
+        },
+        {
+          "name": "electronics_pack_capacity_check",
+          "numbers": [
+            108,
+            124
+          ]
+        },
+        {
+          "name": "electronics_pack_sale_guard",
+          "numbers": [
+            108,
+            124,
+            125,
+            138,
+            139,
+            146,
+            149,
+            159,
+            166,
+            168,
+            191
+          ]
+        },
+        {
+          "name": "electronics_pack_verify_whole_transition",
+          "numbers": [
+            124,
+            125,
+            149,
+            159,
+            166,
+            168,
+            173,
+            191
+          ]
+        }
+      ],
+      "authority": "A00_REVIEW_REQUIRED_NO_PRODUCTION_SQL"
+    }
+  ],
+  "unresolvedSemanticReview": [
+    "sql/candidates/a00_sealed_loose_return_compat_UNNUMBERED.sql",
+    "sql/candidates/agent3_g16_partial_refund_method_repair_UNNUMBERED.sql",
+    "sql/candidates/agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql",
+    "sql/candidates/pos_sms_04_restricted_roles_UNNUMBERED.sql",
+    "sql/candidates/serial_p0_g16_exact_partial_return_UNNUMBERED.sql",
+    "sql/candidates/serial_p0_g16_nonstock_disposition_UNNUMBERED.sql",
+    "sql/candidates/serial_p0_joint_nonstock_disposition_UNNUMBERED.sql",
+    "sql/candidates/serial_p0_joint_partial_nonstock_UNNUMBERED.sql",
+    "sql/candidates/serial_p0_sealed_sale_custody_UNNUMBERED.sql"
+  ],
+  "admitted": false,
+  "productionSqlAuthorized": false
+}

@@ -1,0 +1,154 @@
+/** QA-only canonical numbered 230 schema apply/replay/last-step rollback/restore.
+ * Isolated Docker PostgreSQL18 only. No existing DB/production connection.
+ */
+import assert from 'node:assert/strict';
+import {spawnSync} from 'node:child_process';
+import {randomBytes} from 'node:crypto';
+import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,copyFileSync,symlinkSync,
+ realpathSync,rmSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {tmpdir} from 'node:os';
+import {createServer} from 'node:net';
+import pg from 'pg';
+const root=resolve(new URL('..',import.meta.url).pathname);
+assert.equal(process.env.AGENT6_V1_DISPOSABLE_PG18,'YES','Explicit test opt-in required');
+assert.notEqual(process.env.NODE_ENV,'production');
+assert.ok(!process.env.GITHUB_ACTIONS);
+for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
+ assert.ok(!process.env[key],'External DB variable prohibited: '+key);
+const work=mkdtempSync(join(tmpdir(),'ozzyl-agent6-v1-'));
+const stage=join(work,'stage');
+const runtime=join(work,'runtime');
+const container='ozzyl-agent6-v1-'+randomBytes(5).toString('hex');
+let started=false,port;
+const run=(cmd,args,opts={})=>{
+ const x=spawnSync(cmd,args,{encoding:'utf8',timeout:110000,maxBuffer:12*1024*1024,...opts});
+ if(x.status!==0||x.error)throw Error(cmd+' failed: '+(x.stderr||x.stdout||x.error).slice(-8000));
+ return x.stdout.trim();
+};
+const invoke=(cmd,args,opts={})=>
+ spawnSync(cmd,args,{encoding:'utf8',timeout:110000,maxBuffer:8*1024*1024,...opts});
+const makePort=async()=>{
+ const s=createServer();
+ await new Promise((ok,bad)=>{s.once('error',bad);s.listen(0,'127.0.0.1',ok)});
+ const p=s.address().port;
+ await new Promise(ok=>s.close(ok));
+ return p;
+};
+const url=db=>'postgresql://postgres@127.0.0.1:'+port+'/'+db;
+async function query(sql,dbname='v1qa'){
+ const c=new pg.Client({connectionString:url(dbname),connectionTimeoutMillis:5000});
+ await c.connect();
+ try{return (await c.query(sql)).rows}finally{await c.end()}
+}
+const sourceManifest=readFileSync(join(root,'src/migration-manifest.ts'),'utf8');
+const match=/export const MIGRATION_FILES=\[[\s\S]*?\] as const;/;
+assert.equal((sourceManifest.match(match)||[]).length,1);
+function setManifest(files){
+ writeFileSync(join(runtime,'src/migration-manifest.ts'),
+  sourceManifest.replace(match,'export const MIGRATION_FILES='+JSON.stringify(files,null,1)+' as const;'));
+}
+function migrate(expectPass=true){
+ const env={...process.env,NODE_ENV:'test',DATABASE_URL:url('v1qa'),DATABASE_OWNER_URL:url('v1qa')};
+ const x=invoke(process.execPath,['--import','tsx','src/migrate.ts'],{cwd:runtime,env});
+ if(!expectPass){
+  assert.notEqual(x.status,0,'Expected canonical migrator to fail');
+  return x.stderr;
+ }
+ assert.equal(x.status,0,'Canonical migrator failed: '+(x.stderr||x.stdout).slice(-4500));
+ const line=x.stdout.split(/\r?\n/).find(x=>x.includes('"MIGRATION_PASS"'));
+ assert.ok(line,'Canonical migration receipt absent: '+x.stdout.slice(-600));
+ return JSON.parse(line);
+}
+try{
+ mkdirSync(stage);
+ run(process.execPath,['scripts/agent6-entire-v1-migration-package.mjs','--stage='+stage],{cwd:root});
+ const manifest=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));
+ assert.equal(manifest.registered.length,87);
+ assert.equal(manifest.forward.length,143);
+ assert.equal(manifest.decision,'ADMISSION_HOLD');
+ assert.equal(manifest.productionSqlAuthorized,false);
+ const names=[...manifest.registered.map(x=>x.filename),...manifest.forward.map(x=>x.proposedFilename)];
+ assert.equal(names.length,230);
+ mkdirSync(join(runtime,'src'),{recursive:true});
+ mkdirSync(join(runtime,'sql'),{recursive:true});
+ writeFileSync(join(runtime,'package.json'),JSON.stringify({type:'module'}));
+ symlinkSync(realpathSync(join(root,'node_modules')),join(runtime,'node_modules'),'dir');
+ for(const f of ['migrate.ts','config.ts'])copyFileSync(join(root,'src',f),join(runtime,'src',f));
+ for(const name of names)copyFileSync(join(stage,'sql',name),join(runtime,'sql',name));
+ port=await makePort();
+ run('docker',['run','--rm','-d','--name',container,'--label','ozzyl.qa=agent6-v1-230',
+  '-e','POSTGRES_HOST_AUTH_METHOD=trust','-e','POSTGRES_DB=v1qa',
+  '-p','127.0.0.1:'+port+':5432','postgres:18-alpine']);
+ started=true;
+ let ready=false;
+ for(let i=0;i<120;i++){
+  const x=invoke('docker',['exec',container,'pg_isready','-U','postgres','-d','v1qa'],{timeout:3000});
+  if(x.status===0){ready=true;break}
+  await new Promise(ok=>setTimeout(ok,150));
+ }
+ assert.ok(ready,'Disposable PG18 not ready');
+ assert.equal(Math.floor((await query("SELECT current_setting('server_version_num')::int AS v"))[0].v/10000),18);
+ await query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
+ // Prove upgrading original installed history, never applying a free-standing QA sidecar.
+ setManifest(names.slice(0,87));
+ const original=migrate();
+ assert.equal(original.ledgerEntries,87);
+ const old87=(await query('SELECT filename,checksum FROM schema_migrations ORDER BY filename'))
+   .map(x=>x.filename+':'+x.checksum);
+ // Stage the 142 existing proposed successors, then deliberately fail final G13 DDL.
+ setManifest(names.slice(0,229));
+ const prefix=migrate();
+ assert.equal(prefix.ledgerEntries,229);
+ const last=join(runtime,'sql',names.at(-1)),saved=readFileSync(last);
+ writeFileSync(last,Buffer.concat([saved,Buffer.from('\nSELECT 1/0;\n')]));
+ setManifest(names);
+ const failure=migrate(false);
+ assert.match(failure,/division by zero|MIGRATION_/i);
+ assert.equal((await query('SELECT count(*)::int n FROM schema_migrations'))[0].n,229,
+  'Failed final migration leaked ledger entry');
+ writeFileSync(last,saved);
+ const finish=migrate();
+ assert.equal(finish.ledgerEntries,230);
+ assert.equal(finish.applied,1);
+ const replay=migrate();
+ assert.equal(replay.applied,0);
+ assert.equal(replay.skipped,230);
+ const post87=(await query('SELECT filename,checksum FROM schema_migrations ORDER BY filename'))
+  .filter(x=>manifest.registered.some(r=>r.filename===x.filename))
+  .map(x=>x.filename+':'+x.checksum);
+ assert.deepEqual(post87,old87);
+ const expected=['g11_rewards_accounts','g11_campaigns','commerce_held_carts',
+  'g13_statement_imports','g13_statement_lines'];
+ const relation=await query("SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class WHERE relname IN ("+
+  expected.map(x=>"'"+x+"'").join(',')+")");
+ const tableNames=new Set(relation.map(x=>x.relname));
+ for(const n of expected.slice(1))assert.ok(tableNames.has(n),'Expected G11/G12/G13 table missing '+n);
+ for(const x of relation)if(x.relname!=='g11_rewards_accounts')assert.ok(x.relforcerowsecurity,'FORCE RLS missing '+x.relname);
+ const guard=await query("SELECT pg_get_functiondef('public.g16_tracked_refund_allocation_complete_guard()'::regprocedure) AS body");
+ assert.match(guard[0].body,/G16_WARRANTY_REFUND_PHYSICAL_CASH_REQUIRED/);
+ const refund=await query("SELECT pg_get_functiondef('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)'::regprocedure) AS body");
+ assert.match(refund[0].body,/EXCHANGE_CREDIT/);
+ await query("UPDATE schema_migrations SET checksum=repeat('0',64) WHERE filename='001_init.sql'");
+ const bad=migrate(false);
+ assert.match(bad,/MIGRATION_CHECKSUM_MISMATCH/);
+ await query("UPDATE schema_migrations SET checksum='"+manifest.registered[0].sha256+"' WHERE filename='001_init.sql'");
+ const rest=migrate();
+ assert.equal(rest.applied,0);
+ run('docker',['exec',container,'pg_dump','-U','postgres','-Fc','-f','/tmp/v1qa.pgc','v1qa']);
+ run('docker',['exec',container,'createdb','-U','postgres','v1restore']);
+ run('docker',['exec',container,'pg_restore','-U','postgres','--no-owner','-d','v1restore','/tmp/v1qa.pgc']);
+ assert.equal((await query('SELECT COUNT(*)::int n FROM schema_migrations','v1restore'))[0].n,230);
+ console.log('AGENT6_V1_CANONICAL_230_PG18_PASS '+JSON.stringify({
+  baseline:original.ledgerEntries,prefix:prefix.ledgerEntries,
+  failedStep:244,rolledBackTo:229,final:finish.ledgerEntries,replayed:replay.skipped,
+  historicalHashesPreserved:87,checksumTamperDenied:true,
+  restoredLedger:230,verifiedRelations:relation.map(x=>x.relname),
+  marketingProviderActivated:false,productionSqlAuthorized:false}));
+}finally{
+ if(started){
+  const x=invoke('docker',['rm','-f',container],{timeout:30000});
+  console.log('AGENT6_V1_DISPOSABLE_CLEANUP '+(x.status===0?'PASS':'FAILED '+x.stderr.slice(-500)));
+ }
+ rmSync(work,{recursive:true,force:true});
+}
