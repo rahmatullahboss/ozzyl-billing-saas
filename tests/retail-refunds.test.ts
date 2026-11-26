@@ -53,6 +53,12 @@ class FakeFinancialTx {
     if(sql.includes('FROM invoice_lines l JOIN stock_movements m')){
       return result([{id:lineId,product_id:productId,delta_pieces:'-2',movement_id:saleMovementId}]);
     }
+    // Model an installed serial schema with no historical custody for this ordinary retail invoice.
+    if(sql==="SELECT to_regclass('public.electronics_serial_units') IS NOT NULL AS ready")return result([{ready:true}]);
+    if(sql.startsWith('SELECT 1 FROM electronics_serial_units u')){
+      assert.deepEqual(args,[shop,invoiceId,['ALLOCATED','DELIVERED'],null]);
+      return result();
+    }
     if(sql.startsWith('SELECT stock_on_hand::text'))return result([{stock_on_hand:String(this.stock)}]);
     if(sql.startsWith('UPDATE catalog_products SET stock_on_hand')){this.stock=Number(args[2]);return result();}
     if(sql.startsWith('INSERT INTO stock_movements')){this.stockRestoreCount++;return result();}
