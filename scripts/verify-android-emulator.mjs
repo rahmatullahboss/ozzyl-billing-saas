@@ -52,6 +52,8 @@ command(adb,['-s',device,'shell','am','force-stop','com.ozzyl.billing.test']);
 checkedInstrumentation('OzzylCookiePersistenceTest#persistedAfterRestart');
 checkedInstrumentation('OzzylNativeSessionTransportTest#loginCookieMeLogoutAndExpiredSessionDoNotLeakTokens');
 checkedInstrumentation('OzzylNativeShareTest#privateCachePdfHasGrantableUri');
+checkedInstrumentation('OzzylUsbHostSmokeTest#usbHostManifestAndTransportAreAvailable');
+checkedInstrumentation('OzzylUsbHostSmokeTest#bundledWebviewCallsNativeUsbDiscoveryWithoutAnAttachedPrinter');
 checkedInstrumentation('OzzylCameraActivityTest#nativeCameraIsAboveProductListWithoutSoftwareKeyboard');
 checkedInstrumentation('OzzylStartupUiTest#renderedLoginScreenAndPublicApiAreUsable');
 checkedInstrumentation('OzzylGuestInvoiceUiTest#guestEditorDraftSurvivesWebviewRestartWithoutLogin');

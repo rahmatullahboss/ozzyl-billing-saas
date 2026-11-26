@@ -241,6 +241,7 @@ export function InstantPrintWorkspace({shopId,shopName}:{shopId:string;shopName:
         {thermal&&hasNativeClassicPrinter()&&ticket&&<NativeClassicPrinterControls
           paper={paper as 'POS58'|'POS80'} language={language}
           renderCanvas={()=>renderInstantTicketCanvas(ticket,paper as 'POS58'|'POS80')}
+          printIdentity={JSON.stringify([shopId,ticket,paper])}
         />}
         <p className="instant-print-compat"><FileText size={14}/>{hasNativeClassicPrinter()
           ?(language==='bn'?'Android: আগেই পেয়ার করা Classic SPP ESC/POS প্রিন্টার। বাস্তব হার্ডওয়্যার যাচাই এখনো বাকি।':'Android: paired Classic SPP ESC/POS printer. Physical device acceptance remains pending.')

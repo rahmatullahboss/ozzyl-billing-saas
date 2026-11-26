@@ -6,11 +6,12 @@ import {connectClassicPrinter,disconnectClassicPrinter,listPairedClassicPrinters
   classicReceiptPrintKey,requiresClassicReprintConfirmation,type PairedClassicPrinter} from './native-classic-printer.js';
 import {storedReceiptCutMode,saveReceiptCutMode} from './receipt-cut-settings.js';
 import type {ReceiptCutMode} from './thermal-receipt.js';
+import {NativeUsbPrinterControls} from './NativeUsbPrinterControls.js';
 
-export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,language='bn',ready=true}:{
+export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,language='bn',ready=true,printIdentity}:{
   bill?:PrintableInvoice;paper:'POS58'|'POS80';template?:ReceiptTemplate;
   renderCanvas?:()=>Promise<HTMLCanvasElement>;
-  language?:'bn'|'en';ready?:boolean;
+  language?:'bn'|'en';ready?:boolean;printIdentity?:string;
 }){
   const en=language==='en';
   const [printers,setPrinters]=useState<PairedClassicPrinter[]>([]);
@@ -55,7 +56,7 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
       }
     });
   }
-  return <section className="ble-receipt-panel" aria-label={en?'Android Bluetooth Classic POS printer':'Android Bluetooth Classic POS প্রিন্টার'}>
+  return <><section className="ble-receipt-panel" aria-label={en?'Android Bluetooth Classic POS printer':'Android Bluetooth Classic POS প্রিন্টার'}>
     <div className="ble-panel-heading"><Bluetooth size={19}/><div><strong>{en?'Android Bluetooth Classic printer':'Android Bluetooth Classic প্রিন্টার'}</strong><small>Paired SPP / ESC-POS · {paper==='POS58'?'58mm':'80mm'}</small></div></div>
     <div className="ble-panel-status">
       <span className={connection?'ble-status online':'ble-status'}><span/>{connection?(en?'Connected: ':'কানেক্টেড: ')+connection.name:en?'Printer not connected':'প্রিন্টার কানেক্ট করা নেই'}</span>
@@ -108,5 +109,5 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
     {status&&<p className="ble-message" role="status"><CheckCircle2 size={15}/>{status}</p>}
     {error&&<p className="ble-error" role="alert">{error}</p>}
     <p className="ble-instructions"><ShieldCheck size={14}/>{en?'Only previously paired Bluetooth Classic SPP/ESC-POS printers. Not for BLE, USB or proprietary printers. Failed jobs are never resent automatically.':'শুধু আগে থেকে paired Bluetooth Classic SPP/ESC-POS প্রিন্টার। BLE, USB বা proprietary প্রিন্টারের জন্য এই adapter নয়। ব্যর্থ হলে স্বয়ংক্রিয়ভাবে পুনরায় পাঠানো হয় না।'}</p>
-  </section>;
+  </section><NativeUsbPrinterControls bill={bill} paper={paper} template={template} renderCanvas={renderCanvas} language={language} ready={ready} printIdentity={printIdentity}/></>;
 }
