@@ -23,7 +23,8 @@ try{
   }
   for(const file of [
     'agent09l_rewards_unreserved.sql',
-    'agent09l_pricing_unreserved.sql'
+    'agent09l_pricing_unreserved.sql',
+    'g11_coupon_eligibility_unreserved.sql'
   ]){
     try{await db.query(await readFile(new URL('../sql/candidates/'+file,import.meta.url),'utf8'));}
     catch(error){throw Error('A00_REAL_HTTP_UNREGISTERED_CANDIDATE_'+file+': '+String(error));}
@@ -47,6 +48,26 @@ try{
     await db.query('CREATE ROLE '+login+' LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION');
     await db.query('GRANT '+group+' TO '+login+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
   }
+  // Coupon checkout uses a separate least-privilege QA login, not ozzyl_app.
+  // It can inherit exactly app + coupon writer, with no SET ROLE or ADMIN.
+  await db.query(`CREATE ROLE ozzyl_coupon_09l_qa LOGIN INHERIT
+    NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+  await db.query(`GRANT ozzyl_app TO ozzyl_coupon_09l_qa
+    WITH INHERIT TRUE, SET FALSE, ADMIN FALSE`);
+  await db.query(`GRANT ozzyl_coupon_writer TO ozzyl_coupon_09l_qa
+    WITH INHERIT TRUE, SET FALSE, ADMIN FALSE`);
+  const couponAcl=await db.query(`SELECT
+    pg_has_role('ozzyl_coupon_09l_qa','ozzyl_app','USAGE') AS app,
+    pg_has_role('ozzyl_coupon_09l_qa','ozzyl_coupon_writer','USAGE') AS writer,
+    (SELECT COUNT(*)::int FROM pg_auth_members m
+      JOIN pg_roles r ON r.oid=m.member
+      WHERE r.rolname='ozzyl_coupon_09l_qa') AS roles,
+    has_table_privilege('ozzyl_app','g11_coupon_offer_scopes','SELECT') AS generic_scope,
+    has_table_privilege('ozzyl_coupon_writer','g11_coupon_offer_scopes','SELECT') AS scoped_read,
+    has_table_privilege('ozzyl_coupon_writer','g11_coupon_offer_scopes','UPDATE') AS unsafe_update`);
+  const c=couponAcl.rows[0];
+  if(!c.app||!c.writer||c.roles!==2||c.generic_scope||!c.scoped_read||c.unsafe_update)
+    throw Error('A00_REAL_HTTP_COUPON_ROLE_SCOPE_INVALID');
   const audit=await db.query(`SELECT
     pg_has_role('ozzyl_app','ozzyl_auth_control_writer','MEMBER') AS app_control,
     pg_has_role('ozzyl_app','ozzyl_auth_session_writer','MEMBER') AS app_session,
@@ -58,10 +79,11 @@ try{
   console.log(JSON.stringify({
     status:'A00_REAL_HTTP_DISPOSABLE_SCHEMA_PASS',
     canonicalMigrations:MIGRATION_FILES.length,
-    loyaltyCandidates:2,unregisteredAuthDeleteCandidate:true,
+    g11UnnumberedCandidates:3,unregisteredAuthDeleteCandidate:true,
     genericSessionInsertDenied:true,genericSessionDeleteDenied:true,
     trustedSessionDeletePreserved:true,
-    controlRole:true,sessionRole:true,
+    controlRole:true,sessionRole:true,restrictedCouponWriter:true,
+    genericCouponScopeReadDenied:true,couponScopeUpdateDenied:true,
     appPrivilegeEscalation:false,productionMutated:false
   }));
 }finally{

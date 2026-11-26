@@ -27,8 +27,11 @@ export async function readG11CouponScopeTx(
   tx:Tx,shopId:string,offerId:string
 ):Promise<G11CouponScope>{
   if(!ready())return G11_ALL_ITEMS_SCOPE;
+  // Caller of a mutation/quote already serializes on the parent offer row.
+  // This read must not acquire a row lock: PostgreSQL FOR SHARE requires
+  // UPDATE privilege, intentionally denied on immutable scope metadata.
   const r=await tx.query(`SELECT scope_mode,season_code,season_starts_at,season_ends_at
-    FROM g11_coupon_offer_scopes WHERE shop_id=$1 AND offer_id=$2 FOR SHARE`,[shopId,offerId]);
+    FROM g11_coupon_offer_scopes WHERE shop_id=$1 AND offer_id=$2`,[shopId,offerId]);
   if(!r.rows[0])return G11_ALL_ITEMS_SCOPE;
   // PoolClient is a single transaction connection; never multiplex its queries.
   const products=await tx.query(`SELECT product_id FROM g11_coupon_scope_products
