@@ -1525,13 +1525,19 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(body.loyaltyRedeemPoints&&body.loyaltyPricingMode!=='POINTS')
       bad('LOYALTY_POINTS_MODE_REQUIRED','পয়েন্ট রিডিম মোড নির্বাচন করুন',422);
     const bundleRequested=body.lines.some(line=>line.bundleRecipeId!==undefined);
-    if(bundleRequested&&(body.discount||loyaltySelected))
-      bad('BUNDLE_PRICE_COMBINATION_PENDING','Bundle-এর সঙ্গে Manual Discount/Loyalty এখনও একসঙ্গে নয়',422);
+    // Bundle components and money are expanded and repriced inside the
+    // original checkout transaction. An ordinary manual discount or points
+    // redemption applies to that verified total, not the browser placeholder.
+    // Tier/wholesale unit price overrides still require a distinct approved
+    // component-level pricing contract and must remain fail-closed.
+    if(bundleRequested&&(body.loyaltyPricingMode==='TIER'||body.loyaltyPricingMode==='WHOLESALE'))
+      bad('BUNDLE_MEMBER_UNIT_PRICE_CONFLICT','Bundle-এর সঙ্গে সদস্য/পাইকারি ইউনিট মূল্য একসঙ্গে নয়',422);
     const saveRequested=body.lines.some(line=>line.saveToCatalog===true);
     if(body.lines.some(l=>l.sellingUnitId&&(l.saveToCatalog||!l.productId)))
       bad('SELLING_UNIT_PRODUCT_REQUIRED','বিক্রয় ইউনিটের জন্য ক্যাটালগ পণ্য প্রয়োজন',422);
-    if(body.lines.some(l=>l.sellingUnitId)&&body.loyaltyPricingMode)
-      bad('SELLING_UNIT_LOYALTY_CONFLICT','সদস্য মূল্যের সঙ্গে প্যাকেজ মূল্য একসঙ্গে নয়',422);
+    if(body.lines.some(l=>l.sellingUnitId)&&
+      (body.loyaltyPricingMode==='TIER'||body.loyaltyPricingMode==='WHOLESALE'))
+      bad('SELLING_UNIT_LOYALTY_CONFLICT','সদস্য/পাইকারি মূল্য ও ইউনিট মূল্য একসঙ্গে নয়',422);
     if(saveRequested&&actor.role!=='OWNER')
       bad('CATALOG_SAVE_OWNER_ONLY','শুধু দোকানের মালিক বিলের সঙ্গে নতুন পণ্য সেভ করতে পারবেন',403);
     if(body.lines.some(line=>line.saveToCatalog&&(line.productId||line.description.length>160)))

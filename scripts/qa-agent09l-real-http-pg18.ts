@@ -28,6 +28,14 @@ process.env.EMAIL_PROVIDER='smtp';
 process.env.G11_LOYALTY_SCHEMA_PRESENT='true';
 process.env.G11_LOYALTY_MANAGEMENT_ENABLED='true';
 process.env.G11_LOYALTY_POSTING_ENABLED='true';
+// Only disposable QA has reviewed coupon 065 + scope sidecar and its separate
+// least-privilege dual-role login. Never enable these outside this harness.
+process.env.G11_COUPON_LEDGER_PRESENT='true';
+process.env.G11_COUPON_POSTING_ENABLED='true';
+process.env.G11_COUPON_MANAGEMENT_ENABLED='true';
+process.env.G11_COUPON_ELIGIBILITY_SCHEMA_PRESENT='true';
+process.env.G11_COUPON_CHECKOUT_DATABASE_URL=target('ozzyl_coupon_09l_qa');
+process.env.G11_COUPON065_LOCAL_ONLY='YES';
 process.env.AUTH061_LOCAL_ONLY='YES';
 process.env.AUTH062_LOCAL_ONLY='YES';
 
@@ -326,6 +334,203 @@ try{
   assert.equal(forgedPrice.status,409,JSON.stringify(forgedPrice.json));
   pass('wholesale price server authority, forged client price denied');
 
+  // All G11/MUS finance combinations post through the EXISTING single bill
+  // writer. Exclusive programs (coupon vs points/tier/manual) remain denied.
+  const bundleX=must(await send('POST',`/api/shops/${A.shopId}/products`,{
+    name:'Agent09L bundle soap '+tag,sku:'G11BXA'+tag,
+    unitPriceMinor:1500,active:true,trackStock:true,initialStockPieces:80
+  },A.cookie),201,'mixed checkout product A').id as string;
+  const bundleY=must(await send('POST',`/api/shops/${A.shopId}/products`,{
+    name:'Agent09L bundle candy '+tag,sku:'G11BXB'+tag,
+    unitPriceMinor:1000,active:true,trackStock:true,initialStockPieces:20
+  },A.cookie),201,'mixed checkout product B').id as string;
+  const sellBox=must(await send('POST',
+    `/api/shops/${A.shopId}/retail/products/${bundleX}/selling-units`,{
+    code:'BOX',label:'Box',baseUnitsPerUnit:'12',retailPriceMinor:'13000',
+    wholesalePriceMinor:null,wholesaleMinQuantity:null,parentCode:'PCS',
+    barcode:'G11BOX'+tag,active:true
+  },A.cookie),201,'mixed checkout BOX').unit.id as string;
+  const defaultY=(await scopedTx(A.shopId,async tx=>
+    (await tx.query('SELECT id FROM product_selling_units WHERE shop_id=$1 AND product_id=$2 AND is_default',
+      [A.shopId,bundleY])).rows[0]?.id as string,
+    {isolation:'REPEATABLE READ',readOnly:true}));
+  assert.ok(defaultY,'default selling unit must exist for bundle component');
+  const recipe=must(await send('POST',`/api/shops/${A.shopId}/mixed-bundles`,{
+    name:'Agent09L tracked mixed bundle '+tag,kind:'FIXED',unitPriceMinor:14500,
+    components:[
+      {productId:bundleX,sellingUnitId:sellBox,quantityPerBundle:'1',
+        allocatedPriceMinorPerBundle:13000},
+      {productId:bundleY,sellingUnitId:defaultY,quantityPerBundle:'2',
+        allocatedPriceMinorPerBundle:1500}
+    ],reason:'G11/MUS QA owner controlled bundle'
+  },A.cookie,randomUUID()),201,'mixed bundle creation');
+  const bundleLine={description:'Agent09L tracked mixed bundle '+tag,
+    quantity:'1',unitPriceMinor:14500,bundleRecipeId:recipe.id,
+    bundleRecipeVersion:recipe.version,bundleQuantity:'1'};
+  const stock=async()=>scopedTx(A.shopId,async tx=>
+    (await tx.query('SELECT id,stock_on_hand::text AS pieces FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[]) ORDER BY id',
+      [A.shopId,[bundleX,bundleY]])).rows,
+    {isolation:'REPEATABLE READ',readOnly:true});
+  const stockStart=await stock();
+  assert.deepEqual(stockStart.map(x=>x.pieces).sort(),['20','80']);
+  const manualBundle=must(await purchase(A,buyer,14500,{
+    lines:[bundleLine],discount:{mode:'FIXED',amountMinor:500}
+  },14000),201,'bundle with manual discount canonical POST');
+  assert.equal(manualBundle.totalMinor,14000);
+  assert.equal((await invoiceEvidence(A.shopId,manualBundle.id)).discount_minor,'500');
+  const bundleRefund=must(await send('POST',
+    `/api/shops/${A.shopId}/bills/${manualBundle.id}/refund`,{
+      confirmed:true,reason:'G11 combo fixture inspected full return',
+      method:'CASH',expectedAmountMinor:14000
+    },A.cookie,randomUUID()),201,'bundle discounted full refund');
+  assert.ok(bundleRefund,'original refund writer response');
+  assert.deepEqual(await stock(),stockStart,'refund restores exact original component stock');
+  pass('real HTTP bundle + manual discount + original refund + stock conservation');
+
+  const pointsBundle=await purchase(A,buyer,14500,{
+    lines:[bundleLine],loyaltyPricingMode:'POINTS',loyaltyRedeemPoints:'10'
+  },13500);
+  const pointsBundleBody=must(pointsBundle,201,'bundle with points canonical POST');
+  assert.equal(pointsBundleBody.loyalty.pointsRedeemed,'10');
+  assert.equal(pointsBundleBody.loyalty.pointsEarned,'135');
+  assert.equal((await invoiceEvidence(A.shopId,pointsBundleBody.id)).discount_minor,'1000');
+  const pointsBundleReplay=must(await send('POST',
+    `/api/shops/${A.shopId}/bills`,
+    pointsBundle.payload,A.cookie,pointsBundle.idempotencyKey),200,
+    'points bundle exact same request replay');
+  assert.equal(pointsBundleReplay.replayed,true);
+  assert.equal(pointsBundleReplay.id,pointsBundleBody.id);
+  pass('real HTTP bundle + points earn/redeem + single invoice/stock/idempotency');
+
+  const unitPoints=await purchase(A,buyer,13000,{
+    lines:[{description:'Agent09L bundle soap '+tag,
+      quantity:'1',unitPriceMinor:13000,productId:bundleX,
+      sellingUnitId:sellBox,sellingPriceMode:'RETAIL'}],
+    loyaltyPricingMode:'POINTS',loyaltyRedeemPoints:'5'
+  },12500);
+  const unitBody=must(unitPoints,201,'MUS selected unit with loyalty points POST');
+  assert.equal(unitBody.totalMinor,12500);
+  assert.equal(unitBody.loyalty.pointsRedeemed,'5');
+  const remaining=await stock();
+  const xCurrent=remaining.find(x=>x.id===bundleX);
+  assert.equal(xCurrent?.pieces,'56','both original bundle and 12-piece BOX debit exactly');
+  pass('real HTTP selected selling unit + loyalty points + physical stock');
+
+  const couponWithPoints=await purchase(A,buyer,10000,{
+    couponCode:'EXCLUSIVE09L',loyaltyPricingMode:'POINTS',loyaltyRedeemPoints:'1'
+  },9900);
+  assert.equal(couponWithPoints.status,422);
+  pass('cross-program coupon and loyalty points cannot stack or mutate stock');
+
+  // Coupon posting uses the reviewed *restricted dual-role* writer only in
+  // disposable QA. Scope is frozen before a single canonical invoice is posted.
+  const couponCode=('G11MIX'+tag).toUpperCase();
+  const couponDraft=must(await send('POST',
+    `/api/shops/${A.shopId}/g11/coupons`,{
+      code:couponCode,discountMode:'PERCENT_BPS',discountValue:'2500',
+      minimumSubtotalMinor:'0',maximumCouponDiscountMinor:null,
+      startsAt:new Date(Date.now()-3600_000).toISOString(),
+      endsAt:new Date(Date.now()+86400_000).toISOString(),
+      campaignUseLimit:'4',customerUseLimit:'2'
+    },A.cookie),201,'owner draft targeted coupon');
+  const couponOfferId=couponDraft.offer.id as string;
+  must(await send('PUT',
+    `/api/shops/${A.shopId}/g11/coupons/${couponOfferId}/scope`,{
+      mode:'PRODUCT',productIds:[bundleX],categoryIds:[],
+      seasonCode:null,seasonStartsAt:null,seasonEndsAt:null
+    },A.cookie),200,'owner product target before activation');
+  must(await send('POST',
+    `/api/shops/${A.shopId}/g11/coupons/${couponOfferId}/activate`,
+    {},A.cookie),200,'owner coupon activation');
+  const forbiddenEdit=await send('PUT',
+    `/api/shops/${A.shopId}/g11/coupons/${couponOfferId}/scope`,{
+      mode:'ALL',productIds:[],categoryIds:[],seasonCode:null,
+      seasonStartsAt:null,seasonEndsAt:null
+    },A.cookie);
+  assert.equal(forbiddenEdit.status,409,'coupon scope immutable after activation');
+  assert.equal((await send('GET',
+    `/api/shops/${A.shopId}/g11/coupons/${couponOfferId}/scope`,
+    undefined,B.cookie)).status,403,'foreign owner cannot inspect coupon scope');
+  pass('real HTTP owner immutable coupon activation and two-shop scope denial');
+
+  const bundleCoupon=await purchase(A,buyer,14500,{
+    lines:[bundleLine],couponCode
+  },11250);
+  const couponBody=must(bundleCoupon,201,'product scoped coupon on mixed bundle');
+  assert.equal(couponBody.totalMinor,11250);
+  const couponSaved=await invoiceEvidence(A.shopId,couponBody.id);
+  assert.equal(couponSaved.discount_minor,'3250');
+  assert.equal(couponSaved.point_events,0,'coupon sale does not double-earn loyalty');
+  const redeemedCoupon=await scopedTx(A.shopId,async tx=>
+    (await tx.query('SELECT count(*)::int AS n,COALESCE(sum(discount_minor),0)::text AS total FROM g11_coupon_redemptions WHERE shop_id=$1 AND invoice_id=$2',
+      [A.shopId,couponBody.id])).rows[0],{isolation:'REPEATABLE READ',readOnly:true});
+  assert.equal(redeemedCoupon.n,1);assert.equal(redeemedCoupon.total,'3250');
+  const couponReplay=must(await send('POST',
+    `/api/shops/${A.shopId}/bills`,bundleCoupon.payload,
+    A.cookie,bundleCoupon.idempotencyKey),200,'coupon bundle exact replay');
+  assert.equal(couponReplay.replayed,true);
+  assert.equal(couponReplay.id,couponBody.id);
+  pass('real HTTP scoped coupon + expanded bundle + exact invoice/payments/ledger/replay');
+
+  const couponRefundKey=randomUUID();
+  const couponRefundBody={confirmed:true,
+    reason:'G11 product coupon QA inspected return',
+    method:'CASH',expectedAmountMinor:11250};
+  const couponRefund=must(await send('POST',
+    `/api/shops/${A.shopId}/bills/${couponBody.id}/refund`,couponRefundBody,
+    A.cookie,couponRefundKey),201,'coupon bundle original full refund');
+  assert.ok(couponRefund);
+  const couponRefundReplay=must(await send('POST',
+    `/api/shops/${A.shopId}/bills/${couponBody.id}/refund`,couponRefundBody,
+    A.cookie,couponRefundKey),200,'coupon refund idempotency replay');
+  assert.ok(couponRefundReplay);
+  const reversal=await scopedTx(A.shopId,async tx=>
+    (await tx.query('SELECT count(*)::int AS n,COALESCE(sum(credited_minor),0)::text AS total FROM g11_coupon_reversals WHERE shop_id=$1 AND invoice_id=$2',
+      [A.shopId,couponBody.id])).rows[0],{isolation:'REPEATABLE READ',readOnly:true});
+  assert.equal(reversal.n,1);assert.equal(reversal.total,'3250');
+  const reduced=await stock();
+  assert.equal(reduced.find(x=>x.id===bundleX)?.pieces,'56');
+  assert.equal(reduced.find(x=>x.id===bundleY)?.pieces,'18');
+  pass('real HTTP coupon refund compensates full immutable discount and original stock');
+
+  const boxCoupon=await purchase(A,buyer,13000,{
+    lines:[{description:'Agent09L bundle soap '+tag,
+      quantity:'1',unitPriceMinor:13000,productId:bundleX,
+      sellingUnitId:sellBox,sellingPriceMode:'RETAIL'}],
+    couponCode
+  },9750);
+  const boxCouponBody=must(boxCoupon,201,'coupon against selected selling unit');
+  assert.equal(boxCouponBody.totalMinor,9750);
+  assert.equal((await invoiceEvidence(A.shopId,boxCouponBody.id)).discount_minor,'3250');
+  pass('real HTTP canonical selected BOX + targeted coupon exact price and stock');
+
+  // Terminal reversals use the original refund writer, not a separate
+  // rewards/stock/discount sidecar. Reverse all three money programs and
+  // prove physical bundle components are restored exactly to opening.
+  for(const [invoiceId,paid] of [
+    [pointsBundleBody.id,13500],[unitBody.id,12500],[boxCouponBody.id,9750]
+  ] as Array<[string,number]>){
+    must(await send('POST',`/api/shops/${A.shopId}/bills/${invoiceId}/refund`,{
+      confirmed:true,reason:'G11 mixed checkout final original return',
+      method:'CASH',expectedAmountMinor:paid
+    },A.cookie,randomUUID()),201,'mixed checkout original terminal refund');
+    assert.equal((await invoiceEvidence(A.shopId,invoiceId)).status,'REFUNDED');
+  }
+  assert.deepEqual(await stock(),stockStart,'all paid mixed invoice refunds restore exact stock');
+  const buyerHistory=(await view(A,buyer)).history as Array<{kind:string;invoiceId:string}>;
+  for(const invoiceId of [pointsBundleBody.id,unitBody.id]){
+    assert.equal(buyerHistory.filter(e=>e.kind==='REVERSE_EARN'&&e.invoiceId===invoiceId).length,1);
+    assert.ok(buyerHistory.some(e=>e.kind==='RESTORE_REDEEM'&&e.invoiceId===invoiceId));
+  }
+  const couponUnitReversal=await scopedTx(A.shopId,async tx=>
+    (await tx.query('SELECT count(*)::int AS n,COALESCE(sum(credited_minor),0)::text AS total FROM g11_coupon_reversals WHERE shop_id=$1 AND invoice_id=$2',
+      [A.shopId,boxCouponBody.id])).rows[0],{isolation:'REPEATABLE READ',readOnly:true});
+  assert.equal(couponUnitReversal.n,1);
+  assert.equal(couponUnitReversal.total,'3250');
+  pass('real HTTP terminal refund restores redeemed points, reverses earn/coupon and conserves all physical stock');
+
+
+
   // Genuine HTTP expiry behavior with a controlled time-travel fixture.
   // The immutable trigger is briefly disabled ONLY in this disposable QA DB
   // to age an existing legitimate earned lot; re-enabled before any HTTP use.
@@ -382,4 +587,6 @@ try{
   await pool.end();
   await closeAuthControlPoolForLocalQa();
   await closeAuthSessionWriterForLocalQa();
+  const {closeG11CouponPoolForLocalQa}=await import('../src/g11-coupon-checkout-db.js');
+  await closeG11CouponPoolForLocalQa();
 }
