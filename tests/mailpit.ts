@@ -1,5 +1,8 @@
 // Tests use the loopback-only Mailpit mailbox and synthetic .invalid addresses.
-const base = 'http://127.0.0.1:55493';
+const port = process.env.OZZYL_QA_MAILPIT_HTTP_PORT??'55493';
+if(!/^[1-9][0-9]{1,4}$/.test(port)||Number(port)>65535)
+  throw new Error('QA_MAILPIT_LOOPBACK_PORT_INVALID');
+const base = 'http://127.0.0.1:'+port;
 export async function mailLink(email:string,action:'verify'|'invite'|'reset'):Promise<string> {
   if(!email.endsWith('@example.invalid'))throw new Error('Mailpit lookup is only allowed for QA addresses');
   const prefix='#'+action+'=';

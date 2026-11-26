@@ -10,15 +10,21 @@ if(config.production||process.env.NODE_ENV==='production'||
   owner.username!=='ozzyl_owner'||app.username!=='ozzyl_app'||
   owner.pathname!=='/ozzyl_billing'||app.pathname!=='/ozzyl_billing')
   throw Error('REFUSE_NON_DISPOSABLE_POSTGRES');
-const name='ozzyl_a00_ri57_'+randomBytes(8).toString('hex');
+const tag=randomBytes(8).toString('hex');
+const name='ozzyl_a00_ri57_'+tag;
+const consentLogin='ozzyl_agent5_consent_'+tag;
+const consentPassword=randomBytes(24).toString('hex');
 const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
 const runtime=new URL(app),qaOwner=new URL(owner);
 runtime.pathname=qaOwner.pathname='/'+name;
+const consentUrl=new URL(qaOwner);
+consentUrl.username=consentLogin;
+consentUrl.password=consentPassword;
 const env={...process.env,NODE_ENV:'test',DATABASE_URL:runtime.toString(),
   DATABASE_OWNER_URL:qaOwner.toString(),DATABASE_APP_PASSWORD:config.appPassword,
-  A00_RI57_REAL_PG:'1'};
+  CONSENT_WRITER_DATABASE_URL:consentUrl.toString(),A00_RI57_REAL_PG:'1'};
 const admin=new pg.Client({connectionString:adminUrl.toString()});
-let created=false;
+let created=false,consentCreated=false;
 function exec(label,command,args,timeout=80000){
   const x=spawnSync(command,args,{env,cwd:process.cwd(),timeout,
     encoding:'utf8',maxBuffer:18*1024*1024});
@@ -36,6 +42,11 @@ try{
   await admin.query('CREATE DATABASE "'+name+'"');created=true;
   exec('FRESH_MIGRATION','npm',['run','db:migrate']);
   exec('REPLAY_MIGRATION','npm',['run','db:migrate']);
+  const privilege=await admin.query(`SELECT rolcanlogin FROM pg_roles WHERE rolname='ozzyl_consent_writer'`);
+  if(privilege.rowCount!==1||privilege.rows[0].rolcanlogin)throw Error('RESTRICTED_CONSENT_WRITER_ROLE_NOT_READY');
+  await admin.query('CREATE ROLE '+consentLogin+" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '"+consentPassword+"'");
+  consentCreated=true;
+  await admin.query('GRANT ozzyl_consent_writer TO '+consentLogin+' WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
   exec('CORE_TESTS','node',['--import','tsx','--test',
     'tests/ri05-cogs-core.test.ts','tests/ri07-consent-core.test.ts',
     'tests/ri07-consent-routes.test.ts']);
@@ -46,5 +57,8 @@ finally{
   if(created)try{await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
     console.log('A00_RI05_RI07_DISPOSABLE_DATABASE_DROPPED');
   }catch(e){console.error('A00_RI05_RI07_CLEANUP_FAIL',String(e));process.exitCode=1;}
+  if(consentCreated)try{await admin.query('DROP ROLE '+consentLogin);
+    console.log('A00_RI05_RI07_RESTRICTED_LOGIN_DROPPED');
+  }catch(e){console.error('A00_RI05_RI07_ROLE_CLEANUP_FAIL',String(e));process.exitCode=1;}
   await admin.end().catch(()=>undefined);
 }

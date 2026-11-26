@@ -19,6 +19,7 @@ import pg from 'pg';
 
 const suite=process.argv[2];
 const nativeShard=/^native-([1-6])([ab])?$/.exec(suite??'');
+const r10Mode=/^r10-(browser|specialized)$/.test(suite??'');
 if(nativeShard?.[2]&&!['4','5','6'].includes(nativeShard[1]))
   throw Error('PARTITION_ONLY_SUPPORTED_FOR_SHARD_4_5_OR_6');
 const suites=Object.freeze({
@@ -33,12 +34,15 @@ const suites=Object.freeze({
   g02:['OZZYL_A00_G02_ONLY_QA','scripts/agent05-inventory-pg-qa.ts'],
   smartpack:['OZZYL_A00_SMARTPACK_QA','scripts/smart-pack-disposable-pg-qa.ts'],
   media:['OZZYL_A00_MEDIA_QA','scripts/verify-r02-private-media-qa.mjs'],
+  audit:['R06_REAL_DB','tests/retail-audit.test.ts'],
+  ri57:['A00_RI57_REAL_PG','scripts/verify-a00-ri05-ri07-qa.mjs'],
+  g13:['OZZYL_G13_EVIDENCE_ENABLED','scripts/verify-g13-isolated-qa.ts'],
   elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs'],
   'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs'],
   'skipped-acceptance':['OZZYL_A00_SKIPPED_ACCEPTANCE_QA','scripts/verify-weighted-stock-qa.mjs']
 });
-if(!Object.hasOwn(suites,suite)&&!nativeShard){
-  console.error('Use migration, capability, serial, sms, emi, storefront, margin, inventory, g02, smartpack, media, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
+if(!Object.hasOwn(suites,suite)&&!nativeShard&&!r10Mode){
+  console.error('Use migration, capability, serial, sms, emi, storefront, margin, inventory, g02, smartpack, media, audit, ri57, g13, r10-browser, r10-specialized, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
@@ -60,6 +64,7 @@ const appPassword=randomBytes(24).toString('hex');
 const port=55492;
 let started=false;
 let mailStarted=false;
+let r10MailHttpPort=0,r10MailSmtpPort=0;
 function exec(bin,args,timeout=35000){
   const r=spawnSync(bin,args,{encoding:'utf8',timeout,maxBuffer:4*1024*1024});
   if(r.error||r.status!==0)
@@ -112,17 +117,28 @@ try{
     try{await client.query("CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '"+appPassword+"'");}
     finally{await client.end();}
   }
-  if(nativeShard){
-    await assertFreePort(55493);
-    await assertFreePort(55494);
+  if(nativeShard||r10Mode){
+    if(nativeShard){await assertFreePort(55493);await assertFreePort(55494);}
     docker(['run','--detach','--rm','--pull=never','--name',qaMailName,
-      '--label',label,'--publish','127.0.0.1:55493:8025',
-      '--publish','127.0.0.1:55494:1025','--env','MP_MAX_MESSAGES=2500',
-      'axllent/mailpit:v1.30.4']);
+      '--label',label,
+      '--publish',nativeShard?'127.0.0.1:55493:8025':'127.0.0.1::8025',
+      '--publish',nativeShard?'127.0.0.1:55494:1025':'127.0.0.1::1025',
+      '--env','MP_MAX_MESSAGES=2500','axllent/mailpit:v1.30.4']);
     mailStarted=true;
     assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',qaMailName]),'electronics-disposable');
+    if(r10Mode){
+      const parsePort=(service)=>{
+        const binding=docker(['port',qaMailName,service]);
+        const match=/^127\.0\.0\.1:(\d+)$/.exec(binding);
+        assert.ok(match,'QA_MAILPIT_LOOPBACK_ONLY');
+        return Number(match[1]);
+      };
+      r10MailHttpPort=parsePort('8025/tcp');
+      r10MailSmtpPort=parsePort('1025/tcp');
+      assert.notEqual(r10MailHttpPort,r10MailSmtpPort);
+    }
   }
-  const [flag,path]=nativeShard ?
+  const [flag,path]=nativeShard||r10Mode ?
     ['OZZYL_RETAIL_NATIVE_QA_SHARD','scripts/verify-retail-qa.ts'] : suites[suite];
   const env={...process.env,
     NODE_ENV:'test',
@@ -142,11 +158,17 @@ try{
     OZZYL_POS_SMS_OUTBOX_ENABLED:'false',
     POS_SMS_LIVE_ENABLED:'false',
     ...(nativeShard?{SMTP_URL:'smtp://127.0.0.1:55494',SMTP_FROM:'QA <qa@example.invalid>',EMAIL_PROVIDER:'smtp'}:{}),
-    ...(nativeShard?{OZZYL_QA_PG_SOURCE_CONTAINER:name}:{}),
+    ...(r10Mode?{SMTP_URL:'smtp://127.0.0.1:'+r10MailSmtpPort,
+      SMTP_FROM:'QA <qa@example.invalid>',EMAIL_PROVIDER:'smtp',
+      OZZYL_QA_MAILPIT_HTTP_PORT:String(r10MailHttpPort)}:{}),
+    ...(nativeShard||r10Mode?{OZZYL_QA_PG_SOURCE_CONTAINER:name}:{}),
     ...(nativeShard?.[2]?{OZZYL_RETAIL_NATIVE_QA_PART:nativeShard[2].toUpperCase()}:{}),
-    [flag]:nativeShard ? nativeShard[1]+'/6' : suite==='emi'?'1':'YES',
+    ...(r10Mode?{OZZYL_RETAIL_NATIVE_QA_PART:'B',OZZYL_RETAIL_NATIVE_QA_FOCUS:'R10',
+      R10_BROWSER_QA:suite==='r10-browser'?'1':'0',
+      R10_SPECIALIZED_QA:suite==='r10-specialized'?'1':'0'}:{}),
+    [flag]:nativeShard ? nativeShard[1]+'/6' : r10Mode?'6/6':suite==='emi'?'1':suite==='audit'?'1':'YES',
     ORDER_AGENT01_QA_PORT:'55492'};
-  const args=(path.startsWith('scripts/')||suite==='elec06'||nativeShard)?
+  const args=(path.startsWith('scripts/')||suite==='elec06'||nativeShard||r10Mode)?
      ['--import','tsx',path]:['--import','tsx','--test',path];
   const result=spawnSync(process.execPath,args,{
     cwd:process.cwd(),env,encoding:'utf8',timeout:110000,
@@ -167,10 +189,14 @@ try{
       ' stderr='+String(result.stderr??'').slice(-400));
     process.exitCode=1;
   }else{
-    if(nativeShard){
+    if(nativeShard||r10Mode){
       assert.match(out,/ISOLATED RETAIL QA: PASS/,'Full isolated QA shard must complete');
       assert.match(out,/# pass [1-9]/,'Full QA must execute real tests');
       assert.match(out,/# fail 0/,'Full QA shard must have no failure');
+      if(r10Mode){
+        assert.match(out,/NATIVE QA SHARD 6\/6 — 1\/291 test files/);
+        console.log('AGENT5_R10_FOCUSED_'+(suite==='r10-browser'?'CHROMIUM':'SPECIALIZED')+'_PASS');
+      }
     }else if(suite==='android-real'){
       const resultLine=out.split('\n').find(line=>
         line.includes('"status":"ANDROID_REAL_FASTIFY_QA_PASS"'));
@@ -192,6 +218,14 @@ try{
       assert.deepEqual(totals,[4,1]);
       assert.deepEqual([...out.matchAll(/^# skipped (\d+)$/gm)].map(m=>Number(m[1])),[0,0]);
       assert.deepEqual([...out.matchAll(/^# fail (\d+)$/gm)].map(m=>Number(m[1])),[0,0]);
+    }else if(suite==='ri57'){
+      assert.match(out,/A00_RI05_RI07_PG18_PASS/);
+      assert.match(out,/A00_RI05_RI07_DISPOSABLE_DATABASE_DROPPED/);
+      console.log(out.split('\n').filter(line=>/A00_RI05_RI07|A00_REAL_DB|CORE_TESTS/.test(line)).join('\n'));
+    }else if(suite==='g13'){
+      assert.match(out,/G13 PG18 ISOLATED QA PASS/);
+      assert.match(out,/# fail 0/);
+      assert.match(out,/# skipped 0/);
     }else if(suite==='margin'){
       assert.match(out,/AGENT07_DISPOSABLE_PG18_ALL_PASS/);
       assert.match(out,/AGENT07_DISPOSABLE_PG18_DROPPED/);

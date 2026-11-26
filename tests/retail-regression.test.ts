@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import pg from 'pg';
 
 // These optional R10 suites launch further disposable databases. The native
-// 1/6 runner always points tests at a random ozzyl_r08_qa_* DB, never the
+// The 6/6 runner always points tests at a random ozzyl_r08_qa_* DB, never the
 // Docker container's default ozzyl_billing DB. Verify the labeled source
 // container before any nested database is created; do not weaken this to an
 // arbitrary localhost endpoint or accept a production-looking DB name.
@@ -19,7 +19,7 @@ async function requireR10NativeQaSource(){
     owner.username==='ozzyl_owner'&&app.username==='ozzyl_app'&&
     /^ozzyl-elec-pg18-[a-f0-9]{10}$/.test(container)&&
     process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA==='YES'&&
-    process.env.OZZYL_RETAIL_NATIVE_QA_SHARD==='1/6'&&
+    process.env.OZZYL_RETAIL_NATIVE_QA_SHARD==='6/6'&&
     process.env.OZZYL_INTEGRATION_QA==='1'&&
     process.env.NODE_ENV!=='production'&&!process.env.GITHUB_ACTIONS&&
     !config.production;

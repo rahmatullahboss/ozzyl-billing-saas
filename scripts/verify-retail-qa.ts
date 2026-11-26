@@ -96,6 +96,15 @@ async function main(){
         process.stdout.write('NATIVE QA '+shardText+'/'+part+
           ' disposable partition '+shardFiles.length+'/'+all+' files\n');
       }
+      // Agent5 focused R10 opt-ins use the actual sorted 6/6-B partition.
+      // Keep the original isolation, roles, migration and restore gates intact.
+      if(process.env.OZZYL_RETAIL_NATIVE_QA_FOCUS!==undefined){
+        if(process.env.OZZYL_RETAIL_NATIVE_QA_FOCUS!=='R10'||
+           shardText!=='6/6'||part!=='B'||
+           !shardFiles.includes('tests/retail-regression.test.ts'))
+          throw Error('R10_FOCUS_REQUIRES_NATIVE_6B_PARTITION');
+        shardFiles=['tests/retail-regression.test.ts'];
+      }
       if(!shardFiles.length)throw Error('Native QA shard contains no test files');
       process.stdout.write('NATIVE QA SHARD '+shardText+' — '+shardFiles.length+'/'+files.length+' test files; isolated DB\n');
     }
