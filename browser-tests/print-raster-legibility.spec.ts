@@ -1,7 +1,9 @@
 import {test,expect} from '@playwright/test';
 
 test('Android Classic photo receipts render legibly at actual printer-dot resolution',async({page})=>{
-  await page.goto('/login');
+  // Use the dedicated receipt-only harness; the login route can trigger
+  // unrelated API requests and cold Vite dependency optimization during QA.
+  await page.goto('/qa-thermal-single-source.html');
   const report=await page.evaluate(async()=>{
     const {renderThermalReceipt}=await import(/* @vite-ignore */ '/thermal-receipt.ts');
     const sample={
@@ -30,12 +32,15 @@ test('Android Classic photo receipts render legibly at actual printer-dot resolu
         finally{CanvasRenderingContext2D.prototype.fillText=origin;}
         const amounts=textFonts.filter(x=>x.text.includes('1,013.30'));
         const products=textFonts.filter(x=>x.text.includes('Brick'));
+        // 58mm receipts wrap a long name into multiple fillText calls. Assert
+        // every word survives in draw order rather than requiring one draw run.
+        const renderedText=textFonts.map(x=>x.text).join(' ');
         const r={
           paper,template,width:canvas.width,height:canvas.height,
           minItemSize:Math.min(...products.map(x=>x.size)),
           maxTotalSize:Math.max(...amounts.map(x=>x.size)),
-          customer:textFonts.some(x=>x.text.includes('Synthetic Customer')),
-          cashier:textFonts.some(x=>x.text.includes('QA Cashier')),
+          customer:renderedText.includes('Synthetic Customer Long Name'),
+          cashier:renderedText.includes('QA Cashier'),
           png:canvas.toDataURL('image/png')
         };
         records.push(r);
