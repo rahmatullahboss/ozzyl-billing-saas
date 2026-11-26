@@ -17,7 +17,7 @@ Existing disposable PG18 clean/upgrade72/upgrade87/early080/replay/rollback/popu
 - **scripts/agent6-reconcile-installations-offline.mjs** validates complete roster, timestamps, all registered checksums, unknown/duplicate/missing identities, numeric collisions, historical prefix and only the canonical 065+080 exception. It hard-blocks observed unadmitted 102–235 sources, and its successful result still states A00_REVIEW_HOLD_NO_PRODUCTION_SQL.
 - **tests/agent6-reconcile-installations.test.mjs** covers synthetic valid/invalid lineages and collision/skip/security negatives.
 - **tests/agent6-forward-manifest-contract.test.mjs** binds to the real 87+134 immutable proposal, derivative identities and no-admission rule.
-- The **business72** mode of **scripts/agent6-final-migrator-pg18-qa.mjs** now runs a read-only source COGS/nonstock salvage SQL query against the full 221 numbered schema and invokes the existing provenance classifier tests. This is schema/predicate proof only, **not** an invented positive physical salvage transaction or independent restricted-role certification.
+- The **business72** mode of **scripts/agent6-final-migrator-pg18-qa.mjs** now runs a read-only source COGS/nonstock salvage SQL query against the full 221 numbered schema and invokes the existing provenance classifier tests. The real PostgreSQL18 run also verifies the actual restricted `ozzyl_app` query, denies migration-control table reads and denies `SET ROLE ozzyl_cash_refund_executor`. This is schema/predicate and restricted-role proof, **not** an invented positive physical salvage transaction or a full independent final security certification.
 
 ## Newly executed QA (isolated source-only checkout)
 
@@ -29,7 +29,7 @@ Existing disposable PG18 clean/upgrade72/upgrade87/early080/replay/rollback/popu
 | node --check scripts/agent6-export-lineage-readonly.mjs | PASS |
 | node --check scripts/agent6-final-migrator-pg18-qa.mjs | PASS |
 
-The two test suites used a disposable copy in a separate QA directory. The forward-manifest contract suite used the exact committed 111,917-byte manifest. The **new** COGS numbered-schema PostgreSQL 18 test has **not been executed**; do not claim its marker as PASS.
+The 9 new tests ran both in an isolated source QA copy and the exact application task worktree, with the committed 111,917-byte forward manifest. **New disposable PostgreSQL 18 evidence against tested application commit `4e3f418f6bf6f67c01128646a766b50f9c60e78b`:** `AGENT6_MIGRATOR_DISPOSABLE_QA=YES node scripts/agent6-final-migrator-pg18-qa.mjs business72` exited **0**. Baseline 72 applied; forward upgrade **149 applied / 72 skipped**, final **221** entries; replay **0 applied / 221 skipped**. `AGENT6_NUMBERED_221_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS`, `AGENT6_NUMBERED_221_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS`, `A00_NUMBERED_221_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS` and `A00_NUMBERED_221_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS` all present. The labeled PostgreSQL18 container was removed (`AGENT6_CANONICAL_DISPOSABLE_DESTROYED`). These tests do **not** prove an actual positive persisted `NONSTOCK_SALVAGED` / `RETURNED` provenance pair.
 
 ## All-installation read-only lineage reconciliation
 
@@ -62,4 +62,4 @@ A00 must review the exact 134 forward SQL hashes and order, the six transaction 
 
 **Live admission prerequisites:** A00 final exact-SHA source freeze and reservation approval, every affected installation's signed read-only lineage evidence, Agent5 independent PG18/browser role/finance/stock tests, positively verified salvage and recovery, device/merchant/provider/operator acceptance, and a valid matching automatic DB+private-media backup/restore receipt. These are separate gates, none bypassed by isolated tests.
 
-**Final status:** Delivered source-controlled review controls and **9/9 new source-only tests PASS**. Installation-wide admission, new 221-schema COGS PG18 execution, independent final QA and owner approvals remain **HOLD**. No production SQL, main merge, deployment, flag changes or manual backup were performed by this Agent branch.
+**Final status:** Delivered source-controlled review controls, **9/9 new source-only tests PASS**, and **new disposable numbered-221 PostgreSQL18 COGS schema/classifier/restricted-app denial plus authenticated warranty/cash PASS**. Installation-wide lineage, positive persisted salvage event provenance, independent final QA, A00 numbering/derivative approval and owner signoffs remain **HOLD**. No production SQL, main merge, deployment, flag changes or manual backup were performed by this Agent branch.
