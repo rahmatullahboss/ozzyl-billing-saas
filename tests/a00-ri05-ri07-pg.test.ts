@@ -98,7 +98,8 @@ test('A00 RI05+RI07 real PG18: consent, cash isolation and immutable COGS stock 
   assert.equal((await call('POST','owner',shop,customer,
     {...command,affirmative:false})).statusCode,422);
   assert.equal((await call('POST','cashier',shop,customer,command)).statusCode,403);
-  assert.equal((await call('POST','owner',shop,customerB,command)).statusCode,404);
+  const foreignConsentWrite=await call('POST','owner',shop,customerB,command);
+  assert.equal(foreignConsentWrite.statusCode,404,foreignConsentWrite.body);
   const first=await call('POST','owner',shop,customer,command);
   assert.equal(first.statusCode,200,first.body);
   assert.equal(first.json().consent.eligible,true);
