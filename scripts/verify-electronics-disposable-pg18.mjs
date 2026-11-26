@@ -32,12 +32,13 @@ const suites=Object.freeze({
   inventory:['OZZYL_A00_INVENTORY_QA','scripts/agent05-combined-inventory-pg-qa.ts'],
   g02:['OZZYL_A00_G02_ONLY_QA','scripts/agent05-inventory-pg-qa.ts'],
   smartpack:['OZZYL_A00_SMARTPACK_QA','scripts/smart-pack-disposable-pg-qa.ts'],
+  media:['OZZYL_A00_MEDIA_QA','scripts/verify-r02-private-media-qa.mjs'],
   elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs'],
   'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs'],
   'skipped-acceptance':['OZZYL_A00_SKIPPED_ACCEPTANCE_QA','scripts/verify-weighted-stock-qa.mjs']
 });
 if(!Object.hasOwn(suites,suite)&&!nativeShard){
-  console.error('Use migration, capability, serial, sms, emi, storefront, margin, inventory, g02, smartpack, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
+  console.error('Use migration, capability, serial, sms, emi, storefront, margin, inventory, g02, smartpack, media, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
@@ -197,6 +198,12 @@ try{
       assert.match(out,/# pass 1\b/);
       assert.match(out,/# skipped 0\b/);
       console.log(out.split('\n').filter(line=>line.includes('REAL_PG18')||line.includes('AGENT07_DISPOSABLE_PG18')).join('\n'));
+    }else if(suite==='media'){
+      const evidence=out.split('\n').map(line=>{try{return JSON.parse(line);}catch{return null;}}).filter(Boolean);
+      const result=evidence.find(item=>item.status==='PASS');
+      assert.ok(result&&result.pass>0&&result.fail===0&&result.skipped===0);
+      assert.ok(evidence.some(item=>item.randomR02DatabaseRemoved===true));
+      console.log('A00_R02_MEDIA_EVIDENCE '+JSON.stringify(result));
     }else if(suite==='g02'||suite==='smartpack'){
       assert.match(out,suite==='g02'?/\[agent05\] PG18 PASS; 1 focused suites/:/\[Smart Pack PG18\] PASS;/);
       assert.deepEqual([...out.matchAll(/^# pass (\d+)$/gm)].map(m=>Number(m[1])),[1]);
