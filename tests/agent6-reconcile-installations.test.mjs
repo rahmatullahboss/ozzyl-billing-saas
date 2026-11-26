@@ -65,6 +65,7 @@ test('only the precise recorded 065/080 exception qualifies, not arbitrary gaps'
  const special={60:'065_g11_coupon_financial_ledger.sql',61:'066_storefront_requests.sql',
   62:'067_warranty_management.sql',63:'068_g07_cycle_count.sql',64:'069_g08_product_variants.sql',
   65:'080_product_manufacturer_barcode_aliases.sql'};
+ m.registered[79].filename='099_canonical.sql'; // synthetic fixture must not own another 080 namespace
  for(const [key,name] of Object.entries(special))m.registered[Number(key)].filename=name;
  const rows=[...makeRows(m,61),{filename:special[65],checksum:sha}];
  assert.deepEqual(inspectSnapshot(m,snapshot(rows),now),[]);
