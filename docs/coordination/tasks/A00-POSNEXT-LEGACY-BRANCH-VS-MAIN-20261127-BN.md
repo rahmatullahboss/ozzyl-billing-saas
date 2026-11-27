@@ -1,0 +1,23 @@
+# A00 — POSNEXT historical branch vs current Ozzyl Billing runtime (read-only verification)
+
+**Date:** 2026-11-27, Bangladesh. **Repository:** `rahmatullahboss/ozzyl-billing-saas`. **Scope:** main Ozzyl Billing V1, NOT NexoPOS or an invented separate deployment.
+
+## Grounded findings
+
+- Git has historical `integration/a00-posnext-039-fixed-20261110` and two `freeze/a00-posnext-039-*` references. `docs/dealer-program-v1/CP80-POSNEXT-FORWARD-ONLY-COMBINED-PG18-QA-20261110-BN.md` describes a **November 10 development migration lineage** with 35 original SQL files through 039 and an isolated staged 49-file Dealer candidate. It does **not** evidence a standalone live POSNEXT customer installation.
+- Read-only `docker ps -a` project/service/image inventory shows **no POSNEXT-named Compose deployment/container** on the connected local server. The known `ozzyl-billing` app/postgres/tunnel is the canonical Billing PostgreSQL18 stack. `ozzyl-billing-local` contains stopped development postgres/mailpit; status alone does not certify it has never held installation data.
+- The distinct `nexopos-demo` stack is **MariaDB 10.11**, not Ozzyl Billing's PostgreSQL18 migration target. Its database and external NexoPOS demo must **not** be migrated with Billing's 231 proposed SQL. Existing separate NexoPOS QA stacks are not proof of a PostgreSQL POSNEXT production installation.
+- The positive statements are *local-host-only*. Neither Docker nor a historical Git branch can prove the absence of remote/offline installed Billing databases. Do not invent such installations, or invent that all have been enumerated.
+- Added proof fields to read-only `npm run release:v1:estate:discover`: `standalonePosnextObservedOnHost=false`, `separateNexoposMariaDbDemoObserved=true`, and per-project `migrationScope`. Two source tests verify this classification, including a simulated actual POSNEXT-named container; such a container must be surfaced if one appears.
+- Clarified `INSTALLATION_CENSUS_NOT_ATTESTED` explanation in offline 231 release checker: it asks for actually deployed Billing PostgreSQL installations **if any beyond canonical**. Historical POSNEXT/Dealer branch labels by themselves are *not installations*. The original historical roster remains intact for audit; no fabricated owner attestation was inserted.
+- Added current **observed-host-only** `A00-BILLING-OBSERVED-ESTATE-ROSTER-20261127.json` and switched `npm run release:v1:admission:check` to it, preserving the November 26 Agent6 roster untouched. The current roster lists only the verified canonical 72-row Billing PostgreSQL18 history, explicitly separates the stopped `ozzyl-billing-local` candidate and the foreign MariaDB NexoPOS demo, and lists no **specifically observed** extra POSNEXT installation. `inventoryDeclaredComplete=false` and `allInstallationsInspected=false` are unchanged fail-closed prerequisites. The actual current admission output remains **exit 2 / HOLD**, now with **two** genuine issues: `INSTALLATION_CENSUS_NOT_ATTESTED` and `NOT_ALL_INSTALLATIONS_INSPECTED`; the third old speculative `UNENUMERATED_INSTALLATIONS_REMAIN` is not asserted without known evidence. This is not a claim that remote/offline installations cannot exist. Full synthetic and historical-roster checks continue to reject bad data. New source contract **3/3 PASS**; full census and source tests **12/12 PASS**.
+
+## Current main-system verification
+
+Core source-only tests run on the current integration candidate (no existing DB modified): Finance/money **37/37 PASS**, G16/Serial/COGS **51/51 PASS**, MUS/Scanner/Selling Units **28/28 PASS** = **116/116 PASS, zero skipped**. These are additional focused source/unit regressions and **not** a substitute for earlier genuine 231 ephemeral PG18 full-returns, G11, G12 or signed Android hardware acceptance.
+
+## Owner gate — unchanged
+
+The actual canonical PostgreSQL18 database has **72 verified historical filename/checksum records** of 87 historical migrations. Source candidate is 87 historical + 144 proposed 102–245 = 231; forward additions still **not admitted**. `npm run release:v1:admission:check` remains exit 2 because owner estate census, all-inventory historical checksum evidence and undiscovered off-host installations (if any) are not attested. Do **not** waive these controls based on the absence of a Docker container called POSNEXT. The strict backup gate passes using existing read-only paired encrypted DB/private-media restore evidence.
+
+**Decision:** Keep work focused on canonical Ozzyl Billing source and actual installations. No `main` merge, no production migration/SQL, no deploy or SMS/provider activation before real release gates pass.

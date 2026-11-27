@@ -20,6 +20,11 @@ test('machine discovery identifies only local relevant Compose candidates, not a
  assert.ok(r.possibleProjects.every(x=>x.review==='OWNER_MUST_CLASSIFY_NOT_A_MIGRATION_AUTHORIZATION'));
  assert.equal(r.possibleProjects.find(x=>x.project==='ozzyl-billing-local').services[0].state,'not_running');
  assert.equal(r.possibleProjects.find(x=>x.project==='nexopos-demo').services.find(x=>x.service==='db').databaseKind,'mariadb_or_mysql');
+ assert.equal(r.standalonePosnextObservedOnHost,false);
+ assert.equal(r.separateNexoposMariaDbDemoObserved,true);
+ assert.equal(r.legacyPosnextGitBranchIsNotDeploymentEvidence,true);
+ assert.equal(r.possibleProjects.find(x=>x.project==='nexopos-demo').migrationScope,'SEPARATE_MARIADB_DEMO_NOT_BILLING_PG231');
+ assert.equal(r.possibleProjects.find(x=>x.project==='ozzyl-billing').migrationScope,'KNOWN_CANONICAL_BILLING_PG18');
 });
 test('unattributed and malformed rows are separated without exposing Docker environment or volumes',()=>{
  const r=classifyComposeContainers([
@@ -29,6 +34,8 @@ test('unattributed and malformed rows are separated without exposing Docker envi
  assert.equal(r.unattributed.length,1);
  assert.equal(r.possibleProjects.length,0);
  assert.equal(r.unattributed[0].state,'running');
+ assert.equal(r.standalonePosnextObservedOnHost,true);
+ assert.equal(r.allInstallationsAttested,false);
  for(const bad of ['name|broken','x|bad\nvalue|app|running|postgres:18','bad name|dealer|db|running|postgres:18'])
   assert.throws(()=>classifyComposeContainers([bad]));
 });

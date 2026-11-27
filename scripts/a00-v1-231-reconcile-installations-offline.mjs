@@ -57,7 +57,7 @@ export function reconcile231(manifest,roster,load,readSource,now=Date.now()){
     !roster.installations.length)
   issues.push(issue('INSTALLATION_ROSTER_MISSING','Requires nonempty complete roster'));
  if(roster?.inventoryDeclaredComplete!==true)
-  issues.push(issue('INSTALLATION_CENSUS_NOT_ATTESTED','Owner must enumerate online, offline, Dealer, POSNEXT and Electronics installations'));
+  issues.push(issue('INSTALLATION_CENSUS_NOT_ATTESTED','Owner must attest every actually deployed Billing PostgreSQL installation (if any beyond canonical), including offline installations; legacy POSNEXT/Dealer branch names alone are not installations'));
  if(roster?.allInstallationsInspected!==true)
   issues.push(issue('NOT_ALL_INSTALLATIONS_INSPECTED','Fresh authorized raw checksum evidence required for each installation'));
  if(!Array.isArray(roster?.unenumeratedInstallations)||roster.unenumeratedInstallations.length)

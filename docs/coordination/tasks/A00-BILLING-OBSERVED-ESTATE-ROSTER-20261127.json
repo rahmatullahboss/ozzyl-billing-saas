@@ -1,0 +1,43 @@
+{
+  "schemaVersion": 1,
+  "preparedAtUtc": "2026-11-27",
+  "scope": "Actual deployed Ozzyl Billing PostgreSQL installations; evidence available from the connected local Docker host only",
+  "evidenceClassification": "LOCAL_HOST_OBSERVATION_NOT_OWNER_COMPLETENESS_ATTESTATION",
+  "inventoryDeclaredComplete": false,
+  "allInstallationsInspected": false,
+  "unknownOfflineOrRemoteBillingInstallations": "NOT_ESTABLISHED",
+  "historicalBranchPosnextIsInstallation": false,
+  "standalonePosnextComposeObservedOnHost": false,
+  "installations": [
+    {
+      "id": "canonical_billing_compose",
+      "evidenceFile": "AGENT6-RAW-CANONICAL-LEDGER-OWNER-REQUIRED.json",
+      "composeProject": "ozzyl-billing",
+      "databaseContainer": "ozzyl-billing-postgres-1",
+      "observedHistoricalRows": 72,
+      "registeredBaselineExpected": 87,
+      "readOnlyRawChecksumEvidence": true,
+      "ownerCompleteEstateAttestation": false,
+      "productionSqlAuthorized": false
+    }
+  ],
+  "unenumeratedInstallations": [],
+  "localOtherProjects": [
+    {
+      "project": "ozzyl-billing-local",
+      "evidence": "Compose local postgres and Mailpit not running",
+      "classification": "DEVELOPMENT_CANDIDATE_NOT_ASSUMED_DEPLOYED",
+      "ownerReviewRequired": true
+    },
+    {
+      "project": "nexopos-demo",
+      "evidence": "Compose database image MariaDB 10.11",
+      "classification": "EXTERNAL_DEMO_NOT_BILLING_PG18",
+      "ownerReviewRequired": false
+    }
+  ],
+  "clarification": "A zero-length known-unenumerated list means there is no verified specifically named additional installation on the current host. It does NOT mean off-host or offline deployments have been inventoried. Owner complete census flag remains false.",
+  "releaseAdmission": "HOLD_OWNER_ENTIRE_ESTATE_ATTESTATION",
+  "ownerAuthorizationEstablished": false,
+  "productionSqlAuthorized": false
+}

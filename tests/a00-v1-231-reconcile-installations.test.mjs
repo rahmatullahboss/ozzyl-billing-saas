@@ -36,6 +36,9 @@ test('real canonical 72 raw SHA rows verify but total deployment census fails cl
   'UNENUMERATED_INSTALLATIONS_REMAIN'
  ]);
  assert.equal(actual.productionSqlAuthorized,false);
+ const census=actual.issues.find(x=>x.code==='INSTALLATION_CENSUS_NOT_ATTESTED');
+ assert.match(census.details,/actually deployed Billing PostgreSQL installation/);
+ assert.match(census.details,/branch names alone are not installations/);
 });
 test('synthetic fully attested identical data can pass technical check but never authorizes live migration',()=>{
  const result=reconcile231(manifest,verifiedRoster(),capture(),readSource,now);

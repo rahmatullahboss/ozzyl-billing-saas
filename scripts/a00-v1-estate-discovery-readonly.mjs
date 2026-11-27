@@ -31,12 +31,22 @@ export function classifyComposeContainers(lines){
      /mariadb|mysql/i.test(image)?'mariadb_or_mysql':'other'});
   projects.set(project,prev);
  }
+ const standalonePosnextObservedOnHost=[...projects.keys(),...unattributed.map(x=>x.container)]
+  .some(v=>/(?:^|[-_])posnext(?:[-_]|$)/i.test(v));
+ const separateNexoposMariaDbDemoObserved=projects.has('nexopos-demo')&&
+  projects.get('nexopos-demo').some(x=>x.databaseKind==='mariadb_or_mysql');
  return {source:'local-host-docker-compose-read-only',
   observedHostOnly:true,allInstallationsAttested:false,
   productionSqlAuthorized:false,independentOfflineOrRemoteInstallationsUnverified:true,
+  standalonePosnextObservedOnHost,separateNexoposMariaDbDemoObserved,
+  legacyPosnextGitBranchIsNotDeploymentEvidence:true,
   possibleProjects:[...projects].sort((a,b)=>a[0].localeCompare(b[0])).map(([project,services])=>({
    project,services:services.sort((a,b)=>a.service.localeCompare(b.service)),
-   review:'OWNER_MUST_CLASSIFY_NOT_A_MIGRATION_AUTHORIZATION'
+   review:'OWNER_MUST_CLASSIFY_NOT_A_MIGRATION_AUTHORIZATION',
+   migrationScope:project==='nexopos-demo'?'SEPARATE_MARIADB_DEMO_NOT_BILLING_PG231':
+    project==='ozzyl-billing'?'KNOWN_CANONICAL_BILLING_PG18':
+    project==='ozzyl-billing-local'?'LOCAL_BILLING_DEVELOPMENT_CANDIDATE':
+    'UNCLASSIFIED_PROJECT_NEEDS_REVIEW'
   })),unattributed};
 }
 function main(){
