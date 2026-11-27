@@ -14,6 +14,7 @@ import type {
 } from '../shared/expense-contract.js';
 import {expenseApi,ExpenseHttpError,newExpenseIdempotencyKey} from './expense-api.js';
 import {ExpenseVoucher} from './ExpenseVoucher.js';
+import {DocumentScanAssist} from './DocumentScanAssist.js';
 import './expense-management.css';
 import {useLanguage,translate,getStoredLanguage} from './i18n.js';
 
@@ -443,6 +444,22 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
           <button type="button" className="expense-close" aria-label={t('expense.closeAdd')} disabled={busy||!!pendingLabel} onClick={()=>setShowAdd(false)}><X size={20}/></button>
         </div>
         <form onSubmit={submitExpense} className="expense-add-form">
+          <DocumentScanAssist shopId={shopId} disabled={!canWrite}
+            fields={[
+              {key:'description',label:'ব্যয়ের বিবরণ'},
+              {key:'payee',label:'প্রাপকের নাম'},
+              {key:'amount',label:'ব্যয়ের পরিমাণ (BDT)'},
+              {key:'reference',label:'রেফারেন্স'},
+              {key:'date',label:'ব্যয়ের তারিখ'}
+            ]}
+            onApply={draft=>{
+              if(draft.description)setTitle(draft.description);
+              if(draft.payee)setPayee(draft.payee);
+              if(draft.amount)setAmount(draft.amount);
+              if(draft.reference)setReference(draft.reference);
+              if(draft.date&&/^\d{4}-\d{2}-\d{2}$/.test(draft.date))setSpentOn(draft.date);
+            }}/>
+
           {categoryChoices.length===0&&<div className="expense-banner" role="status">{t('expense.needsCategories')} <button type="button" className="expense-outline" onClick={()=>{setShowAdd(false);setSection('categories');}}>{t('expense.setCategories')}</button></div>}
           <div className="expense-form-grid">
             <label className="expense-field"><span>{t('expense.category')} *</span><select aria-label={t('expense.categoryTitle')} autoFocus required value={category} disabled={busy||!!pendingLabel} onChange={e=>setCategory(e.target.value)}>
@@ -497,7 +514,14 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
             <button type="button" disabled={!canWrite||detail.expense.status==='VOIDED'} onClick={()=>selectAction('correct')}><FilePenLine size={16}/> {t('expense.correct')}</button>
             <button type="button" onClick={()=>setShowVoucher(true)}><Printer size={16}/> {t('expense.voucher')}</button>
           </div>
-          {detailAction==='pay'&&<form className="expense-detail-form" onSubmit={submitPayment}><h3>{t('expense.payDue')}</h3>
+          {detailAction==='pay'&&<form className="expense-detail-form" onSubmit={submitPayment}>
+            <DocumentScanAssist shopId={shopId} disabled={!canWrite}
+              fields={[{key:'amount',label:'পরিশোধের পরিমাণ (BDT)'},{key:'reference',label:'ব্যাংক / রসিদের রেফারেন্স'}]}
+              onApply={draft=>{
+                if(draft.amount)setDueAmount(draft.amount);
+                if(draft.reference)setDueReference(draft.reference);
+              }}/>
+<h3>{t('expense.payDue')}</h3>
             <MoneyField label={t('expense.payAmount')} value={dueAmount} disabled={busy||!!pendingLabel} onChange={setDueAmount}/>
             <label className="expense-field"><span>{t('voucher.method')}</span><select aria-label={t('expense.correctPayment')} value={dueMethod} disabled={busy||!!pendingLabel} onChange={e=>setDueMethod(e.target.value as ExpensePaymentMethod)}>{METHOD_OPTIONS.map(o=><option key={o.value} value={o.value}>{t(o.value==='CASH'?'expense.cash':o.value==='MANUAL_MOBILE'?'expense.mobile':'expense.bank')}</option>)}</select></label>
             <label className="expense-field"><span>{t('expense.datePaid')}</span><input aria-label={t('expense.correctPaymentDate')} type="date" value={dueDate} disabled={busy||!!pendingLabel} onChange={e=>setDueDate(e.target.value)}/></label>
