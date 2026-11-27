@@ -77,7 +77,13 @@ const suites={
    flag:'A00_G16_231_IMMEDIATE_NONSTOCK_DISPOSAL_QA',
    markers:['A00_G16_231_ORIGINAL_IMMEDIATE_NONSTOCK_DISPOSAL_PASS',
     '"originalAuthenticatedCases":3','"scopedOriginalAdditionalCases":1',
-    'AGENT6_G16_230_DISPOSABLE_CLEANUP PASS']}
+    'AGENT6_G16_230_DISPOSABLE_CLEANUP PASS']},
+  {id:'G16_PHARMACY_ORIGINAL_COST_FEFO',command:'scripts/a00-v1-231-pharmacy-original-cost-qa.mjs',
+   flag:'A00_G16_231_PHARMACY_ORIGINAL_COST_QA',
+   markers:['A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS',
+    'A00_G16_231_PHARMACY_COGS_ORIGINAL_SOURCE_COMPLETE_PASS',
+    '"originalAuthenticatedCases":8','"sourceOwnedOriginalLotCostMinor":500',
+    '"postedWacMinor":543','AGENT6_G16_230_DISPOSABLE_CLEANUP PASS']}
  ],
  security:[
   {id:'G16_WARRANTY_SESSION_EPOCH_SHIFT',command:'scripts/a00-v1-231-warranty-cash-role-tenant-qa.mjs',
