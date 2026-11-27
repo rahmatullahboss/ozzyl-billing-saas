@@ -28,7 +28,7 @@ test('original authenticated full-231 tracked mixed paid return and nonstock OPE
  const original=src('scripts/agent-a-sealed-sales-pg18-qa.ts');
  for(const marker of [
   "tracked same-line mixed whole packs and remaining reservation cancellation",
-  "assert.equal(finance.rows",
+  "assert.deepEqual(finance.rows",
   "assert.equal(proof.rows[0].cost,200",
   "AGENT_A_NONSTOCK_PACK_OPEN_PASS",
   "AGENT_A_TRACKED_NONSTOCK_RESTORE_PASS",
