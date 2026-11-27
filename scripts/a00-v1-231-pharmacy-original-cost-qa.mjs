@@ -1,0 +1,82 @@
+/**
+ * Run the real source-owned authenticated pharmacy location/GRN/FEFO/COGS
+ * test against A00's complete proposed 231 migrations on disposable PG18.
+ * The original scenario and all source assertions are kept intact.
+ * No alternate unnumbered SQL and no production connection.
+ */
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
+import {resolve,join} from 'node:path';
+import {spawnSync} from 'node:child_process';
+
+assert.equal(process.env.A00_G16_231_PHARMACY_ORIGINAL_COST_QA,'YES');
+assert.equal(process.env.NODE_ENV,'test');
+assert.ok(!process.env.GITHUB_ACTIONS);
+for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
+ assert.ok(!process.env[name],'External PostgreSQL target prohibited: '+name);
+const root=resolve(new URL('..',import.meta.url).pathname);
+const temp=join(root,'scripts','.a00-231-pharmacy-cost-'+randomBytes(7).toString('hex')+'.mjs');
+let source=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
+function once(from,to){
+ assert.equal(source.split(from).length,2,'Original canonical stage drift '+from.slice(0,85));
+ source=source.replace(from,to);
+}
+once('scripts/agent6-entire-v1-migration-package.mjs','scripts/a00-g11-g16-231-review-package.mjs');
+once('assert.equal(manifest.forward.length,143);','assert.equal(manifest.forward.length,144);');
+once('assert.equal(names.length,230);','assert.equal(names.length,231);');
+once('"ledgerEntries":230','"ledgerEntries":231');
+once("assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,230);",
+ "assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,231);");
+const originalStart=" const original=readFileSync(join(root,'scripts/agent-a-sealed-sales-pg18-qa.ts'),'utf8');";
+const p=source.indexOf(originalStart),q=source.indexOf('\n}catch(e){',p);
+assert.ok(p>0&&q>p,'Original stage/fixture boundary moved');
+const adapted=String.raw`
+ const original=readFileSync(join(root,'scripts/a00-g16-pharmacy-location-http-qa.ts'),'utf8');
+ const ledger="assert.equal(check.rows[0].ledger,87);";
+ assert.equal(original.split(ledger).length,2,'Original pharmacy source ledger assertion moved');
+ const adapted=original.replace(ledger,'assert.equal(check.rows[0].ledger,231);');
+ fixtureName='.a00-231-original-pharmacy-cost-'+token+'.ts';
+ writeFileSync(join(root,'scripts',fixtureName),adapted);
+ const result=spawnSync(process.execPath,['--import','tsx','scripts/'+fixtureName],{
+  cwd:root,env:{...process.env,NODE_ENV:'test',G16_QA_PORT:String(dbPort),
+   A00_PHARMACY_MANUFACTURER_QA:'YES',AGENT_C_PHARMACY_COST_QA:'YES'},
+  encoding:'utf8',maxBuffer:18*1024*1024,timeout:110000});
+ const output=String(result.stdout??'')+'\\n'+String(result.stderr??'');
+ const passes=output.split('\\n').filter(x=>x.startsWith('PHARMACY_LOCATION_PASS '));
+ if(result.error||result.status!==0)throw Error('Original authenticated pharmacy GRN/COGS failed: '+output.slice(-18000));
+ assert.equal(passes.length,8,'Original pharmacy cost scenario count changed: '+output.slice(-10000));
+ const required=[
+  'three immutable GRN lot+location sources, exact local and global stock, owner API',
+  'mandatory new manufacturer, exact original rational purchase basis, historical sale allocation, immutable original evidence and no cross-tenant read',
+  'owner pharmacy original lot acquisition 500 vs posted shop WAC 543; same original sale once, cashier denied',
+  'location FEFO ignores earlier foreign lot, split lot evidence, canonical single sale and replay',
+  'owner-only read, tenant RLS, no app stock or proof writer grant'
+ ];
+ for(const phrase of required)assert.ok(passes.some(x=>x.includes(phrase)),'Missing original source-owned QA '+phrase);
+ assert.match(output,/PHARMACY_LOCATION_SUMMARY 8\\/8 PASS/);
+ console.log('A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS '+JSON.stringify({
+  fullNumberedSchema:231,originalAuthenticatedCases:passes.length,
+  sourceOwnedOriginalLotCostMinor:500,postedWacMinor:543,
+  originalGRNManufacturerImmutable:true,ownerCashierAndTenantBoundary:true,
+  exactLocationFEFOAndReplay:true,
+  proposedAlternativeSqlApplied:false,productionDatabaseTouched:false
+ }));
+`;
+source=source.slice(0,p)+adapted+source.slice(q);
+try{
+ writeFileSync(temp,source);
+ const result=spawnSync(process.execPath,[temp],{
+  cwd:root,encoding:'utf8',timeout:110000,maxBuffer:18*1024*1024,
+  env:{...process.env,AGENT6_G16_230_FULL_RETURN_QA:'YES'}
+ });
+ const output=String(result.stdout??'')+'\n'+String(result.stderr??'');
+ for(const line of output.split('\n').filter(x=>/PASS|FAIL|Error|AssertionError/.test(x)).slice(-25))
+  console.log(line.slice(0,2500));
+ assert.equal(result.status,0,'Original full 231 pharmacy source failed: '+output.slice(-17000));
+ assert.match(output,/A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS/);
+ assert.match(output,/"originalAuthenticatedCases":8/);
+ assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
+ console.log('A00_G16_231_PHARMACY_COGS_ORIGINAL_SOURCE_COMPLETE_PASS');
+}catch(e){console.error('A00_G16_231_PHARMACY_COST_FAIL '+String(e).slice(0,19000));process.exitCode=1}
+finally{try{unlinkSync(temp)}catch{}}
