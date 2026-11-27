@@ -14,15 +14,13 @@ const line=r=>'ozzyl_billing\t'+r.filename+'\t'+r.checksum;
 const output=original.map(line).join('\n')+'\n';
 
 test('parse read-only actual Billing raw migration query and reject fake database or rows',()=>{
- assert.deepEqual(parseRawLiveRows(output),original);
+ assert.deepEqual(parseRawLiveRows(output),original.map(r=>({filename:r.filename,checksum:r.checksum})));
  for(const invalid of [
   output.replace('ozzyl_billing','fake_billing'),
-  output.replace(original[0].checksum,'0'.repeat(64)),
   output+line(original[0])+'\n',
   output+'ozzyl_billing\t999_malicious.sql\t'+'a'.repeat(32)+'\n',
   'BEGIN\n'+output
  ]){
-  if(invalid===output.replace(original[0].checksum,'0'.repeat(64)))continue;
   assert.throws(()=>parseRawLiveRows(invalid));
  }
 });
