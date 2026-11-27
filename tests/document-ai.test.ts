@@ -43,6 +43,10 @@ test('POS OCR only permits explicitly configured private loopback endpoints',()=
    assert.equal(ocrPrivateConfiguration(),null);
    process.env.POS_DOCUMENT_AI_URL='http://127.0.0.1:8798';
    assert.equal(ocrPrivateConfiguration()?.origin,'http://127.0.0.1:8798');
+   process.env.POS_DOCUMENT_AI_URL='http://10.253.191.1:8799';
+   assert.equal(ocrPrivateConfiguration()?.origin,'http://10.253.191.1:8799');
+   process.env.POS_DOCUMENT_AI_URL='http://10.253.191.9:8799';
+   assert.equal(ocrPrivateConfiguration(),null);
  }finally{
    if(old===undefined)delete process.env.POS_DOCUMENT_AI_URL;else process.env.POS_DOCUMENT_AI_URL=old;
    if(token===undefined)delete process.env.POS_DOCUMENT_AI_TOKEN;else process.env.POS_DOCUMENT_AI_TOKEN=token;
@@ -125,6 +129,10 @@ test('OCR form mapping recognizes Bangla digits and labelled fields only',()=>{
  assert.deepEqual(extractDocumentCandidates('1234 5555 1000',{},['amount','sku']),{});
 });
 
+test('Server amount and labelled amount agree after normalization',()=>{
+  assert.deepEqual(extractDocumentCandidates('Amount: BDT ৭৫,০০০.০০',{amount:'75000.00'},['amount']),{amount:'75000.00'});
+  assert.deepEqual(extractDocumentCandidates('Amount: BDT ৫০০.০০',{amount:'800.00'},['amount']),{});
+});
 test('Ambiguous money candidates must not be applied',()=>{
  assert.deepEqual(extractDocumentCandidates('Amount: 500\nAmount: 800',{},['amount']),{});
 });
