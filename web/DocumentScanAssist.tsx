@@ -148,7 +148,7 @@ async function compressForOcr(file:File,signal:AbortSignal):Promise<string>{
      canvas.height=Math.max(60,Math.round(image.naturalHeight*scale));
      ctx.drawImage(image,0,0,canvas.width,canvas.height);
      const data=canvas.toDataURL('image/webp',0.82);
-     if(data.startsWith('data:image/webp;base64,')&&data.length<=1_600_000)return data;
+     if(data.startsWith('data:image/webp;base64,')&&data.length<=1_490_000)return data;
      scale*=0.75;
    }
    throw new Error('ছবি সংকুচিত করা যায়নি। ছোট ছবি দিন।');
