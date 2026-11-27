@@ -108,3 +108,26 @@ owner wants unrestricted scheduler access.
 Leave POS OCR origin/token unconfigured, or remove the component and private
 routes in a reviewed rollout. Existing manual data entry and money/stock
 transactions remain unchanged.
+
+
+## Focused browser acceptance — 2026-11-27
+
+On the isolated exact POS branch, new **Chromium Playwright 3/3 PASS**
+`npx playwright test --config browser-tests/document-ai.playwright.config.ts`:
+
+- Selecting a synthetic image creates **zero** upload/processing requests;
+  only explicitly pressing Read submits a private OCR job.
+- A synthetic 202→200 OCR response populates editable candidates but leaves
+  the surrounding business form unchanged until an explicit **Apply**.
+- An untrusted result marked `authoritative:true` is rejected, with no
+  Apply button and zero business form submissions.
+- The opt-in control remains accessible at 390px in billing, catalog,
+  supplier, expense and customer *component fixture* variations.
+
+The isolated component harness does **not** replace original authenticated
+POS browser acceptance or a release gate for real shop operator workflows.
+
+The same-model Python server now enforces credential audiences: POS token
+cannot access numeric HMS tenants and HMS token cannot access UUID POS shops.
+Read-only live negative tests returned 403 in both directions; no token
+returned 401. The Python regression suite is **17/17 PASS**.
