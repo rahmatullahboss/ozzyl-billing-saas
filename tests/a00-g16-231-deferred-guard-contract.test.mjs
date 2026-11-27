@@ -15,6 +15,9 @@ test('original protected warranty fault injection is opt-in and disposable 231 o
  assert.match(code,/writeOriginalApprovedWarrantyNonstockTx/);
  assert.match(code,/lockG16WarrantyProtectedSourcesTx/);
  assert.match(code,/reachedRefundGuard&&e.code==='23514'/);
+ assert.match(code,/\['CASH','MANUAL_BANK','MANUAL_MOBILE','EXCHANGE_CREDIT'\]/);
+ assert.match(code,/A00_231_G16_UNAUTHORIZED_DIRECT_REFUND_FOUR_METHODS_42501_OR_23514_PASS/);
+ assert.match(code,/e.code==='42501'\|\|\(e.code==='23514'/);
  assert.match(code,/assert.deepEqual\(await facts\(\),noMoneyBefore\)/);
  assert.match(code,/AGENT6_CANONICAL_DISPOSABLE_DESTROYED/);
  assert.doesNotMatch(code,/ALTER TABLE|DROP TABLE|DROP TRIGGER|REVOKE ALL ON/i);

@@ -53,6 +53,8 @@ A00_G16_DEFERRED_ORIGINAL_231_QA=YES NODE_ENV=test node scripts/a00-v1-231-warra
 node --test tests/a00-g16-231-deferred-guard-contract.test.mjs tests/a00-g11-g16-231-contract.test.mjs
 ```
 
+The same real 231 disposable run now also attempts four unauthorized **generic app** direct `refund_records` inserts separately: `CASH`, `MANUAL_BANK`, `MANUAL_MOBILE`, and `EXCHANGE_CREDIT`. All are rejected under actual PostgreSQL authority/constraint enforcement: **42501 direct privilege denial** or **23514 tracked-refund allocation/claim guard**, never a successful refund; complete original finance/stock/serial readback is identical before and after. The original cash/warranty suite afterward remains PASS. The temporary QA runner requires the explicit `A00_231_G16_UNAUTHORIZED_DIRECT_REFUND_FOUR_METHODS_42501_OR_23514_PASS` marker from the executed source fixture, not merely an expected rejection assertion in source. This strengthens the **direct app refund forgery** coverage, but does not grant the generic app an original restricted writer role or prove all potential malformed cash-only *protected writer* pairings.
+
 This is **original protected-writer split without required G10 or physical disbursement**, not a direct successful attempt at crafting a *CASH-only* refund record that bypasses the original writer. Do not claim that every invalid method, actor, branch or epoch permutation is certified. The proposed 236 selector remains unchanged, still subject to final finance owner signoff.
 
 ## 4. Release posture
