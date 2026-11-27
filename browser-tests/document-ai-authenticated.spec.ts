@@ -106,3 +106,23 @@ test('real authenticated Fastify rejects missing session, another shop, and anot
  expect(result.reviewRequired).toBe(true);
  expect(result.authoritative).toBe(false);
 });
+
+
+test('original authenticated Catalog, Supplier, Expense and Customer forms expose opt-in OCR',async({page})=>{
+ await page.context().addCookies([{name:'ozzyl_session',value:TOKENS[0],url:APP}]);
+ await page.setViewportSize({width:1280,height:840});
+ const scan=()=>page.getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/});
+ await page.goto('/app/catalog');
+ await expect(scan().first()).toBeVisible({timeout:30000});
+ await page.goto('/app/purchases');
+ await expect(scan().first()).toBeVisible({timeout:30000});
+ await page.locator('.purchase-tabs button').nth(1).click();
+ await expect(scan().first()).toBeVisible();
+ await page.goto('/app/customers');
+ await expect(scan().first()).toBeVisible({timeout:30000});
+ await page.goto('/app/expenses');
+ await page.locator('button.expense-primary').click();
+ await expect(page.getByRole('dialog').getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/})).toBeVisible({timeout:30000});
+ const counts=await client.query('SELECT (SELECT count(*)::int FROM invoices) invoices,(SELECT count(*)::int FROM expenses) expenses');
+ expect(counts.rows[0]).toEqual({invoices:0,expenses:0});
+});
