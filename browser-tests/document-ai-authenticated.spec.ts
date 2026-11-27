@@ -59,21 +59,21 @@ test('original Fastify + PostgreSQL18 session, actual billing page and OCR revie
  await expect(page.getByRole('heading',{name:'নতুন বিল তৈরি করুন'})).toBeVisible({timeout:30000});
  const scan=page.getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/});
  await expect(scan).toBeVisible();
- await expect(page.getByLabel('পণ্যের নাম').first()).toHaveValue('');
+ await expect(page.getByLabel('পণ্যের নাম',{exact:true}).first()).toHaveValue('');
  await scan.click();
  await page.getByLabel('OCR document photo').setInputFiles({
   name:'qa.png',mimeType:'image/png',buffer:syntheticPhoto()
  });
  await expect(page.getByRole('button',{name:'ছবি থেকে তথ্য পড়ুন'})).toBeEnabled();
- await expect(page.getByLabel('পণ্যের নাম').first()).toHaveValue('');
+ await expect(page.getByLabel('পণ্যের নাম',{exact:true}).first()).toHaveValue('');
  await page.getByRole('button',{name:'ছবি থেকে তথ্য পড়ুন'}).click();
  await expect(page.getByLabel('OCR ফাঁকা আইটেম লাইনে পণ্যের নাম')).toHaveValue('Browser QA Item',{timeout:30000});
  await expect(page.getByLabel('OCR প্রতি ইউনিট মূল্য (BDT)')).toHaveValue('49.00');
- await expect(page.getByLabel('পণ্যের নাম').first()).toHaveValue('');
+ await expect(page.getByLabel('পণ্যের নাম',{exact:true}).first()).toHaveValue('');
  await page.getByRole('button',{name:'যাচাই করা তথ্য ফর্মে বসান'}).click();
- await expect(page.getByLabel('পণ্যের নাম').first()).toHaveValue('Browser QA Item');
+ await expect(page.getByLabel('পণ্যের নাম',{exact:true}).first()).toHaveValue('Browser QA Item');
  await expect(page.getByLabel('দাম').first()).toHaveValue('49.00');
- await expect(page.getByLabel('পরিমাণ').first()).toHaveValue('2');
+ await expect(page.getByLabel('পরিমাণ',{exact:true}).first()).toHaveValue('2');
  const counts=await client.query(
   'SELECT (SELECT count(*)::int FROM invoices) AS invoices, (SELECT count(*)::int FROM expenses) AS expenses');
  expect(counts.rows[0]).toEqual({invoices:0,expenses:0});
