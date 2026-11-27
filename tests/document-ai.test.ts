@@ -43,8 +43,8 @@ test('POS OCR only permits explicitly configured private loopback endpoints',()=
    assert.equal(ocrPrivateConfiguration(),null);
    process.env.POS_DOCUMENT_AI_URL='http://127.0.0.1:8798';
    assert.equal(ocrPrivateConfiguration()?.origin,'http://127.0.0.1:8798');
-   process.env.POS_DOCUMENT_AI_URL='http://10.253.191.1:8799';
-   assert.equal(ocrPrivateConfiguration()?.origin,'http://10.253.191.1:8799');
+   process.env.POS_DOCUMENT_AI_URL='http://10.253.191.5:8799';
+   assert.equal(ocrPrivateConfiguration()?.origin,'http://10.253.191.5:8799');
    process.env.POS_DOCUMENT_AI_URL='http://10.253.191.9:8799';
    assert.equal(ocrPrivateConfiguration(),null);
  }finally{
