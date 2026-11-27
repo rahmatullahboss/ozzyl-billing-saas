@@ -32,7 +32,7 @@ const labels=[
  "mixed paid undelivered cancellations bind all released serials to the original return",
  "exact repeated partial intact pack and loose return, remaining reservation release, and terminal refund",
  "exact whole reserved pack partial cancellation keeps handed loose sale"
-]
+];
 let original=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
 function once(from,to){
  assert.equal(original.split(from).length,2,'Original source/manifest adapted contract drift: '+from.slice(0,90));
@@ -52,8 +52,6 @@ original=original.replace(selector,'const selected='+JSON.stringify(labels)+';\n
 once('AGENT6_G16_FULL_230_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
  'A00_G16_231_AUTHENTICATED_EXACT_SERIAL_PARTIAL_PASS');
 once('fullNumberedSchema:230','fullNumberedSchema:231');
-once('sealedFullReturn:true,mixedSealedLooseFullReturn:true,',
- 'sealedFullReturn:false,mixedSealedLooseFullReturn:false,');
 try{
  writeFileSync(temp,original);
  const result=spawnSync(process.execPath,[temp],{
@@ -64,7 +62,7 @@ try{
  const output=String(result.stdout??'')+'\n'+String(result.stderr??'');
  for(const line of output.split('\n').filter(x=>/PASS|FAIL|Error|AssertionError/.test(x)).slice(-45))
   console.log(line.slice(0,2200));
- assert.equal(result.status,0,'Original sealed transfer source failed: '+output.slice(-16000));
+ assert.equal(result.status,0,'Original exact serial partial source failed: '+output.slice(-16000));
  assert.match(output,/A00_G16_231_AUTHENTICATED_EXACT_SERIAL_PARTIAL_PASS/);
  assert.match(output,/"originalAuthenticatedCases":14/);
  assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
@@ -72,11 +70,13 @@ try{
   'Original source-owned runner must verify each named case, not just summary count');
  console.log('A00_G16_231_ORIGINAL_EXACT_SERIAL_PARTIAL_REPEATED_REFUND_PASS '+JSON.stringify({
   originalSourceAuthenticatedCases:14,
+  reusedBaselineOriginalCases:11,
+  scopedOriginalAdditionalCases:3,
   genuineOriginalPartialSerialEventAndRefundParity:true,
   originalRepeatedPartialAndReservedRelease:true,
   alternativeSqlApplied:false,
   fullNumberedSchema:231,
   productionDatabaseTouched:false
  }));
-}catch(e){console.error('A00_G16_231_ORIGINAL_SEALED_TRANSFER_FAIL '+String(e).slice(0,19000));process.exitCode=1}
+}catch(e){console.error('A00_G16_231_ORIGINAL_EXACT_SERIAL_PARTIAL_FAIL '+String(e).slice(0,19000));process.exitCode=1}
 finally{try{unlinkSync(temp)}catch{}}
