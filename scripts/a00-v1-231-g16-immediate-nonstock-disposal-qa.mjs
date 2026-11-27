@@ -21,7 +21,21 @@ const labels=[
  "new group metadata FORCE RLS, app no DML, definer restricted",
  "authentic sealed carton, four boxes, and loose GRN",
  "damaged immediate original pack refund keeps sale cost and exact nonstock receipt"
-]\ntry\{/;
+];
+let original=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
+function once(from,to){
+ assert.equal(original.split(from).length,2,'Original source/manifest adapted contract drift: '+from.slice(0,90));
+ original=original.replace(from,to);
+}
+once('scripts/agent6-entire-v1-migration-package.mjs','scripts/a00-g11-g16-231-review-package.mjs');
+once('assert.equal(manifest.forward.length,143);','assert.equal(manifest.forward.length,144);');
+once('assert.equal(names.length,230);','assert.equal(names.length,231);');
+once('"ledgerEntries":230','"ledgerEntries":231');
+once("assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,230);",
+ "assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,231);");
+once("original.replace(ledger,'assert.equal(proof.rows[0].ledger,230);')",
+ "original.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')");
+const selector=/const selected=\[[\s\S]*?\];\ntry\{/;
 assert.equal((original.match(selector)||[]).length,1,'Original full return selection changed');
 original=original.replace(selector,'const selected='+JSON.stringify(labels)+';\ntry{');
 once('AGENT6_G16_FULL_230_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
