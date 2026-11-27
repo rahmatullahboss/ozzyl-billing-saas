@@ -131,3 +131,56 @@ The same-model Python server now enforces credential audiences: POS token
 cannot access numeric HMS tenants and HMS token cannot access UUID POS shops.
 Read-only live negative tests returned 403 in both directions; no token
 returned 401. The Python regression suite is **17/17 PASS**.
+
+
+## Post-review security + original authenticated POS acceptance — 2026-11-27
+
+**Source-only follow-up:** The opt-in `DocumentScanAssist` is now bound to
+its original shop ID. Changing shop clears the photo, recognized text and
+editable draft, closes the scanner, aborts an in-flight network job and
+rejects any late previous-shop result. This prevents one shop's sensitive
+document being carried into another shop's form without a component remount.
+
+**Focused fresh checks on the POS task branch:**
+
+| Check | Actual result |
+|---|---|
+| Scoped Node/OCR API contract + field validation | **9/9 PASS** |
+| Isolated Chromium scanner UX including old-job abort and old-draft clearing | **5/5 PASS** |
+| Original authenticated Chromium POS, real Fastify + disposable PostgreSQL 18 sessions | **3/3 PASS** |
+| TypeScript and production Web/API bundle | **PASS** |
+| Separate disposable POS-network real PaddleOCR-VL 1.6 synthetic image | **202→200 PASS** (earlier source evidence; unchanged engine) |
+
+The original authenticated browser test uses the actual POS application
+routes and its real `shopActor` + session verification on a disposable
+PostgreSQL18 database populated with synthetic users/shops.
+The OCR *inference* response for this test is simulated **server-side**;
+the real model inference is evidenced by the separate Docker-private model
+test. Original-browser checks cover:
+
+1. Billing photo OCR suggestions remain unsubmitted until explicit Apply,
+   after which only the original unsaved bill row is edited.
+2. No Invoice or Expense is created by OCR.
+3. Missing session 401; different authenticated shop 403; different
+   authenticated actor polling an original-shop OCR job 404.
+4. Original authenticated Catalog, Supplier Purchase/Supplier registration,
+   Expense and Customer screens expose the opt-in scanner in their actual
+   form contexts without any business save.
+
+The dedicated disposable PostgreSQL18 container runs on loopback `55492`;
+no production POS app, database, secrets, web server or local backup volumes
+were modified. Exact test commands:
+
+```sh
+node --import tsx --test tests/document-ai.test.ts
+npx playwright test --config browser-tests/document-ai.playwright.config.ts
+OZZYL_OCR_AUTH_QA=isolated-pg18 npx playwright test --config browser-tests/document-ai-authenticated.playwright.config.ts
+npm run typecheck
+npm run build
+```
+
+**A00 release condition remains unchanged:** independently reconcile this
+exact task SHA into the current integrated POS main; retain V1 global HOLD
+until existing V1 production gates and separate runtime private Docker token,
+sidecar, and backup/recovery receipts are cleared. No OCR production activation,
+bank or stock commands, or deployment was performed here.
