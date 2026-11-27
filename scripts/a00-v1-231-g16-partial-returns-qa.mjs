@@ -73,6 +73,37 @@ if(process.env.A00_G16_231_LEGACY_STOCK_GUARD_QA==='YES'){
  ].join('\n'));
 }
 
+if(process.env.A00_G16_231_UNKNOWN_HISTORICAL_COST_QA==='YES'){
+  assert.notEqual(process.env.A00_G16_231_LEGACY_STOCK_GUARD_QA,'YES','Run the two independent adaptations separately');
+  const target="const adapted=original.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')";
+  assert.equal(source.split(target).length,2,'Original source fixture adapter moved');
+  const varAnchor="const serials=Array.from({length:13},(_,i)=>'AGENT-A-PACK-'+i+'-'+randomUUID().toUpperCase());";
+  const authorityAnchor=" await tx.query(\"INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'qa-origin-empty','qa-origin-evidence')\",[shop]);";
+  const historyAnchor=" assert.equal((await facts()).physical,13);";
+  const seed=" await tx.query(\"INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,track_stock,active,stock_on_hand,reserved_pieces,unit_code) VALUES($1,$2,'Legacy pre-cost evidence QA',100,true,true,5,0,'PCS')\",[shop,historicalProduct]);\n await tx.query(\"INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base) VALUES($1,$2,$3,5,0)\",[shop,location,historicalProduct]);";
+  const lines="  const historicalBill=bill([{description:'Legacy pre-cost evidence QA',quantity:'2',unitPriceMinor:100,productId:historicalProduct}],200);\n  const historicalKey=key(),historicalSale=await post('/bills',historicalBill,historicalKey);\n  assert.equal(historicalSale.statusCode,201,historicalSale.body);\n  const historicalReplay=await post('/bills',historicalBill,historicalKey);\n  assert.ok([200,201].includes(historicalReplay.statusCode),historicalReplay.body);\n  assert.equal(historicalReplay.json().id,historicalSale.json().id);\n  const historicalProof=await scope(admin,tx=>tx.query(\"SELECT m.kind,e.cost_minor,e.unknown_reason,e.unknown_after::int AS unknown_after,v.known_asset_minor::int AS asset,v.on_hand_base::int AS on_hand,v.unknown_base::int AS unknown_base FROM stock_movements m JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id JOIN cogs_product_valuations v ON v.shop_id=m.shop_id AND v.product_id=m.product_id WHERE m.shop_id=$1 AND m.product_id=$2 AND m.invoice_line_id IN(SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$3)\",[shop,historicalProduct,historicalSale.json().id]));\n  assert.equal(historicalProof.rows.length,1,JSON.stringify(historicalProof.rows));\n  const h=historicalProof.rows[0];\n  assert.equal(h.kind,'SALE');assert.equal(h.cost_minor,null);\n  assert.equal(h.on_hand,3);assert.equal(h.unknown_base,3);assert.equal(h.unknown_after,3);assert.equal(h.asset,0);\n  assert.ok(typeof h.unknown_reason==='string'&&h.unknown_reason.length>0,JSON.stringify(h));\n  console.log('A00_G16_231_HISTORICAL_UNKNOWN_COST_NO_FABRICATION_PASS');";
+  const adapter=[
+    ' const varAnchor='+JSON.stringify(varAnchor)+';',
+    ' const authorityAnchor='+JSON.stringify(authorityAnchor)+';',
+    ' const historicalAnchor='+JSON.stringify(historyAnchor)+';',
+    ' const seed='+JSON.stringify(seed)+';',
+    ' const historicalProbe='+JSON.stringify(lines)+';',
+    " for(const a of [varAnchor,authorityAnchor,historicalAnchor])assert.equal(original.split(a).length,2,'Original source-owned fixture moved: '+a.slice(0,50));",
+    " const withHistorical=original.replace(varAnchor,'const historicalProduct=randomUUID();\\n'+varAnchor)",
+    "  .replace(authorityAnchor,seed+'\\n'+authorityAnchor)",
+    "  .replace(historicalAnchor,historicalAnchor+'\\n'+historicalProbe);",
+    " const adapted=withHistorical.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')"
+  ].join('\n');
+  source=source.replace(target,adapter);
+  const summaryAnchor=' assert.equal(cases.length,selected.length);';
+  assert.equal(source.split(summaryAnchor).length,2,'Original source-owned summary moved');
+  source=source.replace(summaryAnchor,
+    " assert.match(output,/A00_G16_231_HISTORICAL_UNKNOWN_COST_NO_FABRICATION_PASS/);\n"+
+    " console.log('A00_G16_231_HISTORICAL_UNKNOWN_COST_NO_FABRICATION_PASS');\n"+
+    summaryAnchor);
+}
+
+
 once('sealedFullReturn:true,mixedSealedLooseFullReturn:true,',
  'sealedFullReturn:false,mixedSealedLooseFullReturn:false,');
 try{
