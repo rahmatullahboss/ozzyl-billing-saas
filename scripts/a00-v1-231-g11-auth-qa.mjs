@@ -34,6 +34,17 @@ source=replaceOnce(source,
 source=replaceOnce(source,"'AGENT6_V1_230_AUTHENTICATED_FASTIFY_G11_PASS '",
  "'A00_G11_231_AUTHENTICATED_FASTIFY_PASS '");
 source=replaceOnce(source,'sqlLedger:230,actualAuthenticatedCases:', 'sqlLedger:231,actualAuthenticatedCases:');
+source=replaceOnce(source,"console.error('AGENT6_V1_230_AUTH_FAIL '+String(e).slice(0,15000));",
+ "console.error('AGENT6_V1_230_AUTH_FAIL '+String(e?.stack??e).slice(0,15000));");
+source=replaceOnce(source,"const applied=run(process.execPath," ,
+ "  console.log('A00_G11_231_POSTGRES_CONNECTED_BEFORE_MIGRATE');\n  const applied=run(process.execPath,");
+source=replaceOnce(source,"const admin=await connect(owner);" ,
+ "  console.log('A00_G11_231_231_LEDGER_MIGRATED');\n  const admin=await connect(owner);");
+source=replaceOnce(source,"const harnessEnv={...process.env,NODE_ENV:'test',",
+ "  const {waitForLocalMailpit}=await import('./a00-g11-mailpit-ready.mjs');\n"+
+ "  await waitForLocalMailpit({smtpPort:mailSmtp,httpPort:mailHttp});\n"+
+ "  console.log('A00_G11_231_MAILPIT_SMTP_HTTP_READY_PASS');\n"+
+ "  const harnessEnv={...process.env,NODE_ENV:'test',");
 try{
  writeFileSync(temp,source);
  const run=spawnSync(process.execPath,['--import','tsx','scripts/'+temp.split('/').at(-1)],{
@@ -43,6 +54,7 @@ try{
  for(const line of output.split('\n').filter(x=>/A00_G11_231|CLEANUP|ERROR|Error/.test(x)).slice(-25))
   console.log(line.slice(0,1200));
  assert.equal(run.status,0,'G11 authenticated 231 QA failed: '+output.slice(-12500));
+ assert.match(output,/A00_G11_231_MAILPIT_SMTP_HTTP_READY_PASS/);
  assert.match(output,/A00_G11_231_AUTHENTICATED_FASTIFY_PASS/);
  assert.match(output,/"actualAuthenticatedCases":27/);
  assert.match(output,/"sqlLedger":231/);

@@ -2,6 +2,11 @@
 
 **Review date:** 2026-11-23 · **Repository:** rahmatullahboss/ozzyl-billing-saas
 
+## 2026-11-27 — A00 G11 authenticated Mailpit QA readiness and real 27/27 recovery
+
+- On post-independent 231 technical source verification, G11 full authenticated 27-case test initially failed once with genuine `MAIL_UNAVAILABLE` HTTP 503, later `ECONNRESET` during disposable Mailpit startup. Neither failure was counted PASS. Added `scripts/a00-g11-mailpit-ready.mjs` **test-only** loopback SMTP 220 and HTTP 200 readiness, explicit no external provider/no mail send, finite retries and fail-closed diagnostic; applied only to temporary original Agent6 G11 fixture via `scripts/a00-v1-231-g11-auth-qa.mjs`, **not** production mail delivery or authentication. Original 231 migration and all 27 authenticated Fastify business assertions were unchanged.
+- Full-numbered 231 G11 original authenticated QA then ran **twice consecutively 27/27 PASS**, with `A00_G11_231_MAILPIT_SMTP_HTTP_READY_PASS`, real source-based Fastify/PG18 receipt and sandbox cleanup PASS. Synthetic Mailpit success/failure and non-weakened original production `MAIL_UNAVAILABLE` handler contract tests **4/4 PASS**. Frozen exact-SHA core now requires both readiness and full 27-case PASS. Report `docs/coordination/tasks/A00-G11-231-MAILPIT-READINESS-20261127-BN.md`. All-estate migration owner prerequisite, physical signed merchant Android and final V1 independent certification remain separate HOLD.
+
 ## 2026-11-27 — A00 original Agent5 four skipped G11 suites fully exercised on 231
 
 - Completed original **four** untouched Agent5 G11 test files on actual isolated **PostgreSQL18 full proposed 231 migration source**: loyalty 14/14, finance 6/6, coupon targeting 9/9, owner dashboard 3/3 = **32 PASS, 0 FAIL, 0 SKIP**. Exact source commit `79785102c3e274ce6d89a556484ff7cb9102eb51`, actual ledger 231, SHA pin and clean worktree verified, synthetic two-shop fixture in disposable localhost Docker, owner DB and original role restrictions kept, ephemeral DB/container cleaned. Marker `A00_G11_FROZEN_231_ALL_FOUR_ORIGINAL_SKIPS_PASS`. Also reran original historical Agent5 87+3 original candidate suites unchanged, 32/32 PASS, but the new full-231 run is the authoritative newer technical evidence.

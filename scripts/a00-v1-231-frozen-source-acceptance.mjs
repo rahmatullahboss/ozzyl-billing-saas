@@ -39,7 +39,7 @@ assert.equal(manifest.productionSqlAuthorized,false);
 const suites={
  core:[
   {id:'G11_AUTH_27',command:'scripts/a00-v1-231-g11-auth-qa.mjs',flag:'A00_G11_AUTH_231_QA',
-   markers:['A00_231_G11_FINANCE_COMPAT_AUTHENTICATED_27_PASS']},
+   markers:['A00_G11_231_MAILPIT_SMTP_HTTP_READY_PASS','A00_231_G11_FINANCE_COMPAT_AUTHENTICATED_27_PASS']},
   {id:'G12_SESSION_18',command:'scripts/a00-v1-231-g12-acceptance.mjs',flag:'A00_G12_231_QA',
    markers:['A00_V1_231_G12_ALL_ORIGINAL_18_ACCEPTANCE_PASS']},
   {id:'G13_ORIGINAL_RECONCILIATION',command:'scripts/a00-v1-231-g13-auth-qa.mjs',flag:'A00_G13_FULL_231_QA',
