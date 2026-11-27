@@ -53,6 +53,25 @@ test('POS OCR only permits explicitly configured private loopback endpoints',()=
  }
 });
 
+test('POS OCR rejects unreviewed secret file paths instead of loading them',()=>{
+ const previous={
+   file:process.env.POS_DOCUMENT_AI_TOKEN_FILE,
+   url:process.env.POS_DOCUMENT_AI_URL,
+   token:process.env.POS_DOCUMENT_AI_TOKEN,
+ };
+ try{
+   process.env.POS_DOCUMENT_AI_URL='http://10.253.191.5:8799';
+   process.env.POS_DOCUMENT_AI_TOKEN=TOKEN;
+   process.env.POS_DOCUMENT_AI_TOKEN_FILE='/etc/passwd';
+   assert.equal(ocrPrivateConfiguration(),null);
+ }finally{
+   for(const [key,value] of Object.entries(previous)){
+     const env=key==='file'?'POS_DOCUMENT_AI_TOKEN_FILE':key==='url'?'POS_DOCUMENT_AI_URL':'POS_DOCUMENT_AI_TOKEN';
+     if(value===undefined)delete process.env[env];else process.env[env]=value;
+   }
+ }
+});
+
 test('POS OCR route fails closed when private credentials are not configured',async()=>{
  const app=newApp();
  try{
