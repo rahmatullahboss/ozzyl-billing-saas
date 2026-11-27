@@ -64,7 +64,7 @@ test('POS OCR rejects malformed image before reaching inference',()=>withEnv(asy
  try{
    const r=await app.inject({method:'POST',url:'/api/shops/'+SHOP+'/document-ai/jobs',
      headers:{'content-type':'application/json'},
-     payload:JSON.stringify({imageDataUrl:'data:image/webp;base64,'+Buffer.from('wrong').toString('base64')})});
+     payload:JSON.stringify({imageDataUrl:'data:image/webp;base64,'+Buffer.alloc(100,120).toString('base64')})});
    assert.equal(r.statusCode,422);
  }finally{await app.close();}
 }));
