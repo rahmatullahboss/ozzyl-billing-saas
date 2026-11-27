@@ -2,6 +2,11 @@
 
 **Review date:** 2026-11-23 · **Repository:** rahmatullahboss/ozzyl-billing-saas
 
+## 2026-11-27 — A00 constrained read-only Docker host installation discovery
+
+- Added `npm run release:v1:estate:discover` (`scripts/a00-v1-estate-discovery-readonly.mjs`) to inventory actual **local Docker Compose labels only**, filtering disposable QA. Current host has `ozzyl-billing` (app/PostgreSQL18/tunnel running), `ozzyl-billing-local` (postgres/mailpit stopped), and `nexopos-demo` (running separate MariaDB demo stack). Only `ozzyl-billing` has separately verified canonical raw 72/87 historical migration checksum evidence. The other two must be classified by operator and are **not** automatically promoted to production migrations or silently ignored. Host Docker inventory cannot see other/offline/remote installed databases; owner complete-estate attestation remains **false**.
+- The command reads **no** DB rows, env, mounts, secrets, volumes or backup bytes; never changes Docker or customer data. Pure classification tests **2/2 PASS**, hard-coded `productionSqlAuthorized:false`. Source/outputs: `docs/coordination/tasks/A00-LOCAL-ESTATE-DISCOVERY-20261127-BN.md`. Actual full 231 admission gate remains **exit 2**, issues `INSTALLATION_CENSUS_NOT_ATTESTED`, `NOT_ALL_INSTALLATIONS_INSPECTED`, `UNENUMERATED_INSTALLATIONS_REMAIN`. Existing paired backup checker PASS does not satisfy missing owner census.
+
 ## 2026-11-27 — A00 actual Warranty cross-tenant validation defect fixed; production paired restore evidence verified
 
 - Reproduced **real authenticated 231 PG18** funded warranty wrong-shop request: Shop B owner POST to Shop B URL for Shop A claim formerly returned **422 G16_LOCATION_STOCK_NOT_ACTIVE** before authorization of claim identity. No money/stock mutation, but foreign-claim validation leaked wrong diagnostic. Fixed `src/warranty-exchange-routes.ts` and `src/warranty-routes.ts`: mandatory `SELECT id FROM warranty_claims WHERE shop_id=$1 AND id=$2` after authenticated owner write recheck and **before idempotency write or replacement location/finance preflight**, both POST and GET; foreign/missing claim now **404 G16_WARRANTY_CLAIM_NOT_FOUND**. No original SQL/writer changed.
