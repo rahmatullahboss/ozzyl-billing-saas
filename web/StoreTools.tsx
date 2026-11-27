@@ -4,6 +4,7 @@ import {Check,ImagePlus,PackagePlus,Save,Search,RotateCcw,Palette,Barcode,Boxes,
 import {formatBDT,takaToMinor} from '../src/money.js';
 import {quantityToBaseUnits,formatStockQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import {InvoicePaper,InvoiceTemplateGallery,previewInvoice} from './InvoiceTemplates.js';
+import {DocumentScanAssist} from './DocumentScanAssist.js';
 import {useLanguage,translate,getStoredLanguage,type TranslationKey} from './i18n.js';
 import {ProductImageEditor} from './retail/ProductImageEditor.js';
 import {ProductImageThumbnail} from './retail/ProductImageThumbnail.js';
@@ -230,6 +231,22 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
         </div>
         {formOpen&&<>
           <form className="tool-fields catalog-fields" onSubmit={submit}>
+            <div style={{gridColumn:'1 / -1'}}>
+              <DocumentScanAssist shopId={shopId} disabled={busy}
+                fields={[
+                  {key:'name',label:'পণ্যের নাম'},
+                  {key:'sku',label:'SKU / কোড'},
+                  {key:'price',label:'বিক্রয় মূল্য (BDT)'},
+                  {key:'costPrice',label:'ক্রয় মূল্য (BDT)'}
+                ]}
+                onApply={draft=>{
+                  if(draft.name)setName(draft.name);
+                  if(draft.sku)setSku(draft.sku);
+                  if(draft.price)setPrice(draft.price);
+                  if(draft.costPrice)setCostPrice(draft.costPrice);
+                }}
+              />
+            </div>
             <label>{t('catalog.productName')}<input required maxLength={160} value={name} onChange={e=>setName(e.target.value)} placeholder={t('catalog.productExample')}/></label>
             <label>{t('catalog.sku')}<input maxLength={48} value={sku} onChange={e=>setSku(e.target.value)} placeholder="PRD-001"/></label>
             <label>প্যাকেটের EAN/UPC/GTIN বারকোড (ঐচ্ছিক)
