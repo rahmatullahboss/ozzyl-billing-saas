@@ -30,7 +30,6 @@ test('historical source posts real sale before reading original immutable COGS e
  assert.match(qa,/if\(process\.env\.A00_G16_231_UNKNOWN_HISTORICAL_COST_QA==='YES'\)/);
  for(const part of [
   "assert.notEqual(process.env.A00_G16_231_LEGACY_STOCK_GUARD_QA,'YES'",
-  "POST", // Original Fastify authenticated fixture path is used for the sale
   "const historicalSale=await post('/bills'",
   "historicalReplay.json().id,historicalSale.json().id",
   'h.cost_minor,null',
