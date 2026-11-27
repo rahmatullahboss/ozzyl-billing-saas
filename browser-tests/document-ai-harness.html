@@ -19,15 +19,21 @@ window.__ocrApplied=[];
 window.__businessSubmitted=[];
 function Harness(){
  const [kind,setKind]=React.useState('expense');
+ const [shop,setShop]=React.useState(shopId);
  const [values,setValues]=React.useState({});
  const fields=forms[kind];
  return React.createElement('div',{style:{maxWidth:680,margin:'auto'}},
   React.createElement('h2',null,'Ozzyl draft-only OCR browser QA'),
+  React.createElement('label',null,'Shop context',
+   React.createElement('select',{'aria-label':'OCR shop context',value:shop,
+    onChange:e=>{setShop(e.target.value);setValues({});}},
+    React.createElement('option',{value:shopId},'Primary shop'),
+    React.createElement('option',{value:'22222222-2222-4222-8222-222222222222'},'Second shop'))),
   React.createElement('label',null,'ফর্ম',
    React.createElement('select',{'aria-label':'OCR form kind',value:kind,onChange:e=>{setKind(e.target.value);setValues({});}},
     Object.keys(forms).map(key=>React.createElement('option',{key,value:key},key)))),
   React.createElement('form',{onSubmit:e=>{e.preventDefault();window.__businessSubmitted.push({...values});}},
-   React.createElement(DocumentScanAssist,{key:kind,shopId,fields,onApply:incoming=>{
+   React.createElement(DocumentScanAssist,{key:kind,shopId:shop,fields,onApply:incoming=>{
      window.__ocrApplied.push(incoming);
      setValues(previous=>({...previous,...incoming}));
    }}),
