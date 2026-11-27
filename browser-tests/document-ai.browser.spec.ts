@@ -106,3 +106,63 @@ test('five form variants expose a consistent opt-in control on narrow mobile wid
  expect(await page.evaluate(()=>window.__ocrApplied.length)).toBe(0);
  expect(await page.evaluate(()=>window.__businessSubmitted.length)).toBe(0);
 });
+
+
+test('shop change purges a completed OCR draft without mounting a second scanner',async({page})=>{
+ let uploads=0;
+ await page.route('**/api/shops/'+shopId+'/document-ai/jobs',route=>{
+  uploads++;
+  return route.fulfill({status:202,contentType:'application/json',
+   body:JSON.stringify({version:1,status:'processing',jobId})});
+ });
+ await page.route('**/api/shops/'+shopId+'/document-ai/jobs/'+jobId,route=>route.fulfill({
+  status:200,contentType:'application/json',body:JSON.stringify({version:1,status:'ready',
+   text:'Amount: BDT 1500.00',suggestions:{amount:'1500.00'},
+   reviewRequired:true,authoritative:false})
+ }));
+ await page.goto(base+'/browser-tests/document-ai-harness.html');
+ await page.getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/}).click();
+ await page.getByLabel('OCR document photo').setInputFiles({
+  name:'sample.png',mimeType:'image/png',buffer:photo()
+ });
+ await page.getByRole('button',{name:'ছবি থেকে তথ্য পড়ুন'}).click();
+ await expect(page.getByLabel('OCR টাকার পরিমাণ')).toHaveValue('1500.00',{timeout:30000});
+ expect(uploads).toBe(1);
+ await page.getByLabel('OCR shop context').selectOption('22222222-2222-4222-8222-222222222222');
+ await expect(page.getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/})).toHaveAttribute('aria-expanded','false');
+ await expect(page.getByLabel('OCR টাকার পরিমাণ')).toHaveCount(0);
+ await page.getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/}).click();
+ await expect(page.getByLabel('OCR document photo')).toHaveValue('');
+ await expect(page.getByRole('button',{name:'ছবি থেকে তথ্য পড়ুন'})).toBeDisabled();
+ expect(await page.evaluate(()=>window.__ocrApplied.length)).toBe(0);
+ expect(await page.evaluate(()=>window.__businessSubmitted.length)).toBe(0);
+});
+
+test('shop change aborts a pending OCR job before cross-shop result polling',async({page})=>{
+ let posted=0,polled=0;
+ await page.route('**/api/shops/'+shopId+'/document-ai/jobs',route=>{
+  posted++;
+  return route.fulfill({status:202,contentType:'application/json',
+   body:JSON.stringify({version:1,status:'processing',jobId})});
+ });
+ await page.route('**/api/shops/'+shopId+'/document-ai/jobs/'+jobId,route=>{
+  polled++;
+  return route.fulfill({status:200,contentType:'application/json',
+   body:JSON.stringify({version:1,status:'ready',text:'Amount: BDT 777.00',
+    suggestions:{amount:'777.00'},reviewRequired:true,authoritative:false})});
+ });
+ await page.goto(base+'/browser-tests/document-ai-harness.html');
+ await page.getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/}).click();
+ await page.getByLabel('OCR document photo').setInputFiles({
+  name:'pending.png',mimeType:'image/png',buffer:photo()
+ });
+ await page.getByRole('button',{name:'ছবি থেকে তথ্য পড়ুন'}).click();
+ await expect(page.getByRole('status')).toContainText('ছবির লেখা পড়া হচ্ছে',{timeout:15000});
+ expect(posted).toBe(1);
+ await page.getByLabel('OCR shop context').selectOption('22222222-2222-4222-8222-222222222222');
+ await page.waitForTimeout(4700);
+ expect(polled).toBe(0);
+ await expect(page.getByLabel('Form টাকার পরিমাণ')).toHaveValue('');
+ await expect(page.getByRole('button',{name:'যাচাই করা তথ্য ফর্মে বসান'})).toHaveCount(0);
+ expect(await page.evaluate(()=>window.__ocrApplied.length)).toBe(0);
+});
