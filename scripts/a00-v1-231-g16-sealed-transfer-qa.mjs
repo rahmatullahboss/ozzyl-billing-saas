@@ -57,7 +57,8 @@ try{
  assert.match(output,/A00_G16_231_AUTHENTICATED_SEALED_TRANSFER_PASS/);
  assert.match(output,/"originalAuthenticatedCases":3/);
  assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
- for(const label of labels)assert.ok(output.includes('AGENT_A_SEALED_PASS')&&output.includes(label),label);
+ assert.ok(original.includes('for(const label of selected)assert.ok(cases.some(x=>x.includes(label)),label);'),
+  'Original source-owned runner must verify each named case, not just summary count');
  console.log('A00_G16_231_ORIGINAL_SEALED_CARTON_TRANSFER_AND_RETURN_PASS '+JSON.stringify({
   originalSourceAuthenticatedCases:3,
   genuineSerialLocationAndWholePackConservation:true,
