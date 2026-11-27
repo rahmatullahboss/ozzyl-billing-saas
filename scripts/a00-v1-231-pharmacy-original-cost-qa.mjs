@@ -42,8 +42,8 @@ const adapted=String.raw`
   cwd:root,env:{...process.env,NODE_ENV:'test',G16_QA_PORT:String(dbPort),
    A00_PHARMACY_MANUFACTURER_QA:'YES',AGENT_C_PHARMACY_COST_QA:'YES'},
   encoding:'utf8',maxBuffer:18*1024*1024,timeout:110000});
- const output=String(result.stdout??'')+'\\n'+String(result.stderr??'');
- const passes=output.split('\\n').filter(x=>x.startsWith('PHARMACY_LOCATION_PASS '));
+ const output=String(result.stdout??'')+'\n'+String(result.stderr??'');
+ const passes=output.split('\n').filter(x=>x.startsWith('PHARMACY_LOCATION_PASS '));
  if(result.error||result.status!==0)throw Error('Original authenticated pharmacy GRN/COGS failed: '+output.slice(-18000));
  assert.equal(passes.length,8,'Original pharmacy cost scenario count changed: '+output.slice(-10000));
  const required=[
@@ -54,7 +54,7 @@ const adapted=String.raw`
   'owner-only read, tenant RLS, no app stock or proof writer grant'
  ];
  for(const phrase of required)assert.ok(passes.some(x=>x.includes(phrase)),'Missing original source-owned QA '+phrase);
- assert.match(output,/PHARMACY_LOCATION_SUMMARY 8\\/8 PASS/);
+ assert.match(output,/PHARMACY_LOCATION_SUMMARY 8\/8 PASS/);
  console.log('A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS '+JSON.stringify({
   fullNumberedSchema:231,originalAuthenticatedCases:passes.length,
   sourceOwnedOriginalLotCostMinor:500,postedWacMinor:543,
