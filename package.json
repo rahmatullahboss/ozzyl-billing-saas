@@ -14,6 +14,7 @@
     "release:v1:admission:check": "node scripts/a00-v1-231-reconcile-installations-offline.mjs docs/coordination/tasks/A00-BILLING-OBSERVED-ESTATE-ROSTER-20261127.json",
     "release:v1:backup:check": "node scripts/a00-audit-backup-freshness-readonly.mjs --require-paired-media",
     "release:v1:estate:discover": "node scripts/a00-v1-estate-discovery-readonly.mjs",
+    "release:v1:live-lineage:check": "node scripts/a00-v1-live-canonical-ledger-readonly.mjs",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "test:serial": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",
