@@ -57,6 +57,11 @@ const suites={
   {id:'G16_SEALED_CARTON_TRANSFER',command:'scripts/a00-v1-231-g16-sealed-transfer-qa.mjs',
    flag:'A00_G16_231_SEALED_TRANSFER_QA',
    markers:['A00_G16_231_ORIGINAL_SEALED_CARTON_TRANSFER_AND_RETURN_PASS',
+    '"originalAuthenticatedCases":3','AGENT6_G16_230_DISPOSABLE_CLEANUP PASS']},
+  {id:'G16_IMMEDIATE_MIXED_SALVAGE',command:'scripts/a00-v1-231-g16-immediate-mixed-salvage-qa.mjs',
+   flag:'A00_G16_231_IMMEDIATE_MIXED_SALVAGE_QA',
+   markers:['A00_G16_231_IMMEDIATE_SALVAGE_SOURCE_RECEIPT_PASS',
+    'A00_G16_231_ORIGINAL_IMMEDIATE_MIXED_NONSTOCK_SALVAGE_PASS',
     '"originalAuthenticatedCases":3','AGENT6_G16_230_DISPOSABLE_CLEANUP PASS']}
  ],
  security:[
