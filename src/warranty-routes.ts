@@ -286,6 +286,12 @@ export async function registerWarrantyRoutes(app:FastifyInstance):Promise<void>{
       const token=request.cookies[cookieName];
       return scopedTx(shopId,async tx=>{
         await recheckWrite(tx,actor);
+        // Do not reveal replacement-location diagnostics for a claim held
+        // by another tenant, even to an authenticated foreign shop owner.
+        const owned=await tx.query<{id:string}>(
+          'SELECT id FROM warranty_claims WHERE shop_id=$1 AND id=$2',[shopId,claimId]);
+        if(owned.rowCount!==1)
+          fail(404,'G16_WARRANTY_CLAIM_NOT_FOUND','Warranty claim not found in this shop');
         return readG16WarrantyReplacementPreflightTx(tx,actor,token?sessionTokenHash(token):null,{
           claimId,replacementSerialNumber:query.replacementSerialNumber,
           sourceLocationId:query.sourceLocationId,coveragePolicy:query.coveragePolicy,

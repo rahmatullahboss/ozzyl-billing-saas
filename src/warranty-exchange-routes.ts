@@ -174,6 +174,12 @@ export function registerWarrantyExchangeRoutes(app:FastifyInstance,d:Dependencie
   reply.header('cache-control','private, no-store');
   const receipt=await scopedTx(shopId,async tx=>{
    await d.recheckWrite(tx,actor);
+   // Tenant-bound original claim must exist BEFORE any location/stock preview.
+   // A different shop's owner gets a consistent 404 and no persisted key.
+   const owned=await tx.query<{id:string}>(
+     'SELECT id FROM warranty_claims WHERE shop_id=$1 AND id=$2',[shopId,claimId]);
+   if(owned.rowCount!==1)
+    d.fail(404,'G16_WARRANTY_CLAIM_NOT_FOUND','Warranty claim not found in this shop');
    await tx.query(`INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash)
     VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,
     [shopId,action(claimId),requestKey,digest]);

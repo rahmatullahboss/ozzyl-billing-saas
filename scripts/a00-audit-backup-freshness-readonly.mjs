@@ -1,7 +1,10 @@
 /** A00: no secrets/keys or backup bytes; only read verified marker log metadata.
  * Does not initiate backup, upload, download or restore. */
 import {readFile,lstat,realpath} from 'node:fs/promises';
+import {qualifiesPairedBackupRestore} from './a00-v1-backup-release-policy.mjs';
 const file='/data/pos/ozzyl-billing-production/logs/offsite-backup.log';
+const strictPaired=process.argv.length===3&&process.argv[2]==='--require-paired-media';
+if(process.argv.length>2&&!strictPaired)throw Error('UNKNOWN_READ_ONLY_BACKUP_AUDIT_OPTION');
 let report;
 try{
  const meta=await lstat(file);
@@ -31,4 +34,5 @@ try{
 }catch(e){report={status:'UNAVAILABLE',source:'canonical encrypted backup log',reason:String(e.message).slice(0,130),
   encryptedDbRestoreEvidence:false,privateMediaJoinedRestoreEvidence:false,changedProduction:false};}
 console.log(JSON.stringify(report));
-if(!report.status.startsWith('FRESH_'))process.exitCode=2;
+if(!report.status.startsWith('FRESH_') ||
+  (strictPaired&&!qualifiesPairedBackupRestore(report)))process.exitCode=2;
