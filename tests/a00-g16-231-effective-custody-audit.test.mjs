@@ -57,6 +57,17 @@ test('actual 231 PG18 installed protected and deferred replacement guards, not s
  assert.deepEqual(fun.get('g16_serial_combined_partial_line_complete').keyInvariantMarkers,
   {countBound:true,eventMatch:true,replaySameTx:true});
 });
+test('actual 231 migration runner fails on disabled serial constraint or wrong trigger routine',()=>{
+ const qa=read('scripts/a00-v1-231-migration-security-qa.mjs').toString();
+ assert.match(qa,/A00_231_G16_ORIGINAL_SERIAL_CONSTRAINTS_ENABLED_AND_ROUTINE_BOUND_PASS/);
+ assert.match(qa,/tgenabled/);
+ assert.match(qa,/tgfoid::regprocedure/);
+ assert.match(qa,/Serial constraint disabled\/replica-only/);
+ assert.match(qa,/Serial constraint wrong execution routine/);
+ assert.match(qa,/g16_partial_mixed_return_complete/);
+ assert.match(qa,/g16_serial_combined_partial_line_complete/);
+});
+
 test('legacy unnumbered helpers absent, canonical exact-count replacements present, equivalence still requires physical acceptance',()=>{
  const old=Object.fromEntries(audit.alternatives.map(x=>[x.path,x]));
  assert.deepEqual(old[required[0]].absentIn231.functions,['g16_restore_original_sealed_return_internal']);
