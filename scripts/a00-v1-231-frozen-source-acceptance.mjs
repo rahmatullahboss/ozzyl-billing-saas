@@ -3,11 +3,10 @@
  * Real source-owned disposable PG18/browser/auth tests. NO production SQL.
  * Not the independent Agent5 final certification or owner installation assent.
  *
- * A00_FROZEN_231_QA=YES NODE_ENV=test node scripts/a00-v1-231-frozen-source-acceptance.mjs --sha=<full SHA> --phase=core|security
+ * A00_FROZEN_231_QA=YES NODE_ENV=test node scripts/a00-v1-231-frozen-source-acceptance.mjs --sha=<full SHA> --phase=core|security [--case=EXACT_CASE_ID]
  */
 import assert from 'node:assert/strict';
 import {spawn,spawnSync} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {resolve} from 'node:path';
 
@@ -20,7 +19,9 @@ const root=resolve(new URL('..',import.meta.url).pathname);
 const args=process.argv.slice(2);
 const shaArg=args.find(x=>/^--sha=[0-9a-f]{40}$/.test(x));
 const phaseArg=args.find(x=>/^--phase=(core|security)$/.test(x));
-assert.equal(args.length,2,'Usage: --sha=<40 hex> --phase=core|security');
+const caseArg=args.find(x=>/^--case=[A-Z0-9_]+$/.test(x));
+assert.equal(args.length,caseArg?3:2,
+ 'Usage: --sha=<40 hex> --phase=core|security [--case=EXACT_CASE_ID]');
 assert.ok(shaArg&&phaseArg,'Explicit exact SHA and phase required');
 const sha=shaArg.slice(6),phase=phaseArg.slice(8);
 function git(args){
@@ -66,9 +67,11 @@ const suites={
  ]
 };
 assert.deepEqual(Object.keys(suites),['core','security']);
-const selected=suites[phase];
-const batchId=randomBytes(6).toString('hex');
-const concurrency=phase==='security'?4:2;
+const selected=caseArg?
+ suites[phase].filter(s=>s.id===caseArg.slice(7)):suites[phase];
+assert.ok(selected.length>0&&(!caseArg||selected.length===1),
+ 'Unknown suite case for exact phase');
+const concurrency=phase==='security'?1:2; // Original browser uses fixed 5175; never overlap those runners.
 const receipts=[];
 function execute(item){
  return new Promise((res,rej)=>{
@@ -120,6 +123,8 @@ async function run(){
  assert.equal(git(['status','--porcelain','--untracked-files=normal']),'',
   'Original wrappers left untracked files or source changes');
  const status={marker:'A00_FROZEN_231_PHASE_PASS',sha,phase,
+  phaseComplete:receipts.length===suites[phase].length,
+  selectedCase:caseArg?.slice(7)??null,
   sourcePinned:true,allTestsPassed:true,passed:receipts.length,
   proposedMigrationCount:231,admitted:false,productionSqlAuthorized:false,
   finalIndependentAgent5Certified:false,ownerEstateAttestation:false,
