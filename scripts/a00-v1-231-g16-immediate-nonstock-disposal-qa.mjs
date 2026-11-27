@@ -41,6 +41,8 @@ original=original.replace(selector,'const selected='+JSON.stringify(labels)+';\n
 once('AGENT6_G16_FULL_230_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
  'A00_G16_231_AUTHENTICATED_IMMEDIATE_NONSTOCK_DISPOSAL_PASS');
 once('fullNumberedSchema:230','fullNumberedSchema:231');
+once('sealedFullReturn:true,mixedSealedLooseFullReturn:true,',
+ 'sealedFullReturn:false,mixedSealedLooseFullReturn:false,');
 try{
  writeFileSync(temp,original);
  const result=spawnSync(process.execPath,[temp],{
