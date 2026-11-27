@@ -18,7 +18,7 @@ const safeJob=z.object({shopId:z.string().uuid(),jobId:z.string().regex(/^[a-zA-
 const submission=z.object({imageDataUrl:z.string().min(80).max(1_600_000)});
 const validFields=new Set(['amount','chequeNumber','reference','invoiceNumber','supplierName',
  'productName','sku','unitPrice','costPrice','quantity','customerName','phone','address','date']);
-const originPattern=/^(?:http:\/\/(?:127\.0\.0\.1|localhost):8798|http:\/\/10\.253\.191\.1:8799)$/;
+const originPattern=/^(?:http:\/\/(?:127\.0\.0\.1|localhost):8798|http:\/\/10\.253\.191\.5:8799)$/;
 const requestTimeout=15_000;
 const maxWebpBytes=1_125_000;
 
