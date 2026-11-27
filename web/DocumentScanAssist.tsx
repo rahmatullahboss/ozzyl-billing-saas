@@ -18,29 +18,42 @@ export function DocumentScanAssist({shopId,fields,onApply,disabled=false}:{
  const [text,setText]=useState('');
  const [draft,setDraft]=useState<DocumentDraftFields>({});
  const [ready,setReady]=useState(false);
+ const [readyShop,setReadyShop]=useState<string|null>(null);
  const active=useRef<AbortController|null>(null);
- useEffect(()=>()=>{active.current?.abort();},[]);
+ // Bind results and in-flight OCR work to the original shop. A shop switch
+ // must never make an earlier operator's private document available.
+ const currentShop=useRef(shopId);
+ currentShop.current=shopId;
+ useEffect(()=>{
+   active.current?.abort();active.current=null;
+   setSelected(null);setExpanded(false);setBusy(false);setReady(false);
+   setReadyShop(null);setDraft({});setText('');setError('');setStatus('');
+ },[shopId]);
+ useEffect(()=>()=>{active.current?.abort();active.current=null;},[]);
 
  async function scan(){
    if(!selected||busy||disabled)return;
    active.current?.abort();
    const controller=new AbortController();
+   const requestShop=shopId;
    active.current=controller;
-   setBusy(true);setReady(false);setError('');
+   setBusy(true);setReady(false);setReadyShop(null);setError('');
    try{
      setStatus('ছবি প্রস্তুত হচ্ছে…');
      const image=await compressForOcr(selected,controller.signal);
+     if(controller.signal.aborted||currentShop.current!==requestShop)return;
      setStatus('OCR-এ ছবি পাঠানো হচ্ছে…');
      const started=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/document-ai/jobs',{
        method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},
        signal:controller.signal,body:JSON.stringify({imageDataUrl:image}),
      });
      const job=await started.json().catch(()=>({})) as {version?:number;status?:string;jobId?:string;message?:string};
+     if(controller.signal.aborted||currentShop.current!==requestShop)return;
      if(!started.ok)throw new Error(job.message||'OCR এখন পাওয়া যাচ্ছে না।');
      if(job.version!==1||job.status!=='processing'||!job.jobId||!/^[A-Za-z0-9_-]{24,64}$/.test(job.jobId))throw new Error('OCR job সঠিক নয়।');
      const deadline=Date.now()+12*60*1000;
      for(;;){
-       if(controller.signal.aborted)throw new Error('স্ক্যান বাতিল হয়েছে।');
+       if(controller.signal.aborted||currentShop.current!==requestShop)return;
        if(Date.now()>deadline)throw new Error('OCR সময়সীমা পেরিয়েছে। আবার চেষ্টা করুন।');
        setStatus('ছবির লেখা পড়া হচ্ছে; CPU-তে কিছুটা সময় লাগতে পারে…');
        await delay(4000,controller.signal);
@@ -52,6 +65,7 @@ export function DocumentScanAssist({shopId,fields,onApply,disabled=false}:{
          version?:number;status?:string;text?:string;reviewRequired?:boolean;authoritative?:boolean;
          suggestions?:DocumentDraftFields;
        };
+       if(controller.signal.aborted||currentShop.current!==requestShop)return;
        if(response.status===202 && next.version===1&&next.status==='processing')continue;
        if(!response.ok)throw new Error('OCR ফল পাওয়া যায়নি।');
        if(next.version!==1||next.status!=='ready'||next.reviewRequired!==true||
@@ -60,18 +74,20 @@ export function DocumentScanAssist({shopId,fields,onApply,disabled=false}:{
          throw new Error('OCR ফল যাচাই করা যায়নি।');
        setText(next.text);
        setDraft(extractDocumentCandidates(next.text,next.suggestions,fields.map(f=>f.key)));
+       setReadyShop(requestShop);
        setReady(true);setStatus('OCR সম্পন্ন। নিচের তথ্য মিলিয়ে তারপর Apply করুন।');
        break;
      }
    }catch(e){
-     if(!controller.signal.aborted){setError(e instanceof Error?e.message:'OCR ব্যর্থ হয়েছে।');setStatus('');}
+     if(!controller.signal.aborted&&currentShop.current===requestShop&&active.current===controller){
+       setError(e instanceof Error?e.message:'OCR ব্যর্থ হয়েছে।');setStatus('');
+     }
    }finally{
-     if(active.current===controller)active.current=null;
-     setBusy(false);
+     if(active.current===controller){active.current=null;setBusy(false);}
    }
  }
  function apply(){
-   if(!ready||busy||disabled)return;
+   if(!ready||readyShop!==shopId||busy||disabled)return;
    const allowed=new Set(fields.map(f=>f.key));
    const reviewed=Object.fromEntries(Object.entries(draft).filter(([key,value])=>allowed.has(key)&&typeof value==='string'&&value.trim()));
    if(!Object.keys(reviewed).length){setError('কমপক্ষে একটি ফিল্ড যাচাই করে লিখুন।');return;}
@@ -88,8 +104,9 @@ export function DocumentScanAssist({shopId,fields,onApply,disabled=false}:{
        <input type="file" accept="image/jpeg,image/png,image/webp" capture="environment"
          aria-label="OCR document photo" disabled={busy||disabled}
          onChange={e=>{
-           active.current?.abort();setSelected(e.target.files?.[0]??null);
-           setReady(false);setDraft({});setText('');setError('');setStatus('');
+           active.current?.abort();active.current=null;setBusy(false);
+           setSelected(e.target.files?.[0]??null);
+           setReady(false);setReadyShop(null);setDraft({});setText('');setError('');setStatus('');
          }}/>
      </label>
      <button type="button" className="btn-secondary" disabled={!selected||busy||disabled}
@@ -98,7 +115,7 @@ export function DocumentScanAssist({shopId,fields,onApply,disabled=false}:{
      </button>
      {status&&<p role="status">{status}</p>}
      {error&&<p role="alert" style={{color:'var(--color-danger,#b91c1c)'}}>{error}</p>}
-     {ready&&<>
+     {ready&&readyShop===shopId&&<>
        <p>OCR-এর তথ্য শুধু প্রস্তাবনা। টাকা, নাম, পরিমাণ ও নম্বর অবশ্যই মূল কাগজের সঙ্গে মিলিয়ে নিন।</p>
        {fields.map(field=><label key={field.key}>{field.label}
          <input value={draft[field.key]??''} maxLength={160}
