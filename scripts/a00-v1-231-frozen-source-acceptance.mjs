@@ -53,7 +53,11 @@ const suites={
   {id:'G16_HISTORICAL_UNKNOWN_COST',command:'scripts/a00-v1-231-g16-partial-returns-qa.mjs',flag:'A00_G16_231_PAID_MIXED_PARTIAL_QA',
    flags:['A00_G16_231_UNKNOWN_HISTORICAL_COST_QA'],
    markers:['A00_G16_231_HISTORICAL_UNKNOWN_COST_NO_FABRICATION_PASS',
-    '"actualG16Cases":3','A00_G16_231_ORIGINAL_TRACKED_PAID_PARTIAL_PHYSICAL_COGS_PASS']}
+    '"actualG16Cases":3','A00_G16_231_ORIGINAL_TRACKED_PAID_PARTIAL_PHYSICAL_COGS_PASS']},
+  {id:'G16_SEALED_CARTON_TRANSFER',command:'scripts/a00-v1-231-g16-sealed-transfer-qa.mjs',
+   flag:'A00_G16_231_SEALED_TRANSFER_QA',
+   markers:['A00_G16_231_ORIGINAL_SEALED_CARTON_TRANSFER_AND_RETURN_PASS',
+    '"originalAuthenticatedCases":3','AGENT6_G16_230_DISPOSABLE_CLEANUP PASS']}
  ],
  security:[
   {id:'G16_WARRANTY_SESSION_EPOCH_SHIFT',command:'scripts/a00-v1-231-warranty-cash-role-tenant-qa.mjs',
