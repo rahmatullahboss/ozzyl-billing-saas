@@ -68,7 +68,7 @@ const suites={
 assert.deepEqual(Object.keys(suites),['core','security']);
 const selected=suites[phase];
 const batchId=randomBytes(6).toString('hex');
-const concurrency=2;
+const concurrency=phase==='security'?4:2;
 const receipts=[];
 function execute(item){
  return new Promise((res,rej)=>{
