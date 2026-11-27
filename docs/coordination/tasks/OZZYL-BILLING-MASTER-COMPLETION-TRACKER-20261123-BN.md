@@ -2,6 +2,11 @@
 
 **Review date:** 2026-11-23 · **Repository:** rahmatullahboss/ozzyl-billing-saas
 
+## 2026-11-27 — A00 actual original warranty partial-writer actor/epoch denials
+
+- Extended real source-owned authenticated **231 native PG18** funded warranty QA at `scripts/a00-v1-231-warranty-cash-role-tenant-qa.mjs` with two **actual protected SQL** adversarial requests to original `g16_apply_original_partial_return`: owner + stale authority `epoch=0` against the real active `epoch=1` returned **42501 `G16_PARTIAL_RETURN_EPOCH_CHANGED`**; a different **CASHIER** actor with genuine owner session at epoch 1 returned **42501**. Both were run under real shop-scoped app transactions; original warranty claim, refunds, G10, cash/drawer, serial and stock readbacks unchanged. Original authorized 500 physical + 1500 G10, six warranty positive cases and browser replay still PASS in the same complete 72→231 migration/replay, disposable PG18 destroyed. Test receipt `A00_231_ORIGINAL_PARTIAL_WRITER_STALE_EPOCH_AND_WRONG_ACTOR_42501_NO_EFFECT_PASS` required by runner and source contract. Covers these two specific original command-denial cases, **not** all branch/method and physical-custody permutations. No original source SQL or money writer changed.
+- Evidence `docs/coordination/tasks/A00-V1-231-WARRANTY-TENANT-ORDER-AND-BACKUP-20261127-BN.md`. Release admission and hardware/independent owner gates remain HOLD.
+
 ## 2026-11-27 — A00 constrained read-only Docker host installation discovery
 
 - Added `npm run release:v1:estate:discover` (`scripts/a00-v1-estate-discovery-readonly.mjs`) to inventory actual **local Docker Compose labels only**, filtering disposable QA. Current host has `ozzyl-billing` (app/PostgreSQL18/tunnel running), `ozzyl-billing-local` (postgres/mailpit stopped), and `nexopos-demo` (running separate MariaDB demo stack). Only `ozzyl-billing` has separately verified canonical raw 72/87 historical migration checksum evidence. The other two must be classified by operator and are **not** automatically promoted to production migrations or silently ignored. Host Docker inventory cannot see other/offline/remote installed databases; owner complete-estate attestation remains **false**.
