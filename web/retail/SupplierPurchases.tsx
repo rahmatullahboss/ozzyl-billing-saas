@@ -5,6 +5,7 @@ import {convertPurchasePack} from '../../shared/purchase-pack-conversion.js';
 import {UNIT_LABEL,quantityToBaseUnits,baseUnitsToQuantity,type UnitCode} from '../../shared/quantity-units.js';
 import './supplier-purchases.css';
 import {useLanguage} from '../i18n.js';
+import {DocumentScanAssist} from '../DocumentScanAssist.js';
 
 type Supplier={id:string;name:string;phone:string|null;contact:string|null;address:string|null;active:boolean};
 type Product={id:string;name:string;sku:string;trackStock:boolean;active:boolean;unitCode?:UnitCode};
@@ -372,6 +373,13 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     {notice&&<p role="status" className="alert success"><CheckCircle2 size={16}/>{notice}</p>}
     {tab==='suppliers'&&<div className="purchase-columns">
       <form className="panel purchase-form" onSubmit={e=>void saveSupplier(e)}>
+        <DocumentScanAssist shopId={shopId} disabled={busy||!active}
+          fields={[{key:'supplierName',label:'সরবরাহকারীর নাম'},{key:'phone',label:'ফোন নম্বর'}]}
+          onApply={draft=>{
+            if(draft.supplierName)setSupplierName(draft.supplierName);
+            if(draft.phone)setSupplierPhone(draft.phone);
+          }}/>
+
         <h2>{t('purchase.newSupplier')}</h2>
         <label>{t('purchase.name')}<input aria-label={t('purchase.supplierName')} required minLength={2} maxLength={160}
           value={supplierName} onChange={e=>setSupplierName(e.target.value)}/></label>
@@ -390,6 +398,33 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
     </div>}
     {tab==='purchases'&&<div className="purchase-columns">
       <form className="panel purchase-form" onSubmit={e=>void makeDraft(e)}>
+        <DocumentScanAssist shopId={shopId} disabled={busy||!active||editingLocked}
+          fields={[
+            {key:'supplierName',label:'সরবরাহকারীর নাম'},
+            {key:'reference',label:'ইনভয়েস / চালান রেফারেন্স'},
+            {key:'productName',label:'পণ্যের নাম'},
+            {key:'quantity',label:'প্যাকেটের সংখ্যা'},
+            {key:'costPrice',label:'প্রতি প্যাকেটের ক্রয়মূল্য'}
+          ]}
+          onApply={draft=>{
+            if(draft.reference)setReference(draft.reference);
+            if(draft.supplierName){
+              const matches=suppliers.filter(item=>item.active&&item.name.trim().toLocaleLowerCase()===draft.supplierName!.trim().toLocaleLowerCase());
+              if(matches.length===1)setSupplierId(matches[0].id);
+            }
+            if(draft.productName||draft.quantity||draft.costPrice){
+              setLines(previous=>{
+                if(!previous.length)return previous;
+                const item=previous[0];
+                const matches=draft.productName?products.filter(p=>p.active&&p.trackStock&&p.name.trim().toLocaleLowerCase()===draft.productName!.trim().toLocaleLowerCase()):[];
+                return [{...item,
+                  ...(matches.length===1?{productId:matches[0].id}:{}),
+                  ...(draft.quantity?{packQuantity:draft.quantity}:{}),
+                  ...(draft.costPrice?{unitCostText:draft.costPrice}:{})},...previous.slice(1)];
+              });
+            }
+          }}/>
+
         <h2>{t('purchase.newDraft')}</h2>
         <p className="purchase-hint">{t('purchase.draftHelp')}</p>
         <label>{t('purchase.chooseSupplier')}
