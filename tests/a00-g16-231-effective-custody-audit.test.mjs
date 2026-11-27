@@ -64,6 +64,9 @@ test('actual 231 migration runner fails on disabled serial constraint or wrong t
  assert.match(qa,/tgfoid::regprocedure/);
  assert.match(qa,/Serial constraint disabled\/replica-only/);
  assert.match(qa,/Serial constraint wrong execution routine/);
+ assert.match(qa,/A00_231_G16_GENERIC_APP_CANNOT_DISABLE_SERIAL_GUARDS_PASS/);
+ assert.match(qa,/DISABLE TRIGGER/);
+ assert.match(qa,/e.code==='42501'/);
  assert.match(qa,/g16_partial_mixed_return_complete/);
  assert.match(qa,/g16_serial_combined_partial_line_complete/);
 });
