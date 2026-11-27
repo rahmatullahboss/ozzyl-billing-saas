@@ -1,0 +1,580 @@
+{
+  "schema": "FULL_NUMBERED_231_DISPOSABLE_PG18",
+  "historicalOriginals": 87,
+  "migrationLedger": 231,
+  "alternatives": [
+    {
+      "path": "sql/candidates/a00_sealed_loose_return_compat_UNNUMBERED.sql",
+      "sha256": "0dbce5ef29ab45f62b03b2d710038545343782ed5c2e60161cfc702a9e0672ca",
+      "declaredFunctions": [
+        "g16_serial_unit_custody_guard",
+        "g16_serial_location_event_guard",
+        "g16_serial_verify_location_event",
+        "g16_restore_original_sealed_return_internal",
+        "g16_restore_original_full_tracked_return"
+      ],
+      "declaredTriggers": [],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_location_event_guard",
+          "numbers": [
+            113,
+            121,
+            125,
+            128,
+            129,
+            130,
+            134,
+            139,
+            146,
+            147,
+            148,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_verify_location_event",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            130,
+            134,
+            138,
+            139,
+            146,
+            147,
+            148,
+            149,
+            150,
+            158,
+            195
+          ]
+        },
+        {
+          "name": "g16_restore_original_full_tracked_return",
+          "numbers": [
+            120,
+            125,
+            128,
+            134,
+            138
+          ]
+        }
+      ],
+      "semanticEquivalenceCertified": false,
+      "absentIn231": {
+        "functions": [
+          "g16_restore_original_sealed_return_internal"
+        ],
+        "triggers": []
+      }
+    },
+    {
+      "path": "sql/candidates/agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql",
+      "sha256": "063634539a266d9927fe793c495a975227d4e01e99fb5945a03b5945ead177fd",
+      "declaredFunctions": [
+        "cogs_record_stock_movement"
+      ],
+      "declaredTriggers": [],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "cogs_record_stock_movement",
+          "numbers": [
+            185,
+            189,
+            192,
+            196,
+            197,
+            198,
+            199,
+            200,
+            202
+          ]
+        }
+      ],
+      "semanticEquivalenceCertified": false,
+      "absentIn231": {
+        "functions": [],
+        "triggers": []
+      }
+    },
+    {
+      "path": "sql/candidates/serial_p0_g16_exact_partial_return_UNNUMBERED.sql",
+      "sha256": "27845e6383668b96a38042c77fa974a42083854c3e626bf9875c894818c8cdff",
+      "declaredFunctions": [
+        "g16_serial_partial_return_history_guard",
+        "g16_serial_partial_line_complete",
+        "g16_serial_location_event_guard",
+        "g16_serial_unit_custody_guard",
+        "g16_serial_verify_location_event",
+        "g16_apply_original_partial_return"
+      ],
+      "declaredTriggers": [
+        "g16_serial_partial_return_history_guard",
+        "g16_serial_partial_line_complete"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_location_event_guard",
+          "numbers": [
+            113,
+            121,
+            125,
+            128,
+            129,
+            130,
+            134,
+            139,
+            146,
+            147,
+            148,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_verify_location_event",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            130,
+            134,
+            138,
+            139,
+            146,
+            147,
+            148,
+            149,
+            150,
+            158,
+            195
+          ]
+        },
+        {
+          "name": "g16_apply_original_partial_return",
+          "numbers": [
+            131,
+            139,
+            140,
+            159,
+            182,
+            188,
+            191,
+            231,
+            232,
+            236
+          ]
+        }
+      ],
+      "semanticEquivalenceCertified": false,
+      "absentIn231": {
+        "functions": [
+          "g16_serial_partial_return_history_guard",
+          "g16_serial_partial_line_complete"
+        ],
+        "triggers": [
+          "g16_serial_partial_return_history_guard",
+          "g16_serial_partial_line_complete"
+        ]
+      }
+    },
+    {
+      "path": "sql/candidates/serial_p0_g16_nonstock_disposition_UNNUMBERED.sql",
+      "sha256": "8a8c9cbbc497f94f6bc40f9a2d969225487ef4b3fefa961c260ecdafff4300d7",
+      "declaredFunctions": [
+        "g16_serial_nonstock_event_guard",
+        "g16_serial_nonstock_disposition"
+      ],
+      "declaredTriggers": [
+        "g16_serial_nonstock_event_guard"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_nonstock_event_guard",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        },
+        {
+          "name": "g16_serial_nonstock_disposition",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        }
+      ],
+      "semanticEquivalenceCertified": false,
+      "absentIn231": {
+        "functions": [],
+        "triggers": []
+      }
+    },
+    {
+      "path": "sql/candidates/serial_p0_joint_nonstock_disposition_UNNUMBERED.sql",
+      "sha256": "1ccd068002f6ddafbcc0f52fb2b5274e0dd51d1772656807e6a5cd012a8e701c",
+      "declaredFunctions": [
+        "g16_serial_nonstock_event_guard",
+        "g16_serial_nonstock_disposition"
+      ],
+      "declaredTriggers": [
+        "g16_serial_nonstock_event_guard"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_nonstock_event_guard",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        },
+        {
+          "name": "g16_serial_nonstock_disposition",
+          "numbers": [
+            142,
+            159,
+            168,
+            173,
+            187,
+            191
+          ]
+        }
+      ],
+      "semanticEquivalenceCertified": false,
+      "absentIn231": {
+        "functions": [],
+        "triggers": []
+      }
+    },
+    {
+      "path": "sql/candidates/serial_p0_joint_partial_nonstock_UNNUMBERED.sql",
+      "sha256": "c9d248e4633c3722619d5e5f7a3f15f237570f6d2092e266806f8d4b9ff91220",
+      "declaredFunctions": [
+        "g16_serial_partial_return_evidence_guard",
+        "g16_apply_exact_serial_partial_return",
+        "g16_apply_original_partial_return",
+        "g16_serial_unit_custody_guard",
+        "g16_joint_serial_partial_complete"
+      ],
+      "declaredTriggers": [
+        "g16_joint_serial_partial_complete"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_partial_return_evidence_guard",
+          "numbers": [
+            139,
+            140,
+            159
+          ]
+        },
+        {
+          "name": "g16_apply_exact_serial_partial_return",
+          "numbers": [
+            139,
+            140,
+            154,
+            159,
+            191
+          ]
+        },
+        {
+          "name": "g16_apply_original_partial_return",
+          "numbers": [
+            131,
+            139,
+            140,
+            159,
+            182,
+            188,
+            191,
+            231,
+            232,
+            236
+          ]
+        },
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        }
+      ],
+      "semanticEquivalenceCertified": false,
+      "absentIn231": {
+        "functions": [
+          "g16_joint_serial_partial_complete"
+        ],
+        "triggers": [
+          "g16_joint_serial_partial_complete"
+        ]
+      }
+    },
+    {
+      "path": "sql/candidates/serial_p0_sealed_sale_custody_UNNUMBERED.sql",
+      "sha256": "203c5c57fbaaf4706dae44bcd2e302b20f75df4cd47979ba3d095092b337d315",
+      "declaredFunctions": [
+        "g16_serial_unit_custody_guard",
+        "g16_serial_verify_location_event",
+        "electronics_pack_capacity_check",
+        "electronics_pack_sale_guard",
+        "electronics_pack_verify_whole_transition"
+      ],
+      "declaredTriggers": [
+        "serial_pack_whole_transition"
+      ],
+      "overlappingNumberedWriterNames": [
+        {
+          "name": "g16_serial_unit_custody_guard",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            134,
+            138,
+            139,
+            140,
+            146,
+            147,
+            148,
+            149,
+            150,
+            154,
+            159,
+            168,
+            191,
+            195
+          ]
+        },
+        {
+          "name": "g16_serial_verify_location_event",
+          "numbers": [
+            113,
+            121,
+            124,
+            125,
+            128,
+            129,
+            130,
+            134,
+            138,
+            139,
+            146,
+            147,
+            148,
+            149,
+            150,
+            158,
+            195
+          ]
+        },
+        {
+          "name": "electronics_pack_capacity_check",
+          "numbers": [
+            108,
+            124
+          ]
+        },
+        {
+          "name": "electronics_pack_sale_guard",
+          "numbers": [
+            108,
+            124,
+            125,
+            138,
+            139,
+            146,
+            149,
+            159,
+            166,
+            168,
+            191
+          ]
+        },
+        {
+          "name": "electronics_pack_verify_whole_transition",
+          "numbers": [
+            124,
+            125,
+            149,
+            159,
+            166,
+            168,
+            173,
+            191
+          ]
+        }
+      ],
+      "semanticEquivalenceCertified": false,
+      "absentIn231": {
+        "functions": [],
+        "triggers": []
+      }
+    }
+  ],
+  "activeReplacementCatalog": {
+    "functions": [
+      {
+        "name": "g16_restore_original_full_tracked_return",
+        "present": true,
+        "keyInvariantMarkers": {
+          "sealedDispatch": false,
+          "looseDispatch": false
+        }
+      },
+      {
+        "name": "g16_restore_original_sealed_full_return",
+        "present": true
+      },
+      {
+        "name": "g16_restore_original_loose_full_return",
+        "present": true
+      },
+      {
+        "name": "g16_serial_combined_partial_line_complete",
+        "present": true,
+        "keyInvariantMarkers": {
+          "countBound": true,
+          "eventMatch": true,
+          "replaySameTx": true
+        }
+      },
+      {
+        "name": "g16_partial_mixed_return_complete",
+        "present": true
+      },
+      {
+        "name": "g16_serial_partial_return_evidence_guard",
+        "present": true
+      },
+      {
+        "name": "g16_serial_nonstock_event_guard",
+        "present": true
+      },
+      {
+        "name": "g16_serial_unit_custody_guard",
+        "present": true
+      },
+      {
+        "name": "cogs_record_stock_movement",
+        "present": true
+      }
+    ],
+    "triggers": [
+      {
+        "name": "g16_serial_combined_partial_line_complete",
+        "present": true,
+        "attachedTo": "invoice_order_partial_return_lines",
+        "deferred": true,
+        "deferrable": true
+      },
+      {
+        "name": "g16_partial_mixed_return_complete",
+        "present": true,
+        "attachedTo": "invoice_order_partial_return_lines",
+        "deferred": true,
+        "deferrable": true
+      },
+      {
+        "name": "serial_partial_return_evidence_guard",
+        "present": true,
+        "attachedTo": "electronics_serial_partial_return_units",
+        "deferred": false,
+        "deferrable": false
+      }
+    ]
+  },
+  "productionSqlAuthorized": false,
+  "status": "REVIEW_REQUIRED_NOT_ADMITTED"
+}

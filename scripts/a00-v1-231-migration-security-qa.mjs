@@ -66,6 +66,11 @@ const accessCheck=[
  '  const replay=migrate();'
 ].join('\n');
 qa=once(qa,' const replay=migrate();',accessCheck);
+if(process.env.A00_G16_231_EFFECTIVE_AUDIT_QA==='YES'){
+ const anchor="  console.log('AGENT6_CUSTODY_230_EFFECTIVE_SCHEMA_AUDIT_PASS '";
+ const injected="   console.log('A00_G16_231_EFFECTIVE_SCHEMA_CATALOG_JSON '+JSON.stringify({...effectiveAudit,schema:'FULL_NUMBERED_231_DISPOSABLE_PG18',migrationLedger:231,alternatives:effectiveAudit.alternatives.map(({absentIn230,...item})=>({...item,absentIn231:absentIn230}))}));\n";
+ qa=once(qa,anchor,injected+anchor);
+}
 try{
  writeFileSync(temp,qa);
  const r=spawnSync(process.execPath,['scripts/'+temp.split('/').at(-1)],{
@@ -73,7 +78,7 @@ try{
   env:{...process.env,NODE_ENV:'test',AGENT6_V1_DISPOSABLE_PG18:'YES'}});
  const output=String(r.stdout||'')+'\n'+String(r.stderr||'');
  for(const line of output.split('\n').filter(x=>/A00_|AGENT6_V1_DISPOSABLE_CLEANUP|Error|FAIL/.test(x)).slice(-25))
-  console.log(line.slice(0,1600));
+  console.log(line.startsWith('A00_G16_231_EFFECTIVE_SCHEMA_CATALOG_JSON ')?line:line.slice(0,1600));
  assert.equal(r.status,0,'231 last step schema test failed '+output.slice(-13000));
  assert.match(output,/A00_231_G11_G16_COLUMN_ONLY_NOESCALATION_AND_FORCE_RLS_PASS/);
  assert.match(output,/A00_G11_G16_231_CANONICAL_PG18_PASS/);
