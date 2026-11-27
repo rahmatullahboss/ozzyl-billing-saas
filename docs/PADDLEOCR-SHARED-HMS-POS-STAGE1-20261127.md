@@ -17,9 +17,11 @@ PostgreSQL, shop ledgers or finance writers.
   Live POS container to isolated relay readiness returned 200 OK. No host
   firewall change, protected media bind mount, public OCR endpoint or second
   model is required. Source manifests and service units are in HMS PR #449.
-- POS uses its own OCR credential, distinct from HMS. It must be supplied as
-  `POS_DOCUMENT_AI_TOKEN` in POS server runtime secrets. Do not commit this
-  credential or pass it to browser code. No default token is bundled.
+- POS uses its own OCR credential, distinct from HMS. Prefer Docker's read-only
+  secret mount at `/run/secrets/ozzyl_document_ai_pos` with
+  `POS_DOCUMENT_AI_TOKEN_FILE` pointing there; an explicit, server-only
+  `POS_DOCUMENT_AI_TOKEN` is supported as a fallback. Do not commit the token,
+  print it, pass it to browser code or use an arbitrary local secret path.
 - POS private browser route: `POST /api/shops/:shopId/document-ai/jobs`, then
   `GET /api/shops/:shopId/document-ai/jobs/:jobId`. Authenticated through
   existing session/shop membership/subscription; browser sends only `x-ozzyl-client`.
@@ -63,10 +65,18 @@ Bangladesh bank handwriting style; operators must check the original paper.
 ## Validation
 
 - TypeScript typecheck: PASS in a clean isolated POS task checkout.
-- POS focused synthetic API/auth/tenant/mapping tests: PASS.
+- POS focused synthetic API/auth/tenant/mapping tests: **9/9 PASS**.
 - Vite web bundle and Fastify server build: PASS.
 - Actual local PaddleOCR synthetic document inference on the host: PASS
   (one sample, not a guarantee for real handwriting).
+- **Actual POS Docker-private end-to-end** with an isolated source address,
+  separate POS credential and synthetic bank-deposit photo: **PASS**. Unauthenticated
+  upload 401, async job 202, wrong shop 404, wrong actor 404, final recognition
+  200, draft-only result, expected labelled text and amount: PASS. Whole job
+  measured **174.85 seconds** under the current 56-thread configuration.
+  Disposable container had no host-port publication, database or write credentials.
+- POS client-origin network check from the existing running app container:
+  OCR `/readyz` 200 over the private sidecar.
 - Old host-gateway TCP relay was blocked by UFW; it remains disabled.
   The replacement private sidecar / Unix-socket path was proven reachable from
   the existing POS Docker container (HTTP 200) without changing firewall.
@@ -78,7 +88,8 @@ Bangladesh bank handwriting style; operators must check the original paper.
 
 For the reviewed release, provision the POS credential through protected
 Docker secrets, enable the host Unix service and private-only Docker sidecar,
-and set `POS_DOCUMENT_AI_URL=http://10.253.191.5:8799`. Execute actual
+and set `POS_DOCUMENT_AI_URL=http://10.253.191.5:8799` plus
+`POS_DOCUMENT_AI_TOKEN_FILE=/run/secrets/ozzyl_document_ai_pos`. Execute actual
 authenticated shop/role browser workflow for tenant isolation and negative
 permissions, verify OCR job 202→200, and run applicable release gates. Do not
 bypass the existing Ozzyl V1 global release HOLD or A00 ownership.
