@@ -35,7 +35,7 @@ globalThis.fetch=(async (input:RequestInfo|URL,init?:RequestInit)=>{
       return new Response(JSON.stringify({error:'not_found'}),{status:404});
     return new Response(JSON.stringify({
       version:1,status:'ready',result:{
-        version:1,text:'Product: Browser QA Item\\nUnit Price: BDT 49.00\\nQuantity: 2',
+        version:1,text:'Product: Browser QA Item\nUnit Price: BDT 49.00\nQuantity: 2',
         suggestions:{productName:'Browser QA Item',unitPrice:'49.00',quantity:'2'},
         authoritative:false,reviewRequired:true
       }
