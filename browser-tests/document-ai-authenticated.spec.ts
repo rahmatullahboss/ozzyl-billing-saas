@@ -84,14 +84,14 @@ test('real authenticated Fastify rejects missing session, another shop, and anot
  await page.context().addCookies([{name:'ozzyl_session',value:TOKENS[0],url:APP}]);
  const junk=Buffer.alloc(100);junk.write('RIFF',0,'ascii');junk.write('WEBP',8,'ascii');
  const body={imageDataUrl:'data:image/webp;base64,'+junk.toString('base64')};
- const unauth=await request.newContext({baseURL:API});
+ const unauth=await request.newContext({baseURL:API,extraHTTPHeaders:{'x-ozzyl-client':'1'}});
  try{
   const missing=await unauth.post('/api/shops/'+SHOP_A+'/document-ai/jobs',{data:body});
   expect(missing.status()).toBe(401);
  }finally{await unauth.dispose();}
- const crossShop=await page.request.post('/api/shops/'+SHOP_B+'/document-ai/jobs',{data:body});
+ const crossShop=await page.request.post('/api/shops/'+SHOP_B+'/document-ai/jobs',{data:body,headers:{'x-ozzyl-client':'1'}});
  expect(crossShop.status()).toBe(403);
- const own=await page.request.post('/api/shops/'+SHOP_A+'/document-ai/jobs',{data:body});
+ const own=await page.request.post('/api/shops/'+SHOP_A+'/document-ai/jobs',{data:body,headers:{'x-ozzyl-client':'1'}});
  expect(own.status()).toBe(202);
  const job=await own.json() as {jobId:string};
  expect(job.jobId).toMatch(/^[A-Za-z0-9_-]{24,64}$/);
