@@ -11,6 +11,7 @@
     "platform:grant": "tsx scripts/grant-platform-admin.ts",
     "mail:test:resend": "tsx scripts/resend-smoke.ts",
     "verify:release-local": "npm run verify:local && npm run restore:qa && npm audit --omit=dev --audit-level=high",
+    "release:v1:admission:check": "node scripts/a00-v1-231-reconcile-installations-offline.mjs docs/coordination/tasks/AGENT6-FINANCE-222-INSTALLATION-ROSTER-20261126.json",
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "test:serial": "node --import tsx --test --test-concurrency=1 tests/*.test.ts",

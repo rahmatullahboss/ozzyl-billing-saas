@@ -26,6 +26,19 @@ Known canonical installation: **72 of 87 historical migrations**. The other 15 a
 
 The full source proposal is **87 registered + 144 unadmitted provisional forward = 231**, including proposed 245 G11/G16 ACL correction. The source manifest remains productionSqlAuthorized FALSE and a00NumberReservationApproved FALSE. Preserve 87 existing hashes, including original historical alternate upgrade rules, and never turn those flags on without authorized admission.
 
+## Full 231-version admission preflight — fail-closed
+
+A00 additionally implemented `scripts/a00-v1-231-reconcile-installations-offline.mjs` and `npm run release:v1:admission:check`. This explicitly validates the **current 87 historical + 144 forward** SHA-pinned sources (102–245), instead of relying on the older Agent6 offline gate, which was written for 134/135 proposed forward sources. The new gate uses only offline manifest/roster/read-only raw checksum files: **no DB access, Docker call, migrations, private customer data or file mutation**.
+
+On the genuine current local roster, it returned **exit code 2**, with one known canonical installation **verified 72 historical rows** and three remaining concrete owner-census issues: `INSTALLATION_CENSUS_NOT_ATTESTED`, `NOT_ALL_INSTALLATIONS_INSPECTED`, `UNENUMERATED_INSTALLATIONS_REMAIN`. All 231 file identities matched the pinned source hashes. Seven executable unit cases PASS: source hash drift, unadmitted installed step, stale or forged snapshot, duplicate installation and missing complete inventory all fail closed. A purely in-memory synthetic complete roster can pass technical identity validation, but its result *still* sets `ownerAuthorizationEstablished:false`, `productionSqlAuthorized:false`, and `admission:A00_OWNER_AND_EXACT_SHA_REVIEW_HOLD`. Never use synthetic fixtures to satisfy live owner authorization.
+
+When the owner provides the complete deployment census and fresh allowed raw histories, run this exact command again. The result is a required *technical prerequisite*, not permission to merge/deploy or run SQL.
+
+```sh
+npm run release:v1:admission:check
+node --test tests/a00-v1-231-reconcile-installations.test.mjs
+```
+
 ## Required unsatisfied release gates
 
 1. **All installation owners:** signed complete inventory, authorized read-only raw checksum history per installation, alternate 087–092 collision/lineage reconciliation and a reviewed migration plan for each deployment.
