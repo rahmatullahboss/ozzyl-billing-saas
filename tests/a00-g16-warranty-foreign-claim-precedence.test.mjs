@@ -43,6 +43,9 @@ test('real 231 PG18 source-owned authenticated fixture requires foreign POST and
  assert.match(qa,/assert\.deepEqual\(await facts\(\),beforeAuthDenied\)/);
  assert.match(qa,/A00_V1_231_FULL_AUTHENTICATED_FINANCE_SALVAGE_PASS/);
  assert.match(qa,/A00_231_ORIGINAL_PARTIAL_WRITER_STALE_EPOCH_AND_WRONG_ACTOR_42501_NO_EFFECT_PASS/);
+ assert.match(qa,/A00_231_ORIGINAL_PARTIAL_WRITER_FOREIGN_SCOPE_AND_FORGED_SESSION_42501_PASS/);
+ assert.match(qa,/G16_PARTIAL_RETURN_PRINCIPAL_DENIED/);
+ assert.match(qa,/assert.deepEqual\(await facts\(\),beforePrincipal\)/);
  assert.match(qa,/originalPartialCommand/);
  assert.match(qa,/G16_PARTIAL_RETURN_EPOCH_CHANGED/);
  assert.match(qa,/assert.deepEqual\(await facts\(\),beforeActorEpoch\)/);
