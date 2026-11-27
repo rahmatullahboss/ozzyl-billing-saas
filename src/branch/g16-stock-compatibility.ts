@@ -8,11 +8,12 @@ import type {PoolClient} from 'pg';
 import {HttpError} from '../http-error.js';
 import {g16RuntimeEnabled} from './g16-immediate-sale.js';
 
-type OriginalStockOperation='TRACKED_ORDER'|'STOCK_CYCLE_COUNT'|'SUPPLIER_RETURN';
+type OriginalStockOperation='TRACKED_ORDER'|'STOCK_CYCLE_COUNT'|'SUPPLIER_RETURN'|'MANUAL_STOCK_ADJUSTMENT';
 const codes:Record<OriginalStockOperation,string>={
   TRACKED_ORDER:'G16_TRACKED_ORDER_LOCATION_WRITER_REQUIRED',
   STOCK_CYCLE_COUNT:'G16_LOCATION_CYCLE_COUNT_REQUIRED',
-  SUPPLIER_RETURN:'G16_SUPPLIER_RETURN_LOCATION_WRITER_REQUIRED'
+  SUPPLIER_RETURN:'G16_SUPPLIER_RETURN_LOCATION_WRITER_REQUIRED',
+  MANUAL_STOCK_ADJUSTMENT:'G16_MANUAL_STOCK_LOCATION_WRITER_REQUIRED'
 };
 export async function assertG16OriginalStockFlowSupportedTx(
   tx:Pick<PoolClient,'query'>,shopId:string,operation:OriginalStockOperation

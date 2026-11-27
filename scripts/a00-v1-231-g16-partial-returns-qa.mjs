@@ -35,6 +35,44 @@ source=source.replace(pattern,'const selected='+JSON.stringify(labels)+';\ntry{'
 once('AGENT6_G16_FULL_230_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
  'A00_G16_231_AUTHENTICATED_PAID_MIXED_PARTIAL_PASS');
 once('fullNumberedSchema:230','fullNumberedSchema:231');
+
+if(process.env.A00_G16_231_LEGACY_STOCK_GUARD_QA==='YES'){
+ const target="const adapted=original.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')";
+ assert.equal(source.split(target).length,2,'Source-owned original fixture adapter moved');
+ const audit=[
+ " const legacyStockAnchor=' assert.equal((await facts()).physical,13);';",
+ " assert.equal(original.split(legacyStockAnchor).length,2,'Original GRN fixture moved');",
+ " const extra=[",
+ "  '  const legacyBefore=await facts();',",
+ "  '  const costBefore=await scope(app,tx=>tx.query(\"SELECT on_hand_base,unknown_base,known_asset_minor,version FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2\",[shop,product]));',",
+ "  '  const legacyKey=key();',",
+ "  '  const legacyPayload={kind:\"IN\",quantity:\"1\",reason:\"Denied legacy stock adjustment on G16 ACTIVE serial tracked product\"};',",
+ "  '  const legacyResult=await post(\"/products/\"+product+\"/stock\",legacyPayload,legacyKey);',",
+ "  '  assert.equal(legacyResult.statusCode,409,legacyResult.body);',",
+ "  '  assert.equal(legacyResult.json().code,\"G16_MANUAL_STOCK_LOCATION_WRITER_REQUIRED\");',",
+ "  '  const legacyReplay=await post(\"/products/\"+product+\"/stock\",legacyPayload,legacyKey);',",
+ "  '  assert.equal(legacyReplay.statusCode,409,legacyReplay.body);',",
+ "  '  assert.equal(legacyReplay.json().code,\"G16_MANUAL_STOCK_LOCATION_WRITER_REQUIRED\");',",
+ "  '  const legacyIdem=await scope(app,tx=>tx.query(\"SELECT count(*)::int AS n FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3\",[shop,\"stock_adjust_\"+owner+\"_\"+product,legacyKey]));',",
+ "  '  assert.equal(legacyIdem.rows[0].n,0);',",
+ "  '  assert.deepEqual(await facts(),legacyBefore);',",
+ "  '  const costAfter=await scope(app,tx=>tx.query(\"SELECT on_hand_base,unknown_base,known_asset_minor,version FROM cogs_product_valuations WHERE shop_id=$1 AND product_id=$2\",[shop,product]));',",
+ "  '  assert.deepEqual(costAfter.rows,costBefore.rows);',",
+ "  '  console.log(\"A00_G16_231_LEGACY_SERIAL_STOCK_ADJUST_DENIED_NO_EFFECT_PASS\");'",
+ " ].join('\\n');",
+ " const probed=original.replace(legacyStockAnchor,legacyStockAnchor+'\\n'+extra);",
+ " const adapted=probed.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')"
+ ].join('\n');
+ source=source.replace(target,audit);
+ const summaryAnchor=" assert.equal(cases.length,selected.length);";
+ assert.equal(source.split(summaryAnchor).length,2,'Original source-owned agent6 summary moved');
+ source=source.replace(summaryAnchor,[
+  "  assert.match(output,/A00_G16_231_LEGACY_SERIAL_STOCK_ADJUST_DENIED_NO_EFFECT_PASS/);",
+  "  console.log('A00_G16_231_LEGACY_SERIAL_STOCK_ADJUST_DENIED_NO_EFFECT_PASS');",
+  "  assert.equal(cases.length,selected.length);"
+ ].join('\n'));
+}
+
 once('sealedFullReturn:true,mixedSealedLooseFullReturn:true,',
  'sealedFullReturn:false,mixedSealedLooseFullReturn:false,');
 try{
@@ -52,6 +90,8 @@ try{
  assert.match(out,/"originalAuthenticatedCases":3/);
  assert.match(out,/"fullNumberedSchema":231/);
  assert.match(out,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
+ if(process.env.A00_G16_231_LEGACY_STOCK_GUARD_QA==='YES')
+  assert.match(out,/A00_G16_231_LEGACY_SERIAL_STOCK_ADJUST_DENIED_NO_EFFECT_PASS/);
  console.log('A00_G16_231_ORIGINAL_TRACKED_PAID_PARTIAL_PHYSICAL_COGS_PASS '+JSON.stringify({
   actualG16Cases:3,physicalMixedAndDamaged:true,paidManualBankRefund:true,
   originalRefundAllocations:true,originalSerialEvents:true,

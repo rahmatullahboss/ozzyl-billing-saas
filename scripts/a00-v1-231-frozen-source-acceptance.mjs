@@ -47,7 +47,9 @@ const suites={
   {id:'G16_ORIGINAL_FULL_11',command:'scripts/a00-v1-231-g16-full-returns-qa.mjs',flag:'A00_G16_231_FULL_RETURN_QA',
    markers:['"originalAuthenticatedCases":11','A00_G16_FULL_231_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS']},
   {id:'G16_ORIGINAL_PAID_PARTIAL_3',command:'scripts/a00-v1-231-g16-partial-returns-qa.mjs',flag:'A00_G16_231_PAID_MIXED_PARTIAL_QA',
-   markers:['"actualG16Cases":3','A00_G16_231_ORIGINAL_TRACKED_PAID_PARTIAL_PHYSICAL_COGS_PASS']}
+   flags:['A00_G16_231_LEGACY_STOCK_GUARD_QA'],
+   markers:['"actualG16Cases":3','A00_G16_231_ORIGINAL_TRACKED_PAID_PARTIAL_PHYSICAL_COGS_PASS',
+    'A00_G16_231_LEGACY_SERIAL_STOCK_ADJUST_DENIED_NO_EFFECT_PASS']}
  ],
  security:[
   {id:'G16_WARRANTY_SESSION_EPOCH_SHIFT',command:'scripts/a00-v1-231-warranty-cash-role-tenant-qa.mjs',

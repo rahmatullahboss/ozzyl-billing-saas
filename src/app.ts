@@ -95,6 +95,7 @@ import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {registerG13ReconciliationRoutes} from './retail/g13-reconciliation-routes.js';
 import {registerG16BranchRoutes} from './branch/g16-routes.js';
+import {assertG16OriginalStockFlowSupportedTx} from './branch/g16-stock-compatibility.js';
 import {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx,prepareG16ImmediateFinanceSourceTx} from './branch/g16-immediate-sale.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
@@ -1340,6 +1341,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       await tx.query('INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash) VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING',[shopId,action,key,hash]);
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if(idem.rows[0].request_hash!==hash)bad('IDEMPOTENCY_MISMATCH','একই অনুরোধ আইডিতে ভিন্ন স্টক সমন্বয়',409);
+      // Authority can switch to G16 ACTIVE after an earlier idempotent legacy adjustment.
+      // Recheck before even replaying that old response; the SQL trigger is the final fence.
+      await assertG16OriginalStockFlowSupportedTx(tx,shopId,'MANUAL_STOCK_ADJUSTMENT');
       if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
       const r=await tx.query('SELECT track_stock,unit_code,stock_on_hand::text AS stock_on_hand,reserved_pieces::text AS reserved_pieces FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
       if(!r.rowCount)bad('PRODUCT_NOT_FOUND','পণ্যটি পাওয়া যায়নি',404);

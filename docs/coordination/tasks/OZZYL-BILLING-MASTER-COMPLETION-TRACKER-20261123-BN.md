@@ -2,6 +2,12 @@
 
 **Review date:** 2026-11-23 · **Repository:** rahmatullahboss/ozzyl-billing-saas
 
+## 2026-11-27 — A00 actual ACTIVE G16 manual stock HTTP 500 defect fixed to typed 409
+
+- Real original authenticated serial-tracked G16 shop on full review-only 231 native PostgreSQL18 reproduced owner `POST /products/:productId/stock` **HTTP 500 INTERNAL_ERROR** despite original `42501 G16_LEGACY_STOCK_WRITER_FENCED` SQL denial. Added `MANUAL_STOCK_ADJUSTMENT` branch to existing G16 stock compatibility helper; `src/app.ts` now rejects **409 `G16_MANUAL_STOCK_LOCATION_WRITER_REQUIRED`**, after owner/idem-hash authorization but **before cached replay** and any stock mutation. Genuine authorized LEGACY shops and SQL final fence unchanged.
+- Original full-231 serial GRN 13, two same-key denied requests, 409 typed response, unchanged physical/serial/order/money/COGS valuation versions and **zero denied idempotency rows**, subsequent original paid mixed partial + COGS **3/3 PASS**. Receipt `A00_G16_231_LEGACY_SERIAL_STOCK_ADJUST_DENIED_NO_EFFECT_PASS` is mandatory in clean exact-SHA CORE source. Unit 6/6, related focused 20/20, source guard 2/2, typecheck and build PASS. Details `docs/coordination/tasks/A00-G16-231-LEGACY-STOCK-409-20261127-BN.md`.
+- No original SQL/migration/role/production DB changes. Release 231 forward admission, owner inventory census, remaining serial alternate semantic review and Android merchant hardware UAT still HOLD.
+
 ## 2026-11-27 — A00 primary Billing observed roster supersedes fictional POSNEXT installation blocker
 
 - Created `docs/coordination/tasks/A00-BILLING-OBSERVED-ESTATE-ROSTER-20261127.json` from actual current local-host observations: only `ozzyl-billing` PG18 canonical source has **72 genuine historical SQL filename+checksum** rows; `ozzyl-billing-local` is a stopped local candidate; external NexoPOS demo runs MariaDB and is NOT Billing PG18. No additional `POSNEXT`-named deployed container was found; historical POSNEXT 039 Git branches are source history, not independent live installations. Previous November 26 roster is preserved for audit, not edited.
