@@ -32,7 +32,7 @@ const labels=[
  "original immediate Carton + Box + loose refund restores exact SALE evidence only once",
  "whole Carton and Box plus loose supplier return keeps original GRN and AP evidence",
  "damaged customer pack exact all-member receipt, nonstock hold and disposal"
-]
+];
 let original=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
 function once(from,to){
  assert.equal(original.split(from).length,2,'Original source/manifest adapted contract drift: '+from.slice(0,90));
