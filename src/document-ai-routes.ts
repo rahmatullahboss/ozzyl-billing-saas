@@ -6,6 +6,7 @@
  * OCR model credentials never leave the Fastify server.
  */
 import type {FastifyInstance, FastifyRequest} from 'fastify';
+import {readFileSync} from 'node:fs';
 import {z} from 'zod';
 import type {ShopActor} from './auth.js';
 
@@ -24,10 +25,15 @@ const maxWebpBytes=1_125_000;
 
 export function ocrPrivateConfiguration() {
  const origin=(process.env.POS_DOCUMENT_AI_URL||'').trim();
- const token=(process.env.POS_DOCUMENT_AI_TOKEN||'').trim();
- // Explicit opt-in; never send sensitive documents over public internet or an
- // arbitrary operator-provided URL. Container networking needs a separately
- // reviewed private transport rather than weakening this guard.
+ let token=(process.env.POS_DOCUMENT_AI_TOKEN||'').trim();
+ // Docker secrets are preferred over an environment variable. Only the
+ // reviewed read-only mount path is allowed, never an arbitrary filesystem URL.
+ if(process.env.POS_DOCUMENT_AI_TOKEN_FILE){
+   if(process.env.POS_DOCUMENT_AI_TOKEN_FILE!=='/run/secrets/ozzyl_document_ai_pos')return null;
+   try { token=readFileSync(process.env.POS_DOCUMENT_AI_TOKEN_FILE,'utf8').trim(); }
+   catch { return null; }
+ }
+ // Explicit opt-in; no public URL or missing credential fallback.
  if(!originPattern.test(origin)||token.length<32)return null;
  return {origin,token};
 }
