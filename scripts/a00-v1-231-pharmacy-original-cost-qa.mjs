@@ -35,10 +35,10 @@ const adapted=String.raw`
  const original=readFileSync(join(root,'scripts/a00-g16-pharmacy-location-http-qa.ts'),'utf8');
  const ledger="assert.equal(check.rows[0].ledger,87);";
  assert.equal(original.split(ledger).length,2,'Original pharmacy source ledger assertion moved');
- const independent='if(process.env.AGENT_C_PHARMACY_DISPOSAL_QA===\'YES\'){\\n       const verifier=randomUUID();';
+ const independent='if(process.env.AGENT_C_PHARMACY_DISPOSAL_QA===\'YES\'){\n       const verifier=randomUUID();';
  assert.equal(original.split(independent).length,2,'Original independent QA verifier setup changed');
  const adapted=original.replace(ledger,'assert.equal(check.rows[0].ledger,231);')
-  .replace(independent,'if(true){\\n       const verifier=randomUUID();');
+  .replace(independent,'if(true){\n       const verifier=randomUUID();');
 
  fixtureName='.a00-231-original-pharmacy-cost-'+token+'.ts';
  writeFileSync(join(root,'scripts',fixtureName),adapted);
