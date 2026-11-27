@@ -9,12 +9,14 @@ PostgreSQL, shop ledgers or finance writers.
 - OCR engine: private loopback `127.0.0.1:8798`, CPU-only, 56 logical CPUs
   available, no hard CPU quota, 16 GiB memory safety cap.
 - HMS accesses through its Cloudflare private VPC service.
-- POS Fastify accesses only an explicitly approved **private** origin. Valid
-  configuration values are `http://127.0.0.1:8798` for same-network
-  development or `http://10.253.191.1:8799` for the existing POS Docker
-  bridge. The second address currently **fails the live Docker-to-host
-  connectivity check**; leave POS OCR disabled until the network authority
-  verifies a permitted private transport. Never replace it with a public URL.
+- POS Fastify accepts only a reviewed **private** origin: `http://127.0.0.1:8798`
+  for local development or `http://10.253.191.5:8799` for the same-VPS POS
+  private Docker network. The latter is a restricted sidecar (no published
+  ports), connected to a host Unix socket in a scratch/runtime directory;
+  the host bridge then forwards exclusively to OCR at `127.0.0.1:8798`.
+  Live POS container to isolated relay readiness returned 200 OK. No host
+  firewall change, protected media bind mount, public OCR endpoint or second
+  model is required. Source manifests and service units are in HMS PR #449.
 - POS uses its own OCR credential, distinct from HMS. It must be supplied as
   `POS_DOCUMENT_AI_TOKEN` in POS server runtime secrets. Do not commit this
   credential or pass it to browser code. No default token is bundled.
@@ -65,17 +67,21 @@ Bangladesh bank handwriting style; operators must check the original paper.
 - Vite web bundle and Fastify server build: PASS.
 - Actual local PaddleOCR synthetic document inference on the host: PASS
   (one sample, not a guarantee for real handwriting).
-- Live POS Docker access to the proposed private bridge: **BLOCKED**;
-  connectivity timed out. The candidate relay service was deliberately stopped
-  and disabled to preserve existing network restrictions.
+- Old host-gateway TCP relay was blocked by UFW; it remains disabled.
+  The replacement private sidecar / Unix-socket path was proven reachable from
+  the existing POS Docker container (HTTP 200) without changing firewall.
+  A disposable private QA container also verified authorization, job creation
+  and cross-shop/actor access rejection. The relay is **QA-only**, with no
+  permanent POS release until A00 independent acceptance.
 - Live authenticated POS browser acceptance and production deployment:
   NOT PERFORMED.
 
-After an approved private-network fix, provision the POS credential through
-protected Docker secrets, execute original authenticated shop/role browser
-workflow for tenant isolation and negative permissions, verify 202→200 OCR
-polling, and run reviewed release checks. Never bypass the existing Ozzyl V1
-global release HOLD or A00 ownership.
+For the reviewed release, provision the POS credential through protected
+Docker secrets, enable the host Unix service and private-only Docker sidecar,
+and set `POS_DOCUMENT_AI_URL=http://10.253.191.5:8799`. Execute actual
+authenticated shop/role browser workflow for tenant isolation and negative
+permissions, verify OCR job 202→200, and run applicable release gates. Do not
+bypass the existing Ozzyl V1 global release HOLD or A00 ownership.
 
 ## Performance
 
