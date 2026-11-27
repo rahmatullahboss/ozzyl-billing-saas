@@ -30,20 +30,24 @@ export function extractDocumentCandidates(raw:string,server:DocumentDraftFields,
   const result:DocumentDraftFields={};
   for(const key of keys) {
     const found=new Set<string>();
+    const normalized=(raw:string)=>{
+      let value=asciiDigits(raw.trim().slice(0,160));
+      if(monetary.has(key))value=value.replace(/(?:BDT|Tk\.?|৳)/gi,'').replace(/,/g,'').trim();
+      if(key==='phone')value=value.replace(/\s/g,'');
+      return value;
+    };
     const direct=server[key];
-    if(typeof direct==='string'&&direct.trim()&&direct.length<=160)found.add(direct.trim());
-    if(key==='price'&&typeof server.unitPrice==='string')found.add(server.unitPrice.trim());
-    if(key==='name'&&typeof server.productName==='string')found.add(server.productName.trim());
+    if(typeof direct==='string'&&direct.trim()&&direct.length<=160)found.add(normalized(direct));
+    if(key==='price'&&typeof server.unitPrice==='string')found.add(normalized(server.unitPrice));
+    if(key==='name'&&typeof server.productName==='string')found.add(normalized(server.productName));
     for(const line of lines)for(const pattern of names[key]??[]){
       const match=pattern.exec(line);
-      if(match)found.add(match[1].trim().slice(0,160));
+      if(match)found.add(normalized(match[1]));
     }
     if(found.size!==1)continue; // ambiguous amounts/names never auto-fill
-    let value=asciiDigits([...found][0]);
+    let value=[...found][0];
     if(monetary.has(key)){
-      const clean=value.replace(/(?:BDT|Tk\.?|৳)/gi,'').replace(/,/g,'').trim();
-      if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(clean)||Number(clean)<=0)continue;
-      value=clean;
+      if(!/^\d{1,9}(?:\.\d{1,2})?$/.test(value)||Number(value)<=0)continue;
     }
     if(key==='quantity'&&!/^\d{1,7}(?:\.\d{1,3})?$/.test(value.replace(/,/g,'')))continue;
     if(key==='phone')value=value.replace(/\s/g,'');
