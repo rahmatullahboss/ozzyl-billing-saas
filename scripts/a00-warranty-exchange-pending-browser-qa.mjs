@@ -10,7 +10,7 @@ const shop=id(1),claim=id(2),location=id(3);
 const witness={returnedCreditMinor:'0',originalPriorRemainingDueMinor:'0',
  originalDueReleasedMinor:'0',originalRemainingDueAfterMinor:'0',
  refundablePaidBackingMinor:'0',internalCreditPossibleMinor:'0',
- physicalRefundPossibleMinor:'0',replacementTotalMinor:'0'};
+ physicalRefundPossibleMinor:'0',replacementTotalMinor:'1000'};
 const preview={claimId:claim,originalInvoiceId:id(5),originalSerialNumber:'OLD-01',
  replacementSerialNumber:'NEW-01',issueBranchId:id(6),sourceLocationId:location,
  originalEmi:{activePlanId:null,currentRevision:null,signedTerms:null,ownerReconciliationRequired:false},
@@ -52,11 +52,43 @@ try{
  await page.getByLabel('Replacement serial / IMEI').fill('NEW-01');
  await page.getByLabel('Saleable location').selectOption(location);
  await page.getByRole('button',{name:'Get exact financial preview'}).click();
+ await page.getByLabel('Exchange scenario').selectOption('UPGRADE');
+ await page.getByLabel('Actual additional money received (BDT)').fill('10');
+ await page.getByLabel('Actual receipt reference').fill('ActualManualBankReference-001');
+ await page.getByLabel('I actually received this external payment').check();
  await page.getByLabel('Original return reason').fill('Actual inspected QA original return');
  await page.getByLabel('Warranty resolution note').fill('QA owner verified physical conditions');
- await page.getByLabel(/I authorize this exact quote/).check();
+ const authorization=page.getByLabel(/I authorize this exact quote/);
+ await authorization.check();
  const submit=page.getByRole('button',{name:'Post one atomic exchange'});
  assert.equal(await submit.isDisabled(),false);
+ await page.getByLabel('Original return reason').fill('QA original return reason after owner approval was changed');
+ assert.equal(await authorization.isChecked(),false,'Changing physical return reason must invalidate owner approval');
+ assert.equal(await submit.isDisabled(),true);
+ await authorization.check();
+ await page.getByLabel('Warranty resolution note').fill('QA warranty resolution note after owner approval changed');
+ assert.equal(await authorization.isChecked(),false,'Changing resolution terms must invalidate owner approval');
+ assert.equal(await submit.isDisabled(),true);
+ await authorization.check();
+ await page.getByLabel('Payment method').selectOption('MANUAL_MOBILE');
+ assert.equal(await authorization.isChecked(),false,'Changing payment method must invalidate owner approval');
+ assert.equal(await page.getByLabel('I actually received this external payment').isChecked(),false,'Changing payment method must invalidate physical receipt acknowledgement');
+ await page.getByLabel('I actually received this external payment').check();
+ await authorization.check();
+ await page.getByLabel('Actual receipt reference').fill('ActualManualMobileReference-UPDATED');
+ assert.equal(await authorization.isChecked(),false,'Changing actual receipt reference must invalidate owner approval');
+ assert.equal(await page.getByLabel('I actually received this external payment').isChecked(),false);
+ await page.getByLabel('Actual additional money received (BDT)').fill('5');
+ await page.getByLabel('Signed EMI adjustment reason').fill('Owner signed a provisional EMI agreement for QA');
+ await page.getByLabel('I actually received this external payment').check();
+ await authorization.check();
+ await page.getByLabel('Number of installments').fill('4');
+ assert.equal(await authorization.isChecked(),false,'Changing signed EMI installments must invalidate owner approval');
+ await page.getByLabel('Actual additional money received (BDT)').fill('10');
+ await page.getByLabel('I actually received this external payment').check();
+ await authorization.check();
+ assert.equal(await submit.isDisabled(),false);
+ console.log('A00_WARRANTY_EXCHANGE_CHANGED_TERMS_REAUTHORIZATION_PASS');
  await page.evaluate(()=>{window.__originalSetItem=Storage.prototype.setItem;
   Storage.prototype.setItem=function(k,v){if(k.startsWith('ozzyl:warranty-exchange:'))throw Error('QA quota exhausted');return window.__originalSetItem.call(this,k,v);};
  });

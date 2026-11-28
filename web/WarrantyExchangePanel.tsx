@@ -266,32 +266,32 @@ export function WarrantyExchangePanel({shopId,claim,api,onComplete,language,onCl
       <p>{bn?'নগদ অর্থ বাস্তবে গ্রাহককে দেওয়া হলে কেবল মূল OPEN Cash Shift দিয়ে পোস্ট করুন।':
        'Post only after the exact cash amount was physically given to the customer from the OPEN shift.'}</p>
       <label>{bn?'খোলা ক্যাশ শিফটের আইডি':'Original OPEN cash shift ID'}
-       <input required value={cashRefundShiftId} onChange={e=>{setCashRefundShiftId(e.target.value);setRefundAcknowledged(false);}}/></label>
+       <input required value={cashRefundShiftId} onChange={e=>{setCashRefundShiftId(e.target.value);setRefundAcknowledged(false);setConfirmed(false);}}/></label>
       <label>{bn?'নগদ ফেরতের কারণ':'Cash refund reason'}
        <textarea required minLength={12} maxLength={300} value={cashRefundReason}
-        onChange={e=>setCashRefundReason(e.target.value)}/></label>
+        onChange={e=>{setCashRefundReason(e.target.value);setRefundAcknowledged(false);setConfirmed(false);}}/></label>
       <label>{bn?'নগদ প্রদানের রেফারেন্স':'Physical disbursement reference'}
        <input required minLength={8} maxLength={120} value={cashRefundReference}
-        onChange={e=>setCashRefundReference(e.target.value)}/></label>
+        onChange={e=>{setCashRefundReference(e.target.value);setRefundAcknowledged(false);setConfirmed(false);}}/></label>
       <label><input type="checkbox" checked={refundAcknowledged}
-       onChange={e=>setRefundAcknowledged(e.target.checked)}/>
+       onChange={e=>{setRefundAcknowledged(e.target.checked);setConfirmed(false);}}/>
        {bn?'সঠিক নগদ অর্থ বাস্তবে গ্রাহককে দিয়েছি এবং মূল drawer entry অনুমোদন করছি':
         'I physically disbursed the exact customer cash and authorize the original drawer entry'}</label>
      </fieldset>}
     <label>{bn?'নতুন করে প্রকৃত অর্থ গ্রহণ (টাকা)':'Actual additional money received (BDT)'}
-     <input value={collection} inputMode="decimal" onChange={e=>{setCollection(e.target.value);setConfirmed(false);}}/></label>
+     <input value={collection} inputMode="decimal" onChange={e=>{setCollection(e.target.value);setCollectionConfirmed(false);setConfirmed(false);}}/></label>
     {collectionMinor!==null&&collectionMinor!=='0'&&<>
      <label>{bn?'পেমেন্ট মাধ্যম':'Payment method'}
-      <select value={collectionMethod} onChange={e=>setCollectionMethod(e.target.value as typeof collectionMethod)}>
+      <select value={collectionMethod} onChange={e=>{setCollectionMethod(e.target.value as typeof collectionMethod);setCollectionConfirmed(false);setConfirmed(false);}}>
        <option value="MANUAL_BANK">Manual bank</option>
        <option value="MANUAL_MOBILE">Manual mobile</option>
        <option value="CASH">Cash shift</option>
       </select></label>
      <label>{bn?'বাস্তব অর্থপ্রাপ্তির রেফারেন্স':'Actual receipt reference'}
-      <input value={collectionRef} minLength={8} maxLength={160} onChange={e=>setCollectionRef(e.target.value)}/></label>
+      <input value={collectionRef} minLength={8} maxLength={160} onChange={e=>{setCollectionRef(e.target.value);setCollectionConfirmed(false);setConfirmed(false);}}/></label>
      {collectionMethod==='CASH'&&<label>Cash shift ID
-      <input value={cashShiftId} onChange={e=>setCashShiftId(e.target.value)}/></label>}
-     <label><input type="checkbox" checked={collectionConfirmed} onChange={e=>setCollectionConfirmed(e.target.checked)}/>
+      <input value={cashShiftId} onChange={e=>{setCashShiftId(e.target.value);setCollectionConfirmed(false);setConfirmed(false);}}/></label>}
+     <label><input type="checkbox" checked={collectionConfirmed} onChange={e=>{setCollectionConfirmed(e.target.checked);setConfirmed(false);}}/>
       {bn?'এই অর্থ বাস্তবে গ্রহণ করেছি':'I actually received this external payment'}</label>
     </>}
     <p>New installment due: {replacementDue===null||replacementDue<0n?'Invalid':taka(replacementDue.toString())}</p>
@@ -300,26 +300,26 @@ export function WarrantyExchangePanel({shopId,claim,api,onComplete,language,onCl
     {(originalEmiAction!=='NONE'||(replacementDue!==null&&replacementDue>0n))&&<>
      <label>{bn?'EMI অনুমোদনের কারণ':'Signed EMI adjustment reason'}
       <textarea minLength={12} maxLength={300} rows={2}
-       value={emiReason} onChange={e=>setEmiReason(e.target.value)}/></label>
+       value={emiReason} onChange={e=>{setEmiReason(e.target.value);setConfirmed(false);}}/></label>
      {(originalEmiAction==='RESCHEDULE'||(replacementDue!==null&&replacementDue>0n))&&<>
       <label>{bn?'কিস্তির সময়কাল':'Installment frequency'}
-       <select value={terms.frequency} onChange={e=>setTerms({...terms,frequency:e.target.value as Terms['frequency']})}>
+       <select value={terms.frequency} onChange={e=>{setTerms({...terms,frequency:e.target.value as Terms['frequency']});setConfirmed(false);}}>
         <option value="MONTHLY">Monthly</option><option value="WEEKLY">Weekly</option>
        </select></label>
       <label>{bn?'প্রথম কিস্তি':'First due date'}
        <input type="date" value={terms.firstDueOn}
-        onChange={e=>setTerms({...terms,firstDueOn:e.target.value})}/></label>
+        onChange={e=>{setTerms({...terms,firstDueOn:e.target.value});setConfirmed(false);}}/></label>
       <label>{bn?'কিস্তির সংখ্যা':'Number of installments'}
        <input type="number" min={1} max={120} value={terms.installmentCount}
-        onChange={e=>setTerms({...terms,installmentCount:Number(e.target.value)})}/></label>
+        onChange={e=>{setTerms({...terms,installmentCount:Number(e.target.value)});setConfirmed(false);}}/></label>
      </>}
     </>}
     <label>{bn?'পুরোনো পণ্য ফেরতের কারণ':'Original return reason'}
      <textarea required minLength={12} maxLength={300} value={reason}
-      onChange={e=>setReason(e.target.value)}/></label>
+      onChange={e=>{setReason(e.target.value);setConfirmed(false);}}/></label>
     <label>{bn?'সমাধানের নোট':'Warranty resolution note'}
      <textarea required minLength={12} maxLength={300} value={resolutionNote}
-      onChange={e=>setResolutionNote(e.target.value)}/></label>
+      onChange={e=>{setResolutionNote(e.target.value);setConfirmed(false);}}/></label>
     <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
      {bn?'এই সঠিক হিসাব ও EMI সমন্বয় মালিক হিসেবে অনুমোদন করছি':
       'I authorize this exact quote, payment and signed EMI adjustment as owner'}</label>
