@@ -12,7 +12,10 @@ import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import pg from 'pg';
 
-assert.equal(process.env.A00_G11_INDEPENDENT_231_FOUR,'YES');
+const numbered232=process.env.A00_G11_INDEPENDENT_232_FOUR==='YES';
+assert.ok(numbered232?process.env.A00_G11_INDEPENDENT_231_FOUR!=='YES':process.env.A00_G11_INDEPENDENT_231_FOUR==='YES',
+ 'One and only one G11 independent original-suite review mode required');
+const schemaTotal=numbered232?232:231;
 assert.equal(process.env.NODE_ENV,'test');
 assert.ok(!process.env.GITHUB_ACTIONS);
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
@@ -62,20 +65,20 @@ function runTest(file,extra,expected,port){
  const result={file,pass:n('pass'),fail:n('fail'),skipped:n('skipped')};
  assert.ok(result.pass>=expected&&result.fail===0&&result.skipped===0,
   'Original suite failed/skipped: '+JSON.stringify(result)+' '+output.slice(-6500));
- console.log('A00_231_G11_ORIGINAL_TEST_PASS '+JSON.stringify(result));
+ console.log('A00_'+schemaTotal+'_G11_ORIGINAL_TEST_PASS '+JSON.stringify(result));
  return result;
 }
 try{
  mkdirSync(stage);
- run(process.execPath,['scripts/a00-g11-g16-231-review-package.mjs','--stage='+stage]);
+ run(process.execPath,[numbered232?'scripts/a00-g11-owner-232-review-package.mjs':'scripts/a00-g11-g16-231-review-package.mjs','--stage='+stage]);
  const manifest=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));
  assert.equal(manifest.registered.length,87);
- assert.equal(manifest.forward.length,144);
+ assert.equal(manifest.forward.length,schemaTotal-87);
  assert.equal(manifest.productionSqlAuthorized,false);
  assert.equal(manifest.decision,'ADMISSION_HOLD');
  const names=[...manifest.registered.map(m=>m.filename),
   ...manifest.forward.map(m=>m.proposedFilename)];
- assert.equal(names.length,231);
+ assert.equal(names.length,schemaTotal);
  mkdirSync(join(runtime,'src'),{recursive:true});
  mkdirSync(join(runtime,'sql'),{recursive:true});
  writeFileSync(join(runtime,'package.json'),JSON.stringify({type:'module'}));
@@ -102,11 +105,11 @@ try{
  let c=await connect(dbUrl);await c.end();
  const migration=run(process.execPath,['--import','tsx','src/migrate.ts'],{
   cwd:runtime,env:{...process.env,NODE_ENV:'test',DATABASE_URL:dbUrl,DATABASE_OWNER_URL:dbUrl}});
- assert.match(migration,/"ledgerEntries":231/);
+ assert.ok(migration.includes('"ledgerEntries":'+schemaTotal));
  c=await connect(dbUrl);
  try{
   const rows=(await c.query('SELECT count(*)::int AS n FROM schema_migrations')).rows[0].n;
-  assert.equal(rows,231);
+  assert.equal(rows,schemaTotal);
   const fixture=readFileSync(join(root,'tests/fixtures/g11-loyalty-pg18-qa.sql'),'utf8');
   await c.query(fixture);
   await c.query('INSERT INTO invoice_sequences(shop_id,last_number) SELECT shop_id,MAX(invoice_no) FROM invoices GROUP BY shop_id ON CONFLICT(shop_id) DO UPDATE SET last_number=GREATEST(invoice_sequences.last_number,EXCLUDED.last_number)');
@@ -116,7 +119,7 @@ try{
  c=await connect(pgUrl);
  try{await c.query('CREATE DATABASE "'+ledgerDb+'" TEMPLATE "'+primaryDb+'"')}
  finally{await c.end()}
- console.log('A00_G11_ORIGINAL_FOUR_231_FIXED_SCHEMA_SEEDED_PASS');
+ console.log('A00_G11_ORIGINAL_FOUR_'+schemaTotal+'_FIXED_SCHEMA_SEEDED_PASS');
  const suites=[
   ['tests/g11-loyalty-pg18.test.ts',{},14],
   ['tests/g11-loyalty-pg18-finance.test.ts',{},6],
@@ -128,8 +131,8 @@ try{
  const total=results.reduce((n,x)=>n+x.pass,0);
  assert.ok(total>=32);
  assert.equal(run('git',['rev-parse','HEAD']),sha);
- console.log('A00_G11_FROZEN_231_ALL_FOUR_ORIGINAL_SKIPS_PASS '+JSON.stringify({
-  sourceSha:sha,schemaLedger:231,actualOriginalTests:total,
+ console.log('A00_G11_FROZEN_'+schemaTotal+'_ALL_FOUR_ORIGINAL_SKIPS_PASS '+JSON.stringify({
+  sourceSha:sha,schemaLedger:schemaTotal,actualOriginalTests:total,
   originalSuites:4,skipped:0,financeBusinessRulesModified:false,
   sourceMigrationsModified:false,productionDatabaseTouched:false,
   releaseApproved:false,externalProviderUsed:false}));
