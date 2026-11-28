@@ -74,6 +74,7 @@
 5. Camera/thermal printer/38 mm label, Android file permissions, Google/email deep link, release signing → **real-device** acceptance; emulator success দিয়ে hardware passed ঘোষণা নয়। App store submission gates [Play contract](../CAPACITOR-ANDROID-PLAY-STORE-20261111-BN.md)-এ আছে।
 6. No automatic production deployment from docs-only change, and no automatic Android public release from a `main` merge. Version mismatches, old app API compatibility, failed QA, missing key/certified printer বা signing failure হলে release HOLD।
 7. Relevant QA complete হলে current Android prerelease/test artifact সংশোধন করে নতুন private QA APK প্রকাশ করা যাবে। Production users-কে QA debug build install করতে বলা যাবে না; demo/test account ছাড়া real financial write চলবে না।
+8. QA worktree-তে `node_modules` symlink হলে `cap sync android` কখনো অন্য worktree-এর path generated `android/capacitor.settings.gradle`-এ লিখতে পারে। উভয় `mobile:android:sync` command এখন `scripts/mobile-normalize-capacitor-settings.mjs` চালিয়ে তিনটি reviewed native dependency-এর **realpath equality** যাচাই করে portable `../node_modules` path ফিরিয়ে দেয়। Unknown plugin বা ভুল target পেলে fail closed। `node --test tests/mobile-capacitor-settings-portable.test.mjs` এবং sync→Gradle build দিয়ে যাচাই করো; এটি signed Android release বা physical printer/device acceptance নয়।
 
 ## 6. Module owner handoff contract (copy into every agent task)
 
