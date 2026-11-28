@@ -16,10 +16,12 @@ import {randomBytes} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {createServer} from 'node:net';
 import pg from 'pg';
+import {waitForLocalMailpit} from './a00-g11-mailpit-ready.mjs';
 
 const suite=process.argv[2];
 const nativeShard=/^native-([1-6])([ab])?$/.exec(suite??'');
 const r10Mode=/^r10-(browser|specialized)$/.test(suite??'');
+const catalogMode=suite==='catalog-import';
 if(nativeShard?.[2]&&!['4','5','6'].includes(nativeShard[1]))
   throw Error('PARTITION_ONLY_SUPPORTED_FOR_SHARD_4_5_OR_6');
 const suites=Object.freeze({
@@ -41,7 +43,7 @@ const suites=Object.freeze({
   'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs'],
   'skipped-acceptance':['OZZYL_A00_SKIPPED_ACCEPTANCE_QA','scripts/verify-weighted-stock-qa.mjs']
 });
-if(!Object.hasOwn(suites,suite)&&!nativeShard&&!r10Mode){
+if(!Object.hasOwn(suites,suite)&&!nativeShard&&!r10Mode&&!catalogMode){
   console.error('Use migration, capability, serial, sms, emi, storefront, margin, inventory, g02, smartpack, media, audit, ri57, g13, r10-browser, r10-specialized, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
   process.exit(2);
 }
@@ -117,7 +119,7 @@ try{
     try{await client.query("CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '"+appPassword+"'");}
     finally{await client.end();}
   }
-  if(nativeShard||r10Mode){
+  if(nativeShard||r10Mode||catalogMode){
     if(nativeShard){await assertFreePort(55493);await assertFreePort(55494);}
     docker(['run','--detach','--rm','--pull=never','--name',qaMailName,
       '--label',label,
@@ -126,7 +128,7 @@ try{
       '--env','MP_MAX_MESSAGES=2500','axllent/mailpit:v1.30.4']);
     mailStarted=true;
     assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',qaMailName]),'electronics-disposable');
-    if(r10Mode){
+    if(r10Mode||catalogMode){
       const parsePort=(service)=>{
         const binding=docker(['port',qaMailName,service]);
         const match=/^127\.0\.0\.1:(\d+)$/.exec(binding);
@@ -136,9 +138,13 @@ try{
       r10MailHttpPort=parsePort('8025/tcp');
       r10MailSmtpPort=parsePort('1025/tcp');
       assert.notEqual(r10MailHttpPort,r10MailSmtpPort);
+      if(catalogMode){
+        const evidence=await waitForLocalMailpit({smtpPort:r10MailSmtpPort,httpPort:r10MailHttpPort});
+        console.log('A00_CATALOG_MAILPIT_READY '+JSON.stringify(evidence));
+      }
     }
   }
-  const [flag,path]=nativeShard||r10Mode ?
+  const [flag,path]=catalogMode?['OZZYL_RETAIL_BROWSER_QA','scripts/verify-retail-qa.ts']:nativeShard||r10Mode ?
     ['OZZYL_RETAIL_NATIVE_QA_SHARD','scripts/verify-retail-qa.ts'] : suites[suite];
   const env={...process.env,
     NODE_ENV:'test',
@@ -158,15 +164,15 @@ try{
     OZZYL_POS_SMS_OUTBOX_ENABLED:'false',
     POS_SMS_LIVE_ENABLED:'false',
     ...(nativeShard?{SMTP_URL:'smtp://127.0.0.1:55494',SMTP_FROM:'QA <qa@example.invalid>',EMAIL_PROVIDER:'smtp'}:{}),
-    ...(r10Mode?{SMTP_URL:'smtp://127.0.0.1:'+r10MailSmtpPort,
+    ...(r10Mode||catalogMode?{SMTP_URL:'smtp://127.0.0.1:'+r10MailSmtpPort,
       SMTP_FROM:'QA <qa@example.invalid>',EMAIL_PROVIDER:'smtp',
       OZZYL_QA_MAILPIT_HTTP_PORT:String(r10MailHttpPort)}:{}),
-    ...(nativeShard||r10Mode?{OZZYL_QA_PG_SOURCE_CONTAINER:name}:{}),
+    ...(nativeShard||r10Mode||catalogMode?{OZZYL_QA_PG_SOURCE_CONTAINER:name}:{}),
     ...(nativeShard?.[2]?{OZZYL_RETAIL_NATIVE_QA_PART:nativeShard[2].toUpperCase()}:{}),
     ...(r10Mode?{OZZYL_RETAIL_NATIVE_QA_PART:'B',OZZYL_RETAIL_NATIVE_QA_FOCUS:'R10',
       R10_BROWSER_QA:suite==='r10-browser'?'1':'0',
       R10_SPECIALIZED_QA:suite==='r10-specialized'?'1':'0'}:{}),
-    [flag]:nativeShard ? nativeShard[1]+'/6' : r10Mode?'6/6':suite==='emi'?'1':suite==='audit'?'1':'YES',
+    [flag]:catalogMode?'catalog-import':nativeShard ? nativeShard[1]+'/6' : r10Mode?'6/6':suite==='emi'?'1':suite==='audit'?'1':'YES',
     ORDER_AGENT01_QA_PORT:'55492'};
   const args=(path.startsWith('scripts/')||suite==='elec06'||nativeShard||r10Mode)?
      ['--import','tsx',path]:['--import','tsx','--test',path];
@@ -189,7 +195,12 @@ try{
       ' stderr='+String(result.stderr??'').slice(-400));
     process.exitCode=1;
   }else{
-    if(nativeShard||r10Mode){
+    if(catalogMode){
+      assert.match(out,/ISOLATED RETAIL QA: PASS/);
+      assert.match(out,/1 passed/,'Original authenticated CSV browser test must run and pass');
+      assert.match(out,/# fail 0/);
+      console.log('A00_CATALOG_AUTHENTICATED_BROWSER_PASS');
+    }else if(nativeShard||r10Mode){
       assert.match(out,/ISOLATED RETAIL QA: PASS/,'Full isolated QA shard must complete');
       assert.match(out,/# pass [1-9]/,'Full QA must execute real tests');
       assert.match(out,/# fail 0/,'Full QA shard must have no failure');

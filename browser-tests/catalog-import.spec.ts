@@ -25,10 +25,10 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   await page.locator('.catalog-csv-file input[type=file]').setInputFiles({
     name:'products.csv',mimeType:'text/csv',buffer:Buffer.from('\ufeff'+csv)
   });
-  await expect(page.getByRole('heading',{name:/প্রিভিউ: 2 সারি/})).toBeVisible();
-  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (2)'})).toBeEnabled();
-  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (2)'}).click();
-  await expect(page.getByText(/পণ্য আমদানি সফল: 2টি পণ্য/)).toBeVisible({timeout:12000});
+  await expect(page.getByRole('heading',{name:/প্রিভিউ: ২ সারি · ২ বৈধ/})).toBeVisible();
+  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (২)'})).toBeEnabled();
+  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (২)'}).click();
+  await expect(page.getByText(/পণ্য আমদানি সফল: ২ টি পণ্য/)).toBeVisible({timeout:12000});
   await expect(page.locator('.catalog-item').filter({hasText:nameA})).toBeVisible();
   await expect(page.locator('.catalog-item').filter({hasText:nameB})).toBeVisible();
   const stock=page.locator('.catalog-item').filter({hasText:nameA});
@@ -63,9 +63,9 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   await page.locator('.catalog-csv-file input[type=file]').setInputFiles({
     name:'bulk.csv',mimeType:'text/csv',buffer:Buffer.from(bulkCsv)
   });
-  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (140)'})).toBeEnabled();
-  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (140)'}).click();
-  await expect(page.getByText(/পণ্য আমদানি সফল: 140টি পণ্য/)).toBeVisible({timeout:20000});
+  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (১৪০)'})).toBeEnabled();
+  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (১৪০)'}).click();
+  await expect(page.getByText(/পণ্য আমদানি সফল: ১৪০ টি পণ্য/)).toBeVisible({timeout:20000});
   await expect(page.locator('.catalog-item')).toHaveCount(100);
   await expect(page.getByRole('button',{name:'আরও পণ্য দেখুন'})).toBeVisible();
   await page.getByRole('button',{name:'আরও পণ্য দেখুন'}).click();
@@ -81,9 +81,9 @@ test('owner CSV product import: preview, atomic stock, generated barcode, invali
   await page.locator('.catalog-csv-file input[type=file]').setInputFiles({
     name:'deep-products.csv',mimeType:'text/csv',buffer:Buffer.from(deepCsv)
   });
-  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (120)'})).toBeEnabled();
-  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (120)'}).click();
-  await expect(page.getByText(/পণ্য আমদানি সফল: 120টি পণ্য/)).toBeVisible({timeout:20000});
+  await expect(page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (১২০)'})).toBeEnabled();
+  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (১২০)'}).click();
+  await expect(page.getByText(/পণ্য আমদানি সফল: ১২০ টি পণ্য/)).toBeVisible({timeout:20000});
   const absentFromFirstPage=await page.evaluate(async lastSku=>{
     const shop=(await fetch('/api/me').then(r=>r.json())).shops[0].id;
     const first=(await fetch('/api/shops/'+shop+'/products').then(r=>r.json())).products;

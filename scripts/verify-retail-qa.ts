@@ -69,7 +69,7 @@ async function main(){
     process.stdout.write('LOCAL QA disposable database '+name+' created (owner/app role only until migration)\n');
     // Focused product/UX browser smoke uses dedicated catalog DB assertions.
     // General and tracked release modes still run the complete backend suite.
-    const focusedUiQa=['product','ux','barcode','barcode-api','i18n','browser','ble','scan','quick-save','pharmacy-lookup','cash-refund'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
+    const focusedUiQa=['product','ux','barcode','barcode-api','i18n','browser','ble','scan','quick-save','pharmacy-lookup','cash-refund','catalog-import'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'');
     if(process.env.OZZYL_RETAIL_BROWSER_QA==='browser')
       process.stdout.write('FOCUSED BROWSER QA: complete native tests must be certified separately; running catalog/restore checks only\n');
     // Optional complete native QA sharding: exactly six disjoint test-file subsets,
@@ -151,7 +151,7 @@ async function main(){
           '" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
       }
     }
-    if(['1','tracked','product','ux','barcode','i18n','browser','ble','scan','cash-refund'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
+    if(['1','tracked','product','ux','barcode','i18n','browser','ble','scan','cash-refund','catalog-import'].includes(process.env.OZZYL_RETAIL_BROWSER_QA??'')){
       const apiPort=await freeLocalPort(),webPort=await freeLocalPort();
       if(apiPort===webPort)throw Error('QA ports must be distinct');
       const browserEnv={...env,API_PORT:String(apiPort),WEB_PORT:String(webPort),
@@ -177,6 +177,8 @@ async function main(){
         ['browser-tests/i18n.spec.ts']
       ] : process.env.OZZYL_RETAIL_BROWSER_QA==='barcode' ? [
         ['browser-tests/scan-listener.spec.ts','browser-tests/barcode-roundtrip.spec.ts','browser-tests/stock-labels.spec.ts']
+      ] : process.env.OZZYL_RETAIL_BROWSER_QA==='catalog-import' ? [
+        ['browser-tests/catalog-import.spec.ts']
       ] : process.env.OZZYL_RETAIL_BROWSER_QA==='product' ? [
         ['browser-tests/catalog-import.spec.ts','browser-tests/catalog-print.spec.ts']
       ] : process.env.OZZYL_RETAIL_BROWSER_QA==='ux' ? [
