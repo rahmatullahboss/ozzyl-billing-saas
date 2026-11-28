@@ -15,11 +15,12 @@ assert.ok(!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';
-assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72'].includes(mode));
+assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72','populated231'].includes(mode));
 const business=mode==='business72'||mode==='business222';
 const financeSuccessor=mode==='business222'||mode==='rollback222';
-const totalMigrationFiles=financeSuccessor?222:221;
-const populated=mode==='populated72';
+const populated231=mode==='populated231';
+const totalMigrationFiles=populated231?231:financeSuccessor?222:221;
+const populated=mode==='populated72'||populated231;
 const dbName=business?'g16qa':'agent6qa';
 const stage=mkdtempSync(join(tmpdir(),'ozzyl-agent6-stage-'));
 const container='agent6-final-mig-'+randomBytes(5).toString('hex'),label='agent6-final-only';
@@ -61,8 +62,14 @@ async function dbQuery(q,db=dbName){
  await c.connect();try{return (await c.query(q)).rows;}finally{await c.end();}
 }
 try{
- run(process.execPath,[financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
+ run(process.execPath,[populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
  const m=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));
+ if(populated231){
+  assert.equal(m.registered.length,87);
+  assert.equal(m.forward.length,144);
+  assert.equal(m.productionSqlAuthorized,false);
+  assert.equal(m.decision,'ADMISSION_HOLD');
+ }
  const originals=m.registered.map(x=>x.filename);
  const names=[...originals,...m.forward.map(x=>x.proposedFilename)];
  const runtime=join(stage,'runtime'),src=join(runtime,'src');
@@ -142,6 +149,10 @@ try{
     assert.equal(historicalBefore.stock_movements.n,4);
     historicalLedger=(await c.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
     assert.equal(historicalLedger.length,72);
+    if(populated231){
+     const expected72=m.registered.slice(0,72).map(x=>({filename:x.filename,checksum:x.sha256})).sort((a,b)=>a.filename.localeCompare(b.filename));
+     assert.deepEqual(historicalLedger,expected72,'Historical ledger mismatch before populated 231 upgrade');
+    }
    }finally{await c.end();}
   }
   if(mode==='early080'){
@@ -155,6 +166,23 @@ try{
    assert.equal(n[0].n,62);
   }
   writeManifest(names);
+  if(populated231){
+   const last=join(runtime,'sql',names.at(-1)),saved=readFileSync(last);
+   try{
+    // Corrupt ONLY the staged final file to exercise the actual all-or-nothing
+    // 72-to-231 upgrade on populated synthetic historical tenant data.
+    writeFileSync(last,Buffer.concat([saved,Buffer.from('\nSELECT 1/0;\n')]));
+    const error=qaMigrate(runtime,false);
+    assert.match(error,/division by zero/i,'Must fail at the deliberately invalid last SQL statement');
+    const c=new pg.Client({connectionString:url(dbName)});
+    await c.connect();
+    try{
+     assert.deepEqual((await c.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,historicalLedger);
+     assert.deepEqual(await fingerprintHistoricalBilling(c,true),historicalBefore);
+    }finally{await c.end();}
+    console.log('A00_NUMBERED_231_POPULATED_ATOMIC_ROLLBACK_159_PASS');
+   }finally{writeFileSync(last,saved);}
+  }
   if(mode==='rollback'||mode==='rollback222'){
    const last=join(runtime,'sql',names.at(-1)),saved=readFileSync(last);
    writeFileSync(last,Buffer.concat([saved,Buffer.from('\nSELECT 1/0;\n')]));
@@ -188,7 +216,7 @@ try{
    run('docker',['exec',container,'createdb','-U','postgres','agent6restore']);
    run('docker',['exec',container,'pg_restore','-U','postgres','--no-owner','-d','agent6restore','/tmp/agent6-populated.pgc']);
    await verifyHistorical('agent6restore');
-   console.log('A00_NUMBERED_221_POPULATED_72_HISTORY_AND_RESTORE_PASS '+JSON.stringify({groups:Object.keys(historicalBefore).length,tenants:2,originalLedger:72,finalLedger:221,rows:Object.fromEntries(Object.entries(historicalBefore).map(([k,v])=>[k,v.n]))}));
+   console.log('A00_NUMBERED_'+totalMigrationFiles+'_POPULATED_72_HISTORY_AND_RESTORE_PASS '+JSON.stringify({groups:Object.keys(historicalBefore).length,tenants:2,originalLedger:72,finalLedger:totalMigrationFiles,rows:Object.fromEntries(Object.entries(historicalBefore).map(([k,v])=>[k,v.n]))}));
   }
   if(business){
    // With ALL 221 forward SQL entries already installed, resolve the actual
