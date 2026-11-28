@@ -120,6 +120,7 @@ try{
   await sleep(160);
  }
  assert.ok(connected,'Disposable PG18 did not start');
+ await dbQuery('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
  setManifest(72);
  const original=migrate();
  assert.equal(original.code,0,'72 original migration failed '+original.failure);
