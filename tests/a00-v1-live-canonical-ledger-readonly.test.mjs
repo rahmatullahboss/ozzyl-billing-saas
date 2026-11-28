@@ -51,6 +51,22 @@ test('canonical read-only raw evidence matches previous pinned 72 and does not c
   'PRODUCTION_DEPLOYMENT_AUTHORIZATION_MISSING'
  ]);
 });
+test('owner-attested single production scope clears census blockers only while live raw checksums agree',()=>{
+ const roster=JSON.parse(readFileSync(join(docs,'A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json')));
+ const rows=parseRawLiveRows(output),now=Date.parse(roster.preparedAtUtc)+60000;
+ const r=reconcileLiveRaw(rows,historical,manifest,now,readSource,roster);
+ assert.equal(r.allInstallationsAttested,true);
+ assert.equal(r.allInstallationsInspected,true);
+ assert.equal(r.releaseGateBlockers.includes('INSTALLATION_CENSUS_NOT_ATTESTED'),false);
+ assert.equal(r.releaseGateBlockers.includes('NOT_ALL_INSTALLATIONS_INSPECTED'),false);
+ assert.equal(r.releaseGateBlockers.includes('PROPOSED_144_MIGRATIONS_NOT_ADMITTED'),true);
+ assert.equal(r.productionSqlAuthorized,false);
+ assert.equal(r.releaseReady,false);
+ const drift=rows.map(x=>({...x}));drift[0].checksum='0'.repeat(64);
+ assert.equal(reconcileLiveRaw(drift,historical,manifest,now,readSource,roster).allInstallationsInspected,false);
+ const extra=structuredClone(roster);extra.installations.push({id:'another_host'});
+ assert.equal(reconcileLiveRaw(rows,historical,manifest,now,readSource,extra).allInstallationsInspected,false);
+});
 test('drift in one real installed checksum must fail closed, not infer a valid source',()=>{
  const drift=original.map(r=>({...r}));
  drift[0].checksum='0'.repeat(64);

@@ -41,7 +41,7 @@ export function parseRawLiveRows(stdout){
  return rows.sort((a,b)=>a.filename.localeCompare(b.filename));
 }
 
-export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSource){
+export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSource,roster=null){
  const sourceIssues=validate231Proposal(manifest,readSource);
  const snapshot={schemaVersion:1,installationId:'canonical_billing_compose',
   readOnlyTransaction:true,observedAtUtc:new Date(now).toISOString(),
@@ -54,10 +54,20 @@ export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSourc
   r.filename===rows[i].filename&&r.checksum===rows[i].checksum);
  const blockers=[...sourceIssues.map(x=>x.code),...lineageIssues.map(x=>x.code)];
  if(!snapshotMatched)blockers.push('CANONICAL_LIVE_VS_PINNED_RAW_HISTORY_DRIFT');
- // This command proves one local installation's lineage, never an estate-wide release GO.
+ // Only the explicit owner-attested single deployment can be covered by this
+ // local query. Any additional installation or changed ledger remains HOLD.
+ const entry=roster?.installations?.[0];
+ const attested=roster?.schemaVersion===1&&roster.inventoryDeclaredComplete===true&&
+  roster.evidenceClassification==='OWNER_ATTESTATION_AND_LOCAL_HOST_READ_ONLY_VERIFICATION'&&
+  typeof roster.ownerAttestation?.response==='string'&&roster.ownerAttestation.response.trim().length>0&&
+  Array.isArray(roster.unenumeratedInstallations)&&roster.unenumeratedInstallations.length===0;
+ const inspected=attested&&roster.allInstallationsInspected===true&&
+  Array.isArray(roster.installations)&&roster.installations.length===1&&entry?.id==='canonical_billing_compose'&&
+  entry.ownerCompleteEstateAttestation===true&&entry.latestVerifiedRawSha256===liveHash&&
+  entry.observedHistoricalRows===rows.length&&blockers.length===0;
  const releaseGateBlockers=[
-  'INSTALLATION_CENSUS_NOT_ATTESTED',
-  'NOT_ALL_INSTALLATIONS_INSPECTED',
+  ...(!attested?['INSTALLATION_CENSUS_NOT_ATTESTED']:[]),
+  ...(!inspected?['NOT_ALL_INSTALLATIONS_INSPECTED']:[]),
   'PROPOSED_144_MIGRATIONS_NOT_ADMITTED',
   'INDEPENDENT_V1_FINAL_CERTIFICATION_MISSING',
   'ANDROID_MERCHANT_HARDWARE_ACCEPTANCE_MISSING',
@@ -77,8 +87,8 @@ export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSourc
   registeredHistoricalCount:manifest?.registered?.length??null,
   reviewOnlyProposals:manifest?.forward?.length??null,
   localCanonicalVerified:blockers.length===0,
-  allInstallationsAttested:false,
-  allInstallationsInspected:false,
+  allInstallationsAttested:attested,
+  allInstallationsInspected:inspected,
   productionSqlAuthorized:false,
   ownerAndDeviceReleaseAccepted:false,
   productionDeploymentAuthorized:false,
@@ -103,7 +113,8 @@ function main(){
  });
  if(r.error||r.status!==0)throw Error('CANONICAL_READ_ONLY_DOCKER_QUERY_UNAVAILABLE');
  const rows=parseRawLiveRows(r.stdout??'');
- const result=reconcileLiveRaw(rows,historical,manifest,Date.now(),readSource);
+ const roster=JSON.parse(readFileSync(join(evidenceRoot,'A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json'),'utf8'));
+ const result=reconcileLiveRaw(rows,historical,manifest,Date.now(),readSource,roster);
  process.stdout.write(JSON.stringify(result,null,2)+'\n');
  if(!result.localCanonicalVerified)process.exitCode=2;
 }

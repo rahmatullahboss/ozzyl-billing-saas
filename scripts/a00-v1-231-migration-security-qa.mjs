@@ -87,6 +87,49 @@ const accessCheck=[
  '  const replay=migrate();'
 ].join('\n');
 qa=once(qa,' const replay=migrate();',accessCheck);
+if(process.env.A00_231_MARKETING_SCHEMA_QA==='YES'){
+ const marketingChecks=[
+  " const marketingTables=['g11_campaigns','g11_campaign_jobs','g11_campaign_delivery_events','g11_campaign_suppressions','g11_campaign_webhook_receipts','g11_marketing_provider_accounts','g11_marketing_verified_channel_events','g11_shop_dispatch_policy'];",
+  " const marketingRls=await query(\"SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relname IN (\"+marketingTables.map(n=>\"'\"+n+\"'\").join(',')+\")\");",
+  " assert.equal(marketingRls.length,marketingTables.length);",
+  " assert.ok(marketingRls.every(t=>t.relrowsecurity&&t.relforcerowsecurity));",
+  " const roles=await query(\"SELECT rolname,rolcanlogin,rolsuper,rolbypassrls,rolcreaterole,rolcreatedb,rolreplication,pg_has_role('ozzyl_app',rolname,'MEMBER') AS app_member FROM pg_roles WHERE rolname IN ('ozzyl_marketing_writer','ozzyl_pos_sms_admin','ozzyl_pos_sms_dispatcher')\");",
+  " assert.equal(roles.length,3);",
+  " assert.ok(roles.every(r=>!r.rolcanlogin&&!r.rolsuper&&!r.rolbypassrls&&!r.rolcreaterole&&!r.rolcreatedb&&!r.rolreplication&&!r.app_member));",
+  " for(const table of marketingTables){",
+  "  const acl=(await query(\"SELECT has_any_column_privilege('ozzyl_app','public.\"+table+\"','INSERT') AS i,has_any_column_privilege('ozzyl_app','public.\"+table+\"','UPDATE') AS u,has_table_privilege('ozzyl_app','public.\"+table+\"','DELETE') AS d\"))[0];",
+  "  assert.deepEqual(acl,{i:false,u:false,d:false},table+' generic app write access');",
+  " }",
+  " const providerAcl=(await query(\"SELECT has_any_column_privilege('ozzyl_marketing_writer','g11_marketing_provider_accounts','INSERT') AS i,has_any_column_privilege('ozzyl_marketing_writer','g11_marketing_provider_accounts','UPDATE') AS u,has_table_privilege('ozzyl_marketing_writer','g11_marketing_provider_accounts','DELETE') AS d\"))[0];",
+  " assert.deepEqual(providerAcl,{i:false,u:false,d:false});",
+  " const smsAcl=(await query(\"SELECT has_table_privilege('ozzyl_pos_sms_admin','memberships','SELECT') AS membership_read,has_table_privilege('ozzyl_pos_sms_dispatcher','shops','SELECT') AS shop_read,has_column_privilege('ozzyl_pos_sms_admin','pos_sms_settings','enabled','UPDATE') AS admin_enable,has_column_privilege('ozzyl_pos_sms_dispatcher','pos_sms_settings','enabled','UPDATE') AS dispatcher_enable\"))[0];",
+  " assert.deepEqual(smsAcl,{membership_read:false,shop_read:false,admin_enable:false,dispatcher_enable:false});",
+  " const defaults=await query(\"SELECT table_name,column_name,column_default FROM information_schema.columns WHERE table_schema='public' AND (table_name,column_name) IN (('g11_campaigns','state'),('g11_campaigns','kill_switch'),('g11_marketing_provider_accounts','active'),('g11_shop_dispatch_policy','enabled'),('pos_sms_settings','enabled'))\");",
+  " assert.equal(defaults.length,5);",
+  " for(const [table,col,wanted] of [['g11_campaigns','state',\"'DRAFT'::text\"],['g11_campaigns','kill_switch','true'],['g11_marketing_provider_accounts','active','false'],['g11_shop_dispatch_policy','enabled','false'],['pos_sms_settings','enabled','false']])assert.equal(defaults.find(x=>x.table_name===table&&x.column_name===col)?.column_default,wanted);",
+  " const empty=(await query(\"SELECT (SELECT count(*)::int FROM g11_marketing_provider_accounts) AS accounts,(SELECT count(*)::int FROM g11_campaign_jobs) AS jobs,(SELECT count(*)::int FROM pos_sms_outbox) AS sms_jobs\"))[0];",
+  " assert.deepEqual(empty,{accounts:0,jobs:0,sms_jobs:0});",
+  " console.log('A00_231_MARKETING_SMS_DEFAULT_OFF_ACL_RLS_PASS '+JSON.stringify({marketingTables:marketingTables.length,roles:roles.length,defaultOffColumns:defaults.length,providerCalls:0}));",
+  " const marketingSource=readFileSync(join(root,'scripts/agent09m-pg-acceptance.mjs'),'utf8');",
+  " const start=marketingSource.indexOf(\"  if(process.env.G11M_CANDIDATE_ONLY!=='YES'){\");",
+  " const end=marketingSource.indexOf('  const rel=await owner.query(');",
+  " assert.ok(start>0&&end>start,'Original campaign acceptance source moved');",
+  " let marketingQa=marketingSource.slice(0,start)+'  // Numbered schema already applied by canonical migrator.\\n'+marketingSource.slice(end);",
+  " marketingQa=marketingQa.replace(\"expectedPort=55679,db='ozzyl_billing'\",\"expectedPort=Number(process.env.A00_231_MARKETING_QA_PORT),db='v1qa'\");",
+  " marketingQa=marketingQa.replaceAll(\"user:'ozzyl_owner'\",\"user:'postgres'\");",
+  " assert.ok(marketingQa.includes('expectedPort=Number(process.env.A00_231_MARKETING_QA_PORT)')&&!marketingQa.includes('owner.query(candidate)'));",
+  " const childFile=join(root,'scripts','.a00-marketing-231-'+randomBytes(6).toString('hex')+'.mjs');",
+  " try{",
+  "  writeFileSync(childFile,marketingQa);",
+  "  const campaign=run(process.execPath,['--import','tsx',childFile],{cwd:root,env:{...process.env,NODE_ENV:'test',G11M_DISPOSABLE_PG18:'YES',A00_231_MARKETING_QA_PORT:String(port)}});",
+  "  assert.match(campaign,/G11M PG18 two-shop RLS, Owner authorization, draft-only & non-privileged deny PASS/);",
+  "  assert.match(campaign,/G11M acceptance PASS/);",
+  "  console.log('A00_231_ORIGINAL_MARKETING_TWO_SHOP_ACCEPTANCE_PASS');",
+  " }finally{rmSync(childFile,{force:true});}",
+  " const replay=migrate();"
+ ].join('\n');
+ qa=once(qa,'  const replay=migrate();',marketingChecks);
+}
 if(process.env.A00_G16_231_EFFECTIVE_AUDIT_QA==='YES'){
  const anchor="  console.log('AGENT6_CUSTODY_230_EFFECTIVE_SCHEMA_AUDIT_PASS '";
  const injected="   console.log('A00_G16_231_EFFECTIVE_SCHEMA_CATALOG_JSON '+JSON.stringify({...effectiveAudit,schema:'FULL_NUMBERED_231_DISPOSABLE_PG18',migrationLedger:231,alternatives:effectiveAudit.alternatives.map(({absentIn230,...item})=>({...item,absentIn231:absentIn230}))}));\n";
