@@ -27,7 +27,7 @@
     "storage:preflight": "node scripts/storage-preflight.mjs",
     "test:e2e": "node scripts/verify-browser.mjs",
     "test:e2e:retail-custody": "playwright test --config browser-tests/agent-a-custody.config.ts",
-    "test:e2e:warranty-exchange": "node scripts/agent-b-warranty-exchange-browser-qa.mjs",
+    "test:e2e:warranty-exchange": "node scripts/agent-b-warranty-exchange-browser-qa.mjs && NODE_ENV=test node scripts/a00-warranty-exchange-pending-browser-qa.mjs",
     "test:e2e:pharmacy-print": "node --import tsx scripts/pharmacy-invoice-print-chromium-qa.mjs",
     "test:e2e:pharmacy-relocation": "playwright test --config browser-tests/pharmacy-relocation.config.ts",
     "test:e2e:g16-origin-recovery": "playwright test --config browser-tests/g16-origin-recovery.config.ts",

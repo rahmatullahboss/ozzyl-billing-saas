@@ -1,0 +1,84 @@
+/** Warranty exchange durable idempotency key: actual React + Chrome, mocked transport.
+ * This is UI recovery behavior only, NOT authenticated PG18 commit acceptance.
+ */
+import assert from 'node:assert/strict';
+import {build} from 'esbuild';
+import {chromium} from '@playwright/test';
+assert.equal(process.env.NODE_ENV,'test');
+const id=n=>'11111111-1111-4111-8111-'+String(n).padStart(12,'0');
+const shop=id(1),claim=id(2),location=id(3);
+const witness={returnedCreditMinor:'0',originalPriorRemainingDueMinor:'0',
+ originalDueReleasedMinor:'0',originalRemainingDueAfterMinor:'0',
+ refundablePaidBackingMinor:'0',internalCreditPossibleMinor:'0',
+ physicalRefundPossibleMinor:'0',replacementTotalMinor:'0'};
+const preview={claimId:claim,originalInvoiceId:id(5),originalSerialNumber:'OLD-01',
+ replacementSerialNumber:'NEW-01',issueBranchId:id(6),sourceLocationId:location,
+ originalEmi:{activePlanId:null,currentRevision:null,signedTerms:null,ownerReconciliationRequired:false},
+ financialPosition:witness};
+const source=`import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {WarrantyExchangePanel} from './web/WarrantyExchangePanel.tsx';
+const claim=${JSON.stringify({id:claim,coverageId:id(7),invoiceNumber:'INV-QA',
+ productName:'QA equipment',customerName:'QA Customer',customerPhone:null,
+ serialNumber:'OLD-01',complaint:'Synthetic test',status:'REPLACEMENT_APPROVED',
+ createdAt:'2026-11-27T00:00:00Z',updatedAt:'2026-11-27T00:00:00Z'})};
+window.__posts=[];
+const api=async(shop,path,method='GET',body,key)=>{
+ if(path.includes('replacement-preflight'))return ${JSON.stringify(preview)};
+ if(method==='POST'&&path.endsWith('/exchange')){window.__posts.push({shop,path,key,body,stored:localStorage.getItem('ozzyl:warranty-exchange:'+shop)});throw Error('Simulated uncertain network');}
+ if(path.endsWith('/exchange-receipt'))return {committed:false};
+ throw Error('Unexpected API path: '+path);
+};
+createRoot(document.getElementById('root')).render(
+ <WarrantyExchangePanel shopId=${JSON.stringify(shop)} claim={claim} api={api}
+  language="en" onComplete={()=>{throw Error('No actual completion in QA');}} onClose={()=>{}}/>
+);
+`;
+const bundle=await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},
+ bundle:true,write:false,format:'iife',platform:'browser',logLevel:'silent'});
+const browser=await chromium.launch({channel:'chrome',headless:true,args:['--no-sandbox','--disable-dev-shm-usage']});
+const url='http://127.0.0.1:51836';
+try{
+ const page=await browser.newPage({viewport:{width:390,height:844}});
+ page.setDefaultTimeout(10000);
+ await page.route(url+'/**',route=>{
+  const path=new URL(route.request().url()).pathname;
+  if(path==='/')return route.fulfill({contentType:'text/html',body:'<!doctype html><html><body><div id="root"></div></body></html>'});
+  if(path.endsWith('/inventory-locations'))return route.fulfill({json:{locations:[{id:location,name:'QA saleable',kind:'SALEABLE',active:true}]}});
+  return route.fulfill({status:404,body:'Unexpected transport: '+path});
+ });
+ await page.goto(url);
+ await page.addScriptTag({content:bundle.outputFiles[0].text});
+ await page.getByLabel('Replacement serial / IMEI').fill('NEW-01');
+ await page.getByLabel('Saleable location').selectOption(location);
+ await page.getByRole('button',{name:'Get exact financial preview'}).click();
+ await page.getByLabel('Original return reason').fill('Actual inspected QA original return');
+ await page.getByLabel('Warranty resolution note').fill('QA owner verified physical conditions');
+ await page.getByLabel(/I authorize this exact quote/).check();
+ const submit=page.getByRole('button',{name:'Post one atomic exchange'});
+ assert.equal(await submit.isDisabled(),false);
+ await page.evaluate(()=>{window.__originalSetItem=Storage.prototype.setItem;
+  Storage.prototype.setItem=function(k,v){if(k.startsWith('ozzyl:warranty-exchange:'))throw Error('QA quota exhausted');return window.__originalSetItem.call(this,k,v);};
+ });
+ await submit.click();
+ await page.getByRole('alert').getByText(/Could not safely store the exchange recovery key/).waitFor();
+ assert.equal(await page.evaluate(()=>window.__posts.length),0);
+ assert.equal(await submit.isDisabled(),false);
+ console.log('A00_WARRANTY_EXCHANGE_STORAGE_DENIED_ZERO_POST_PASS');
+ await page.evaluate(()=>{Storage.prototype.setItem=window.__originalSetItem;});
+ await submit.click();
+ await page.getByRole('alert').getByText('Simulated uncertain network').waitFor();
+ const result=await page.evaluate(()=>({posts:window.__posts,persisted:localStorage.getItem('ozzyl:warranty-exchange:'+window.__posts[0]?.shop)}));
+ assert.equal(result.posts.length,1);
+ assert.ok(result.persisted);
+ const saved=JSON.parse(result.persisted);
+ assert.equal(saved.claimId,claim);
+ assert.equal(result.posts[0].key,saved.key);
+ assert.equal(result.posts[0].stored,result.persisted);
+ assert.equal(await submit.isDisabled(),true);
+ await page.reload();
+ await page.addScriptTag({content:bundle.outputFiles[0].text});
+ await page.getByRole('button',{name:'Verify committed receipt'}).waitFor();
+ assert.equal(await page.evaluate(()=>window.__posts.length),0,'Reload cannot trigger a second mutation');
+ console.log('A00_WARRANTY_EXCHANGE_PERSIST_BEFORE_POST_UNCERTAIN_RELOAD_PASS');
+}finally{await browser.close();}

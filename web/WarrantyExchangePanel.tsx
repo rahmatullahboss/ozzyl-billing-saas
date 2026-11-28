@@ -2,6 +2,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import type {WarrantyClaim} from '../src/warranty-contract.js';
 import type {G16WarrantyFinancialWitness} from '../src/commerce/exchange-g16-warranty-financial-witness.js';
 import {g16WarrantyScenario,warrantyWitnessKeys} from '../src/commerce/exchange-g16-warranty-financial-witness.js';
+import {persistWarrantyExchangeBeforePost} from './warranty-exchange-pending.js';
 type API=<T>(shopId:string,path:string,method?:string,body?:unknown,key?:string)=>Promise<T>;
 type Terms={frequency:'MONTHLY'|'WEEKLY';firstDueOn:string;installmentCount:number};
 type Preview={
@@ -177,9 +178,18 @@ export function WarrantyExchangePanel({shopId,claim,api,onComplete,language,onCl
     ownerConfirmedExactTerms:true as const
   };
   const encoded=JSON.stringify(body),commandKey=crypto.randomUUID();
+  const pointer={claimId:claim.id,key:commandKey};
+  try{
+   // In-memory state alone cannot recover an uncertain financial outcome
+   // after a browser/Android process restart. No durable key = no POST.
+   persistWarrantyExchangeBeforePost(localStorage,pointerKey,pointer);
+  }catch{
+   setError(bn?'এক্সচেঞ্জের রিকভারি কী সংরক্ষণ করা যায়নি। আগের লেনদেনের ইতিহাস যাচাই করুন।':
+    'Could not safely store the exchange recovery key. Verify previous transaction history.');
+   return;
+  }
   attempt.current={body:encoded,key:commandKey};
-  const pointer={claimId:claim.id,key:commandKey};setPending(pointer);
-  try{localStorage.setItem(pointerKey,JSON.stringify(pointer));}catch{/* in-memory pointer remains */}
+  setPending(pointer);
   inFlight.current=true;setBusy(true);
   try{
    const r=await api<{committed:boolean;receipt:Receipt}>(shopId,
