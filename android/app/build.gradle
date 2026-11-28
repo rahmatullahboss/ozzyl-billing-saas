@@ -1,5 +1,15 @@
 apply plugin: 'com.android.application'
 
+// Release signing is explicitly owner-supplied and never stored in Git.
+// Debug APK builds remain usable for local QA without these credentials.
+def ozzylReleaseSigning = [
+    keystorePath: System.getenv('OZZYL_ANDROID_RELEASE_KEYSTORE_PATH'),
+    storePassword: System.getenv('OZZYL_ANDROID_RELEASE_STORE_PASSWORD'),
+    keyAlias: System.getenv('OZZYL_ANDROID_RELEASE_KEY_ALIAS'),
+    keyPassword: System.getenv('OZZYL_ANDROID_RELEASE_KEY_PASSWORD')
+]
+def ozzylReleaseSigningReady = ozzylReleaseSigning.values().every { it instanceof String && !it.isBlank() }
+
 android {
     namespace = "com.ozzyl.billing"
     compileSdk = rootProject.ext.compileSdkVersion
@@ -16,11 +26,38 @@ android {
             ignoreAssetsPattern = '!.svn:!.git:!.ds_store:!*.scc:.*:!CVS:!thumbs.db:!picasa.ini:!*~'
         }
     }
+    signingConfigs {
+        if (ozzylReleaseSigningReady) {
+            create('ozzylRelease') {
+                storeFile file(ozzylReleaseSigning.keystorePath)
+                storePassword ozzylReleaseSigning.storePassword
+                keyAlias ozzylReleaseSigning.keyAlias
+                keyPassword ozzylReleaseSigning.keyPassword
+            }
+        }
+    }
     buildTypes {
         release {
+            if (ozzylReleaseSigningReady) signingConfig signingConfigs.ozzylRelease
             minifyEnabled false
             proguardFiles getDefaultProguardFile('proguard-android.txt'), 'proguard-rules.pro'
         }
+    }
+}
+
+// Owner signing material is external to the repository. No unsigned or debug-
+// signed APK/AAB can accidentally pass the release build task.
+tasks.register('verifyOzzylReleaseSigning') {
+    doLast {
+        if (!ozzylReleaseSigningReady)
+            throw new GradleException('OZZYL_RELEASE_SIGNING_INCOMPLETE')
+        def key = file(ozzylReleaseSigning.keystorePath)
+        if (!key.isAbsolute() || !key.isFile() || !key.canRead())
+            throw new GradleException('OZZYL_RELEASE_SIGNING_KEYSTORE_MISSING')
+        if (key.canonicalPath.startsWith(rootProject.projectDir.parentFile.canonicalPath + File.separator))
+            throw new GradleException('OZZYL_RELEASE_SIGNING_KEYSTORE_MUST_BE_EXTERNAL')
+        if (key.name.toLowerCase().contains('debug.keystore'))
+            throw new GradleException('OZZYL_RELEASE_SIGNING_DEBUG_KEY_FORBIDDEN')
     }
 }
 
@@ -43,6 +80,7 @@ tasks.register('verifyOzzylReleaseWebAssets') {
 afterEvaluate {
     tasks.named('preReleaseBuild') {
         dependsOn tasks.named('verifyOzzylReleaseWebAssets')
+        dependsOn tasks.named('verifyOzzylReleaseSigning')
     }
 }
 
