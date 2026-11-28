@@ -11,9 +11,11 @@ import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
-assert.equal(process.env.A00_V1_230_FINANCE_BUSINESS_QA,'YES');
-const targetLedger=process.env.A00_V1_G11_NUMBERED_231_QA==='YES'?231:230;
-assert.ok(!(targetLedger===231&&process.env.A00_V1_G11_READ_GRANT_QA==='YES'),
+const numbered232=process.env.A00_V1_232_FINANCE_BUSINESS_QA==='YES';
+assert.ok(numbered232?process.env.A00_V1_230_FINANCE_BUSINESS_QA!=='YES':process.env.A00_V1_230_FINANCE_BUSINESS_QA==='YES',
+ 'Exactly one finance acceptance mode required');
+const targetLedger=numbered232?232:process.env.A00_V1_G11_NUMBERED_231_QA==='YES'?231:230;
+assert.ok(!(targetLedger>=231&&process.env.A00_V1_G11_READ_GRANT_QA==='YES'),
  '231 migration already contains the read boundary; no second ad-hoc GRANT');
 assert.equal(process.env.NODE_ENV,'test');
 assert.ok(!process.env.GITHUB_ACTIONS);
@@ -41,11 +43,11 @@ try{
   "assert.equal(proof.rows[0].ledger,"+targetLedger+");");
  const salvagePath=create('salvage',salvage);
  let runner=original('scripts/agent6-final-migrator-pg18-qa.mjs');
- runner=substitute(runner,"const totalMigrationFiles=financeSuccessor?222:221;",
- "const totalMigrationFiles=financeSuccessor?"+targetLedger+":221;");
+ runner=substitute(runner,"const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?222:221;",
+ "const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?"+targetLedger+":221;");
  runner=substitute(runner,
- "financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs'",
- "financeSuccessor?'scripts/"+(targetLedger===231?'a00-g11-g16-231-review-package.mjs':'agent6-entire-v1-migration-package.mjs')+"':'scripts/agent6-final-migration-package.mjs'");
+ "financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs'",
+ "financeSuccessor?'scripts/"+(targetLedger===232?'a00-g11-owner-232-review-package.mjs':targetLedger===231?'a00-g11-g16-231-review-package.mjs':'agent6-entire-v1-migration-package.mjs')+"'");
  runner=substitute(runner,
  "financeSuccessor?['scripts/agent6-warranty-222-adapter.mjs', 'cash']",
  "financeSuccessor?['"+warrantyPath+"', 'cash']");
