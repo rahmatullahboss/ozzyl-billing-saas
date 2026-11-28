@@ -77,11 +77,17 @@ export async function runG16FundedEqualAuthenticatedChromium(input:{
    'Original paid-backed item inspected and warranty return approved');
   await page.getByLabel('Warranty resolution note').fill(
    'Owner signed an exact paid-backed replacement and delivered serial');
-  await page.getByLabel(/I authorize this exact quote/).check();
+  const authorization=page.getByLabel(/I authorize this exact quote/);
+  await authorization.check();
   const button=page.getByRole('button',{name:'Post one atomic exchange'});
   if(input.cashDowngrade){
    assert.equal(await button.isEnabled(),false,'Unconfirmed cash disbursement must not submit');
    await page.getByLabel(/I physically disbursed the exact customer cash/).check();
+   // Acknowledging actual cash disbursement changes the signed terms. The
+   // previous owner signoff must be invalidated, then explicitly reconfirmed.
+   assert.equal(await authorization.isChecked(),false,'Cash handover changed: owner must reconfirm');
+   assert.equal(await button.isEnabled(),false,'Stale owner signoff must never permit financial POST');
+   await authorization.check();
   }
   assert.equal(await button.isEnabled(),true);
   await button.click();
