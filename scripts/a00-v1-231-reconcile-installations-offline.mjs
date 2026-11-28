@@ -25,25 +25,58 @@ export function validate231Proposal(manifest,readSource){
     manifest.decision!=='ADMISSION_HOLD'||
     manifest.productionSqlAuthorized!==false||manifest.a00NumberReservationApproved!==false)
   issues.push(issue('FINAL_231_PROPOSAL_NOT_UNADMITTED','87 registered + 144 provisional 102–245 mandatory'));
- const all=new Set();
+ const all=new Set(),registeredNumbers=new Set();
+ const HEX=/^[a-f0-9]{64}$/,BLOB=/^[a-f0-9]{40}$/;
+ const gitBlob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
+ // The numbered candidate is one canonical migrator transaction, so the
+ // historical proposal builder strips only an outer BEGIN/COMMIT pair.
+ // Recompute the *packaged* identity, not just the raw source checksum.
+ function packaged(source,path){
+  const sql=source.toString('utf8');
+  const begins=(sql.match(/^BEGIN;\s*$/gm)||[]).length;
+  const commits=(sql.match(/^COMMIT;\s*$/gm)||[]).length;
+  if(begins!==commits||begins>1)throw Error('Invalid outer transaction in '+path);
+  return begins===0?source:Buffer.from(sql.replace(/^BEGIN;\s*\r?\n/m,'').replace(/^COMMIT;\s*(?:\r?\n|$)/m,''));
+ }
  for(const [kind,items] of [['registered',manifest?.registered||[]],['forward',manifest?.forward||[]]]){
   for(let i=0;i<items.length;i++){
    const r=items[i];
    const name=kind==='registered'?r.filename:r.proposedFilename;
    const path=kind==='registered'?r.path:r.sourcePath;
    const expected=kind==='registered'?r.sha256:r.sourceSha256;
+   const ordinal=kind==='registered'?i+1:102+i;
    if(typeof name!=='string'||!NAME.test(name)||all.has(name)||
-      typeof path!=='string'||!path.startsWith(kind==='registered'?'sql/':'sql/')||
-      !/^[a-f0-9]{64}$/.test(expected||'')||
-      (kind==='registered'?r.order!==i+1:
-       r.forwardOrder!==i+1||r.proposedNumber!==102+i||
-       Number(name.slice(0,3))!==102+i))
+      typeof path!=='string'||!path.startsWith('sql/')||
+      path.includes('..')||path.includes('\\')||path.includes('//')||
+      !HEX.test(expected||'')||
+      (kind==='registered'?
+       r.order!==i+1||r.registered!==true||path!=='sql/'+name||
+       registeredNumbers.has(Number(name.slice(0,3))):
+       r.order!==88+i||r.forwardOrder!==i+1||r.proposedNumber!==ordinal||
+       Number(name.slice(0,3))!==ordinal||!HEX.test(r.sha256||'')||
+       !BLOB.test(r.gitBlob||'')||
+       typeof r.strippedSourceTransaction!=='boolean'))
    {issues.push(issue('FINAL_231_SOURCE_IDENTITY_INVALID',String(name)));continue;}
    all.add(name);
+   if(kind==='registered')registeredNumbers.add(Number(name.slice(0,3)));
+   if(kind==='forward'&&r.admission!==(i===143?
+      'A00_FINANCE_AND_G11_OWNER_REVIEW_NOT_ADMITTED':
+      'A00_REVIEW_REQUIRED_NOT_ADMITTED'))
+    issues.push(issue('FINAL_231_SOURCE_ADMISSION_INVALID',name));
    try{
     const source=readSource(path);
     if(sha(source)!==expected)
      issues.push(issue('FINAL_231_SOURCE_HASH_MISMATCH',path));
+    const packagedBytes=kind==='registered'?source:packaged(source,path);
+    if(!Number.isSafeInteger(r.bytes)||r.bytes!==packagedBytes.length)
+     issues.push(issue('FINAL_231_SOURCE_SIZE_MISMATCH',name));
+    if(kind==='forward'){
+     if(sha(packagedBytes)!==r.sha256||
+       !packagedBytes.equals(source)!==r.strippedSourceTransaction)
+      issues.push(issue('FINAL_231_STAGED_HASH_MISMATCH',name));
+     if(gitBlob(packagedBytes)!==r.gitBlob)
+      issues.push(issue('FINAL_231_SOURCE_GIT_BLOB_MISMATCH',name));
+    }
    }catch(e){issues.push(issue('FINAL_231_SOURCE_UNAVAILABLE',path));}
   }
  }
