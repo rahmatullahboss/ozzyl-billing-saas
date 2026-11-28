@@ -54,6 +54,21 @@ test('original overlapping joint-partial nonstock sidecar is excluded from numbe
  assert.ok(!manifest.forward.some(x=>x.sourcePath===file));
 });
 
+test('historical transition is an explicit isolated predecessor routine replay, not direct cost mutation or positive salvage',()=>{
+ const adapter=src('scripts/a00-v1-231-g16-tracked-mixed-nonstock-qa.mjs');
+ const frozen=src('scripts/a00-v1-231-frozen-source-acceptance.mjs');
+ const predecessor='sql/candidates/agent_c_g16_supplier_return_wac_UNNUMBERED.sql';
+ assert.equal(createHash('sha256').update(bytes(predecessor)).digest('hex'),'543b53f296a7021f22fb98c503712c8b90a368b2b150ea0eefcc57befd84823d');
+ for(const marker of ['A00_G16_231_HISTORICAL_COST_TRANSITION_QA','A00_G16_231_IMMEDIATE_REFUND_COST_SUCCESSOR_QA',
+  'pg_get_functiondef','oldInstalled.oid,canonical.oid','oldInstalled.owner,canonical.owner','oldInstalled.acl,canonical.acl',
+  'tx.query(canonical.definition)','assert.deepEqual(await currentRoutine(),canonical)',
+  'legacyCost.rows[0].cost_minor,null','legacyCost.rows[0].unknown_after>0',
+  'AGENT_A_TRACKED_NONSTOCK_UNKNOWN_COST_PASS','originalUnknownCostSalvageRollback:historicalTransition',
+  'originalTrackedPaidPartialRefundAndSalvageCOGS:!historicalTransition'])assert.ok(adapter.includes(marker),marker);
+ assert.doesNotMatch(adapter,/UPDATE (?:public\.)?cogs_product_valuations|DELETE FROM (?:public\.)?cogs_stock_events|DISABLE TRIGGER|session_replication_role/i);
+ for(const marker of ['G16_IMMEDIATE_REFUND_COST_SUCCESSOR','G16_HISTORICAL_SALVAGE_COST_TRANSITION','A00_G16_231_HISTORICAL_TRANSITION_ROLLBACK_PASS'])assert.ok(frozen.includes(marker),marker);
+});
+
 test('full frozen core requires real source receipts with no production admission',()=>{
  const frozen=src('scripts/a00-v1-231-frozen-source-acceptance.mjs');
  const index=frozen.indexOf("id:'G16_TRACKED_PAID_MIXED_NONSTOCK_OPEN_RESTORE'");
