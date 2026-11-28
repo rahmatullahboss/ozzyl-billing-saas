@@ -19,8 +19,7 @@ export async function cancelG11Campaign(
 ):Promise<G11CancelReceipt>{
   return withG11MarketingWriteTx(shopId,async tx=>{
     const member=await tx.query(`
-      SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2
-        AND role='OWNER' AND active=true AND invite_revoked_at IS NULL
+      SELECT 1 FROM pos_sms_owner_membership WHERE shop_id=$1 AND user_id=$2
     `,[shopId,ownerId]);
     if(member.rowCount!==1)throw new G11CampaignStoreError(403,'G11_OWNER_REQUIRED');
     const found=await tx.query<Campaign>(`

@@ -67,6 +67,28 @@ test('owner-attested single production scope clears census blockers only while l
  const extra=structuredClone(roster);extra.installations.push({id:'another_host'});
  assert.equal(reconcileLiveRaw(rows,historical,manifest,now,readSource,extra).allInstallationsInspected,false);
 });
+test('latest 232 read-only lineage reflects attested single installation without allowing 246 SQL',()=>{
+ const packet=JSON.parse(readFileSync(join(docs,'A00-G11-OWNER-232-REVIEW-MANIFEST-20261129.json')));
+ const roster=JSON.parse(readFileSync(join(docs,'A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json')));
+ const result=reconcileLiveRaw(parseRawLiveRows(output),historical,packet,Date.parse('2026-11-28T19:05:00Z'),readSource,roster,manifest);
+ assert.equal(result.localCanonicalVerified,true);
+ assert.equal(result.allInstallationsAttested,true);
+ assert.equal(result.allInstallationsInspected,true);
+ assert.equal(result.reviewOnlyProposals,145);
+ assert.equal(result.productionSqlAuthorized,false);
+ assert.deepEqual(result.releaseGateBlockers,[
+   'PROPOSED_145_MIGRATIONS_NOT_ADMITTED',
+   'INDEPENDENT_V1_FINAL_CERTIFICATION_MISSING',
+   'ANDROID_MERCHANT_HARDWARE_ACCEPTANCE_MISSING',
+   'QUALIFIED_EXACT_SHA_RELEASE_SIGNOFF_PENDING'
+ ]);
+ const tampered=structuredClone(packet);
+ tampered.forward[144].sha256='0'.repeat(64);
+ const declined=reconcileLiveRaw(parseRawLiveRows(output),historical,tampered,Date.parse('2026-11-28T19:05:00Z'),readSource,roster,manifest);
+ assert.equal(declined.localCanonicalVerified,false);
+ assert.equal(declined.allInstallationsInspected,false);
+ assert.equal(declined.productionSqlAuthorized,false);
+});
 test('drift in one real installed checksum must fail closed, not infer a valid source',()=>{
  const drift=original.map(r=>({...r}));
  drift[0].checksum='0'.repeat(64);

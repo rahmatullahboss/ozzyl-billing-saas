@@ -15,12 +15,13 @@ assert.ok(!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';
-assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72','populated231'].includes(mode));
+assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72','populated231','populated232'].includes(mode));
 const business=mode==='business72'||mode==='business222';
 const financeSuccessor=mode==='business222'||mode==='rollback222';
-const populated231=mode==='populated231';
-const totalMigrationFiles=populated231?231:financeSuccessor?222:221;
-const populated=mode==='populated72'||populated231;
+const populated231=mode==='populated231',populated232=mode==='populated232';
+const fullReviewPacket=populated231||populated232;
+const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?222:221;
+const populated=mode==='populated72'||fullReviewPacket;
 const dbName=business?'g16qa':'agent6qa';
 const stage=mkdtempSync(join(tmpdir(),'ozzyl-agent6-stage-'));
 const container='agent6-final-mig-'+randomBytes(5).toString('hex'),label='agent6-final-only';
@@ -62,11 +63,11 @@ async function dbQuery(q,db=dbName){
  await c.connect();try{return (await c.query(q)).rows;}finally{await c.end();}
 }
 try{
- run(process.execPath,[populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
+ run(process.execPath,[populated232?'scripts/a00-g11-owner-232-review-package.mjs':populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
  const m=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));
- if(populated231){
+ if(fullReviewPacket){
   assert.equal(m.registered.length,87);
-  assert.equal(m.forward.length,144);
+  assert.equal(m.forward.length,totalMigrationFiles-87);
   assert.equal(m.productionSqlAuthorized,false);
   assert.equal(m.decision,'ADMISSION_HOLD');
  }
@@ -149,9 +150,9 @@ try{
     assert.equal(historicalBefore.stock_movements.n,4);
     historicalLedger=(await c.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
     assert.equal(historicalLedger.length,72);
-    if(populated231){
+    if(fullReviewPacket){
      const expected72=m.registered.slice(0,72).map(x=>({filename:x.filename,checksum:x.sha256})).sort((a,b)=>a.filename.localeCompare(b.filename));
-     assert.deepEqual(historicalLedger,expected72,'Historical ledger mismatch before populated 231 upgrade');
+     assert.deepEqual(historicalLedger,expected72,'Historical ledger mismatch before populated review-only upgrade');
     }
    }finally{await c.end();}
   }
@@ -166,11 +167,11 @@ try{
    assert.equal(n[0].n,62);
   }
   writeManifest(names);
-  if(populated231){
+  if(fullReviewPacket){
    const last=join(runtime,'sql',names.at(-1)),saved=readFileSync(last);
    try{
     // Corrupt ONLY the staged final file to exercise the actual all-or-nothing
-    // 72-to-231 upgrade on populated synthetic historical tenant data.
+    // 72-to-231/232 upgrade on populated synthetic historical tenant data.
     writeFileSync(last,Buffer.concat([saved,Buffer.from('\nSELECT 1/0;\n')]));
     const error=qaMigrate(runtime,false);
     assert.match(error,/division by zero/i,'Must fail at the deliberately invalid last SQL statement');
@@ -180,7 +181,7 @@ try{
      assert.deepEqual((await c.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,historicalLedger);
      assert.deepEqual(await fingerprintHistoricalBilling(c,true),historicalBefore);
     }finally{await c.end();}
-    console.log('A00_NUMBERED_231_POPULATED_ATOMIC_ROLLBACK_159_PASS');
+    console.log('A00_NUMBERED_'+totalMigrationFiles+'_POPULATED_ATOMIC_ROLLBACK_'+(totalMigrationFiles-72)+'_PASS');
    }finally{writeFileSync(last,saved);}
   }
   if(mode==='rollback'||mode==='rollback222'){
@@ -196,6 +197,46 @@ try{
   const upgrade=qaMigrate(runtime);
   assert.equal(upgrade.ledgerEntries,totalMigrationFiles);
   assert.equal(upgrade.applied,totalMigrationFiles-prefix-(mode==='early080'?1:0));
+  if(populated232){
+   const tenants=await dbQuery("SELECT id,owner_user_id FROM shops WHERE slug IN ('migp0-a','migp0-b') ORDER BY slug");
+   assert.equal(tenants.length,2);
+   const acl=await dbQuery("SELECT has_table_privilege('ozzyl_marketing_writer','public.memberships','SELECT') AS global_memberships,has_table_privilege('ozzyl_marketing_writer','public.shops','SELECT') AS global_shops,has_table_privilege('ozzyl_marketing_writer','public.pos_sms_owner_membership','SELECT') AS scoped_owner");
+   assert.deepEqual(acl,[{global_memberships:false,global_shops:false,scoped_owner:true}]);
+   const c=new pg.Client({connectionString:url(dbName)});
+   await c.connect();
+   try{
+    await c.query('BEGIN');
+    await c.query('SET LOCAL ROLE ozzyl_marketing_writer');
+    await c.query("SELECT set_config('app.shop_id',$1,true)",[tenants[0].id]);
+    const scoped=await c.query('SELECT shop_id,user_id FROM pos_sms_owner_membership');
+    assert.deepEqual(scoped.rows,[{shop_id:tenants[0].id,user_id:tenants[0].owner_user_id}]);
+    const allowed=await c.query(`
+     INSERT INTO g11_campaigns(shop_id,created_by,request_key,request_fingerprint,
+       kind,channel,purpose,segment,window_days,language,title,body,
+       starts_at,ends_at,estimated_unit_cost_minor,budget_minor)
+     VALUES($1,$2,gen_random_uuid(),repeat('a',64),'SEASONAL','SMS',
+       'PROMOTIONAL_OFFERS','repeat',30,'bn','QA only Owner draft',
+       'Safe disabled campaign draft without outbound send',
+       now(),now()+interval '1 day',50,500) RETURNING state,kill_switch`,
+     [tenants[0].id,tenants[0].owner_user_id]);
+    assert.deepEqual(allowed.rows,[{state:'DRAFT',kill_switch:true}]);
+    await c.query('ROLLBACK');
+    await c.query('BEGIN');
+    await c.query('SET LOCAL ROLE ozzyl_marketing_writer');
+    await c.query("SELECT set_config('app.shop_id',$1,true)",[tenants[0].id]);
+    await assert.rejects(c.query(`
+     INSERT INTO g11_campaigns(shop_id,created_by,request_key,request_fingerprint,
+       kind,channel,purpose,segment,language,title,body,starts_at,ends_at,
+       estimated_unit_cost_minor,budget_minor)
+     VALUES($1,$2,gen_random_uuid(),repeat('b',64),'SEASONAL','SMS',
+       'PROMOTIONAL_OFFERS','repeat','bn','Wrong shop actor',
+       'Must reject unauthorized foreign owner in active shop',now(),
+       now()+interval '1 day',50,500)`,
+     [tenants[0].id,tenants[1].owner_user_id]),e=>e.code==='42501');
+    await c.query('ROLLBACK');
+   }finally{await c.query('ROLLBACK').catch(()=>undefined);await c.end();}
+   console.log('A00_NUMBERED_232_G11_SCOPED_OWNER_AUTHORITY_PASS');
+  }
   const replay=qaMigrate(runtime);
   assert.equal(replay.applied,0);
   console.log('AGENT6_CANONICAL_UPGRADE_REPLAY_PASS '+JSON.stringify({mode,baseline,upgrade,replay}));

@@ -130,6 +130,37 @@ if(process.env.A00_231_MARKETING_SCHEMA_QA==='YES'){
  ].join('\n');
  qa=once(qa,'  const replay=migrate();',marketingChecks);
 }
+if(process.env.A00_231_G11_OWNER_ACL_QA==='YES'){
+ assert.equal(process.env.A00_231_MARKETING_SCHEMA_QA,'YES',
+  'Run real two-shop marketing acceptance after corrective ACL');
+ const anchor=" const marketingSource=readFileSync(join(root,'scripts/agent09m-pg-acceptance.mjs'),'utf8');";
+ const checks=[
+  " const before=(await query(\"SELECT has_table_privilege('ozzyl_marketing_writer','public.memberships','SELECT') AS members,has_table_privilege('ozzyl_marketing_writer','public.shops','SELECT') AS shops\"))[0];",
+  " assert.deepEqual(before,{members:true,shops:true},'Must reproduce pre-fix global control-plane read');",
+  " const corrective=readFileSync(join(root,'sql/review/a00_g11_marketing_scoped_owner_acl_UNNUMBERED.sql'),'utf8');",
+  " await query(corrective);",
+  " const after=(await query(\"SELECT has_table_privilege('ozzyl_marketing_writer','public.memberships','SELECT') AS members,has_table_privilege('ozzyl_marketing_writer','public.shops','SELECT') AS shops,has_table_privilege('ozzyl_marketing_writer','public.pos_sms_owner_membership','SELECT') AS scoped\"))[0];",
+  " assert.deepEqual(after,{members:false,shops:false,scoped:true});",
+  " const ownerFunction=(await query(\"SELECT pg_get_functiondef('public.g11_campaign_insert_owner()'::regprocedure) AS body\"))[0].body;",
+  " assert.match(ownerFunction,/FROM public\\.pos_sms_owner_membership/);",
+  " assert.doesNotMatch(ownerFunction,/FROM memberships\\b/);",
+  " const check=new pg.Client({connectionString:url('v1qa'),connectionTimeoutMillis:5000});",
+  " await check.connect();",
+  " try{",
+  "  await check.query('BEGIN');",
+  "  await check.query('SET LOCAL ROLE ozzyl_marketing_writer');",
+  "  await check.query(\"SELECT set_config('app.shop_id','00000000-0000-0000-0000-000000000000',true)\");",
+  "  const noOwner=await check.query('SELECT shop_id FROM pos_sms_owner_membership');",
+  "  assert.equal(noOwner.rowCount,0);",
+  "  await assert.rejects(check.query('SELECT shop_id FROM public.memberships'),e=>e.code==='42501');",
+  " }finally{await check.query('ROLLBACK').catch(()=>undefined);await check.end();}",
+  " console.log('A00_231_G11_MARKETING_NO_GLOBAL_OWNER_READ_PASS');",
+  anchor
+ ].join('\n');
+ qa=once(qa,anchor,checks);
+ qa=once(qa," console.log('A00_231_ORIGINAL_MARKETING_TWO_SHOP_ACCEPTANCE_PASS');"," console.log('A00_231_ORIGINAL_MARKETING_TWO_SHOP_ACCEPTANCE_PASS');\n const runtimeSource=readFileSync(join(root,'scripts/agent09m-pg-runtime-acceptance.mjs'),'utf8');\n let runtimeQa=runtimeSource.replace(\n   \"const host='127.0.0.1',port=55679,database='ozzyl_billing';\",\n   \"const host='127.0.0.1',port=Number(process.env.A00_231_MARKETING_QA_PORT),database='v1qa';\");\n for(const [role,url] of [['ozzyl_app','DATABASE_URL'],['ozzyl_owner','DATABASE_OWNER_URL'],['g11m_executor','G11_MARKETING_WRITER_DATABASE_URL']]){\n  runtimeQa=runtimeQa.replace(\"'postgres://\"+role+\"@127.0.0.1:55679/ozzyl_billing'\",\"\\x60postgres://\"+(role==='ozzyl_owner'?'postgres':role)+\"@127.0.0.1:\\x24{port}/v1qa\\x60\");\n }\n runtimeQa=runtimeQa.replace(\"user:'ozzyl_owner'\",\"user:'postgres'\");\n assert.ok(runtimeQa.includes('port=Number(process.env.A00_231_MARKETING_QA_PORT)')&&!runtimeQa.includes('55679/ozzyl_billing'));\n const runFile=join(root,'scripts','.a00-g11-owner-runtime-'+randomBytes(6).toString('hex')+'.mjs');\n try{\n  writeFileSync(runFile,runtimeQa);\n  const output=run(process.execPath,['--import','tsx',runFile],{cwd:root,env:{...process.env,NODE_ENV:'test',G11M_DISPOSABLE_PG18:'YES',A00_231_MARKETING_QA_PORT:String(port)}});\n  assert.match(output,/G11M PG18 runtime PASS: real owner draft save\\/read/);\n  console.log('A00_231_G11_REAL_APP_OWNER_VIEW_AND_TENANT_PASS');\n }finally{rmSync(runFile,{force:true});}");
+ qa=once(qa,"  console.log('A00_231_G11_REAL_APP_OWNER_VIEW_AND_TENANT_PASS');","  console.log('A00_231_G11_REAL_APP_OWNER_VIEW_AND_TENANT_PASS');\n  const m4Source=readFileSync(join(root,'scripts/agent09m-pg-m4-runtime.mjs'),'utf8');\n  let m4Qa=m4Source.replaceAll(\"port:55679\",\"port:Number(process.env.A00_231_MARKETING_QA_PORT)\");\n  m4Qa=m4Qa.replaceAll(\"database:'ozzyl_billing'\",\"database:'v1qa'\");\n  m4Qa=m4Qa.replaceAll(\"user:'ozzyl_owner'\",\"user:'postgres'\");\n  for(const role of ['ozzyl_app','ozzyl_owner','g11m_executor']){\n    m4Qa=m4Qa.replace(\"'postgres://\"+role+\"@127.0.0.1:55679/ozzyl_billing'\",\n      \"\\x60postgres://\"+(role==='ozzyl_owner'?'postgres':role)+\"@127.0.0.1:\\x24{process.env.A00_231_MARKETING_QA_PORT}/v1qa\\x60\");\n  }\n  assert.ok(!m4Qa.includes('55679/ozzyl_billing')&&!m4Qa.includes(\"port:55679\"));\n  const m4File=join(root,'scripts','.a00-g11-owner-m4-'+randomBytes(6).toString('hex')+'.mjs');\n  try{\n   writeFileSync(m4File,m4Qa);\n   const out=run(process.execPath,['--import','tsx',m4File],{cwd:root,\n     env:{...process.env,NODE_ENV:'test',G11M_DISPOSABLE_PG18:'YES',A00_231_MARKETING_QA_PORT:String(port)},timeout:108000});\n   assert.match(out,/G11M4 real PG18 PASS:/);\n   console.log('A00_231_G11_M4_VERIFIED_CONSENT_QUEUE_AND_ROLE_PASS');\n  }finally{rmSync(m4File,{force:true});}");
+}
 if(process.env.A00_G16_231_EFFECTIVE_AUDIT_QA==='YES'){
  const anchor="  console.log('AGENT6_CUSTODY_230_EFFECTIVE_SCHEMA_AUDIT_PASS '";
  const injected="   console.log('A00_G16_231_EFFECTIVE_SCHEMA_CATALOG_JSON '+JSON.stringify({...effectiveAudit,schema:'FULL_NUMBERED_231_DISPOSABLE_PG18',migrationLedger:231,alternatives:effectiveAudit.alternatives.map(({absentIn230,...item})=>({...item,absentIn231:absentIn230}))}));\n";

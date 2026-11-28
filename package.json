@@ -11,7 +11,7 @@
     "platform:grant": "tsx scripts/grant-platform-admin.ts",
     "mail:test:resend": "tsx scripts/resend-smoke.ts",
     "verify:release-local": "npm run verify:local && npm run restore:qa && npm audit --omit=dev --audit-level=high",
-    "release:v1:admission:check": "node scripts/a00-v1-231-reconcile-installations-offline.mjs docs/coordination/tasks/A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json",
+    "release:v1:admission:check": "node scripts/a00-v1-232-reconcile-installations-offline.mjs docs/coordination/tasks/A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json",
     "release:v1:backup:check": "node scripts/a00-audit-backup-freshness-readonly.mjs --require-paired-media",
     "release:v1:estate:discover": "node scripts/a00-v1-estate-discovery-readonly.mjs",
     "release:v1:live-lineage:check": "node scripts/a00-v1-live-canonical-ledger-readonly.mjs",

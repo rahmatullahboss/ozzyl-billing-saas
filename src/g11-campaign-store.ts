@@ -37,8 +37,8 @@ async function ownerInTx(
   shopId:string,userId:string
 ):Promise<void>{
   const result=await tx.query(`
-    SELECT role FROM memberships WHERE shop_id=$1 AND user_id=$2
-       AND role='OWNER' AND active=true AND invite_revoked_at IS NULL LIMIT 1
+    SELECT 'OWNER' AS role FROM pos_sms_owner_membership
+     WHERE shop_id=$1 AND user_id=$2 LIMIT 1
   `,[shopId,userId]);
   if(result.rows[0]?.role!=='OWNER')
     throw new G11CampaignStoreError(403,'G11_OWNER_REQUIRED','দোকানের মালিকের অনুমতি প্রয়োজন');

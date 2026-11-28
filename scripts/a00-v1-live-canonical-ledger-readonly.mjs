@@ -12,10 +12,12 @@ import {resolve,join} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {inspectSnapshot} from './agent6-reconcile-installations-offline.mjs';
 import {validate231Proposal} from './a00-v1-231-reconcile-installations-offline.mjs';
+import {validate232Proposal} from './a00-v1-232-reconcile-installations-offline.mjs';
 
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
 const evidenceRoot=join(root,'docs/coordination/tasks');
-const manifestFile=join(evidenceRoot,'A00-G11-G16-231-REVIEW-MANIFEST-20261127.json');
+const manifestFile=join(evidenceRoot,'A00-G11-OWNER-232-REVIEW-MANIFEST-20261129.json');
+const prefixFile=join(evidenceRoot,'A00-G11-G16-231-REVIEW-MANIFEST-20261127.json');
 const historicalFile=join(evidenceRoot,'AGENT6-RAW-CANONICAL-LEDGER-OWNER-REQUIRED.json');
 const sql=String.raw`BEGIN TRANSACTION READ ONLY; SELECT current_database() || chr(9) || filename || chr(9) || checksum FROM schema_migrations ORDER BY filename; COMMIT;`;
 const query='psql -X -qAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "'+sql+'"';
@@ -41,8 +43,9 @@ export function parseRawLiveRows(stdout){
  return rows.sort((a,b)=>a.filename.localeCompare(b.filename));
 }
 
-export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSource,roster=null){
- const sourceIssues=validate231Proposal(manifest,readSource);
+export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSource,roster=null,prefix=null){
+ const sourceIssues=manifest?.forward?.length===145?
+  validate232Proposal(manifest,prefix,readSource):validate231Proposal(manifest,readSource);
  const snapshot={schemaVersion:1,installationId:'canonical_billing_compose',
   readOnlyTransaction:true,observedAtUtc:new Date(now).toISOString(),
   rows:rows.map(r=>({...r}))};
@@ -68,10 +71,11 @@ export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSourc
  const releaseGateBlockers=[
   ...(!attested?['INSTALLATION_CENSUS_NOT_ATTESTED']:[]),
   ...(!inspected?['NOT_ALL_INSTALLATIONS_INSPECTED']:[]),
-  'PROPOSED_144_MIGRATIONS_NOT_ADMITTED',
+  'PROPOSED_'+String(manifest?.forward?.length??0)+'_MIGRATIONS_NOT_ADMITTED',
   'INDEPENDENT_V1_FINAL_CERTIFICATION_MISSING',
   'ANDROID_MERCHANT_HARDWARE_ACCEPTANCE_MISSING',
-  'PRODUCTION_DEPLOYMENT_AUTHORIZATION_MISSING'
+  ...(manifest?.forward?.length===145?['QUALIFIED_EXACT_SHA_RELEASE_SIGNOFF_PENDING']:
+   ['PRODUCTION_DEPLOYMENT_AUTHORIZATION_MISSING'])
  ];
  return {
   status:blockers.length?'HOLD':'LOCAL_CANONICAL_LINEAGE_MATCH',
@@ -114,7 +118,8 @@ function main(){
  if(r.error||r.status!==0)throw Error('CANONICAL_READ_ONLY_DOCKER_QUERY_UNAVAILABLE');
  const rows=parseRawLiveRows(r.stdout??'');
  const roster=JSON.parse(readFileSync(join(evidenceRoot,'A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json'),'utf8'));
- const result=reconcileLiveRaw(rows,historical,manifest,Date.now(),readSource,roster);
+ const prefix=JSON.parse(readFileSync(prefixFile,'utf8'));
+ const result=reconcileLiveRaw(rows,historical,manifest,Date.now(),readSource,roster,prefix);
  process.stdout.write(JSON.stringify(result,null,2)+'\n');
  if(!result.localCanonicalVerified)process.exitCode=2;
 }
