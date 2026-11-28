@@ -198,6 +198,23 @@ try{
   assert.equal(upgrade.ledgerEntries,totalMigrationFiles);
   assert.equal(upgrade.applied,totalMigrationFiles-prefix-(mode==='early080'?1:0));
   if(populated232){
+   const fullReturn=(await dbQuery("SELECT pg_get_functiondef('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)'::regprocedure) AS body"))[0].body;
+   const mixedReturn=(await dbQuery("SELECT pg_get_functiondef('public.g16_restore_original_mixed_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)'::regprocedure) AS body"))[0].body;
+   assert.match(fullReturn,/RETURN public\.g16_restore_original_mixed_full_return\(/i,
+    'Final numbered dispatcher must target later mixed-line writer, not old sealed-only step 134');
+   assert.match(mixedReturn,/v_packed\s*:=\s*EXISTS/i,'Per-line sealed-pack selection');
+   assert.match(mixedReturn,/IF v_packed THEN/i,'Sealed original line custody');
+   assert.match(mixedReturn,/ELSE[\s\S]*?G16_SERIAL_FULL_RETURN_EXACT_IDENTITIES_REQUIRED/i,
+    'Loose original serial identity branch');
+   assert.match(mixedReturn,/G16_SERIAL_FULL_RETURN_EXACT_IDENTITIES_MISMATCH/i,
+    'Original full return exact serial/source conservation');
+   const refundSelector=(await dbQuery("SELECT pg_get_functiondef('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)'::regprocedure) AS body"))[0].body;
+   const refundGuard=(await dbQuery("SELECT pg_get_functiondef('public.g16_tracked_refund_allocation_complete_guard()'::regprocedure) AS body"))[0].body;
+   assert.match(refundSelector,/EXCHANGE_CREDIT/i);
+   assert.match(refundGuard,/NEW.method IN \('MANUAL_BANK', 'MANUAL_MOBILE'\)|NEW.method IN\('MANUAL_BANK','MANUAL_MOBILE'\)/i,
+    'Claim-bound manual bank/mobile restricted by final deferred refund guard');
+   assert.match(refundGuard,/G16_WARRANTY_REFUND_G10_ORIGINAL_PAIR_REQUIRED/i);
+   console.log('A00_NUMBERED_232_EFFECTIVE_MIXED_RETURN_AND_REFUND_GUARD_PROVENANCE_PASS');
    const tenants=await dbQuery("SELECT id,owner_user_id FROM shops WHERE slug IN ('migp0-a','migp0-b') ORDER BY slug");
    assert.equal(tenants.length,2);
    const acl=await dbQuery("SELECT has_table_privilege('ozzyl_marketing_writer','public.memberships','SELECT') AS global_memberships,has_table_privilege('ozzyl_marketing_writer','public.shops','SELECT') AS global_shops,has_table_privilege('ozzyl_marketing_writer','public.pos_sms_owner_membership','SELECT') AS scoped_owner");
