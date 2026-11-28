@@ -38,6 +38,18 @@ test('canonical read-only raw evidence matches previous pinned 72 and does not c
  assert.equal(r.allInstallationsInspected,false);
  assert.equal(r.productionSqlAuthorized,false);
  assert.equal(r.ownerAndDeviceReleaseAccepted,false);
+ assert.equal(r.localCanonicalVerified,true);
+ assert.deepEqual(r.blockers,[],'Local checksum blockers are distinct from release gating');
+ assert.equal(r.productionDeploymentAuthorized,false);
+ assert.equal(r.releaseReady,false);
+ assert.deepEqual(r.releaseGateBlockers,[
+  'INSTALLATION_CENSUS_NOT_ATTESTED',
+  'NOT_ALL_INSTALLATIONS_INSPECTED',
+  'PROPOSED_144_MIGRATIONS_NOT_ADMITTED',
+  'INDEPENDENT_V1_FINAL_CERTIFICATION_MISSING',
+  'ANDROID_MERCHANT_HARDWARE_ACCEPTANCE_MISSING',
+  'PRODUCTION_DEPLOYMENT_AUTHORIZATION_MISSING'
+ ]);
 });
 test('drift in one real installed checksum must fail closed, not infer a valid source',()=>{
  const drift=original.map(r=>({...r}));

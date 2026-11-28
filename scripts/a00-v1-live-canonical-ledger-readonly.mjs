@@ -54,6 +54,15 @@ export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSourc
   r.filename===rows[i].filename&&r.checksum===rows[i].checksum);
  const blockers=[...sourceIssues.map(x=>x.code),...lineageIssues.map(x=>x.code)];
  if(!snapshotMatched)blockers.push('CANONICAL_LIVE_VS_PINNED_RAW_HISTORY_DRIFT');
+ // This command proves one local installation's lineage, never an estate-wide release GO.
+ const releaseGateBlockers=[
+  'INSTALLATION_CENSUS_NOT_ATTESTED',
+  'NOT_ALL_INSTALLATIONS_INSPECTED',
+  'PROPOSED_144_MIGRATIONS_NOT_ADMITTED',
+  'INDEPENDENT_V1_FINAL_CERTIFICATION_MISSING',
+  'ANDROID_MERCHANT_HARDWARE_ACCEPTANCE_MISSING',
+  'PRODUCTION_DEPLOYMENT_AUTHORIZATION_MISSING'
+ ];
  return {
   status:blockers.length?'HOLD':'LOCAL_CANONICAL_LINEAGE_MATCH',
   observedAtUtc:new Date(now).toISOString(),
@@ -72,6 +81,9 @@ export function reconcileLiveRaw(rows,original,manifest,now=Date.now(),readSourc
   allInstallationsInspected:false,
   productionSqlAuthorized:false,
   ownerAndDeviceReleaseAccepted:false,
+  productionDeploymentAuthorized:false,
+  releaseReady:false,
+  releaseGateBlockers,
   blockers
  };
 }
