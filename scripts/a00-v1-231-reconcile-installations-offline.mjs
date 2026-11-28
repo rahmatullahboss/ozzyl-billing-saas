@@ -25,7 +25,7 @@ export function validate231Proposal(manifest,readSource){
     manifest.decision!=='ADMISSION_HOLD'||
     manifest.productionSqlAuthorized!==false||manifest.a00NumberReservationApproved!==false)
   issues.push(issue('FINAL_231_PROPOSAL_NOT_UNADMITTED','87 registered + 144 provisional 102–245 mandatory'));
- const all=new Set(),registeredNumbers=new Set();
+ const all=new Set(),registeredNumbers=new Set(),sourcePaths=new Map(),stagedHashes=new Map();
  const HEX=/^[a-f0-9]{64}$/,BLOB=/^[a-f0-9]{40}$/;
  const gitBlob=b=>createHash('sha1').update('blob '+b.length+'\0').update(b).digest('hex');
  // The numbered candidate is one canonical migrator transaction, so the
@@ -51,13 +51,15 @@ export function validate231Proposal(manifest,readSource){
       !HEX.test(expected||'')||
       (kind==='registered'?
        r.order!==i+1||r.registered!==true||path!=='sql/'+name||
-       registeredNumbers.has(Number(name.slice(0,3))):
+       registeredNumbers.has(Number(name.slice(0,3)))||Number(name.slice(0,3))>=102:
        r.order!==88+i||r.forwardOrder!==i+1||r.proposedNumber!==ordinal||
        Number(name.slice(0,3))!==ordinal||!HEX.test(r.sha256||'')||
        !BLOB.test(r.gitBlob||'')||
        typeof r.strippedSourceTransaction!=='boolean'))
    {issues.push(issue('FINAL_231_SOURCE_IDENTITY_INVALID',String(name)));continue;}
    all.add(name);
+   if(sourcePaths.has(path))issues.push(issue('FINAL_231_DUPLICATE_SOURCE_PATH',sourcePaths.get(path)+' vs '+name));
+   else sourcePaths.set(path,name);
    if(kind==='registered')registeredNumbers.add(Number(name.slice(0,3)));
    if(kind==='forward'&&r.admission!==(i===143?
       'A00_FINANCE_AND_G11_OWNER_REVIEW_NOT_ADMITTED':
@@ -68,10 +70,13 @@ export function validate231Proposal(manifest,readSource){
     if(sha(source)!==expected)
      issues.push(issue('FINAL_231_SOURCE_HASH_MISMATCH',path));
     const packagedBytes=kind==='registered'?source:packaged(source,path);
+    const actualStagedHash=sha(packagedBytes);
+    if(stagedHashes.has(actualStagedHash))issues.push(issue('FINAL_231_DUPLICATE_STAGED_SQL',stagedHashes.get(actualStagedHash)+' vs '+name));
+    else stagedHashes.set(actualStagedHash,name);
     if(!Number.isSafeInteger(r.bytes)||r.bytes!==packagedBytes.length)
      issues.push(issue('FINAL_231_SOURCE_SIZE_MISMATCH',name));
     if(kind==='forward'){
-     if(sha(packagedBytes)!==r.sha256||
+     if(actualStagedHash!==r.sha256||
        !packagedBytes.equals(source)!==r.strippedSourceTransaction)
       issues.push(issue('FINAL_231_STAGED_HASH_MISMATCH',name));
      if(gitBlob(packagedBytes)!==r.gitBlob)

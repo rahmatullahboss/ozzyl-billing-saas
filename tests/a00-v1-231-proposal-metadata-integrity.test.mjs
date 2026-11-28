@@ -41,6 +41,20 @@ test('transaction-stripped derived SQL must retain its exact staged hash and tra
  rejectFor('derived sha',m=>{m.forward[i].sha256='f'.repeat(64);},'FINAL_231_STAGED_HASH_MISMATCH');
  rejectFor('derived falsely marked direct',m=>{m.forward[i].strippedSourceTransaction=false;},'FINAL_231_STAGED_HASH_MISMATCH');
 });
+test('different proposed numbers cannot repeat an already staged SQL source',()=>{
+ rejectFor('repeated source',m=>{
+  const first=m.forward[0],second=m.forward[1];
+  for(const key of ['sourcePath','sourceSha256','sha256','gitBlob','bytes','strippedSourceTransaction'])
+   second[key]=first[key];
+ },'FINAL_231_DUPLICATE_SOURCE_PATH');
+});
+test('different source paths cannot carry the same staged SQL bytes',()=>{
+ const changed=structuredClone(manifest);
+ const first=changed.forward[0],second=changed.forward[1],secondPath=second.sourcePath;
+ for(const key of ['sourceSha256','sha256','gitBlob','bytes','strippedSourceTransaction'])second[key]=first[key];
+ const issues=validate231Proposal(changed,path=>readSource(path===secondPath?first.sourcePath:path));
+ assert.ok(issues.some(x=>x.code==='FINAL_231_DUPLICATE_STAGED_SQL'),JSON.stringify(issues.slice(0,3)));
+});
 test('hash format and source identity are constrained before any production admission',()=>{
  rejectFor('sha format',m=>{m.forward[0].sha256='not-a-sha';},'FINAL_231_SOURCE_IDENTITY_INVALID');
  rejectFor('blob format',m=>{m.forward[0].gitBlob='not-a-blob';},'FINAL_231_SOURCE_IDENTITY_INVALID');
