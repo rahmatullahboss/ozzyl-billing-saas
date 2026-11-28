@@ -216,9 +216,8 @@ export function WarrantyExchangePanel({shopId,claim,api,onComplete,language,onCl
     'Do not submit another exchange until the original transaction is verified.'}</p>
    <button className="secondary" type="button" disabled={busy}
     onClick={()=>void checkReceipt()}>{bn?'রসিদ যাচাই':'Verify committed receipt'}</button>
-   <button className="secondary" type="button" disabled={busy}
-    onClick={()=>{if(window.confirm('Check server history and discard this local pointer?'))clearPending();}}>
-    {bn?'ইতিহাস দেখে রেফারেন্স বাদ দিন':'Discard after checking history'}</button>
+   <p>{bn?'সার্ভার লেনদেন নিশ্চিত না করা পর্যন্ত এই রিকভারি কী মুছবেন না। প্রয়োজনে প্রশাসকের সাহায্যে মূল রসিদ যাচাই করুন।':
+    'Keep this recovery key until the original transaction is verified by the server. Contact an administrator if verification remains unavailable.'}</p>
   </aside>}
   {receipt&&<div role="status" className="panel">
    <h3>{bn?'আসল লেনদেনের রসিদ':'Original transaction receipt'}</h3>

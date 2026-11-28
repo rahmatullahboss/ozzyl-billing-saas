@@ -22,7 +22,7 @@ const claim=${JSON.stringify({id:claim,coverageId:id(7),invoiceNumber:'INV-QA',
  productName:'QA equipment',customerName:'QA Customer',customerPhone:null,
  serialNumber:'OLD-01',complaint:'Synthetic test',status:'REPLACEMENT_APPROVED',
  createdAt:'2026-11-27T00:00:00Z',updatedAt:'2026-11-27T00:00:00Z'})};
-window.__posts=[];
+window.__posts=[];window.__shopId=${JSON.stringify(shop)};
 const api=async(shop,path,method='GET',body,key)=>{
  if(path.includes('replacement-preflight'))return ${JSON.stringify(preview)};
  if(method==='POST'&&path.endsWith('/exchange')){window.__posts.push({shop,path,key,body,stored:localStorage.getItem('ozzyl:warranty-exchange:'+shop)});throw Error('Simulated uncertain network');}
@@ -113,4 +113,12 @@ try{
  await page.getByRole('button',{name:'Verify committed receipt'}).waitFor();
  assert.equal(await page.evaluate(()=>window.__posts.length),0,'Reload cannot trigger a second mutation');
  console.log('A00_WARRANTY_EXCHANGE_PERSIST_BEFORE_POST_UNCERTAIN_RELOAD_PASS');
+ // An unverified server response is NOT proof no financial posting happened.
+ // A browser-only confirmation may never delete the sole durable recovery key.
+ await page.getByRole('button',{name:'Verify committed receipt'}).click();
+ await page.getByText('The outcome is not verified. Check history before retrying.').waitFor();
+ assert.equal(await page.getByRole('button',{name:'Discard after checking history'}).count(),0,
+  'An unverified request cannot be discarded by a local confirm dialog');
+ assert.equal(await page.evaluate(()=>localStorage.getItem('ozzyl:warranty-exchange:'+window.__shopId)),result.persisted);
+ console.log('A00_WARRANTY_EXCHANGE_NO_BLIND_RECOVERY_DISCARD_PASS');
 }finally{await browser.close();}
