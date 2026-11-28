@@ -22,16 +22,28 @@ const claim=${JSON.stringify({id:claim,coverageId:id(7),invoiceNumber:'INV-QA',
  productName:'QA equipment',customerName:'QA Customer',customerPhone:null,
  serialNumber:'OLD-01',complaint:'Synthetic test',status:'REPLACEMENT_APPROVED',
  createdAt:'2026-11-27T00:00:00Z',updatedAt:'2026-11-27T00:00:00Z'})};
-window.__posts=[];window.__shopId=${JSON.stringify(shop)};
+window.__posts=[];window.__shopId=${JSON.stringify(shop)};window.__qaCommitted=false;window.__completed=0;
 const api=async(shop,path,method='GET',body,key)=>{
  if(path.includes('replacement-preflight'))return ${JSON.stringify(preview)};
  if(method==='POST'&&path.endsWith('/exchange')){window.__posts.push({shop,path,key,body,stored:localStorage.getItem('ozzyl:warranty-exchange:'+shop)});throw Error('Simulated uncertain network');}
- if(path.endsWith('/exchange-receipt'))return {committed:false};
+ if(path.endsWith('/exchange-receipt')){
+  if(!window.__qaCommitted)return {committed:false};
+  const saved=JSON.parse(localStorage.getItem('ozzyl:warranty-exchange:'+shop));
+  return {committed:true,receipt:{claimId:saved.claimId,requestKey:saved.key,
+   scenario:'UPGRADE',originalInvoiceId:'11111111-1111-4111-8111-000000000005',
+   replacementInvoiceId:'11111111-1111-4111-8111-000000000055',
+   originalReturnId:'11111111-1111-4111-8111-000000000056',
+   replacementSerialUnitId:'11111111-1111-4111-8111-000000000057',
+   warrantyResolutionEventId:'11111111-1111-4111-8111-000000000058',
+   internalCreditMinor:'0',physicalRefundMinor:'0',
+   replacementRemainingDueMinor:'0',originalRemainingDueMinor:'0',
+   originalEmiPlanId:null,replacementEmiPlanId:null}};
+ }
  throw Error('Unexpected API path: '+path);
 };
 createRoot(document.getElementById('root')).render(
  <WarrantyExchangePanel shopId=${JSON.stringify(shop)} claim={claim} api={api}
-  language="en" onComplete={()=>{throw Error('No actual completion in QA');}} onClose={()=>{}}/>
+  language="en" onComplete={()=>{window.__completed++;}} onClose={()=>{}}/>
 );
 `;
 const bundle=await build({stdin:{contents:source,resolveDir:process.cwd(),loader:'tsx'},
@@ -121,4 +133,27 @@ try{
   'An unverified request cannot be discarded by a local confirm dialog');
  assert.equal(await page.evaluate(()=>localStorage.getItem('ozzyl:warranty-exchange:'+window.__shopId)),result.persisted);
  console.log('A00_WARRANTY_EXCHANGE_NO_BLIND_RECOVERY_DISCARD_PASS');
+ // Server reports an authenticated committed receipt; client storage fails to
+ // delete the verified key. The UI must retain the pending recovery identity.
+ await page.evaluate(()=>{
+  window.__qaCommitted=true;
+  window.__originalRemoveItem=Storage.prototype.removeItem;
+  Storage.prototype.removeItem=function(k){
+   if(k.startsWith('ozzyl:warranty-exchange:'))throw Error('QA storage access denied');
+   return window.__originalRemoveItem.call(this,k);
+  };
+ });
+ await page.getByRole('button',{name:'Verify committed receipt'}).click();
+ await page.getByText('Original transaction receipt').waitFor();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('ozzyl:warranty-exchange:'+window.__shopId)),result.persisted,
+  'Committed receipt with failed storage delete must preserve the exact pointer');
+ await page.getByText('Recovery key could not be removed. Preserve this key and verify the original receipt.').waitFor();
+ assert.equal(await page.getByRole('button',{name:'Verify committed receipt'}).count(),1);
+ await page.evaluate(()=>{Storage.prototype.removeItem=window.__originalRemoveItem;});
+ await page.getByRole('button',{name:'Verify committed receipt'}).click();
+ await page.getByText('Original committed exchange receipt verified.').waitFor();
+ assert.equal(await page.evaluate(()=>localStorage.getItem('ozzyl:warranty-exchange:'+window.__shopId)),null);
+ assert.equal(await page.getByRole('button',{name:'Verify committed receipt'}).count(),0);
+ assert.equal(await page.evaluate(()=>window.__posts.length),0,'Receipt recheck must never post again');
+ console.log('A00_WARRANTY_EXCHANGE_VERIFIED_RECEIPT_DELETION_READBACK_PASS');
 }finally{await browser.close();}

@@ -2,7 +2,7 @@ import React,{useEffect,useMemo,useRef,useState} from 'react';
 import type {WarrantyClaim} from '../src/warranty-contract.js';
 import type {G16WarrantyFinancialWitness} from '../src/commerce/exchange-g16-warranty-financial-witness.js';
 import {g16WarrantyScenario,warrantyWitnessKeys} from '../src/commerce/exchange-g16-warranty-financial-witness.js';
-import {persistWarrantyExchangeBeforePost} from './warranty-exchange-pending.js';
+import {persistWarrantyExchangeBeforePost,clearWarrantyExchangeRecoveryPointer} from './warranty-exchange-pending.js';
 type API=<T>(shopId:string,path:string,method?:string,body?:unknown,key?:string)=>Promise<T>;
 type Terms={frequency:'MONTHLY'|'WEEKLY';firstDueOn:string;installmentCount:number};
 type Preview={
@@ -90,9 +90,14 @@ export function WarrantyExchangePanel({shopId,claim,api,onComplete,language,onCl
  function invalidate(){
   setPreview(null);setConfirmed(false);setRefundAcknowledged(false);setReceipt(null);
  }
- function clearPending(){
-  try{localStorage.removeItem(pointerKey);}catch{/* browser storage may be disabled */}
+ function clearPending(pointer:{claimId:string;key:string}):boolean{
+  if(!clearWarrantyExchangeRecoveryPointer(localStorage,pointerKey,pointer)){
+   setError(bn?'রিকভারি কী মুছতে পারেনি। মূল রসিদ যাচাই করে একই কী সংরক্ষণ করুন।':
+    'Recovery key could not be removed. Preserve this key and verify the original receipt.');
+   return false;
+  }
   setPending(null);attempt.current=null;
+  return true;
  }
  async function loadPreview(){
   if(inFlight.current||pending)return;
@@ -117,8 +122,10 @@ export function WarrantyExchangePanel({shopId,claim,api,onComplete,language,onCl
    const r=await api<{committed:boolean;receipt?:Receipt}>(shopId,
     'claims/'+pending.claimId+'/exchange-receipt','GET',undefined,pending.key);
    if(r.committed&&r.receipt&&r.receipt.claimId===pending.claimId&&r.receipt.requestKey===pending.key){
-    setReceipt(r.receipt);clearPending();onComplete();
-    setNotice(bn?'আসল transaction receipt যাচাই হয়েছে।':'Original committed exchange receipt verified.');
+    setReceipt(r.receipt);
+    const cleared=clearPending(pending);
+    onComplete();
+    if(cleared)setNotice(bn?'আসল transaction receipt যাচাই হয়েছে।':'Original committed exchange receipt verified.');
    }else setError(bn?'লেনদেনের ফল নিশ্চিত নয়। ইতিহাস যাচাই না করে আবার পাঠাবেন না।':
       'The outcome is not verified. Check history before retrying.');
   }catch(e){setError((e as Error).message);}
@@ -196,13 +203,15 @@ export function WarrantyExchangePanel({shopId,claim,api,onComplete,language,onCl
     'claims/'+claim.id+'/exchange','POST',body,commandKey);
    if(!r.committed||!r.receipt||r.receipt.requestKey!==commandKey)
     throw Error('Transaction is not confirmed. Verify the committed receipt.');
-   setReceipt(r.receipt);clearPending();onComplete();
-   setNotice(bn?'ওয়ারেন্টি এক্সচেঞ্জ সম্পন্ন হয়েছে।':'Warranty exchange committed.');
+   setReceipt(r.receipt);
+   const cleared=clearPending(pointer);
+   onComplete();
+   if(cleared)setNotice(bn?'ওয়ারেন্টি এক্সচেঞ্জ সম্পন্ন হয়েছে।':'Warranty exchange committed.');
   }catch(e){
    const status=(e as {status?:number}).status;
    // 400/422/403 are definite pre-transaction rejects. Ambiguous failures
    // retain the exact key; never silently submit a second exchange.
-   if(status&&[400,401,403,404,422].includes(status))clearPending();
+   if(status&&[400,401,403,404,422].includes(status))clearPending(pointer);
    setError((e as Error).message);
   }finally{inFlight.current=false;setBusy(false);}
  }

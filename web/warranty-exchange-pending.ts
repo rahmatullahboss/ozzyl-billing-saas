@@ -29,3 +29,23 @@ export function persistWarrantyExchangeBeforePost(
  }
  return pointer;
 }
+
+/**
+ * Only a verified committed receipt or definite pre-write rejection may call
+ * this. The exact durable pointer must still match; a failed/silent storage
+ * delete cannot be presented as a cleared recovery state.
+ */
+export function clearWarrantyExchangeRecoveryPointer(
+ storage:Pick<Storage,'getItem'|'removeItem'>,
+ storageKey:string,pointer:WarrantyExchangePointer
+):boolean{
+ if(!storageKey.startsWith('ozzyl:warranty-exchange:')||
+  !uuid.test(pointer.claimId)||!keyPattern.test(pointer.key))return false;
+ try{
+  const existing=storage.getItem(storageKey);
+  if(existing===null)return true; // Already absent; no different request erased.
+  if(existing!==JSON.stringify(pointer))return false;
+  storage.removeItem(storageKey);
+  return storage.getItem(storageKey)===null;
+ }catch{return false;}
+}
