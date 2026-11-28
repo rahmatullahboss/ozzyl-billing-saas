@@ -32,6 +32,21 @@ test('original 7 alternatives have immutable actual source hashes and are not mi
   assert.equal('absentIn230' in item,false,'231 audit must not carry obsolete 230 name');
  }
 });
+test('all seven overlapping unnumbered alternatives remain excluded from the exact 231 forward manifest',()=>{
+ const manifest=JSON.parse(read('docs/coordination/tasks/A00-G11-G16-231-REVIEW-MANIFEST-20261127.json'));
+ assert.equal(manifest.decision,'ADMISSION_HOLD');
+ assert.equal(manifest.productionSqlAuthorized,false);
+ assert.equal(manifest.registered.length,87);
+ assert.equal(manifest.forward.length,144);
+ const sources=manifest.forward.map(item=>item.sourcePath);
+ assert.equal(new Set(sources).size,144,'Unexpected repeated forward source');
+ for(const item of audit.alternatives){
+  assert.ok(!sources.includes(item.path),'Overlapping unnumbered sidecar accidentally admitted: '+item.path);
+  assert.ok(item.overlappingNumberedWriterNames.length>0,'Candidate no longer reviewed as overlapping');
+  assert.equal(item.semanticEquivalenceCertified,false,'Exclusion does not prove semantic equivalence');
+ }
+});
+
 test('actual 231 PG18 installed protected and deferred replacement guards, not seven unordered overwrites',()=>{
  const expected=[
   'g16_restore_original_full_tracked_return',
