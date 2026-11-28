@@ -4,7 +4,7 @@
  * canonical read-only snapshot. Uses the UNMODIFIED original migrate.ts, only
  * swapping an isolated staging manifest from 72 to 87. No production DB.
  *
- * A00_72_TO_87_DISPOSABLE_QA=YES NODE_ENV=test node scripts/a00-v1-72-to-87-pg18-qa.mjs --sha=<exact-40-hex>
+ * A00_72_TO_87_DISPOSABLE_QA=YES NODE_ENV=test node --import tsx scripts/a00-v1-72-to-87-pg18-qa.mjs --sha=<exact-40-hex>
  */
 import assert from 'node:assert/strict';
 import {createHash,randomBytes} from 'node:crypto';
@@ -129,6 +129,36 @@ try{
  const before=await checkRaw(72);
  for(const r of before)assert.equal(expected72.get(r.filename),r.checksum);
  console.log('A00_72_TO_87_ORIGINAL_72_PASS');
+ // Prove the current source can still serve the 72-migration canonical
+ // baseline before any upgrade. Synthetic-only, in-process Fastify.inject.
+ Object.assign(process.env,{
+  DATABASE_URL:'postgresql://ozzyl_app:qa-disposable-only@127.0.0.1:'+port+'/'+db,
+  DATABASE_OWNER_URL:url(),
+  OZZYL_G16_RUNTIME_ENABLED:'false',OZZYL_G12_HOLD_ENABLED:'false',
+  OZZYL_G13_EVIDENCE_ENABLED:'0',OZZYL_POS_SMS_ADMIN_API_ENABLED:'false',
+  OZZYL_ELECTRONICS_SERIAL_ENABLED:'0',OZZYL_SMART_PACK_ENABLED:'false',
+  ENABLE_G07_CYCLE_COUNT:'false',ENABLE_G08_PRODUCT_VARIANTS:'false'
+ });
+ let service;
+ try{
+  const {buildApp}=await import('../src/app.js');
+  service=await buildApp();
+  await service.ready();
+  const health=await service.inject({method:'GET',url:'/api/health'});
+  assert.equal(health.statusCode,200,health.body);
+  assert.equal(health.json().service,'ozzyl-billing');
+  const ready=await service.inject({method:'GET',url:'/api/ready'});
+  assert.equal(ready.statusCode,200,ready.body);
+  assert.equal(ready.json().ok,true);
+  const config=await service.inject({method:'GET',url:'/api/public-config'});
+  assert.equal(config.statusCode,200,config.body);
+  assert.ok(config.json().trialDays>0);
+  console.log('A00_72_SCHEMA_CURRENT_APP_READONLY_BOOT_PASS');
+ }finally{
+  if(service)await service.close();
+  const {pool}=await import('../src/db.js');
+  await pool.end();
+ }
  setManifest(87);
  const final=join(runtime,'sql',files[86]);
  const originalLast=readFileSync(final);
