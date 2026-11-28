@@ -10,28 +10,30 @@ import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
 import {resolve,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
-assert.equal(process.env.A00_G16_231_PHARMACY_ORIGINAL_COST_QA,'YES');
+const numbered232=process.env.A00_G16_232_PHARMACY_ORIGINAL_COST_QA==='YES';
+assert.ok(numbered232?process.env.A00_G16_231_PHARMACY_ORIGINAL_COST_QA!=='YES':process.env.A00_G16_231_PHARMACY_ORIGINAL_COST_QA==='YES','One original pharmacy QA mode required');
+const target=numbered232?232:231;
 assert.equal(process.env.NODE_ENV,'test');
 assert.ok(!process.env.GITHUB_ACTIONS);
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[name],'External PostgreSQL target prohibited: '+name);
 const root=resolve(new URL('..',import.meta.url).pathname);
-const temp=join(root,'scripts','.a00-231-pharmacy-cost-'+randomBytes(7).toString('hex')+'.mjs');
+const temp=join(root,'scripts','.a00-'+target+'-pharmacy-cost-'+randomBytes(7).toString('hex')+'.mjs');
 let source=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
 function once(from,to){
  assert.equal(source.split(from).length,2,'Original canonical stage drift '+from.slice(0,85));
  source=source.replace(from,to);
 }
-once('scripts/agent6-entire-v1-migration-package.mjs','scripts/a00-g11-g16-231-review-package.mjs');
-once('assert.equal(manifest.forward.length,143);','assert.equal(manifest.forward.length,144);');
-once('assert.equal(names.length,230);','assert.equal(names.length,231);');
-once('"ledgerEntries":230','"ledgerEntries":231');
+once('scripts/agent6-entire-v1-migration-package.mjs',numbered232?'scripts/a00-g11-owner-232-review-package.mjs':'scripts/a00-g11-g16-231-review-package.mjs');
+once('assert.equal(manifest.forward.length,143);','assert.equal(manifest.forward.length,'+(target-87)+');');
+once('assert.equal(names.length,230);','assert.equal(names.length,'+target+');');
+once('"ledgerEntries":230','"ledgerEntries":'+target);
 once("assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,230);",
- "assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,231);");
+ "assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,"+target+");");
 const originalStart=" const original=readFileSync(join(root,'scripts/agent-a-sealed-sales-pg18-qa.ts'),'utf8');";
 const p=source.indexOf(originalStart),q=source.indexOf('\n}catch(e){',p);
 assert.ok(p>0&&q>p,'Original stage/fixture boundary moved');
-const adapted=String.raw`
+let adapted=String.raw`
  const original=readFileSync(join(root,'scripts/a00-g16-pharmacy-location-http-qa.ts'),'utf8');
  const ledger="assert.equal(check.rows[0].ledger,87);";
  assert.equal(original.split(ledger).length,2,'Original pharmacy source ledger assertion moved');
@@ -67,6 +69,7 @@ const adapted=String.raw`
   proposedAlternativeSqlApplied:false,productionDatabaseTouched:false
  }));
 `;
+adapted=adapted.replaceAll('231',String(target));
 source=source.slice(0,p)+adapted+source.slice(q);
 try{
  writeFileSync(temp,source);
@@ -77,10 +80,10 @@ try{
  const output=String(result.stdout??'')+'\n'+String(result.stderr??'');
  for(const line of output.split('\n').filter(x=>/PASS|FAIL|Error|AssertionError/.test(x)).slice(-25))
   console.log(line.slice(0,2500));
- assert.equal(result.status,0,'Original full 231 pharmacy source failed: '+output.slice(-17000));
- assert.match(output,/A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS/);
+ assert.equal(result.status,0,'Original full '+target+' pharmacy source failed: '+output.slice(-17000));
+ assert.ok(output.includes('A00_G16_'+target+'_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS'));
  assert.match(output,/"originalAuthenticatedCases":8/);
  assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
- console.log('A00_G16_231_PHARMACY_COGS_ORIGINAL_SOURCE_COMPLETE_PASS');
-}catch(e){console.error('A00_G16_231_PHARMACY_COST_FAIL '+String(e).slice(0,19000));process.exitCode=1}
+ console.log('A00_G16_'+target+'_PHARMACY_COGS_ORIGINAL_SOURCE_COMPLETE_PASS');
+}catch(e){console.error('A00_G16_'+target+'_PHARMACY_COST_FAIL '+String(e).slice(0,19000));process.exitCode=1}
 finally{try{unlinkSync(temp)}catch{}}
