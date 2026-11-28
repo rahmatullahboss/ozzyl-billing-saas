@@ -5,6 +5,9 @@ COPY package.json package-lock.json ./
 RUN npm ci --no-audit --no-fund
 COPY tsconfig.json vite.config.ts ./
 COPY src ./src
+# The API bundle also has a restricted one-shot expiry worker outside src/.
+# Copy this exact entrypoint, not the entire operator/QA scripts directory.
+COPY scripts/g16-authorized-expiry-worker.ts ./scripts/g16-authorized-expiry-worker.ts
 COPY sql ./sql
 COPY shared ./shared
 COPY web ./web
