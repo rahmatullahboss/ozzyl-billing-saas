@@ -1,0 +1,301 @@
+{
+  "schemaVersion": 1,
+  "installationId": "canonical_billing_compose",
+  "readOnlyTransaction": true,
+  "observedAtUtc": "2026-11-28T18:48:57.792Z",
+  "source": {
+    "transport": "LOCAL_DOCKER_READ_ONLY",
+    "container": "ozzyl-billing-postgres-1",
+    "composeProject": "ozzyl-billing"
+  },
+  "rows": [
+    {
+      "filename": "001_init.sql",
+      "checksum": "0959763658bb8dffac2da20b9c7a9e3878beb1d959064e5f48896eee27a884d3"
+    },
+    {
+      "filename": "002_platform.sql",
+      "checksum": "67bb9c8f994ee0ee2009f661bf98beba0cc00e137e2ecf42a9fac0025fdbae2f"
+    },
+    {
+      "filename": "003_identity.sql",
+      "checksum": "ba56b60556a17b606536a92caacf12dd1257b5393fca03afb728c5ec3e39cac4"
+    },
+    {
+      "filename": "005_catalog_receipts.sql",
+      "checksum": "5d6fb292fcf0efe35c3e7e799db2dcec1c296d62237ba58b127bb247af8a147f"
+    },
+    {
+      "filename": "006_stock_barcodes.sql",
+      "checksum": "36497b975e02dd9e02fb8205b5bf0e743329b7fe8293edf7ee74dd011477ec38"
+    },
+    {
+      "filename": "007_invoice_templates.sql",
+      "checksum": "b7967183d654d04814f7a3a41cdee5ee37cf125f3e46b232d82d4c718e497717"
+    },
+    {
+      "filename": "008_subscription_control.sql",
+      "checksum": "3a3cd52f12b79986114cedad785104ca6e4d9b4eb1bb48807f6e62f3a2f032a2"
+    },
+    {
+      "filename": "009_google_identity.sql",
+      "checksum": "fde2d01501cd64f12722ed91289f7e6968edf6fcaf6e57e09c0b20e558a633af"
+    },
+    {
+      "filename": "010_expense_management.sql",
+      "checksum": "02824d4db432cb4474647b7d1d9d8beaad20aa2e8302e77f72292ff5056db4d0"
+    },
+    {
+      "filename": "011_retail_catalog.sql",
+      "checksum": "3850fe5bd8eab7454e3508ff848a344859a57b86c5e6031836735921fe2a7258"
+    },
+    {
+      "filename": "012_product_media.sql",
+      "checksum": "6eb232724bb6a952b49f9d557c9f18ee290540c1140a7fae128643891a7af91f"
+    },
+    {
+      "filename": "013_stock_intelligence.sql",
+      "checksum": "76d00861ce295b1805e467f279892bdbf9d604834e9333a5832681a057d8b4b6"
+    },
+    {
+      "filename": "014_audit_ip.sql",
+      "checksum": "2b13325ef01481e86b239963ad903e36eb488d366033560657c5f241a9d7ed4a"
+    },
+    {
+      "filename": "015_refund_records.sql",
+      "checksum": "b807608053788a7294280313f5e95e9b44870d22a1bd5596f0749c629adce512"
+    },
+    {
+      "filename": "016_tax_policy.sql",
+      "checksum": "cfcb9f9d357c672caa5ad46244ebc633514e1bb8841fbed1aa9f5a17180d29f4"
+    },
+    {
+      "filename": "020_print_profile.sql",
+      "checksum": "381ebef67caa91479773d7314282f7670b974e88d1c820db23edf8e5e8a58f7c"
+    },
+    {
+      "filename": "021_invoice_discount.sql",
+      "checksum": "08fe22399d2df6e1ab4e6b944ae34b4ccd607ac4c19ea148ee803063c56af2b4"
+    },
+    {
+      "filename": "022_customer_management.sql",
+      "checksum": "721796d84a93c2cc8c5c99fd89b5b2d745172a0c8d02d5f81541661e9221774d"
+    },
+    {
+      "filename": "023_order_delivery_credit.sql",
+      "checksum": "695ede8305585de5e9e9dcc55933b36e125867fd633500865603b48f77752eae"
+    },
+    {
+      "filename": "024_invoice_counter_rls.sql",
+      "checksum": "f681b4a8159f14405edb0ed60c862f7220ab0bab4495da0a484c32642dbdac7e"
+    },
+    {
+      "filename": "025_tracked_order_returns.sql",
+      "checksum": "f40994c67604d9f1296281887492999e4f824c985ac445cab722edd89b99844d"
+    },
+    {
+      "filename": "026_tracked_full_return_safety.sql",
+      "checksum": "8b20924296faafc7bf9ccb17b21d723c7b149d2d3317eca644a0c5d4c1472d36"
+    },
+    {
+      "filename": "027_tracked_partial_return_events.sql",
+      "checksum": "064050ca7a8ab91f63d581dda806e40f274afc82a3737eb5219f404717a7562c"
+    },
+    {
+      "filename": "028_catalog_sku_normalized_unique.sql",
+      "checksum": "0213c354c0fa6e58bf7eadae2f2acf708c7918fc0336df9b8ccb10a5460fcdfa"
+    },
+    {
+      "filename": "029_catalog_measured_units.sql",
+      "checksum": "ea75c262d15caca8a0fee1495502c2ae25062203fb4a6edcb74e4c4952c4c1e1"
+    },
+    {
+      "filename": "030_supplier_purchase_drafts.sql",
+      "checksum": "448a1808589973567bb1eae4337e7be02d795531ea4bd7cba78139968f4b0dec"
+    },
+    {
+      "filename": "031_label_print_preferences.sql",
+      "checksum": "b165ddf4278745367f0c436a2b120d2ea6aa99c9d886286b7bdf361d7515290a"
+    },
+    {
+      "filename": "032_purchase_goods_receiving.sql",
+      "checksum": "acc2e702447924df7bfb3f221efad4d16bcdfc17de15d8ce5d9c78ef4c6beb8f"
+    },
+    {
+      "filename": "033_purchase_supplier_payables.sql",
+      "checksum": "b44e753b8432eb98c0d2859d554ac8ca70e56c6b66f1ae0e72dd3c0605376b53"
+    },
+    {
+      "filename": "034_walkin_full_paid_policy.sql",
+      "checksum": "9a502a4ed0ebcdc168d44977d62c97581e1d856a46c6b9d5cdaefac1ff703986"
+    },
+    {
+      "filename": "035_purchase_supplier_returns.sql",
+      "checksum": "3e07bc04a6ff207b960df70fb89b0a5e63392dd4d02422b4aa85bfd3a51305dc"
+    },
+    {
+      "filename": "036_cashier_drawer_shifts.sql",
+      "checksum": "9f8412b49e6879b1787de862892619ae33ed515f85cc21250cf74312d260c82a"
+    },
+    {
+      "filename": "037_cash_drawer_source_guard.sql",
+      "checksum": "801160711d03e8a1608167e69bd5fec779d4f0b0820cc7c2df59e1f9605c9dd2"
+    },
+    {
+      "filename": "038_physical_cash_refund_evidence.sql",
+      "checksum": "861bf493c9f9e6f99114c0b22056272ee5c93b2841988bb5aaeeaafec8eb3415"
+    },
+    {
+      "filename": "039_supplier_paid_return_receivables.sql",
+      "checksum": "f665fd7d109bcaf35cdd756bbf0021a74a03c07e71f8983843cfe21708dbac55"
+    },
+    {
+      "filename": "040_dealer_control_plane.sql",
+      "checksum": "d155d597cdb676d5bb550a2fa09f8ca2dacbcb19bd968d4a90f7aab334d90308"
+    },
+    {
+      "filename": "041_manual_subscription_evidence.sql",
+      "checksum": "8e3d57925f4b27d8a2e569edc8218c1d0208df7f8566100ca5285d7519eeb97f"
+    },
+    {
+      "filename": "042_manual_saas_finance_attestations.sql",
+      "checksum": "ba904d4b169e7ee6788bcc6e6c20a29249c71e097901aff37518634232c547fb"
+    },
+    {
+      "filename": "043_manual_saas_subscription_allocation_candidates.sql",
+      "checksum": "3b10873eee53cf0c9bc95f318e6a3f8461bd49002beda9596cbb71098174f726"
+    },
+    {
+      "filename": "044_dealer_commission_eligibility_previews.sql",
+      "checksum": "a7be8e8ff67a0c2c62054393273d3447c8972bb4d699a04f8f1e43d37fcc8829"
+    },
+    {
+      "filename": "045_manual_saas_settlement_clearing_candidates.sql",
+      "checksum": "4c668ebabe3750036e94f3d144f4cf11167f39f71f7a3a4ea60884231bd2b77a"
+    },
+    {
+      "filename": "046_owner_certified_manual_saas_receipts.sql",
+      "checksum": "0c04a646184017c3dbd3cfed01447689aed22d0a77a5cef9bf999af826553a4d"
+    },
+    {
+      "filename": "047_owner_certified_manual_saas_refunds.sql",
+      "checksum": "9775cfd031054005593929542288e0d3ba50521d71207b02eb84251d0a1de4bf"
+    },
+    {
+      "filename": "048_owner_approved_saas_entitlements.sql",
+      "checksum": "0fe05a16775ffdc9487d88fa6dd8fc225d0e663663c87d4c893847244a182dad"
+    },
+    {
+      "filename": "049_saas_refund_review_case_intake.sql",
+      "checksum": "86fc3a6c3f6f4591cc92eee795306e586440e6e71f912492cc0e94fe3a8a06a8"
+    },
+    {
+      "filename": "050_saas_settlement_proof_requests.sql",
+      "checksum": "36e0c65f4da161e0c7d3734a4625e0cf232438d36c92cf72b64ee5bfc25821aa"
+    },
+    {
+      "filename": "051_saas_settlement_evidence_intake.sql",
+      "checksum": "a619511be8d4ae544e18f1871e44edab24db95ad9f544e21ebc0edbd5413fedc"
+    },
+    {
+      "filename": "052_saas_settlement_evidence_independent_review.sql",
+      "checksum": "d185f2f0763e22acd71871f0391ce874c96fc4ffedc527bbe1c45aa4a2a8c920"
+    },
+    {
+      "filename": "053_saas_provider_auth_risk_readiness.sql",
+      "checksum": "7346d552731338c513834d1b419fccf4bb3b402209f34b5b4dec3edd695bbddc"
+    },
+    {
+      "filename": "054_marketing_consent_events.sql",
+      "checksum": "9d2942511dd37f873ef6eb22a53db3d4743c7321fb12e22bedec10fd2a9b4ab1"
+    },
+    {
+      "filename": "055_cogs_evidence_sidecar.sql",
+      "checksum": "79fc69819beba4a3a223c3819c864a1096a42689a4599d7fc4871742b93499c2"
+    },
+    {
+      "filename": "056_dealer_platform_acl_lockdown.sql",
+      "checksum": "368d9d02d80b6cab49ae68cae95d01f033c0efae85faf2fd78637592ed9e49bd"
+    },
+    {
+      "filename": "057_dealer_platform_dedicated_role.sql",
+      "checksum": "4539eb816821017692b3f781dddd10337e6d716a53133cccb6ae6cb3ab51d0b1"
+    },
+    {
+      "filename": "058_dealer_verified_identity_lock.sql",
+      "checksum": "88815e1a9f5e470b8fac9c5c7e43bba769132a8720161b1f097b320694a6f432"
+    },
+    {
+      "filename": "059_marketing_consent_authority_row_locks.sql",
+      "checksum": "831e7b92f7341a3dedbad2a00488c8b8106d533137f234e773c709372718aafa"
+    },
+    {
+      "filename": "060_marketing_consent_generic_writer_lockdown.sql",
+      "checksum": "02e495fa787d64cb7ed41c0fb447fff7765f16061fd197f70a46393f6e89c51b"
+    },
+    {
+      "filename": "061_auth_session_writer_boundary.sql",
+      "checksum": "9f49e7077be58eb06465d768421736a1a9c99496acc5cfee53ae36f4fb284df5"
+    },
+    {
+      "filename": "062_auth_identity_control_acl_lockdown.sql",
+      "checksum": "714a68e8e9a5ea0484edd6bcea4cb8d872c7cde2f26a9dcbc9e9fb24b43f1730"
+    },
+    {
+      "filename": "063_consent_authenticated_writer.sql",
+      "checksum": "640394b9117e27773fe9d37e80b789eb7cf0952cf4cbc8b95901028246c04743"
+    },
+    {
+      "filename": "064_membership_row_lock_anchor.sql",
+      "checksum": "e66ef654498feaab4396531950c20884c43871c23aeeadd44b9ee63724ed4672"
+    },
+    {
+      "filename": "065_g11_coupon_financial_ledger.sql",
+      "checksum": "6eb09bfc6e04c4f671093dc115ab3ba78341c6f59f471288eb51d6b1a65048e6"
+    },
+    {
+      "filename": "066_storefront_requests.sql",
+      "checksum": "b8c4b09612a12059a476c982810cfeaaedd84a3dffef66b34ec9f4300c85fae3"
+    },
+    {
+      "filename": "067_warranty_management.sql",
+      "checksum": "67d687a16ad354fd2ee7c85fddf8e7b824a19f68903ec82b5792c79ba2e28a96"
+    },
+    {
+      "filename": "068_g07_cycle_count.sql",
+      "checksum": "2025c7fb98bec9061420ec00d650c6cff570ad4ac9648be91b2b6e0b96bc241b"
+    },
+    {
+      "filename": "069_g08_product_variants.sql",
+      "checksum": "9ce31c0d78b485a53e95d4a05e407d3c42139b110bdaf1fd159df54f3e62e580"
+    },
+    {
+      "filename": "080_product_manufacturer_barcode_aliases.sql",
+      "checksum": "4102f2c7ceac19100456561e32d7e5019b44dd25c2d9dfbffc26af71807f1df9"
+    },
+    {
+      "filename": "081_retail_smart_pack_groups.sql",
+      "checksum": "4453b4c2e62cbfbf2406fb00c52150e62d07d328fb9a3ba1b3dea67c0b04836a"
+    },
+    {
+      "filename": "082_storefront_courier.sql",
+      "checksum": "d99153fc0b2eaf38744b9e9b805c6e17d60deb4abbf4538a5a1311a5dc2d3169"
+    },
+    {
+      "filename": "083_storefront_custom_domains.sql",
+      "checksum": "60026b42648333940fa514d61e7602cb969ef9a677f9c18dea23ad1f447402c0"
+    },
+    {
+      "filename": "084_merchant_pathao_courier.sql",
+      "checksum": "9c2f13b9e1f919cf1f39a4859418364bc611f1936fa21004f22eb7744aba7f82"
+    },
+    {
+      "filename": "085_courier_environment_evidence.sql",
+      "checksum": "6983f9b3cbe7cc9c1c9465633cec628d30091c90968bde5c335142bef11a57f1"
+    },
+    {
+      "filename": "086_auth_session_delete_lockdown.sql",
+      "checksum": "1b8bb4f1f63a3a95222c2c9d714232fcbccc145f92481b89e2eeada3fc920d95"
+    }
+  ]
+}

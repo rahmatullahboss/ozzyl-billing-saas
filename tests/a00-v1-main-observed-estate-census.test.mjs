@@ -42,9 +42,24 @@ test('actual newly observed canonical 72-row raw SHA can pass but incomplete own
  assert.equal(result.admission,'A00_OWNER_AND_EXACT_SHA_REVIEW_HOLD');
 });
 
-test('the current CLI points to the observed roster rather than historical speculative POSNEXT candidates',()=>{
+test('the current CLI points to the owner-attested roster while historical observation remains intact',()=>{
  const pkg=JSON.parse(readFileSync(join(root,'package.json'),'utf8'));
  const cmd=pkg.scripts['release:v1:admission:check'];
- assert.ok(cmd.endsWith('A00-BILLING-OBSERVED-ESTATE-ROSTER-20261127.json'));
- assert.ok(!cmd.includes('20261126.json'));
+ assert.ok(cmd.endsWith('A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json'));
+});
+test('owner-attested single deployment and fresh observed raw ledger pass technical reconciliation only',()=>{
+ const roster=JSON.parse(file('A00-BILLING-OWNER-ATTESTED-ESTATE-ROSTER-20261129.json'));
+ const raw=JSON.parse(file(roster.installations[0].evidenceFile));
+ assert.equal(roster.ownerAttestation.response,'etai sudhu');
+ assert.equal(roster.inventoryDeclaredComplete,true);
+ assert.equal(roster.allInstallationsInspected,true);
+ assert.equal(roster.installations.length,1);
+ assert.deepEqual(roster.unenumeratedInstallations,[]);
+ assert.deepEqual(raw.rows.map(x=>[x.filename,x.checksum]),snapshot.rows.map(x=>[x.filename,x.checksum]).sort((a,b)=>a[0].localeCompare(b[0])));
+ const result=reconcile231(review,roster,()=>raw,readSource,Date.parse(raw.observedAtUtc)+1000);
+ assert.equal(result.technicalReconciliationPassed,true);
+ assert.deepEqual(result.issues,[]);
+ assert.equal(result.installations[0].installedRows,72);
+ assert.equal(result.productionSqlAuthorized,false);
+ assert.equal(result.admission,'A00_OWNER_AND_EXACT_SHA_REVIEW_HOLD');
 });

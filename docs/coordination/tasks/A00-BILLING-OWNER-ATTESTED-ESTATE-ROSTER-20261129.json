@@ -1,0 +1,49 @@
+{
+  "schemaVersion": 1,
+  "preparedAtUtc": "2026-11-28T18:48:20.269Z",
+  "scope": "Actual deployed Ozzyl Billing PostgreSQL installations, including offline or remote deployments, not disposable development databases",
+  "evidenceClassification": "OWNER_ATTESTATION_AND_LOCAL_HOST_READ_ONLY_VERIFICATION",
+  "ownerAttestation": {
+    "question": "এই VPS ছাড়া অন্য কোনো সার্ভারে Ozzyl Billing-এর PostgreSQL database আছে কি? না থাকলে শুধু ‘শুধু এই VPS’ লিখুন।",
+    "response": "etai sudhu",
+    "interpretation": "Only this VPS hosts the deployed Billing PostgreSQL installation; no other deployed installation identified."
+  },
+  "inventoryDeclaredComplete": true,
+  "allInstallationsInspected": true,
+  "unknownOfflineOrRemoteBillingInstallations": "NONE_OWNER_ATTESTED",
+  "historicalBranchPosnextIsInstallation": false,
+  "standalonePosnextComposeObservedOnHost": false,
+  "installations": [
+    {
+      "id": "canonical_billing_compose",
+      "evidenceFile": "A00-CANONICAL-RAW-LEDGER-OWNER-ATTESTED-20261129.json",
+      "composeProject": "ozzyl-billing",
+      "databaseContainer": "ozzyl-billing-postgres-1",
+      "observedHistoricalRows": 72,
+      "registeredBaselineExpected": 87,
+      "readOnlyRawChecksumEvidence": true,
+      "latestVerifiedAtUtc": "2026-11-28T18:48:57.792Z",
+      "latestVerifiedRawSha256": "926eb3ad6275f77aeb298df2f3e6bdd543aef68ad46eb55361f9860096515ca7",
+      "ownerCompleteEstateAttestation": true,
+      "productionSqlAuthorized": false
+    }
+  ],
+  "unenumeratedInstallations": [],
+  "localOtherProjects": [
+    {
+      "project": "ozzyl-billing-local",
+      "evidence": "Exited PostgreSQL and Mailpit; Docker Compose label points to /data/pos/ozzyl-billing-saas/compose.dev.yml; no app service",
+      "classification": "STOPPED_DEVELOPMENT_ONLY_NOT_A_DEPLOYED_INSTALLATION",
+      "ownerReviewRequired": false
+    },
+    {
+      "project": "nexopos-demo",
+      "evidence": "Separate MariaDB demo",
+      "classification": "EXTERNAL_DEMO_NOT_BILLING_PG18",
+      "ownerReviewRequired": false
+    }
+  ],
+  "releaseAdmission": "HOLD_MIGRATION_SEMANTIC_AND_INDEPENDENT_REVIEW",
+  "ownerAuthorizationEstablished": false,
+  "productionSqlAuthorized": false
+}
