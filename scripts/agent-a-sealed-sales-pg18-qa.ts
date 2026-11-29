@@ -1335,8 +1335,16 @@ try{
     const distinctKeys=[key(),key()];
     const pair=await Promise.all(distinctKeys.map(idem=>post(ep,recovery,idem)));
     assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,409],pair.map(r=>r.body).join(' / '));
+    const deniedReply=pair.find(r=>r.statusCode===409)!;
+    assert.equal(deniedReply.json().code,'G16_NONSTOCK_SALVAGE_ORIGINAL_EVIDENCE_REQUIRED',deniedReply.body);
     const restoredReply=pair.find(r=>r.statusCode===200)!;
     assert.equal(restoredReply.json().recoveredCogsMinor,'100');
+    const recordedKeys=await scope(app,tx=>tx.query(
+      "SELECT idem_key,response_json->>'eventId' AS event_id FROM idempotency_keys WHERE shop_id=$1 AND action='G16_NONSTOCK_SALVAGE_RESTORE' AND idem_key=ANY($2::text[])",
+      [shop,distinctKeys]));
+    assert.equal(recordedKeys.rows.length,1);
+    assert.ok(distinctKeys.includes(recordedKeys.rows[0].idem_key));
+    assert.equal(recordedKeys.rows[0].event_id,restoredReply.json().eventId);
     assert.deepEqual(await counts(),{...original,stocks:original.stocks+1,costs:original.costs+1});
     const afterRestoreEffects=await sideEffects();
     assert.deepEqual(afterRestoreEffects,{...beforeRestoreSideEffects,

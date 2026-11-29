@@ -35,6 +35,10 @@ In the original genuine tracked paid partial mixed sale, damaged-return, inspect
 
 Command: `NODE_ENV=test node scripts/a3-232-g16-business-qa.mjs tracked-mixed` — exit **0** (~29.177s), original 3-case authenticated suite.
 
+## A2 independent scoped read-only source review and correction
+
+A2 separately reviewed exact initial task commit `26dd54e5` from its own checkout. Verdict: **HOLD for full release**, while confirming the three SQLSTATE+message membership denials, rollback snapshots, partial raw-write ACL denial, and 200/409 salvage race source assertions. A2 noted the original loser error body and stored idempotency identity were not pinned. The revised A00 fixture asserts **409 / `G16_NONSTOCK_SALVAGE_ORIGINAL_EVIDENCE_REQUIRED`** and reads exactly one of the two supplied key values from real `idempotency_keys` with the winning receipt's exact `eventId`. Directly changed original 232-schema `tracked-mixed` test rerun exit **0** (~31.977s). This strengthens once-only evidence; independent full A2 approval remains HOLD and a separate final re-review is still required.
+
 ## Production scope and remaining review
 
 Live read-only PostgreSQL 18 at historical schema ledger **72** has **no** `electronics_serial_pack_memberships`, `electronics_serial_units`, `pharmacy_batches` or `pharmacy_original_grn_cost_evidence` relation and **zero** original `purchase_receipt_lines`. This reduces current live historical-data incidence but does not certify the future full-232 behavior or the missing legacy-history synthetic adversarial cases. User-facing customer rows were not exposed. Existing verified DB+private-media backup was not duplicated.
