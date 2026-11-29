@@ -14,7 +14,7 @@ const expected={
  grn:['activeBatchesWithoutOriginalGrn','inactiveLegacyLotsWithoutOriginalGrn',
   'invalidOriginalAcquisitionEvidence','duplicatedOriginalGrnSources',
    'unknownPharmacyRecognizedCogs','unreconciledPharmacyOpeningBase',
-   'pharmacyPurchaseCogsWithoutOriginalGrn']
+   'pharmacyPurchaseCogsWithoutOriginalGrn','pharmacyPurchaseSidecarMalformed']
 };
 const mode=process.argv[2];
 if(mode==='--sql'){

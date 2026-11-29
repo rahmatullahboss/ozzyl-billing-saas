@@ -48,7 +48,14 @@ export function historicalGrnCostScanSql(schema='public'){
        ON l.shop_id=e.shop_id AND l.id=e.source_purchase_receipt_line_id
      WHERE e.kind='PURCHASE' AND
       (l.id IS NULL OR l.product_id IS DISTINCT FROM e.product_id))
-      AS "pharmacyPurchaseCogsWithoutOriginalGrn"`;
+      AS "pharmacyPurchaseCogsWithoutOriginalGrn",
+    (SELECT count(*)::int FROM ${t('cogs_stock_events')} e
+      JOIN ${t('pharmacy_product_controls')} pc
+       ON pc.shop_id=e.shop_id AND pc.product_id=e.product_id
+      WHERE e.kind='PURCHASE' AND
+       (e.cost_minor IS NOT NULL OR
+        e.unknown_reason IS DISTINCT FROM 'NON_SALE_PURCHASE_ASSET'))
+       AS "pharmacyPurchaseSidecarMalformed"`;
 }
 export async function historicalGrnCostCounts(client,schema='public'){
  const x=(await client.query(historicalGrnCostScanSql(schema))).rows;
@@ -117,7 +124,21 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
   {sql:"UPDATE pg_temp.cogs_stock_events SET source_purchase_receipt_line_id=NULL WHERE shop_id=$1 AND kind='PURCHASE'",
    args:[shop],code:'pharmacyPurchaseCogsWithoutOriginalGrn'}
  ];
- for(const attack of attacks){
+ attacks.push(
+   {
+    // An original purchase increases inventory asset; it must not post a
+    // recognized COGS amount alongside the genuine original GRN.
+    sql:"UPDATE pg_temp.cogs_stock_events SET cost_minor=500 WHERE shop_id=$1 AND kind='PURCHASE'",
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'
+   },
+   {
+    // A present receipt ID does not justify claiming verified acquisition
+    // when the original PURCHASE sidecar explicitly admits unknown evidence.
+    sql:"UPDATE pg_temp.cogs_stock_events SET unknown_reason='MISSING_RECEIPT_PROVENANCE' WHERE shop_id=$1 AND kind='PURCHASE'",
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'
+   }
+  );
+  for(const attack of attacks){
   await client.query('BEGIN');
   try{
    await client.query(attack.sql,attack.args);
