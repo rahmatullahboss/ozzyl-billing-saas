@@ -100,8 +100,50 @@ try{
  const read=await send('GET','/pharmacy/batches?productId='+product);assert.equal(read.statusCode,200,read.body);assert.equal(read.json().locationScoped,true);
  assert.deepEqual(read.json().batches.map((x:any)=>[x.batch_number,x.source_location_id,x.location_proven]),[['B-EARLIEST',locB,true],['A-EARLY',locA,true],['A-LATE',locA,true]]);
  assert.deepEqual(read.json().batches.map((x:any)=>[x.original_grn_location?.locationId,x.original_grn_location?.locationCode]),[[locB,'BR-B'],[locA,'BR-A'],[locA,'BR-A']]);
- assert.deepEqual(await facts(),{global:14,a:8,b:6,invoices:0,movements:3,events:3});pass('three immutable GRN lot+location sources, exact local and global stock, owner API');
- const bill=(loc:string,n:number)=>({sourceLocationId:loc,customer:{name:'Synthetic QA',phone:'01712345678'},lines:[{description:name,quantity:String(n),unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:100*n}]});
+  assert.deepEqual(await facts(),{global:14,a:8,b:6,invoices:0,movements:3,events:3});pass('three immutable GRN lot+location sources, exact local and global stock, owner API');
+  if(manufacturerReady){
+   // Ambiguous historical acquisition provenance must be structurally denied:
+   // no batch may be rebound to another original GRN or cloned against a
+   // second batch for the same original receipt. Never infer a cost from WAC.
+   const grnProof=()=>scope(admin,async tx=>(await tx.query(`SELECT b.batch_number,
+     count(v.batch_id)::int sources,coalesce(sum(v.original_cost_minor),0)::bigint cost
+     FROM pharmacy_batches b LEFT JOIN pharmacy_original_grn_cost_evidence v
+       ON v.shop_id=b.shop_id AND v.batch_id=b.id
+     WHERE b.shop_id=$1 AND b.product_id=$2
+     GROUP BY b.batch_number ORDER BY b.batch_number`,[shop,product])).rows);
+   const ledger=()=>scope(admin,async tx=>(await tx.query(`SELECT
+     (SELECT count(*)::int FROM purchase_receipt_lines WHERE shop_id=$1) grnLines,
+     (SELECT count(*)::int FROM pharmacy_batches WHERE shop_id=$1) batches,
+     (SELECT count(*)::int FROM pharmacy_batch_events WHERE shop_id=$1) lotEvents,
+     (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stock,
+     (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) cogs,
+     (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
+     (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+     (SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1) idempotency,
+     (SELECT count(*)::int FROM audit_events WHERE shop_id=$1) audit`,[shop])).rows[0]);
+   const beforeGrn=await grnProof(),beforeLedger=await ledger(),beforeStock=await facts();
+   assert.deepEqual(beforeGrn,[
+     {batch_number:'A-EARLY',sources:1,cost:'300'},
+     {batch_number:'A-LATE',sources:1,cost:costProofQa?'1000':'500'},
+     {batch_number:'B-EARLIEST',sources:1,cost:'600'}
+   ]);
+   await assert.rejects(scope(admin,tx=>tx.query(`UPDATE pharmacy_batches SET
+     purchase_receipt_line_id=(SELECT purchase_receipt_line_id FROM pharmacy_batches
+     WHERE shop_id=$1 AND batch_number='B-EARLIEST')
+     WHERE shop_id=$1 AND batch_number='A-EARLY'`,[shop])),
+     (e:any)=>e.code==='23514'&&/PHARMACY_GRN_BATCH_SOURCE_IMMUTABLE/.test(e.message));
+   await assert.rejects(scope(admin,tx=>tx.query(`INSERT INTO pharmacy_batches(
+     shop_id,product_id,batch_number,expires_on,saleable_pieces,quarantined_pieces,
+     recalled,evidence_reference,created_by,purchase_receipt_line_id,manufacturer_snapshot)
+     SELECT shop_id,product_id,batch_number||'-DUP',expires_on,0,0,false,
+       evidence_reference||'-DUP',created_by,purchase_receipt_line_id,manufacturer_snapshot
+     FROM pharmacy_batches WHERE shop_id=$1 AND batch_number='A-EARLY'`,[shop])),
+     (e:any)=>e.code==='23505'&&/pharmacy093_source_grn_unique/.test(e.message));
+   assert.deepEqual(await grnProof(),beforeGrn);
+   assert.deepEqual(await ledger(),beforeLedger);
+   assert.deepEqual(await facts(),beforeStock);
+  }
+  const bill=(loc:string,n:number)=>({sourceLocationId:loc,customer:{name:'Synthetic QA',phone:'01712345678'},lines:[{description:name,quantity:String(n),unitPriceMinor:100,productId:product}],payments:[{method:'MANUAL_BANK',amountMinor:100*n}]});
  const id=key(),r=await send('POST','/bills',bill(locA,4),id);assert.equal(r.statusCode,201,r.body);
  if(manufacturerReady){
    const recorded=read.json().batches as Array<any>;
