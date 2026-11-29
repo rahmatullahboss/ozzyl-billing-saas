@@ -743,6 +743,31 @@ try{
   const payload={scope:'FULL_RETURN',confirmed:true,reason:'Synthetic exact mixed return inspection',expectedCreditMinor:300,refundAmountMinor:200,method:'MANUAL_BANK',branchId:branch,returnLocationId:location,receivedItems:received};
   const before=await facts();
   const wrong=await post('/orders/'+invoice+'/returns',{...payload,receivedItems:[received[0],{...received[1],serialNumbers:[serials[11]]}]});assert.equal(wrong.statusCode,409,wrong.body);assert.deepEqual(await facts(),before);
+  // Challenge the full sealed/loose original partition with incomplete,
+  // duplicate, over-counted and cross-line evidence; every rejected attempt
+  // must preserve financial, physical, serial and COGS ledgers.
+  const mixedLedger=async()=>scope(admin,async tx=>(await tx.query(`SELECT
+   (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
+   (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+   (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+   (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
+   (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serials,
+   (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locations,
+   (SELECT count(*)::int FROM electronics_serial_pack_return_inspections WHERE shop_id=$1) inspections`,[shop])).rows[0]);
+  const beforeMixedLedger=await mixedLedger();
+  for(const wrongItems of [
+   [received[0]],
+   [{...received[0],physicalPackIds:[boxes[2],boxes[2]]},received[1]],
+   [{...received[0],quantity:'2'},received[1]],
+   [{...received[0],invoiceLineId:piece.id},received[1]],
+   [received[0],{...received[1],invoiceLineId:packed.id}],
+   [received[0],{...received[1],serialNumbers:[serials[8]]}]
+  ]){
+   const denied=await post('/orders/'+invoice+'/returns',{...payload,receivedItems:wrongItems});
+   assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+   assert.deepEqual(await facts(),before);
+   assert.deepEqual(await mixedLedger(),beforeMixedLedger);
+  }
   const returned=await post('/orders/'+invoice+'/returns',payload);assert.equal(returned.statusCode,201,returned.body);
   const result=returned.json();assert.equal(result.refundAmountMinor,200);assert.equal(result.physicalRestockedPieces,3);
   const after=await facts();assert.equal(after.available,4);assert.equal(after.physical,4);assert.equal(after.reserved,0);
@@ -912,6 +937,24 @@ try{
      (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
      (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
      (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds`,[shop])).rows[0]);
+   // Cross-tenant authenticated boundary: a genuine current-shop RETURNED
+   // receipt cannot be used through a different merchant's shop endpoint.
+   const foreignShop=randomUUID(),foreignOwner=randomUUID();
+   await scope(admin,async tx=>{
+    await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Foreign QA','synthetic',now())",[foreignOwner,foreignOwner+'@example.invalid']);
+    await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Foreign tenant QA',$3,now()+interval '30 days')",[foreignShop,'foreign-'+foreignShop.slice(0,12),foreignOwner]);
+    await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[foreignShop,foreignOwner]);
+   });
+   const foreignBefore=await nonstockLedger();
+   const deniedForeign=await fastify!.inject({method:'POST',
+    url:'/api/shops/'+foreignShop+nonstock,
+    headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key()},
+    payload:{unitId:proof.rows[0].id,originalReturnEventId:proof.rows[0].event_id,
+      serialNumber:proof.rows[0].serial_number,action:'HOLD',
+      reference:'QA-FOREIGN-ORIGIN',inspectionEvidence:'Cross-tenant historical event must never be accepted',confirmed:true}});
+   assert.equal(deniedForeign.statusCode,403,deniedForeign.body);
+   assert.deepEqual(await nonstockLedger(),foreignBefore);
+   assert.deepEqual(await facts(),after);
    for(const u of proof.rows){
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,action:'HOLD',reference:'QA-DAMAGE-HOLD',inspectionEvidence:'Witnessed physical serial in quarantine',confirmed:true};

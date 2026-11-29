@@ -24,6 +24,10 @@ This is a source-to-behavior crosswalk, not a whole-V1 independent release certi
 
    Receipts: `A00_G16_232_HISTORICAL_TRANSITION_ROLLBACK_PASS`, `A00_G16_232_TRACKED_NONSTOCK_HISTORICAL_TRANSITION_PASS`, `A3_232_TRACKED_MIXED_ORIGINAL_AUTHENTICATED_PASS`. The test temporarily installs an old 189-era COGS function **inside disposable PG18 only**, reproduces a genuine unknown-cost state, restores current effective 232 writer, and checks refusal to fabricate cost plus rollback. This is a **synthetic historical transition**, not an examination of unknown-cost rows in live Production.
 
+## Additional independent-review handoff for 2026-11-29 cross-tenant / mixed-partition delta
+
+The A00 QA branch `task/a00-billing-pg232-cross-tenant-negative-20261129` adds one second-shop authenticated **403** test and six malformed mixed sealed/loose full-return requests inside existing original cases, each with stock/money/serial/COGS/audit preservation. See `A00-232-CROSS-TENANT-MIXED-PARTITION-NEGATIVE-20261129.md`. These increase the tested protection evidence for excluded #1, #3, #4, #5, #6 and #7, but they **do not** prove cross-tenant genuine original-event forgery under an authorized other-shop actor, old data with detached pack members, or all deferred same-XID evidence. All seven classifications stay partial/HOLD pending independent A2 source+behavior review.
+
 ## Explicit nonrelease decision
 
 A2 independent semantic verification remains **HOLD** until each remaining exceptional original transaction/tenant/COGS path is independently executed or otherwise convincingly proven. A6 complete 12-area final V1 certification is still **NO-GO**. Physical Android 10, scanner, USB/Bluetooth printer, release-signing continuity and merchant-witnessed location/stock activation have not been provided. No production SQL admission, registration/promotion, Docker swap, financial/stock write, provider activation or second infrastructure cutover was undertaken.
