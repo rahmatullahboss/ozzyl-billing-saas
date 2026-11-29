@@ -6,10 +6,10 @@
  */
 import assert from 'node:assert/strict';
 
-export async function historicalGrnCostCounts(client,schema='public'){
+export function historicalGrnCostScanSql(schema='public'){
  assert.ok(schema==='public'||schema==='pg_temp');
  const t=x=>schema+'.'+x;
- const x=(await client.query(`WITH source_duplicates AS (
+ return `WITH source_duplicates AS (
    SELECT shop_id,purchase_receipt_line_id
    FROM ${t('pharmacy_batches')}
    WHERE purchase_receipt_line_id IS NOT NULL
@@ -31,7 +31,10 @@ export async function historicalGrnCostCounts(client,schema='public'){
         OR l.received_base_units IS NULL OR l.received_base_units<=0))
        AS "invalidOriginalAcquisitionEvidence",
    (SELECT count(*)::int FROM source_duplicates)
-       AS "duplicatedOriginalGrnSources"`)).rows;
+       AS "duplicatedOriginalGrnSources"`;
+}
+export async function historicalGrnCostCounts(client,schema='public'){
+ const x=(await client.query(historicalGrnCostScanSql(schema))).rows;
  assert.equal(x.length,1);
  const result=x[0];
  for(const value of Object.values(result))

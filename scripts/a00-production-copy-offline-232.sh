@@ -200,6 +200,12 @@ SELECT
    pg_get_functiondef('public.g16_tracked_refund_allocation_complete_guard()'::regprocedure))>0
 ;")"
 [[ "$security" == t ]] || { echo A00_REAL_PRODCOPY_EFFECTIVE_SECURITY_HOLD; exit 2; }
+# Reuse EXACT synthetic-test source SQL to scan actual Production-derived
+# historical rows AFTER the isolated 72->232 upgrade. Never query live data
+# with new-schema SELECT, and never print customer values or IDs.
+node scripts/a00-production-copy-historical-sql.mjs --sql > "$stage/historical-preflight.sql"
+historical_result="$(docker exec -i "$clone" psql -U postgres -d ozzyl_billing -X -qAt -v ON_ERROR_STOP=1 -f /dev/stdin < "$stage/historical-preflight.sql")"
+node scripts/a00-production-copy-historical-sql.mjs --verify "$historical_result"
 postledger="$(docker exec "$live" psql -U ozzyl_owner -d ozzyl_billing -X -qAt -c 'BEGIN READ ONLY; SELECT filename||chr(9)||checksum FROM schema_migrations ORDER BY filename; COMMIT;' | sha256sum | cut -d' ' -f1)"
 [[ "$preledger" == "$postledger" ]]
 [[ "$(docker exec "$live" psql -U ozzyl_owner -d ozzyl_billing -X -qAt -c 'BEGIN READ ONLY; SELECT count(*) FROM schema_migrations; COMMIT;' | grep -E '^[0-9]+$')" == 72 ]]

@@ -13,9 +13,9 @@ function source(schema){
  assert.ok(schema==='public'||schema==='pg_temp','Only final or temporary QA schema supported');
  return table=>schema+'.'+table;
 }
-export async function historicalPackViolationCounts(client,schema='public'){
+export function historicalPackScanSql(schema='public'){
  const t=source(schema);
- const rows=(await client.query(`WITH sealed_box AS (
+ return `WITH sealed_box AS (
    SELECT b.shop_id,b.id,b.capacity,
      count(m.unit_id)::bigint members,
      count(m.unit_id) FILTER(WHERE
@@ -70,7 +70,10 @@ export async function historicalPackViolationCounts(client,schema='public'){
        OR b.kind<>'BOX' OR b.state<>'SEALED'
        OR b.product_id<>m.product_id
        OR b.receipt_line_id<>m.receipt_line_id
-       OR b.location_id<>m.location_id)) AS "wrongBoxProvenance"`)).rows;
+       OR b.location_id<>m.location_id)) AS "wrongBoxProvenance"`;
+}
+export async function historicalPackViolationCounts(client,schema='public'){
+ const rows=(await client.query(historicalPackScanSql(schema))).rows;
  assert.equal(rows.length,1);
  const result=rows[0];
  for(const value of Object.values(result))
