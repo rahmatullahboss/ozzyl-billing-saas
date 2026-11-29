@@ -1056,7 +1056,29 @@ try{
      (SELECT count(*)::int FROM electronics_serial_pack_events WHERE shop_id=$1) packEvents,
      (SELECT count(*)::int FROM audit_events WHERE shop_id=$1) audit,
      (SELECT coalesce(sum(stock_on_hand),0)::bigint FROM catalog_products WHERE shop_id=$1) stockUnits,
-     (SELECT coalesce(sum(physical_base),0)::bigint FROM location_stock WHERE shop_id=$1) locationUnits`,[targetShop])).rows[0];
+     (SELECT coalesce(sum(physical_base),0)::bigint FROM location_stock WHERE shop_id=$1) locationUnits,
+     (SELECT coalesce(sum(amount_minor),0)::bigint FROM invoice_payments WHERE shop_id=$1) paymentMinor,
+     (SELECT coalesce(sum(amount_minor),0)::bigint FROM refund_records WHERE shop_id=$1) refundMinor,
+     (SELECT coalesce(sum(cost_minor),0)::bigint FROM cogs_stock_events WHERE shop_id=$1) cogsMinor,
+     (SELECT coalesce(sum(delta_pieces),0)::bigint FROM stock_movements WHERE shop_id=$1) stockDelta,
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM invoice_payments x WHERE x.shop_id=$1) "paymentHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM refund_records x WHERE x.shop_id=$1) "refundHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM stock_movements x WHERE x.shop_id=$1) "movementHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM cogs_stock_events x WHERE x.shop_id=$1) "cogsHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM electronics_serial_events x WHERE x.shop_id=$1) "serialHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM location_stock_events x WHERE x.shop_id=$1) "locationHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM idempotency_keys x WHERE x.shop_id=$1) "idempotencyHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM electronics_serial_pack_events x WHERE x.shop_id=$1) "packEventHash",
+     (SELECT md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),''))
+       FROM audit_events x WHERE x.shop_id=$1) "auditHash"`,[targetShop])).rows[0];
    const foreignOwnerBefore=await ledgerForShop(foreignShop);
    const originalOwnerBefore=await ledgerForShop(shop);
    const forgedOrigin=await fastify!.inject({method:'POST',

@@ -20,6 +20,12 @@ Before and after all attempted forgery, compare **both tenants'** shop-wide pers
 
 A second direct `ozzyl_app` SECURITY DEFINER call uses the **first shop's genuine authorized owner/session**, an actual damaged RETURN_NONSTOCK serial unit A, and the **different** returned serial unit B's real signed original event. Unlike the foreign-shop attempt, this passes the shop-scoped unit lookup and proceeds to the effective original-event association guard. It fails exactly **SQLSTATE 23514 / G16_SERIAL_NONSTOCK_ORIGINAL_RECEIPT_REQUIRED**; source and foreign tenant refund/payment/stock/serial/COGS/pack/idempotency/audit counts and physical stock sums are identical before/after. Both tests execute in disposable PG18 without weakening roles or triggers. This is specifically **wrong original unit-event association**, not fabricated cross-historical line proof or same-XID partial return trigger corruption.
 
+## Strengthened unchanged-ledger evidence
+
+A2's separately invoked review of `51c5ad2a` scoped-PASSED the genuine foreign-shop unit and same-shop wrong-event SQL writer denials, but correctly found the original `ledgerForShop()` parity compared only counts and physical stock sums, not money/COGS amounts or existing-row content. The final A00 fixture now additionally captures both tenants' sums of `invoice_payments.amount_minor`, `refund_records.amount_minor`, `cogs_stock_events.cost_minor`, `stock_movements.delta_pieces` and deterministic ordered row-content digests of nine tables: `invoice_payments`, `refund_records`, `stock_movements`, `cogs_stock_events`, `electronics_serial_events`, `location_stock_events`, `idempotency_keys`, `electronics_serial_pack_events`, `audit_events`. It asserts exact before/after equality around both direct SQL denials, foreign-owner HTTP 409, and original source custody. Thus a hypothetical in-place mutation of any covered row would fail the test, not merely an extra insert/delete. **Original 232-schema authenticated nonstock-disposal command rerun exit 0, ~35.055 s, 14 original cases PASS**, no Production write.
+
+This latest hash strengthening still awaits separate A2 source re-review; the earlier scoped verdict and overall A2 HOLD are not silently upgraded.
+
 ## Actual local execution
 
 ```sh
