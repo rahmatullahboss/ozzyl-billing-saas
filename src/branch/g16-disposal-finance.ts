@@ -49,7 +49,8 @@ export async function g16DisposalFinanceTx(tx:G16Tx,shop:string,branch:string,fr
             AND p.on_hand_before=sm.before_pieces
             AND p.on_hand_after=sm.after_pieces
             AND p.valuation_version>=2
-            AND p.cost_minor IS NULL AND p.unknown_reason='NON_SALE_PURCHASE_ASSET')),false))
+            AND p.cost_minor IS NULL AND p.unknown_reason='NON_SALE_PURCHASE_ASSET'
+            AND p.asset_after-p.asset_before=r.received_cost_minor)),false))
    AND (SELECT count(*) FROM receipts x WHERE x.shop_id=q.shop_id AND x.stock_movement_id=q.stock_movement_id)=1
  THEN c.cost_minor::numeric ELSE NULL END AS cost
  FROM receipts q

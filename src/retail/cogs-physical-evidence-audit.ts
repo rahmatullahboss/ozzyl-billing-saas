@@ -84,7 +84,8 @@ export const COGS_PHYSICAL_PROOF_SQL=`
    COALESCE(e.kind='PURCHASE' AND e.physical_base=m.delta_pieces
      AND e.on_hand_before=m.before_pieces AND e.on_hand_after=m.after_pieces
      AND e.valuation_version>=2
-     AND e.cost_minor IS NULL AND e.unknown_reason='NON_SALE_PURCHASE_ASSET',false) AS purchase_event_source_valid,
+     AND e.cost_minor IS NULL AND e.unknown_reason='NON_SALE_PURCHASE_ASSET'
+     AND e.asset_after-e.asset_before=pr.received_cost_minor,false) AS purchase_event_source_valid,
   COALESCE(e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces AND e.on_hand_after=m.after_pieces
     AND e.unknown_before=0 AND e.unknown_after=0 AND e.unknown_reason IS NULL AND e.cost_minor IS NOT NULL
     AND CASE WHEN m.kind IN('DAMAGE','SUPPLIER_RETURN') THEN m.delta_pieces<0 AND e.asset_before-e.asset_after=e.cost_minor
@@ -174,6 +175,7 @@ const SOURCE_LOOKUP_SQL=`
    AND e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces
    AND e.on_hand_after=m.after_pieces AND e.valuation_version>=2
    AND e.cost_minor IS NULL AND e.unknown_reason='NON_SALE_PURCHASE_ASSET'
+   AND e.asset_after-e.asset_before=pr.received_cost_minor
  WHERE e.shop_id=$1 AND e.product_id=$2 AND e.kind='PURCHASE'
   AND e.source_purchase_receipt_line_id=ANY($3::uuid[])
  UNION ALL

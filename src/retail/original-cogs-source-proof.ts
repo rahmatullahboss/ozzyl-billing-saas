@@ -32,7 +32,8 @@ export function originalCogsProductHasSourceSql(productAlias:'p'):string{
        AND ${e}.on_hand_after=pm.after_pieces
        AND ${e}.valuation_version>=2
        AND ${e}.cost_minor IS NULL
-       AND ${e}.unknown_reason='NON_SALE_PURCHASE_ASSET')`;
+       AND ${e}.unknown_reason='NON_SALE_PURCHASE_ASSET'
+       AND ${e}.asset_after-${e}.asset_before=pr.received_cost_minor)`;
  return `(
   (EXISTS(SELECT 1 FROM cogs_opening_evidence o WHERE o.shop_id=${p}.shop_id
     AND o.product_id=${p}.id)
@@ -79,5 +80,6 @@ export function originalCogsSourceProofSql(stockAlias:'m'|'s',costAlias:'e'|'c')
         AND p.on_hand_after=pm.after_pieces
         AND p.valuation_version>=2
         AND p.cost_minor IS NULL
-        AND p.unknown_reason='NON_SALE_PURCHASE_ASSET')),false)),false)`;
+        AND p.unknown_reason='NON_SALE_PURCHASE_ASSET'
+        AND p.asset_after-p.asset_before=pr.received_cost_minor)),false)),false)`;
 }

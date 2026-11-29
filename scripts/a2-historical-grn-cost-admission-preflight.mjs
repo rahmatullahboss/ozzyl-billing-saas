@@ -76,7 +76,12 @@ export function historicalGrnCostScanSql(schema='public'){
               AND m.purchase_receipt_line_id=e.source_purchase_receipt_line_id
               AND m.delta_pieces=e.physical_base
               AND m.before_pieces=e.on_hand_before
-              AND m.after_pieces=e.on_hand_after)))
+              AND m.after_pieces=e.on_hand_after)
+         OR NOT EXISTS(SELECT 1 FROM ${t('purchase_receipt_lines')} original
+           WHERE original.shop_id=e.shop_id
+             AND original.id=e.source_purchase_receipt_line_id
+             AND original.product_id=e.product_id
+             AND e.asset_after-e.asset_before=original.received_cost_minor)))
        AS "pharmacyPurchaseSidecarMalformed"`;
 }
 export async function historicalGrnCostCounts(client,schema='public'){
@@ -108,7 +113,7 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
  await client.query(`CREATE TEMP TABLE cogs_stock_events AS
   SELECT shop_id,product_id,kind,cost_minor,unknown_reason,
    source_purchase_receipt_line_id,stock_movement_id,
-   physical_base,on_hand_before,on_hand_after,valuation_version
+   physical_base,on_hand_before,on_hand_after,valuation_version,asset_before,asset_after
   FROM public.cogs_stock_events WHERE FALSE`);
  await client.query(`CREATE TEMP TABLE stock_movements AS
   SELECT shop_id,id,product_id,kind,purchase_receipt_line_id,
@@ -138,8 +143,8 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
    VALUES($1,$2,$3,'PURCHASE',$4,5,0,5)`,[shop,movement,product,grn]);
   await client.query(`INSERT INTO pg_temp.cogs_stock_events(
    shop_id,product_id,kind,cost_minor,unknown_reason,source_purchase_receipt_line_id,
-   stock_movement_id,physical_base,on_hand_before,on_hand_after,valuation_version)
-   VALUES($1,$2,'PURCHASE',NULL,'NON_SALE_PURCHASE_ASSET',$3,$4,5,0,5,2)`,
+   stock_movement_id,physical_base,on_hand_before,on_hand_after,valuation_version,asset_before,asset_after)
+   VALUES($1,$2,'PURCHASE',NULL,'NON_SALE_PURCHASE_ASSET',$3,$4,5,0,5,2,0,500)`,
    [shop,product,grn,movement]);
  assertHistoricalGrnCostReady(await historicalGrnCostCounts(client,'pg_temp'));
  const attacks=[
@@ -192,7 +197,9 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
    {sql:"UPDATE pg_temp.cogs_stock_events SET valuation_version=1 WHERE shop_id=$1 AND kind='PURCHASE'",
     args:[shop],code:'pharmacyPurchaseSidecarMalformed'},
    {sql:"UPDATE pg_temp.stock_movements SET purchase_receipt_line_id=NULL WHERE shop_id=$1 AND kind='PURCHASE'",
-    args:[shop],code:'pharmacyPurchaseSidecarMalformed'}
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'},
+    {sql:"UPDATE pg_temp.cogs_stock_events SET asset_after=501 WHERE shop_id=$1 AND kind='PURCHASE'",
+     args:[shop],code:'pharmacyPurchaseSidecarMalformed'}
   );
   for(const attack of attacks){
   await client.query('BEGIN');

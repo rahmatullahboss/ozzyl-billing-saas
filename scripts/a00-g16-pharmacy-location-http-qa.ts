@@ -233,6 +233,27 @@ try{
      await tx.query('ROLLBACK TO SAVEPOINT corrupt_imported_purchase_cost_class');
      assert.deepEqual(await fingerprint(),originalRows);
      assert.equal(await hasSource(),true);
+     await tx.query('SAVEPOINT corrupt_imported_purchase_asset_delta');
+     await tx.query('ALTER TABLE cogs_stock_events DISABLE TRIGGER cogs_stock_immutable');
+     const assetSource=await tx.query(`UPDATE cogs_stock_events
+       SET asset_after=asset_after+1
+       WHERE shop_id=$1 AND source_purchase_receipt_line_id=(
+         SELECT pr.id FROM purchase_receipt_lines pr
+         JOIN purchase_order_lines po ON po.shop_id=pr.shop_id
+          AND po.id=pr.purchase_order_line_id
+         WHERE pr.shop_id=$1 AND po.id=$2
+       ) AND kind='PURCHASE' RETURNING id`,[shop,source[0].id]);
+     assert.equal(assetSource.rowCount,1);
+     assert.equal(await hasSource(),false,
+       'Imported original PURCHASE asset increase must match GRN acquisition cost, not WAC');
+     assert.equal((await loadHistoricalProductValuation(tx,shop,product,day))?.status,'UNKNOWN');
+     const assetPhysical=await loadPhysicalCogsEvidence(tx,shop,product,100);
+     assert.equal(assetPhysical.events.filter((e:any)=>e.movementKind==='PURCHASE'&&
+       e.status==='UNKNOWN_ORIGINAL_RECEIPT').length,1);
+     await tx.query('ROLLBACK TO SAVEPOINT corrupt_imported_purchase_asset_delta');
+     assert.deepEqual(await fingerprint(),originalRows);
+     assert.equal(await hasSource(),true);
+     console.log('A00_IMPORTED_PURCHASE_ASSET_DELTA_ORIGINAL_GRN_PARITY_PASS');
      console.log('A00_IMPORTED_PURCHASE_COGS_COST_CLASS_SOURCE_PARITY_PASS');
      console.log('A00_IMPORTED_COGS_PURCHASE_EVENT_CROSS_REPORT_PARITY_PASS');
    }

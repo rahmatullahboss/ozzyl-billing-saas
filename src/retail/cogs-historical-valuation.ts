@@ -132,6 +132,7 @@ export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string
               AND a.on_hand_before=sm.before_pieces
               AND a.on_hand_after=sm.after_pieces AND a.valuation_version>=2
               AND a.cost_minor IS NULL AND a.unknown_reason='NON_SALE_PURCHASE_ASSET'
+               AND a.asset_after-a.asset_before=l.received_cost_minor
           WHERE a.shop_id=m.shop_id AND a.product_id=m.product_id AND a.kind='PURCHASE'
             AND l.id::text=x->>'referenceId' AND a.valuation_version::text=x->>'sourceVersion' AND a.valuation_version<e.valuation_version
             AND l.received_pack_quantity*pl.base_units_per_pack=l.received_base_units))
