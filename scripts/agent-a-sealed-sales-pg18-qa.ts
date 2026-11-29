@@ -905,12 +905,31 @@ try{
    assert.equal(proof.rows.length,2);assert.ok(proof.rows.every(x=>x.state==='RETURN_NONSTOCK'));
    const qloc=randomUUID();await scope(admin,tx=>tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'DAMAGE','Damaged return quarantine','QUARANTINE',$4)",[shop,qloc,branch,owner]));
    const nonstock='/inventory-locations/'+qloc+'/nonstock-serials';
+   // Independent 232 negative acceptance: before each nonstock disposition,
+   // verify an unrelated unit's RETURNED event cannot supply original authority.
+   const nonstockLedger=async()=>scope(admin,async tx=>(await tx.query(`SELECT
+     (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) events,
+     (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+     (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
+     (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds`,[shop])).rows[0]);
    for(const u of proof.rows){
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,action:'HOLD',reference:'QA-DAMAGE-HOLD',inspectionEvidence:'Witnessed physical serial in quarantine',confirmed:true};
+    const beforeWrongOrigin=await nonstockLedger();
+    for(const originId of [proof.rows.find(x=>x.id!==u.id)!.event_id,randomUUID()]){
+     const denied=await post(nonstock,{...hold,originalReturnEventId:originId},key());
+     assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+     assert.deepEqual(await nonstockLedger(),beforeWrongOrigin);
+     assert.deepEqual(await facts(),after);
+    }
     const hk=key(),held=await post(nonstock,hold,hk);assert.equal(held.statusCode,200,held.body);assert.equal(held.json().globalStockChanged,false);assert.equal((await post(nonstock,hold,hk)).json().replayed,true);
     if(process.env.AGENT_A_NONSTOCK_SALVAGE_QA==='YES')await certifySalvageInspection(nonstock,hold);
     const done=await post(nonstock,{...hold,action:'DISPOSE',reference:'QA-DAMAGE-DISPOSE',inspectionEvidence:'Owner witnessed physical disposal of exact damaged serial'});assert.equal(done.statusCode,200,done.body);assert.equal(done.json().moneyChanged,false);
+    const afterDisposal=await nonstockLedger();
+    const duplicate=await post(nonstock,{...hold,action:'DISPOSE',reference:'QA-DAMAGE-DISPOSE',inspectionEvidence:'Owner witnessed physical disposal of exact damaged serial'},key());
+    assert.ok(duplicate.statusCode>=400&&duplicate.statusCode<500,duplicate.body);
+    assert.deepEqual(await nonstockLedger(),afterDisposal);
+    assert.deepEqual(await facts(),after);
    }
    assert.deepEqual(await facts(),after);assert.equal((await post(op,{kind:'OPEN_BOX',containerId:boxes[2],locationId:location,reason:'Attempt to reopen nonstock historical damaged pack'})).statusCode,409);
  });
