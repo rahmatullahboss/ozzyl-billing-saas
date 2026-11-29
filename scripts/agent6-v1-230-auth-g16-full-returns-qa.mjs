@@ -111,7 +111,54 @@ try{
    assert.deepEqual(result,{definer:true,login:false,bypass:false});
    console.log('AGENT6_G11_G16_GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED');
   }
- }finally{await c.end()}
+   if(process.env.A00_PG247_SERIAL_COMPAT_QA==='YES'){
+    assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+    assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,232,
+      'Post-236 Pharmacy compatibility QA only after exact proposed 232 SQL');
+    const proposal=readFileSync(join(root,'sql/review/a00_pg247_pharmacy_original_return_after_refund_236_UNNUMBERED.sql'),'utf8');
+    await c.query('BEGIN');
+    try{await c.query(proposal);await c.query('COMMIT');}
+    catch(e){await c.query('ROLLBACK').catch(()=>undefined);throw e;}
+    console.log('A00_PG247_SERIAL_COMPAT_QA_PATCH_APPLIED_PASS');
+     if(process.env.A00_PG248_SERIAL_TRUSTED_WRITER_QA==='YES'){
+      assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+      assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,232,
+        'PG248 review-only correction must stage after exact proposed 232 SQL');
+      var guardIdentitySql="SELECT p.proowner::regrole::text AS owner,p.proacl::text AS acl,p.proconfig::text AS config,p.prosecdef AS definer,(SELECT string_agg(t.tgname||':'||t.tgrelid::regclass::text||':'||t.tgenabled::text,',' ORDER BY t.tgname) FROM pg_trigger t WHERE t.tgfoid=p.oid AND NOT t.tgisinternal) AS triggers FROM pg_proc p WHERE p.oid='public.g16_serial_unit_custody_guard()'::regprocedure";
+       const writerIdentitySql="SELECT p.proname,p.proowner::regrole::text AS owner,p.proacl::text AS acl,p.proconfig::text AS config,p.prosecdef AS definer,has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_execute FROM pg_proc p WHERE p.oid IN ('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)'::regprocedure,'public.g16_apply_approved_warranty_nonstock_return(uuid,uuid,uuid,uuid,uuid,uuid,uuid,text,bigint,bigint,text)'::regprocedure) ORDER BY p.proname";
+       const writersBefore=(await c.query(writerIdentitySql)).rows;
+       assert.equal(writersBefore.length,2,'Both original approved writer functions must exist');
+       for(const writer of writersBefore){
+        assert.equal(writer.owner,'ozzyl_g16_bill_poster');
+        assert.equal(writer.definer,true);
+        assert.equal(writer.app_execute,true);
+        assert.match(writer.config,/search_path=pg_catalog,\s*public/);
+       }
+       const appCanAssume=(await c.query("SELECT pg_has_role('ozzyl_app','ozzyl_g16_bill_poster','MEMBER') AS member")).rows[0].member;
+       assert.equal(appCanAssume,false,'The app login must not inherit the approved writer role');
+       console.log('A00_PG248_APPROVED_WRITER_ROLE_ACL_PASS',JSON.stringify(writersBefore));
+       const guardBeforeOriginal=(await c.query(guardIdentitySql)).rows[0];
+       const pg248=readFileSync(join(root,'sql/review/a00_pg248_serial_partial_return_trusted_writer_UNNUMBERED.sql'),'utf8');
+      await c.query('BEGIN');
+      try{await c.query(pg248);await c.query('COMMIT');}
+      catch(e){await c.query('ROLLBACK').catch(()=>undefined);throw e;}
+      var guardIdentitySql="SELECT p.proowner::regrole::text AS owner,p.proacl::text AS acl,p.proconfig::text AS config,p.prosecdef AS definer,(SELECT string_agg(t.tgname||':'||t.tgrelid::regclass::text||':'||t.tgenabled::text,',' ORDER BY t.tgname) FROM pg_trigger t WHERE t.tgfoid=p.oid AND NOT t.tgisinternal) AS triggers FROM pg_proc p WHERE p.oid='public.g16_serial_unit_custody_guard()'::regprocedure";
+       const guardBefore=(await c.query(guardIdentitySql)).rows[0];
+       const guard=(await c.query("SELECT p.prosecdef AS definer,pg_get_functiondef(p.oid) AS definition FROM pg_proc p WHERE p.oid='public.g16_serial_unit_custody_guard()'::regprocedure")).rows[0];
+       const guardAfter=(await c.query(guardIdentitySql)).rows[0];
+       const writersAfter=(await c.query(writerIdentitySql)).rows;
+      assert.deepEqual(guardBefore,guardBeforeOriginal,'PG248 staging must use the exact original trigger metadata');
+       assert.deepEqual(guardAfter,guardBeforeOriginal,'PG248 must preserve exact trigger-function owner, ACL, search_path, SECURITY INVOKER and trigger bindings');
+       assert.deepEqual(writersAfter,writersBefore,'PG248 must not change either approved application writer function');
+       assert.equal(guardAfter.definer,false);
+      assert.equal(guard.definer,false);
+       assert.match(guardAfter.triggers,/g16_serial_unit_custody_guard:.*electronics_serial_units:/);
+       assert.match(guard.definition,/A00_PG248_TRUSTED_PARTIAL_RETURN_CALL_REQUIRED/);
+      assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,232);
+      console.log('A00_PG248_SERIAL_TRUSTED_WRITER_QA_PATCH_APPLIED_PASS',JSON.stringify(guardAfter));
+     }
+   }
+  }finally{await c.end()}
  const original=readFileSync(join(root,'scripts/agent-a-sealed-sales-pg18-qa.ts'),'utf8');
  const anchor="const pass=async(label:string,fn:()=>Promise<void>)=>{await fn();console.log('AGENT_A_SEALED_PASS',++passed,label);};";
  assert.equal(original.split(anchor).length,2,'Original authenticated fixture changed');
@@ -160,6 +207,9 @@ try{
        assert.match(output,/A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS/,
         'Actual app poster mixed same-XID signed forgery negative was skipped');
        console.log('A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS');
+        assert.match(output,/A00_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/,
+         'Complete approved-writer same-XID stock, COGS, location and custody forgery was not rejected');
+        console.log('A00_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS');
       }
     }
     if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){

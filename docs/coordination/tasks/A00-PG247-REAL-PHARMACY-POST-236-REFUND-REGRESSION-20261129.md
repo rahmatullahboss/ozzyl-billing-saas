@@ -36,6 +36,19 @@ NODE_ENV=test A00_232_PHARMACY_REAL_REACT_QA=YES node scripts/a00-232-pharmacy-r
 ```
 Runner refuses CI and inherited external DB endpoints, compiles exactly G16-enabled React build locally, stages canonical 232 **unmodified**, applies the proposed future #247 only in the disposable PG18, runs original authenticated Chrome/React/Fastify/PG18 assertions, destroys own QA containers and temporary generated fixture, with no Production writes.
 
+## Cross-writer preservation — same effective PG18 with post-232 repair
+
+The review SQL is applied **after** the unmodified 232 migrations, in the same disposable database, not merely compared by source text. The exact `ozzyl_g16_bill_poster` owner, SECDEF flag, `ozzyl_app` EXECUTE grant and 232 installed ledger are checked at run-time.
+
+- `NODE_ENV=test A00_COMBINED_DISPOSABLE_QA=YES A00_PG247_SERIAL_COMPAT_QA=YES node scripts/a3-232-g16-business-qa.mjs tracked-mixed` — original 3/3 tracked mixed paid-return/Nonstock salvage PASS.
+- Same command mode `serial-partial` — original exact Serial partial **14/14 PASS**, wrong original, duplicates, partial repeated refund and signed custody checks.
+- Same command mode `paid-partial` — original 3/3 paid mixed partial and refund allocation PASS.
+- With `A00_FORGED_COMPLETE_APPROVED_PRINCIPAL_QA=YES A00_FORGED_COMPLETE_APP_POSTER_QA=YES`, the same repaired 232+review-patch SQL still rejects complete six Serial-unit/eight event same-XID forged `ozzyl_app`→approved-writer custody with exact **23514 `SERIAL_PACK_RETURN_ORIGINAL_SOURCE_REQUIRED`**, original Finance/Serial/Audit snapshot unchanged. Valid original mixed business path remains PASS.
+- `NODE_ENV=test A00_232_WARRANTY_BOUNDARY_QA=YES A00_PG247_FINANCE_COMPAT_QA=YES A00_COMBINED_DISPOSABLE_QA=YES node scripts/a00-232-warranty-boundary-qa.mjs cash-role`: original 232 funded Warranty **6/6**, cashier/foreign tenant 403/404, stale session/actor SQL 42501 and wrong cash shift 23514 rejected without effects — **PASS** after review patch.
+- Same command with `cash-only`: original 232 funded warranty, G10 claim-bound cash-only privileged tamper detected by deferred refund fence, original persisted salvage and amount parity — **PASS** after review patch. Both original Finance runs included disposable **72→232 migration replay** with no unauthorized 233rd installed ledger entry.
+
+Thus the specific original #236 refund selector/Serial/Nonstock security effects have additional positive and negative *source-owned real Fastify/PG18* evidence under the amended function, not merely a string check. These are still A00 engineering receipts, **not** A2/A6 independent admission, original merchant historical-data recovery or physical stock acceptance.
+
 ## Mandatory remaining checks before admission/deployment
 
 Independent A2 must review and approve this exact candidate SQL (including original #236 refund selector preservation and all seven omitted unnumbered alternatives), allocate migration slot **247/233rd migration**, obtain whole original 72→233 isolated authentic-data forward rehearsal and rollback/replay, verify no new SQL ACL/security or tenant exposure and immutable original Finance/Stock fingerprints. Independent A6 must run final combined exact-SHA whole-V1 12-area acceptance and actually qualify UI/merchant stock/hardware as applicable. Protected CP88 independently retrieved/decrypted paired R2 DB+private-media restore, application authenticated restored-readback and failback remain gated to the authorized owner non-CI host; current remote devices and Android remain offline.

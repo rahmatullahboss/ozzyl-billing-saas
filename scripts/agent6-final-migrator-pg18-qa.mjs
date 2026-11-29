@@ -197,6 +197,33 @@ try{
   const upgrade=qaMigrate(runtime);
   assert.equal(upgrade.ledgerEntries,totalMigrationFiles);
   assert.equal(upgrade.applied,totalMigrationFiles-prefix-(mode==='early080'?1:0));
+  if(process.env.A00_PG247_FINANCE_COMPAT_QA==='YES'){
+   assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+   assert.equal(mode,'business222','Pharmacy post-236 Finance compatibility requires original authenticated business mode');
+   assert.equal(dbName,'g16qa');
+   assert.equal(totalMigrationFiles,232,'Only the reviewed 232 proposed predecessor may receive this unadmitted local successor');
+   const patch=readFileSync(join(root,'sql/review/a00_pg247_pharmacy_original_return_after_refund_236_UNNUMBERED.sql'),'utf8');
+   await dbQuery(patch);
+   const check=(await dbQuery("SELECT p.prosecdef AS definer,p.proowner::regrole::text AS owner,has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_exec,(SELECT count(*)::int FROM schema_migrations) AS ledger FROM pg_proc p WHERE p.oid='public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)'::regprocedure"))[0];
+   assert.deepEqual(check,{definer:true,owner:'ozzyl_g16_bill_poster',app_exec:true,ledger:232});
+   console.log('A00_PG247_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_WRITER_PASS');
+    if(process.env.A00_PG248_FINANCE_COMPAT_QA==='YES'){
+     assert.equal(process.env.A00_PG247_FINANCE_COMPAT_QA,'YES',
+       'PG248 Finance compatibility must follow the exact PG247 Pharmacy repair');
+     const guardIdentitySql="SELECT p.proowner::regrole::text AS owner,p.proacl::text AS acl,p.proconfig::text AS config,p.prosecdef AS definer,(SELECT string_agg(t.tgname||':'||t.tgrelid::regclass::text||':'||t.tgenabled::text,',' ORDER BY t.tgname) FROM pg_trigger t WHERE t.tgfoid=p.oid AND NOT t.tgisinternal) AS triggers FROM pg_proc p WHERE p.oid='public.g16_serial_unit_custody_guard()'::regprocedure";
+     const guardBefore=(await dbQuery(guardIdentitySql))[0];
+     const serialPatch=readFileSync(join(root,'sql/review/a00_pg248_serial_partial_return_trusted_writer_UNNUMBERED.sql'),'utf8');
+     await dbQuery(serialPatch);
+     const guardAfter=(await dbQuery(guardIdentitySql))[0];
+     assert.deepEqual(guardAfter,guardBefore,'PG248 must preserve original trigger function owner/ACL/search_path/SECURITY INVOKER/trigger bindings in Finance/Warranty fixture');
+     assert.equal(guardAfter.definer,false);
+     assert.match(guardAfter.triggers,/g16_serial_unit_custody_guard:.*electronics_serial_units:/);
+     const guardDefinition=(await dbQuery("SELECT pg_get_functiondef('public.g16_serial_unit_custody_guard()'::regprocedure) AS definition"))[0].definition;
+     assert.match(guardDefinition,/A00_PG248_TRUSTED_PARTIAL_RETURN_CALL_REQUIRED/);
+     assert.equal((await dbQuery('SELECT count(*)::int AS ledger FROM schema_migrations'))[0].ledger,232);
+     console.log('A00_PG248_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_SERIAL_GUARD_PASS',JSON.stringify(guardAfter));
+    }
+  }
   if(populated232){
    const fullReturn=(await dbQuery("SELECT pg_get_functiondef('public.g16_restore_original_full_tracked_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)'::regprocedure) AS body"))[0].body;
    const mixedReturn=(await dbQuery("SELECT pg_get_functiondef('public.g16_restore_original_mixed_full_return(uuid,uuid,uuid,uuid,text,bigint,uuid,uuid,jsonb)'::regprocedure) AS body"))[0].body;

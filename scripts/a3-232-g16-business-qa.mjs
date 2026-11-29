@@ -93,7 +93,13 @@ try{
     console.log('A00_APP_POSTER_SAME_XID_MIXED_GRAPH_RECEIPT_VERIFIED_PASS');
    }
   }
- assert.doesNotMatch(output,/GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED/);
+ if(process.env.A00_PG247_SERIAL_COMPAT_QA==='YES')
+   assert.match(output,/A00_PG247_SERIAL_COMPAT_QA_PATCH_APPLIED_PASS/,
+    'Exact original Serial/Nonstock test did not stage reviewed post-236 Pharmacy forward candidate');
+  if(process.env.A00_PG248_SERIAL_TRUSTED_WRITER_QA==='YES')
+   assert.match(output,/A00_PG248_SERIAL_TRUSTED_WRITER_QA_PATCH_APPLIED_PASS/,
+     'Exact original Serial/Nonstock test did not stage the review-only trusted-writer correction');
+  assert.doesNotMatch(output,/GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED/);
  console.log('A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS');
 }catch(error){
  process.exitCode=1;

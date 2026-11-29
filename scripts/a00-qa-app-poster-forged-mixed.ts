@@ -64,6 +64,24 @@ export async function qaForgedApprovedPosterMixed(opts:{
   assert.deepEqual(await fingerprint(),before,
    'Rejected approved-writer SQL forged graph modified original 20-table financial, stock, serial or audit ledger');
   console.log('A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS');
+  await assert.rejects(scope(app,async tx=>{
+    await tx.query('INSERT INTO public.invoice_order_partial_returns(shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,600,0,$5)',
+      [shop,args[1],invoice,owner,'A00 full forged stock and custody graph']);
+    const full=await tx.query(call,[...args,'FORGE_FULL']);
+    assert.equal(full.rows[0].outcome,'A00_QA_FULL_FORGED_GRAPH_STAGED',
+      'Approved writer must stage the full same-XID stock, COGS, location and custody graph before deferred checks');
+    await tx.query('SET CONSTRAINTS ALL IMMEDIATE');
+    throw Error('A00_QA_FULL_FORGED_GRAPH_UNEXPECTEDLY_PASSED');
+  }),(e:any)=>{
+    console.log('A00_FULL_FORGE_DENIAL_DIAGNOSTIC',e.code,String(e.message),e.constraint??'',e.detail??'');
+    assert.equal(e.code,'23514','Full forged approved-writer graph must fail with the original business guard');
+    assert.equal(String(e.message),'SERIAL_PACK_RETURN_ORIGINAL_SOURCE_REQUIRED',
+      'Full forged graph must be rejected for absent original signed sale/handover provenance');
+    console.log('A00_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS',e.code,String(e.message));
+    return true;
+  });
+  assert.deepEqual(await fingerprint(),before,
+    'Full forged approved-writer graph modified original 20-table financial, stock, serial or audit ledger');
  }finally{
   await scope(admin,tx=>tx.query('DROP FUNCTION IF EXISTS '+sig));
  }

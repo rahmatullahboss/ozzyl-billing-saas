@@ -65,6 +65,12 @@ try{
   console.log(l.slice(0,2200));
  assert.equal(qa.status,0,'Authentic 232 '+mode+' failed: '+output.slice(-15000));
  assert.match(output,/A00_V1_232_FULL_AUTHENTICATED_FINANCE_SALVAGE_PASS/);
+ if(process.env.A00_PG248_FINANCE_COMPAT_QA==='YES')
+   assert.match(output,/A00_PG248_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_SERIAL_GUARD_PASS/,
+    'Original G10/cash/warranty suite did not exercise the temporary PG248 trusted-writer guard');
+  if(process.env.A00_PG247_FINANCE_COMPAT_QA==='YES')
+  assert.match(output,/A00_PG247_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_WRITER_PASS/,
+   'Original G10/cash/warranty suite did not exercise the temporary post-236 Pharmacy forward repair');
  for(const marker of selected.originalMarkers)
   assert.ok(adapted.includes(marker),'Authentic source-owned original inner assertion not retained: '+marker);
  assert.ok(adapted.includes('AGENT6_CANONICAL_DISPOSABLE_DESTROYED'),
