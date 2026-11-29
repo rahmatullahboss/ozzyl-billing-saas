@@ -1448,6 +1448,43 @@ try{
    assert.deepEqual(await mixedLedger(),beforeMixedLedger,
      'Compromised approved-role incomplete same-XID mixed partition persisted');
    console.log('A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS');
+    if(process.env.A00_FORGED_COMPLETE_APPROVED_PRINCIPAL_QA==='YES'){
+     // A privileged migration/test actor can SET ROLE to the approved NOLOGIN
+     // poster, but that is not an authentic ozzyl_app session. Check the
+     // precise principal boundary before it can fabricate same-XID evidence
+     // for an otherwise valid-looking original mixed partition.
+     const forgedComplete=randomUUID();
+     const originalMember=(await scope(admin,tx=>tx.query(
+      "SELECT id,handover_line_id FROM electronics_serial_units WHERE shop_id=$1 AND id=$2",
+      [shop,badOriginalUnitIds[0]]))).rows[0];
+     assert.ok(originalMember?.handover_line_id);
+     await assert.rejects(scope(admin,async tx=>{
+      await tx.query(`INSERT INTO invoice_order_partial_returns(
+       shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+       VALUES($1,$2,$3,$4,600,0,'Test-only forged signed mixed partition')`,
+       [shop,forgedComplete,invoice,owner]);
+      await tx.query('SET LOCAL ROLE ozzyl_g16_bill_poster');
+      const principal=(await tx.query('SELECT current_user AS current,session_user AS session')).rows[0];
+      assert.equal(principal.current,'ozzyl_g16_bill_poster');
+      assert.equal(principal.session,'postgres');
+      await tx.query(`INSERT INTO invoice_order_partial_return_lines(
+       shop_id,partial_return_id,invoice_id,invoice_line_id,quantity,
+       unhanded_quantity,received_quantity,released_pieces,restocked_pieces,
+       credit_minor,inspected,restockable,damaged_unit_ids)
+       VALUES($1,$2,$3,$4,3,1,2,2,2,600,true,true,$5::uuid[])`,
+       [shop,forgedComplete,invoice,line,badOriginalUnitIds]);
+      await tx.query(`INSERT INTO electronics_serial_partial_return_units(
+       shop_id,partial_return_id,invoice_line_id,unit_id,container_id,
+       handover_line_id,action,actor_user_id)
+       VALUES($1,$2,$3,$4,$5,$6,'RECEIVED',$7)`,
+       [shop,forgedComplete,line,originalMember.id,boxes[1],originalMember.handover_line_id,owner]);
+      throw Error('FORGED_COMPLETE_WRITER_ORIGINAL_SESSION_CHECK_BYPASSED');
+     }),(e:any)=>e.code==='42501'&&
+       /SERIAL_PARTIAL_RETURN_ORIGINAL_HEADER_REQUIRED/.test(String(e.message)));
+     assert.deepEqual(await mixedLedger(),beforeMixedLedger,
+      'Wrong-session approved role attempted to forge original same-XID Serial partition');
+     console.log('A00_APPROVED_ROLE_WRONG_SESSION_COMPLETE_FORGERY_REJECTED_PASS');
+    }
 
   for(const wrong of [{...item,damagedPackSerialNumbers:[badKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],goodKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],badKeys[0]]},{...item,damagedPackSerialNumbers:serials.slice(4,8)},{...item,damagedPackSerialNumbers:serials.slice(8,10)},{...item,intactSealsInspected:undefined},{...item,physicalPackIds:[boxes[0],boxes[2]]}]){
     const denied=await post(path,{...body,items:[wrong]});assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await facts(),before);assert.deepEqual(await mixedLedger(),beforeMixedLedger,'Rejected mixed partition mutated money/stock/custody/COGS/idempotency/audit');

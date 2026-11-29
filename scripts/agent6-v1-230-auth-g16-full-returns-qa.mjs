@@ -145,7 +145,12 @@ try{
     assert.match(output,/A00_APP_CANNOT_ASSUME_APPROVED_WRITER_PASS/,
      'Original PG18 approved writer role and raw serial evidence ACL proof missing');
     console.log('A00_APP_CANNOT_ASSUME_APPROVED_WRITER_PASS');
-   if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){
+   if(process.env.A00_FORGED_COMPLETE_APPROVED_PRINCIPAL_QA==='YES'){
+     assert.match(output,/A00_APPROVED_ROLE_WRONG_SESSION_COMPLETE_FORGERY_REJECTED_PASS/,
+      'Original signed complete-looking partition under wrong SQL session must fail at original evidence guard');
+     console.log('A00_APPROVED_ROLE_WRONG_SESSION_COMPLETE_FORGERY_REJECTED_PASS');
+    }
+    if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){
      assert.match(output,/A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS/,
       'Real original PG18 precommit process death and rollback missing');
      console.log('A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS');
