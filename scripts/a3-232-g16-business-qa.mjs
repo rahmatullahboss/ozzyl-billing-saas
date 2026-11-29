@@ -86,6 +86,8 @@ try{
  assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
   if(process.env.A00_PACK_EVENT_LINK_QA==='YES')
    assert.match(output,/A00_PACK_EVENT_LINK_ORIGINAL_AUTHENTICATED_PASS/);
+  if(mode==='tracked-mixed')
+   assert.match(output,/A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS/);
  assert.doesNotMatch(output,/GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED/);
  console.log('A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS');
 }catch(error){

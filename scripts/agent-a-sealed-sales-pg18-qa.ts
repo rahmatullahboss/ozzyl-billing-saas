@@ -1395,6 +1395,35 @@ try{
     return out;
    });
    const beforeMixedLedger=await mixedLedger();
+   // A deliberately compromised *approved SQL role* simulation. Parent header
+   // is staged by disposable owner; poster only inserts the child. This is
+   // not a forged production session and does not grant anything to ozzyl_app.
+   // Explicitly fire the actual deferred mixed-partition constraint with no
+   // matching original RETURNED/RESTOCKED evidence in the same XID.
+   const badOriginalUnitIds=(await scope(admin,tx=>tx.query(
+    "SELECT id FROM electronics_serial_units WHERE shop_id=$1 AND serial_number=ANY($2::text[]) ORDER BY id",
+    [shop,badKeys]))).rows.map(x=>x.id);
+   assert.equal(badOriginalUnitIds.length,2);
+   const forgedPartition=randomUUID();
+   await assert.rejects(scope(admin,async tx=>{
+    await tx.query(`INSERT INTO invoice_order_partial_returns(
+      shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+      VALUES($1,$2,$3,$4,600,0,'Test-only approved-role incomplete mixed partition')`,
+      [shop,forgedPartition,invoice,owner]);
+    await tx.query('SET LOCAL ROLE ozzyl_g16_bill_poster');
+    await tx.query(`INSERT INTO invoice_order_partial_return_lines(
+      shop_id,partial_return_id,invoice_id,invoice_line_id,quantity,
+      unhanded_quantity,received_quantity,released_pieces,restocked_pieces,
+      credit_minor,inspected,restockable,damaged_unit_ids)
+      VALUES($1,$2,$3,$4,3,1,2,2,2,600,true,true,$5::uuid[])`,
+      [shop,forgedPartition,invoice,line,badOriginalUnitIds]);
+    await tx.query('SET CONSTRAINTS g16_partial_mixed_return_complete IMMEDIATE');
+   }),(e:any)=>e.code==='23514'&&
+     /SERIAL_PARTIAL_MIXED_INCOMPLETE/.test(String(e.message)));
+   assert.deepEqual(await mixedLedger(),beforeMixedLedger,
+     'Compromised approved-role incomplete same-XID mixed partition persisted');
+   console.log('A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS');
+
   for(const wrong of [{...item,damagedPackSerialNumbers:[badKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],goodKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],badKeys[0]]},{...item,damagedPackSerialNumbers:serials.slice(4,8)},{...item,damagedPackSerialNumbers:serials.slice(8,10)},{...item,intactSealsInspected:undefined},{...item,physicalPackIds:[boxes[0],boxes[2]]}]){
     const denied=await post(path,{...body,items:[wrong]});assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await facts(),before);assert.deepEqual(await mixedLedger(),beforeMixedLedger,'Rejected mixed partition mutated money/stock/custody/COGS/idempotency/audit');
   }
@@ -1520,6 +1549,28 @@ try{
    const afterRecoveryLedger=await mixedLedger();
     assert.equal((await post(ep,recovery)).statusCode,409);assert.deepEqual(await facts(),restored);
     assert.deepEqual(await mixedLedger(),afterRecoveryLedger,'Postcommit Nonstock replay changed original finance/custody/COGS/audit ledgers');
+    if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES'){
+     // Simulate losing the success response after COMMIT and recycling Fastify.
+     // The disposable PostgreSQL 18 DB stays alive; no financial row is reset.
+     const winningKey=recordedKeys.rows[0].idem_key;
+     await fastify!.close();
+     const {buildApp:buildRestartedApp}=await import('../src/app.js');
+     fastify=await buildRestartedApp();await fastify.ready();
+     const recovered=await post(ep,recovery,winningKey);
+     assert.equal(recovered.statusCode,200,recovered.body);
+     assert.equal(recovered.json().replayed,true);
+     assert.equal(recovered.json().eventId,restoredReply.json().eventId);
+     assert.equal(recovered.json().stockMovementId,restoredReply.json().stockMovementId);
+     assert.equal(recovered.json().recoveredCogsMinor,restoredReply.json().recoveredCogsMinor);
+     const losingKey=distinctKeys.find(x=>x!==winningKey)!;
+     const rejected=await post(ep,recovery,losingKey);
+     assert.equal(rejected.statusCode,409,rejected.body);
+     assert.equal(rejected.json().code,'G16_NONSTOCK_SALVAGE_ORIGINAL_EVIDENCE_REQUIRED');
+     assert.deepEqual(await mixedLedger(),afterRecoveryLedger,
+      'Postcommit Fastify recycle replay modified Finance/Stock/Serial/COGS/Audit');
+     assert.deepEqual(await facts(),restored);
+     console.log('A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS');
+    }
    const receipt=await scope(app,tx=>tx.query("SELECT m.delta_pieces::int delta,e.cost_minor::int cost,e.unknown_after::int unknown,ev.event_type,u.state,m.order_partial_return_id FROM stock_movements m JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id JOIN electronics_serial_events ev ON ev.shop_id=m.shop_id AND ev.id=m.nonstock_salvage_event_id JOIN electronics_serial_units u ON u.shop_id=ev.shop_id AND u.id=ev.unit_id WHERE m.shop_id=$1 AND m.id=$2",[shop,restoredReply.json().stockMovementId]));
    assert.deepEqual(receipt.rows,[{delta:1,cost:100,unknown:0,event_type:'NONSTOCK_SALVAGED',state:'AVAILABLE',order_partial_return_id:result.returnId}]);
    const ready=await get(nonstock+'?serialNumber='+encodeURIComponent(unit.serial_number));assert.deepEqual(ready.json().units,[]);

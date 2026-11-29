@@ -139,6 +139,15 @@ try{
     assert.match(output,/A00_PACK_EVENT_LINK_REAL_NONSTOCK_OPEN_PASS/);
    console.log('A00_PACK_EVENT_LINK_ORIGINAL_AUTHENTICATED_PASS');
   }
+  if(selected.includes('tracked same-line mixed whole packs and remaining reservation cancellation')){
+   assert.match(output,/A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS/);
+   console.log('A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS');
+   if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES' && selected.includes('tracked same-line mixed whole packs and remaining reservation cancellation')){
+    assert.match(output,/A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS/,
+     'Original Fastify/PG18 postcommit restart replay check did not execute');
+    console.log('A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS');
+   }
+  }
  const cases=output.split('\n').filter(x=>x.startsWith('AGENT_A_SEALED_PASS '));
  assert.equal(cases.length,selected.length);
  for(const label of selected)assert.ok(cases.some(x=>x.includes(label)),label);
