@@ -1395,6 +1395,22 @@ try{
     return out;
    });
    const beforeMixedLedger=await mixedLedger();
+   // The ordinary runtime login must not be able to impersonate the trusted
+   // NOLOGIN posting role or synthesize direct serial/partial evidence. This
+   // checks the *installed* PostgreSQL 18 ACL, not a source-text assertion.
+   const roleGraph=await scope(admin,tx=>tx.query(`SELECT
+     pg_has_role('ozzyl_app','ozzyl_g16_bill_poster','SET') can_set_poster,
+     has_table_privilege('ozzyl_app','invoice_order_partial_return_lines','INSERT') partial_insert,
+     has_table_privilege('ozzyl_app','electronics_serial_partial_return_units','INSERT') serial_evidence_insert,
+     has_table_privilege('ozzyl_app','electronics_serial_events','INSERT') serial_event_insert`));
+   assert.deepEqual(roleGraph.rows,[{can_set_poster:false,partial_insert:true,
+     serial_evidence_insert:false,serial_event_insert:true}],
+     'Runtime role has legacy direct INSERT grants, but no trusted role switch or partial serial evidence INSERT');
+   await assert.rejects(scope(app,tx=>tx.query('SET LOCAL ROLE ozzyl_g16_bill_poster')),
+    (e:any)=>e.code==='42501');
+   assert.deepEqual(await mixedLedger(),beforeMixedLedger,
+    'Denied ordinary app role escalation changed Finance/Stock/Serial/COGS/Audit');
+   console.log('A00_APP_CANNOT_ASSUME_APPROVED_WRITER_PASS');
    // A deliberately compromised *approved SQL role* simulation. Parent header
    // is staged by disposable owner; poster only inserts the child. This is
    // not a forged production session and does not grant anything to ozzyl_app.
@@ -1404,6 +1420,15 @@ try{
     "SELECT id FROM electronics_serial_units WHERE shop_id=$1 AND serial_number=ANY($2::text[]) ORDER BY id",
     [shop,badKeys]))).rows.map(x=>x.id);
    assert.equal(badOriginalUnitIds.length,2);
+   // Even with the broader historical event-table INSERT grant, an original
+   // partial-return event must originate in the trusted same-XID Serial writer.
+   await assert.rejects(scope(app,tx=>tx.query(`INSERT INTO public.electronics_serial_events
+     (shop_id,unit_id,event_type,invoice_line_id,actor_user_id,order_partial_return_id,note)
+     VALUES($1,$2,'RETURNED',$3,$4,$5,'Denied direct partial Serial event')`,
+     [shop,badOriginalUnitIds[0],line,owner,randomUUID()])),
+    (e:any)=>e.code==='42501'&&/SERIAL_PARTIAL_RETURN_EVENT_UNPROVEN/.test(String(e.message)));
+   assert.deepEqual(await mixedLedger(),beforeMixedLedger,
+    'Denied direct raw Serial RETURNED event modified original money/stock/custody/audit');
    const forgedPartition=randomUUID();
    await assert.rejects(scope(admin,async tx=>{
     await tx.query(`INSERT INTO invoice_order_partial_returns(

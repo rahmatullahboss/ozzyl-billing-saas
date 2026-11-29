@@ -142,6 +142,9 @@ try{
   if(selected.includes('tracked same-line mixed whole packs and remaining reservation cancellation')){
    assert.match(output,/A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS/);
    console.log('A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS');
+    assert.match(output,/A00_APP_CANNOT_ASSUME_APPROVED_WRITER_PASS/,
+     'Original PG18 approved writer role and raw serial evidence ACL proof missing');
+    console.log('A00_APP_CANNOT_ASSUME_APPROVED_WRITER_PASS');
    if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES'){
     assert.match(output,/A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS/,
      'Original Fastify/PG18 postcommit restart replay check did not execute');
