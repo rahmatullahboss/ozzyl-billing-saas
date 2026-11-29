@@ -28,6 +28,26 @@ const facts=()=>scope(admin,async tx=>(await tx.query(`SELECT
  (SELECT count(*)::int FROM pharmacy_batch_events WHERE shop_id=$1) events`,[shop,product,locA,locB])).rows[0]);
 try{
  const check=await admin.query("SELECT current_database() db,(SELECT count(*)::int FROM schema_migrations) ledger,current_setting('server_version_num')::int version");assert.equal(check.rows[0].db,'g16qa');assert.equal(check.rows[0].ledger,87);assert.equal(Math.floor(check.rows[0].version/10000),18);
+  if(process.env.A00_PG247_PHARMACY_RETURN_REPAIR_QA==='YES'){
+   assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+   assert.equal(check.rows[0].ledger,232,'Review-only Pharmacy successor requires 232 predecessor');
+   assert.equal(process.env.AGENT4_PHARMACY_REAL_BROWSER_QA,'YES');
+   const proposal=await readFile(new URL('../sql/review/a00_pg247_pharmacy_original_return_after_refund_236_UNNUMBERED.sql',import.meta.url),'utf8');
+   await admin.query('BEGIN');
+   try{await admin.query(proposal);await admin.query('COMMIT');}
+   catch(e){await admin.query('ROLLBACK');throw e;}
+   const patched=(await admin.query(`SELECT p.prosecdef AS definer,
+    p.proowner::regrole::text AS owner,
+    has_function_privilege('ozzyl_app',p.oid,'EXECUTE') AS app_exec,
+    (pg_get_functiondef(p.oid) LIKE '%PHARMACY_G16_RETURN_ORIGINAL_HANDOVER_REQUIRED%') AS original_signed_batch,
+    (pg_get_functiondef(p.oid) LIKE '%SERIAL_PARTIAL_MIXED_PARTITION_INVALID%') AS other_serial_preserved,
+    (SELECT count(*)::int FROM schema_migrations) AS ledger
+    FROM pg_proc p WHERE p.oid='public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)'::regprocedure`)).rows[0];
+   assert.deepEqual(patched,{definer:true,owner:'ozzyl_g16_bill_poster',
+    app_exec:true,original_signed_batch:true,other_serial_preserved:true,ledger:232},
+    'QA-only forward fix must retain original app restricted writer and pinned 232 migration ledger');
+   console.log('A00_PG247_DISPOSABLE_PHARMACY_RETURN_AFTER_236_SOURCE_PATCH_APPLIED');
+  }
  if(process.env.AGENT_C_PHARMACY_LOSS_QA==='YES'){
    assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
    const marker=await admin.query("SELECT to_regprocedure('public.g16_pharmacy_loss_admitted()') IS NOT NULL AS ready");

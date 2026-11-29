@@ -34,6 +34,18 @@ export async function runOriginalPharmacyBrowserQa(x:{
           // creates the tracked original order. Do not substitute a browser fetch.
           await page.goto('http://127.0.0.1:'+port+'/app/billing',{waitUntil:'domcontentloaded'});
           const source=page.locator('select[aria-label="Sale location"]');
+          if(process.env.A00_232_PHARMACY_REAL_REACT_QA==='YES'){
+           try{await source.waitFor({state:'visible',timeout:25000});}
+           catch(error){
+            console.log('A00_232_PHARMACY_REAL_REACT_MISSING_SOURCE_DEBUG',JSON.stringify({
+             url:page.url(),
+             body:(await page.locator('body').innerText().catch(()=>'' )).slice(0,1900),
+             alerts:await page.locator('[role=alert]').allInnerTexts().catch(()=>[]),
+             pageErrors:errors.slice(0,8)
+            }));
+            throw error;
+           }
+          }
           await source.waitFor({state:'visible',timeout:25000});
           await source.locator('option[value="'+x.locA+'"]').waitFor({state:'attached',timeout:25000});
           await source.selectOption(x.locA);

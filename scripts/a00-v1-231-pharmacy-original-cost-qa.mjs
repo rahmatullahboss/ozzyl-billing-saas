@@ -61,6 +61,9 @@ let adapted=String.raw`
  ];
  for(const phrase of required)assert.ok(passes.some(x=>x.includes(phrase)),'Missing original source-owned QA '+phrase);
  assert.match(output,/PHARMACY_LOCATION_SUMMARY 8\/8 PASS/);
+  if(process.env.A00_PG247_PHARMACY_RETURN_REPAIR_QA==='YES')
+   assert.match(output,/A00_PG247_DISPOSABLE_PHARMACY_RETURN_AFTER_236_SOURCE_PATCH_APPLIED/,
+    'Original 232 authenticated fixture must apply exact post-236 Pharmacy successor before React checkout');
  if(process.env.A00_GRN_ORIGINAL_PO_COGS_READ_QA==='YES'){
   assert.match(output,/A00_ORIGINAL_GRN_PO_HISTORICAL_PHYSICAL_COST_PARITY_PASS/,
    'Original authenticated historical/physical COGS reader fail-closed receipt missing');
