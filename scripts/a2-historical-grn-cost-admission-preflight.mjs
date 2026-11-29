@@ -31,7 +31,24 @@ export function historicalGrnCostScanSql(schema='public'){
         OR l.received_base_units IS NULL OR l.received_base_units<=0))
        AS "invalidOriginalAcquisitionEvidence",
    (SELECT count(*)::int FROM source_duplicates)
-       AS "duplicatedOriginalGrnSources"`;
+       AS "duplicatedOriginalGrnSources",
+   (SELECT count(*)::int FROM ${t('cogs_stock_events')} e
+     JOIN ${t('pharmacy_product_controls')} pc
+       ON pc.shop_id=e.shop_id AND pc.product_id=e.product_id
+     WHERE e.kind IN ('SALE','DAMAGE','SUPPLIER_RETURN')
+       AND e.cost_minor IS NULL) AS "unknownPharmacyRecognizedCogs",
+   (SELECT count(*)::int FROM ${t('cogs_product_valuations')} v
+     JOIN ${t('pharmacy_product_controls')} pc
+       ON pc.shop_id=v.shop_id AND pc.product_id=v.product_id
+     WHERE v.unknown_base>0) AS "unreconciledPharmacyOpeningBase",
+   (SELECT count(*)::int FROM ${t('cogs_stock_events')} e
+     JOIN ${t('pharmacy_product_controls')} pc
+       ON pc.shop_id=e.shop_id AND pc.product_id=e.product_id
+     LEFT JOIN ${t('purchase_receipt_lines')} l
+       ON l.shop_id=e.shop_id AND l.id=e.source_purchase_receipt_line_id
+     WHERE e.kind='PURCHASE' AND
+      (l.id IS NULL OR l.product_id IS DISTINCT FROM e.product_id))
+      AS "pharmacyPurchaseCogsWithoutOriginalGrn"`;
 }
 export async function historicalGrnCostCounts(client,schema='public'){
  const x=(await client.query(historicalGrnCostScanSql(schema))).rows;
@@ -53,6 +70,14 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
  await client.query(`CREATE TEMP TABLE purchase_receipt_lines AS
   SELECT shop_id,id,product_id,received_cost_minor,received_base_units
    FROM public.purchase_receipt_lines WHERE FALSE`);
+ await client.query(`CREATE TEMP TABLE pharmacy_product_controls AS
+  SELECT shop_id,product_id FROM public.pharmacy_product_controls WHERE FALSE`);
+ await client.query(`CREATE TEMP TABLE cogs_stock_events AS
+  SELECT shop_id,product_id,kind,cost_minor,unknown_reason,
+   source_purchase_receipt_line_id
+  FROM public.cogs_stock_events WHERE FALSE`);
+ await client.query(`CREATE TEMP TABLE cogs_product_valuations AS
+  SELECT shop_id,product_id,unknown_base FROM public.cogs_product_valuations WHERE FALSE`);
  const uuid=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
  const [shop,product,grn,batch]=[201,202,203,204].map(uuid);
  await client.query(`INSERT INTO pg_temp.purchase_receipt_lines(
@@ -62,6 +87,13 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
    shop_id,id,product_id,purchase_receipt_line_id,
    saleable_pieces,quarantined_pieces)
    VALUES($1,$2,$3,$4,5,0)`,[shop,batch,product,grn]);
+  await client.query('INSERT INTO pg_temp.pharmacy_product_controls(shop_id,product_id) VALUES($1,$2)',[shop,product]);
+  await client.query('INSERT INTO pg_temp.cogs_product_valuations(shop_id,product_id,unknown_base) VALUES($1,$2,0)',[shop,product]);
+  // PURCHASE is an asset entry rather than recognized sale COGS; its exact
+  // original receipt provenance must still be verifiable.
+  await client.query(`INSERT INTO pg_temp.cogs_stock_events(
+   shop_id,product_id,kind,cost_minor,unknown_reason,source_purchase_receipt_line_id)
+   VALUES($1,$2,'PURCHASE',NULL,'NON_SALE_PURCHASE_ASSET',$3)`,[shop,product,grn]);
  assertHistoricalGrnCostReady(await historicalGrnCostCounts(client,'pg_temp'));
  const attacks=[
   {sql:'UPDATE pg_temp.pharmacy_batches SET purchase_receipt_line_id=NULL WHERE id=$1',
@@ -75,7 +107,15 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
   {sql:`INSERT INTO pg_temp.pharmacy_batches(
     shop_id,id,product_id,purchase_receipt_line_id,
     saleable_pieces,quarantined_pieces) VALUES($1,$2,$3,$4,1,0)`,
-   args:[shop,uuid(206),product,grn],code:'duplicatedOriginalGrnSources'}
+   args:[shop,uuid(206),product,grn],code:'duplicatedOriginalGrnSources'},
+  {sql:`INSERT INTO pg_temp.cogs_stock_events(
+    shop_id,product_id,kind,cost_minor,unknown_reason,source_purchase_receipt_line_id)
+    VALUES($1,$2,'SALE',NULL,'MISSING_COST_EVIDENCE',NULL)`,
+   args:[shop,product],code:'unknownPharmacyRecognizedCogs'},
+  {sql:'UPDATE pg_temp.cogs_product_valuations SET unknown_base=1 WHERE shop_id=$1 AND product_id=$2',
+   args:[shop,product],code:'unreconciledPharmacyOpeningBase'},
+  {sql:"UPDATE pg_temp.cogs_stock_events SET source_purchase_receipt_line_id=NULL WHERE shop_id=$1 AND kind='PURCHASE'",
+   args:[shop],code:'pharmacyPurchaseCogsWithoutOriginalGrn'}
  ];
  for(const attack of attacks){
   await client.query('BEGIN');

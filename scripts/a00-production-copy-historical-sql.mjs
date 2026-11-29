@@ -12,7 +12,9 @@ const expected={
  pack:['incompleteSealedBoxes','incompleteSealedCartons','missingOriginalMembers',
   'duplicateOriginalMembers','wrongBoxProvenance'],
  grn:['activeBatchesWithoutOriginalGrn','inactiveLegacyLotsWithoutOriginalGrn',
-  'invalidOriginalAcquisitionEvidence','duplicatedOriginalGrnSources']
+  'invalidOriginalAcquisitionEvidence','duplicatedOriginalGrnSources',
+   'unknownPharmacyRecognizedCogs','unreconciledPharmacyOpeningBase',
+   'pharmacyPurchaseCogsWithoutOriginalGrn']
 };
 const mode=process.argv[2];
 if(mode==='--sql'){
