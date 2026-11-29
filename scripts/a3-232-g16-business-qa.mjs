@@ -1,0 +1,91 @@
+/**
+ * A3 test-only adapter for source-owned authenticated G16 cases on the
+ * reviewed 232-file proposal. It never changes SQL, API writers, permissions,
+ * stock policy, or the canonical 231 QA scripts.
+ *
+ * Usage: NODE_ENV=test node scripts/a3-232-g16-business-qa.mjs <mode>
+ */
+import assert from 'node:assert/strict';
+import {randomBytes} from 'node:crypto';
+import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
+import {join,resolve} from 'node:path';
+import {spawnSync} from 'node:child_process';
+
+assert.equal(process.env.NODE_ENV,'test');
+assert.ok(!process.env.GITHUB_ACTIONS);
+for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE']){
+ assert.ok(!process.env[name],'A3: refusing external database target: '+name);
+}
+const modes=Object.freeze({
+ 'serial-partial':{
+  source:'a00-v1-231-g16-exact-serial-partial-qa.mjs',
+  env:'A00_G16_232_EXACT_SERIAL_PARTIAL_QA',
+  marker:'A00_G16_232_ORIGINAL_EXACT_SERIAL_PARTIAL_REPEATED_REFUND_PASS',
+  count:14
+ },
+ 'paid-partial':{
+  source:'a00-v1-231-g16-partial-returns-qa.mjs',
+  env:'A00_G16_232_PAID_MIXED_PARTIAL_QA',
+  marker:'A00_G16_232_ORIGINAL_TRACKED_PAID_PARTIAL_PHYSICAL_COGS_PASS',
+  count:3
+ },
+ 'nonstock-disposal':{
+  source:'a00-v1-231-g16-nonstock-disposal-qa.mjs',
+  env:'A00_G16_232_NONSTOCK_DISPOSAL_QA',
+  marker:'A00_G16_232_ORIGINAL_NONSTOCK_DISPOSAL_PASS',count:14
+ },
+ 'immediate-mixed':{
+  source:'a00-v1-231-g16-immediate-mixed-salvage-qa.mjs',
+  env:'A00_G16_232_IMMEDIATE_MIXED_SALVAGE_QA',
+  marker:'A00_G16_232_ORIGINAL_IMMEDIATE_MIXED_NONSTOCK_SALVAGE_PASS',count:3
+ },
+ 'tracked-mixed':{
+  source:'a00-v1-231-g16-tracked-mixed-nonstock-qa.mjs',
+  env:'A00_G16_232_TRACKED_MIXED_NONSTOCK_QA',
+  marker:'A00_G16_232_ORIGINAL_TRACKED_MIXED_NONSTOCK_PASS',count:3
+ },
+ 'sealed-transfer':{
+  source:'a00-v1-231-g16-sealed-transfer-qa.mjs',
+  env:'A00_G16_232_SEALED_TRANSFER_QA',
+  marker:'A00_G16_232_ORIGINAL_SEALED_CARTON_TRANSFER_AND_RETURN_PASS',
+  count:3
+ }
+});
+const mode=process.argv[2];
+assert.ok(Object.hasOwn(modes,mode),'A3 mode must be serial-partial, paid-partial, or sealed-transfer');
+const task=modes[mode];
+const root=resolve(new URL('..',import.meta.url).pathname);
+const base=readFileSync(join(root,'scripts',task.source),'utf8');
+const once=(text,needle,replacement)=>{
+ assert.equal(text.split(needle).length,2,'A3 source-owned test contract drift: '+needle);
+ return text.replace(needle,replacement);
+};
+let adapted=base.replaceAll('231','232');
+adapted=once(adapted,'scripts/a00-g11-g16-232-review-package.mjs','scripts/a00-g11-owner-232-review-package.mjs');
+adapted=once(adapted,'assert.equal(manifest.forward.length,144);','assert.equal(manifest.forward.length,145);');
+const temp=join(root,'scripts','.a3-232-'+mode+'-'+randomBytes(6).toString('hex')+'.mjs');
+try{
+ writeFileSync(temp,adapted,{flag:'wx'});
+ const run=spawnSync(process.execPath,[temp],{
+  cwd:root,
+  env:{...process.env,NODE_ENV:'test',[task.env]:'YES'},
+  encoding:'utf8',timeout:110000,maxBuffer:18*1024*1024
+ });
+ const output=(run.stdout||'')+'\n'+(run.stderr||'');
+ for(const line of output.split('\n').filter(x=>/PASS|FAIL|Error|AssertionError/.test(x)).slice(-50)){
+  console.log(line.slice(0,2400));
+ }
+ assert.equal(run.status,0,'A3 232 '+mode+' failed: '+output.slice(-16000));
+ assert.ok(output.includes(task.marker),'A3 verified receipt absent: '+task.marker);
+ assert.ok(output.includes('"originalAuthenticatedCases":'+task.count)||
+           (mode==='paid-partial'&&output.includes('"actualG16Cases":3')),
+           'Source-owned original case count absent');
+ assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
+ assert.doesNotMatch(output,/GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED/);
+ console.log('A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS');
+}catch(error){
+ process.exitCode=1;
+ console.error('A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_FAIL '+String(error));
+}finally{
+ try{unlinkSync(temp)}catch{}
+}
