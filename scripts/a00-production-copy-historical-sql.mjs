@@ -12,7 +12,7 @@ const expected={
  pack:['incompleteSealedBoxes','incompleteSealedCartons','missingOriginalMembers',
   'duplicateOriginalMembers','wrongBoxProvenance','wrongPackLastEventProvenance'],
  grn:['activeBatchesWithoutOriginalGrn','inactiveLegacyLotsWithoutOriginalGrn',
-  'invalidOriginalAcquisitionEvidence','duplicatedOriginalGrnSources',
+  'invalidOriginalAcquisitionEvidence','invalidOriginalPoLineage','duplicatedOriginalGrnSources',
    'unknownPharmacyRecognizedCogs','unreconciledPharmacyOpeningBase',
    'pharmacyPurchaseCogsWithoutOriginalGrn','pharmacyPurchaseSidecarMalformed']
 };

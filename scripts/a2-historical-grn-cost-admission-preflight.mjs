@@ -30,6 +30,20 @@ export function historicalGrnCostScanSql(schema='public'){
         OR l.received_cost_minor IS NULL OR l.received_cost_minor<0
         OR l.received_base_units IS NULL OR l.received_base_units<=0))
        AS "invalidOriginalAcquisitionEvidence",
+   -- Original GRN pack factor and unit cost must agree with its source PO,
+   -- never current WAC or a subsequently mutated source contract.
+   (SELECT count(*)::int FROM ${t('pharmacy_batches')} b
+     JOIN ${t('purchase_receipt_lines')} l
+       ON l.shop_id=b.shop_id AND l.id=b.purchase_receipt_line_id
+     LEFT JOIN ${t('purchase_order_lines')} pol
+       ON pol.shop_id=l.shop_id AND pol.id=l.purchase_order_line_id
+        AND pol.purchase_order_id=l.order_id
+     WHERE b.purchase_receipt_line_id IS NOT NULL AND
+       (pol.id IS NULL OR pol.product_id IS DISTINCT FROM l.product_id
+        OR l.product_id IS DISTINCT FROM b.product_id
+        OR l.received_pack_quantity*pol.base_units_per_pack IS DISTINCT FROM l.received_base_units
+        OR l.received_cost_minor IS DISTINCT FROM ROUND(l.received_pack_quantity*pol.unit_cost_minor)))
+       AS "invalidOriginalPoLineage",
    (SELECT count(*)::int FROM source_duplicates)
        AS "duplicatedOriginalGrnSources",
    (SELECT count(*)::int FROM ${t('cogs_stock_events')} e
@@ -75,8 +89,12 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
    saleable_pieces,quarantined_pieces
    FROM public.pharmacy_batches WHERE FALSE`);
  await client.query(`CREATE TEMP TABLE purchase_receipt_lines AS
-  SELECT shop_id,id,product_id,received_cost_minor,received_base_units
+  SELECT shop_id,id,order_id,purchase_order_line_id,product_id,received_pack_quantity,
+   received_cost_minor,received_base_units
    FROM public.purchase_receipt_lines WHERE FALSE`);
+ await client.query(`CREATE TEMP TABLE purchase_order_lines AS
+  SELECT shop_id,id,purchase_order_id,product_id,base_units_per_pack,unit_cost_minor
+   FROM public.purchase_order_lines WHERE FALSE`);
  await client.query(`CREATE TEMP TABLE pharmacy_product_controls AS
   SELECT shop_id,product_id FROM public.pharmacy_product_controls WHERE FALSE`);
  await client.query(`CREATE TEMP TABLE cogs_stock_events AS
@@ -86,10 +104,14 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
  await client.query(`CREATE TEMP TABLE cogs_product_valuations AS
   SELECT shop_id,product_id,unknown_base FROM public.cogs_product_valuations WHERE FALSE`);
  const uuid=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
- const [shop,product,grn,batch]=[201,202,203,204].map(uuid);
+ const [shop,product,grn,batch,order,po]=[201,202,203,204,207,208].map(uuid);
+ await client.query(`INSERT INTO pg_temp.purchase_order_lines(
+  shop_id,id,purchase_order_id,product_id,base_units_per_pack,unit_cost_minor)
+  VALUES($1,$2,$3,$4,1,100)`,[shop,po,order,product]);
  await client.query(`INSERT INTO pg_temp.purchase_receipt_lines(
-  shop_id,id,product_id,received_cost_minor,received_base_units)
-  VALUES($1,$2,$3,500,5)`,[shop,grn,product]);
+  shop_id,id,order_id,purchase_order_line_id,product_id,received_pack_quantity,
+  received_cost_minor,received_base_units)
+  VALUES($1,$2,$3,$4,$5,5,500,5)`,[shop,grn,order,po,product]);
  await client.query(`INSERT INTO pg_temp.pharmacy_batches(
    shop_id,id,product_id,purchase_receipt_line_id,
    saleable_pieces,quarantined_pieces)
@@ -111,6 +133,10 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
    args:[grn],code:'invalidOriginalAcquisitionEvidence'},
   {sql:'UPDATE pg_temp.purchase_receipt_lines SET product_id=$2 WHERE id=$1',
    args:[grn,uuid(205)],code:'invalidOriginalAcquisitionEvidence'},
+  {sql:'UPDATE pg_temp.purchase_order_lines SET base_units_per_pack=2 WHERE id=$1',
+   args:[po],code:'invalidOriginalPoLineage'},
+  {sql:'UPDATE pg_temp.purchase_order_lines SET unit_cost_minor=101 WHERE id=$1',
+   args:[po],code:'invalidOriginalPoLineage'},
   {sql:`INSERT INTO pg_temp.pharmacy_batches(
     shop_id,id,product_id,purchase_receipt_line_id,
     saleable_pieces,quarantined_pieces) VALUES($1,$2,$3,$4,1,0)`,
