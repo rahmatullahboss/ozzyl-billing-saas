@@ -1,118 +1,168 @@
 /**
- * Run the ORIGINAL R04 authenticated Analytics/RLS regression on an isolated,
- * disposable, localhost-only PostgreSQL 18 Docker fixture. No customer DB,
- * network QA runner, remote CI, credential export, or Production mutation.
+ * A00 original R04 analytics regression — isolated PostgreSQL 18 + Node.
  *
- * NODE_ENV=test A00_R04_LOCAL_PG18=YES \
+ * NODE_ENV=test A00_R04_LOCAL_PG18=YES
  *   node scripts/a00-r04-analytics-local-pg18-qa.mjs
+ *
+ * Original tests/retail-analytics.test.ts is not altered. It requires the
+ * exact PostgreSQL endpoint 127.0.0.1:55492 and the ozzyl_owner / ozzyl_app
+ * logins. This harness uses TWO disposable, individually labeled Docker
+ * containers in one private network namespace and starts PostgreSQL on
+ * 55492 *inside* that namespace. It publishes NO host ports, so the test does
+ * not conflict with a host 55492 listener or inherited TIME_WAIT sockets.
+ * No CI runners, Production DB, real customer data or persistent Docker data.
  */
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {createServer} from 'node:net';
+import {realpathSync} from 'node:fs';
 
-assert.equal(process.env.NODE_ENV,'test','Local R04 requires NODE_ENV=test');
-assert.equal(process.env.A00_R04_LOCAL_PG18,'YES','Explicit local R04 opt-in required');
-assert.ok(!process.env.GITHUB_ACTIONS,'Remote GitHub Actions QA forbidden');
+assert.equal(process.env.NODE_ENV,'test','R04 requires NODE_ENV=test');
+assert.equal(process.env.A00_R04_LOCAL_PG18,'YES','R04 requires explicit local opt-in');
+assert.ok(!process.env.GITHUB_ACTIONS,'GitHub Actions QA forbidden');
+assert.ok(!process.env.DATABASE_URL&&!process.env.DATABASE_OWNER_URL,
+ 'Do not inherit any existing database URLs in isolated R04 QA');
 
-const name='ozzyl-a00-r04-'+randomBytes(6).toString('hex');
-const port=55492;
-const label='a00-r04-original-analytics';
-let started=false,clean=false;
-let originalPassed=false;
-function call(bin,args,timeout=25000,env=process.env){
- const r=spawnSync(bin,args,{encoding:'utf8',env,timeout,maxBuffer:4*1024*1024});
- return {exit:r.status,error:r.error?.code??null,
-  stdout:r.stdout??'',stderr:r.stderr??''};
-}
-function required(bin,args,timeout=25000){
- const r=call(bin,args,timeout);
- if(r.exit!==0||r.error)
-  throw Error('R04_'+bin+'_'+args[0]+'_FAILED_'+(r.error??r.exit)+
-   '_'+r.stderr.slice(0,140));
- return r.stdout.trim();
-}
-async function assertPortFree(){
- await new Promise((resolve,reject)=>{
-  const s=createServer();
-  s.once('error',reject);
-  s.listen(port,'127.0.0.1',()=>s.close(resolve));
+const nonce=randomBytes(6).toString('hex');
+const pgName='ozzyl-a00-r04-pg-'+nonce;
+const nodeName='ozzyl-a00-r04-node-'+nonce;
+const pgLabel='a00-r04-local-pg18-original';
+const nodeLabel='a00-r04-local-node-original';
+const innerPort=55492;
+const report={
+  status:'A00_R04_ORIGINAL_PG18_HOLD',
+  exactSha:null,
+  originalTestPassed:false,
+  postgresRemoved:false,
+  nodeRemoved:false,
+  hostPortsPublished:false,
+  productionModified:false,
+  remoteCiUsed:false
+};
+let pgStarted=false,nodeLaunchAttempted=false;
+const run=(program,args,timeout=20000)=> {
+ const r=spawnSync(program,args,{
+  cwd:process.cwd(),encoding:'utf8',timeout,maxBuffer:6*1024*1024
  });
-}
-try{
- await assertPortFree();
- assert.match(required('docker',['image','inspect','--format',
-  '{{.Id}}','postgres:18']),/^sha256:/);
- const sha=required('git',['rev-parse','HEAD']);
- assert.match(sha,/^[a-f0-9]{40}$/);
+ return {status:r.status,error:r.error?.code??null,
+  stdout:r.stdout??'',stderr:r.stderr??''};
+};
+const required=(program,args,timeout=20000)=>{
+ const r=run(program,args,timeout);
+ if(r.status!==0||r.error)throw Error(
+  'R04_'+program+'_'+args[0]+'_FAILED_'+(r.error??r.status)+
+  '_'+r.stderr.slice(-220));
+ return r.stdout.trim();
+};
+const inspectedLabel=(name)=>{
+ const r=run('docker',['inspect','--format',
+  '{{index .Config.Labels "ozzyl.qa"}}',name]);
+ return r.status===0?r.stdout.trim():null;
+};
+const cleanup=(name,label)=>{
+ const found=inspectedLabel(name);
+ if(found===null)return true;
+ assert.equal(found,label,'Refuse to remove a non-owned container');
+ required('docker',['rm','-f',name]);
+ return true;
+};
+try {
+ const source=required('git',['rev-parse','HEAD']);
+ assert.match(source,/^[a-f0-9]{40}$/);
+ report.exactSha=source;
  if(process.env.A00_R04_EXPECTED_SHA)
-  assert.equal(sha,process.env.A00_R04_EXPECTED_SHA);
- required('docker',['run','--rm','-d','--pull=never','--name',name,
-  '--label','ozzyl.qa='+label,
-  '--publish','127.0.0.1:55492:5432',
+  assert.equal(source,process.env.A00_R04_EXPECTED_SHA);
+ for(const image of ['postgres:18','node:22-bookworm-slim'])
+  assert.match(required('docker',['image','inspect','--format',
+   '{{.Id}}',image]),/^sha256:/,'Requires cached local QA image: '+image);
+
+ // PostgreSQL listens on 55492 INSIDE its own isolated network namespace.
+ // No -p/--publish and no attached user-defined network.
+ required('docker',['run','--rm','-d','--pull=never',
+  '--name',pgName,'--label','ozzyl.qa='+pgLabel,
+  '--network','none',
   '--tmpfs','/var/lib/postgresql:rw,size=1536m',
   '-e','POSTGRES_DB=postgres',
   '-e','POSTGRES_USER=ozzyl_owner',
-  '-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18']);
- started=true;
- assert.equal(required('docker',['inspect','--format',
-  '{{index .Config.Labels "ozzyl.qa"}}',name]),label);
- assert.equal(required('docker',['port',name,'5432/tcp']),
-  '127.0.0.1:55492');
- let ready=false;
- for(let i=0;i<90;i++){
-  const r=call('docker',['exec',name,'pg_isready',
-   '-U','ozzyl_owner','-d','postgres'],2000);
-  if(r.exit===0){ready=true;break;}
-  await new Promise(resolve=>setTimeout(resolve,150));
- }
- assert.ok(ready,'Disposable PostgreSQL 18 was not ready');
- // pg_isready can briefly succeed against the image's initial bootstrap
- // server, which then shuts down before the final PostgreSQL process starts.
- let finalStart=false;
- for(let i=0;i<100;i++){
-  const logs=call('docker',['logs','--tail','140',name],3000);
+  '-e','POSTGRES_HOST_AUTH_METHOD=trust',
+  'postgres:18','-c','port='+innerPort]);
+ pgStarted=true;
+ assert.equal(inspectedLabel(pgName),pgLabel);
+ const inspect=required('docker',['inspect','--format',
+  '{{json .HostConfig.PortBindings}}',pgName]);
+ assert.ok(inspect==='{}'||inspect==='null',
+  'Disposable PG must have no host port binding');
+ let finalStartup=false;
+ for(let i=0;i<120;i++){
+  const logs=run('docker',['logs','--tail','160',pgName],2200);
   const output=logs.stdout+'\n'+logs.stderr;
-  if(logs.exit===0&&output.includes('PostgreSQL init process complete; ready for start up.')&&
+  if(logs.status===0 &&
+   output.includes('PostgreSQL init process complete; ready for start up.') &&
    output.split('database system is ready to accept connections').length>=3){
-   finalStart=true;break;
+    const ready=run('docker',['exec',pgName,'pg_isready','-h','127.0.0.1',
+     '-p',String(innerPort),'-U','ozzyl_owner','-d','postgres'],2200);
+    if(ready.status===0){finalStartup=true;break;}
   }
-  await new Promise(resolve=>setTimeout(resolve,150));
+  await new Promise(resolve=>setTimeout(resolve,160));
  }
- assert.ok(finalStart,'PostgreSQL 18 final startup after init was not observed');
- required('docker',['exec',name,'psql','-U','ozzyl_owner',
-  '-d','postgres','-c','CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS']);
- const env={...process.env,
-  NODE_ENV:'test',
-  DATABASE_OWNER_URL:'postgres://ozzyl_owner@127.0.0.1:55492/postgres',
-  DATABASE_URL:'postgres://ozzyl_app@127.0.0.1:55492/postgres',
-  APP_ORIGIN:'http://127.0.0.1:5175',
-  EMAIL_PROVIDER:'smtp',
-  SMTP_URL:'smtp://127.0.0.1:55494',
-  SMTP_FROM:'Local R04 QA <qa@example.invalid>'};
- const test=call('node',['--import','tsx','--test',
-  '--test-concurrency=1','tests/retail-analytics.test.ts'],90000,env);
- console.log(test.stdout.slice(-13000));
- if(test.exit!==0||test.error)
-  throw Error('ORIGINAL_R04_TEST_FAILED_'+(test.error??test.exit)+
-   '_'+test.stderr.slice(-700));
- originalPassed=true;
- console.log('A00_R04_ORIGINAL_ANALYTICS_LOCAL_PG18_PASS '+sha);
+ assert.ok(finalStartup,'PostgreSQL 18 final startup not observed');
+ required('docker',['exec',pgName,'psql','-h','127.0.0.1',
+  '-p',String(innerPort),'-U','ozzyl_owner','-d','postgres',
+  '-c','CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS']);
+
+ const root=process.cwd();
+ // Local POS worktrees may intentionally share an existing node_modules via
+ // a symlink outside the task checkout. Bind it READ-ONLY at its exact path.
+ // Never rewrite the symlink or copy another agent's dependencies.
+ const modules=realpathSync(root+'/node_modules');
+ assert.ok(modules.startsWith('/data/pos/')&&modules.endsWith('/node_modules'),
+  'Refuse a dependency mount outside the authorized POS workspace');
+ // This intentionally runs the unchanged *original* test with the same
+ // localhost:55492 guard; host-namespace port 55492 is irrelevant.
+ const args=[
+  'run','--rm','--pull=never','--name',nodeName,
+  '--label','ozzyl.qa='+nodeLabel,
+  '--network','container:'+pgName,
+  '--mount','type=bind,src='+root+',dst='+root+',readonly',
+  '--mount','type=bind,src='+modules+',dst='+modules+',readonly',
+  '--workdir',root,
+  '--user',String(process.getuid?.()??1000)+':'+String(process.getgid?.()??1000),
+  '-e','NODE_ENV=test',
+  '-e','DATABASE_OWNER_URL=postgres://ozzyl_owner@127.0.0.1:55492/postgres',
+  '-e','DATABASE_URL=postgres://ozzyl_app@127.0.0.1:55492/postgres',
+  '-e','APP_ORIGIN=http://127.0.0.1:5175',
+  '-e','EMAIL_PROVIDER=smtp',
+  '-e','SMTP_URL=smtp://127.0.0.1:55494',
+  '-e','SMTP_FROM=Local R04 QA <qa@example.invalid>',
+  'node:22-bookworm-slim','node','--import','tsx',
+  '--test','--test-concurrency=1','tests/retail-analytics.test.ts'
+ ];
+ nodeLaunchAttempted=true;
+ const child=run('docker',args,102000);
+ const output=(child.stdout+'\n'+child.stderr).slice(-15000);
+ console.log(output);
+ if(child.error||child.status!==0)
+  throw Error('ORIGINAL_R04_TEST_FAILED_'+(child.error??child.status));
+ assert.match(child.stdout,/\bpass 1\b/);
+ assert.match(child.stdout,/\bfail 0\b/);
+ assert.doesNotMatch(child.stdout,/\bskipped 1\b/);
+ report.originalTestPassed=true;
+ report.status='A00_R04_ORIGINAL_PG18_NAMESPACE_ISOLATED_PASS';
+ console.log('A00_R04_ORIGINAL_PG18_NAMESPACE_ISOLATED_PASS '+source);
 }catch(error){
- console.error('A00_R04_LOCAL_PG18_HOLD '+String(error?.message??error).slice(0,280));
+ report.error=String(error?.message??error).slice(0,280);
  process.exitCode=1;
 }finally{
- if(started){
-  try{
-   assert.equal(required('docker',['inspect','--format',
-    '{{index .Config.Labels "ozzyl.qa"}}',name]),label);
-   required('docker',['rm','-f',name]);
-   clean=true;
-  }catch(error){
-   console.error('A00_R04_QA_CLEANUP_FAILED '+String(error?.message??error));
-   process.exitCode=1;
-  }
+ // Remove ONLY these two individually labeled disposable containers.
+ if(nodeLaunchAttempted){
+  try{report.nodeRemoved=cleanup(nodeName,nodeLabel);}
+  catch(error){report.nodeCleanupError=String(error?.message??error);
+   process.exitCode=1;}
  }
- console.log(JSON.stringify({originalPassed,disposableContainerRemoved:clean,
-  productionChanged:false,remoteCi:false}));
+ if(pgStarted){
+  try{report.postgresRemoved=cleanup(pgName,pgLabel);}
+  catch(error){report.pgCleanupError=String(error?.message??error);
+   process.exitCode=1;}
+ }
+ console.log(JSON.stringify(report));
 }

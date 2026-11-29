@@ -244,6 +244,29 @@ try{
     e=>e.code==='42501'&&/row-level security|permission denied|tenant|principal/i.test(String(e.message)));
    await appLogin.query('ROLLBACK TO SAVEPOINT app_denied');
   }
+  // Call the installed SECURITY DEFINER successors through the genuine
+  // ozzyl_app login: their effective current_user becomes the approved poster,
+  // but a foreign shop must still be rejected at PostgreSQL SQL level.
+  const fakeSession=randomUUID()+randomUUID();
+  const forgeries=[
+   ['full_sealed_loose_return',
+    'SELECT public.g16_restore_original_full_tracked_return($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::bigint,$7::uuid,$8::uuid,$9::jsonb)',
+    [foreignTenant,randomUUID(),randomUUID(),randomUUID(),fakeSession,1,null,randomUUID(),'[]']],
+   ['nonstock_disposition',
+    'SELECT public.g16_serial_nonstock_disposition($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,$7::bigint,$8::text,$9::text,$10::text,$11::text,$12::boolean)',
+    [foreignTenant,randomUUID(),randomUUID(),randomUUID(),randomUUID(),fakeSession,1,'HOLD','FAKE','QA-REF','Synthetic foreign tenant event',true]],
+   ['joint_nonstock_salvage',
+    'SELECT public.g16_restore_nonstock_tracked_serial($1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::uuid,$7::text,$8::bigint,$9::text,$10::text,$11::text,$12::boolean)',
+    [foreignTenant,randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID(),fakeSession,1,'FAKE','QA-REF','Synthetic foreign tenant salvage',true]]
+  ];
+  for(const [name,sql,params] of forgeries){
+   await appLogin.query('SAVEPOINT secdef_denied');
+   await assert.rejects(appLogin.query(sql,params),
+    e=>e.code==='42501'&&/PRINCIPAL_DENIED/.test(String(e.message)),
+    'Approved-writer SECDEF '+name+' must refuse a foreign app.shop_id');
+   await appLogin.query('ROLLBACK TO SAVEPOINT secdef_denied');
+  }
+  console.log('A00_232_ACTUAL_APP_SESSION_APPROVED_POSTER_THREE_FOREIGN_TENANT_FUNCTIONS_DENIED_PASS');
   console.log('A00_232_ACTUAL_APP_SESSION_SQL_FOREIGN_TENANT_AND_TRUSTED_ROLE_DENIED_PASS');
  }finally{await appLogin.query('ROLLBACK').catch(()=>undefined);await appLogin.end();}
  const replay=migrate();
