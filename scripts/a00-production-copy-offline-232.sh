@@ -104,12 +104,29 @@ node --input-type=module - "$stage" <<'NODE'
 import {readFileSync,writeFileSync} from 'node:fs';
 import {join} from 'node:path';
 import assert from 'node:assert/strict';
+import {createHash} from 'node:crypto';
 const stage=process.argv[2],p=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));
 assert.equal(p.registered.length,87);assert.equal(p.forward.length,145);
 assert.equal(p.productionSqlAuthorized,false);assert.equal(p.decision,'ADMISSION_HOLD');
 const pending=[...p.registered.slice(72).map(x=>({filename:x.filename,sha256:x.sha256})),
  ...p.forward.map(x=>({filename:x.proposedFilename,sha256:x.sha256}))];
 assert.equal(pending.length,160);
+const registered=p.registered.map(x=>({filename:x.filename,sha256:x.sha256}));
+const registry=readFileSync('src/migration-manifest.ts','utf8').match(/export const MIGRATION_FILES=\[([\s\S]*?)\] as const;/);
+assert.ok(registry,'canonical registry missing');
+const canonical=[...registry[1].matchAll(/'([0-9]{3}_[a-z0-9_]+\.sql)'/g)].map(m=>m[1]);
+assert.deepEqual(registered.map(x=>x.filename),canonical,'registered order differs from canonical registry');
+assert.ok(p.forward.every((x,i)=>x.proposedNumber===102+i&&x.forwardOrder===i+1&&x.order===88+i&&x.proposedFilename.startsWith(String(102+i)+'_')));
+
+const all=[...registered.slice(0,72),...pending];
+assert.equal(new Set(all.map(x=>x.filename)).size,232);
+assert.equal(new Set(all.map(x=>x.sha256)).size,232);
+assert.equal(new Set([...p.registered.map(x=>x.path),...p.forward.map(x=>x.sourcePath)]).size,232);
+for(const x of all)assert.equal(createHash('sha256').update(readFileSync(join(stage,'sql',x.filename))).digest('hex'),x.sha256,x.filename);
+for(const [name,entries] of [['expected72',registered.slice(0,72)],['expected232',all]]){
+ const lines=entries.map(x=>x.filename+'\t'+x.sha256).sort().join('\n')+'\n';
+ writeFileSync(join(stage,name),lines,{mode:0o600});
+}
 const sql=['SET client_min_messages TO warning;','SET ROLE ozzyl_owner;','SELECT pg_advisory_xact_lock(2026,1106);'];
 for(const x of pending){
  assert.match(x.filename,/^[0-9]{3}_[a-zA-Z0-9_-]+\.sql$/);
@@ -119,8 +136,9 @@ for(const x of pending){
 }
 writeFileSync(join(stage,'upgrade.sql'),sql.join('\n'),{mode:0o600});
 NODE
-docker exec -i "$clone" psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d ozzyl_billing -f /dev/stdin < "$stage/upgrade.sql"
-[[ "$(docker exec "$clone" psql -U postgres -d ozzyl_billing -X -qAt -c 'SELECT count(*) FROM schema_migrations')" == 232 ]]
+cloneledger(){ docker exec "$clone" psql -U postgres -d ozzyl_billing -X -qAt -v ON_ERROR_STOP=1 -c 'SELECT filename||chr(9)||checksum FROM schema_migrations ORDER BY filename'; }
+schemafingerprint(){ docker exec "$clone" pg_dump -U postgres -d ozzyl_billing --schema-only --restrict-key=ozzylA1rollback232 | sha256sum | cut -d' ' -f1; }
+verify_original_rows(){
 docker exec -i "$clone" psql -U postgres -d ozzyl_billing -X -q -v ON_ERROR_STOP=1 <<'SQL'
 DO $outer$
 DECLARE r record; n bigint; h text;
@@ -136,6 +154,30 @@ BEGIN
  END LOOP;
 END $outer$;
 SQL
+}
+cloneledger | cmp -s - "$stage/expected72"
+pre_schema="$(schemafingerprint)"
+# Inject a failure after all 160 pending migrations. Capture errors in memory only.
+{ cat "$stage/upgrade.sql"; printf '%s\n' "DO \$\$ BEGIN RAISE EXCEPTION 'A1_REAL_COPY_INJECTED_ROLLBACK'; END \$\$;"; } > "$stage/rollback.sql"
+if rollback_error="$(docker exec -i "$clone" psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d ozzyl_billing -f /dev/stdin < "$stage/rollback.sql" 2>&1 >/dev/null)"; then
+ echo A1_REAL_COPY_ROLLBACK_UNEXPECTED_SUCCESS >&2; exit 2
+fi
+[[ "$rollback_error" == *A1_REAL_COPY_INJECTED_ROLLBACK* ]]
+unset rollback_error
+cloneledger | cmp -s - "$stage/expected72"
+[[ "$(schemafingerprint)" == "$pre_schema" ]]
+verify_original_rows
+echo A1_REAL_COPY_160_ATOMIC_SCHEMA_LEDGER_AND_ROWS_ROLLBACK_PASS
+docker exec -i "$clone" psql -X -q --single-transaction -v ON_ERROR_STOP=1 -U postgres -d ozzyl_billing -f /dev/stdin < "$stage/upgrade.sql"
+cloneledger | cmp -s - "$stage/expected232"
+echo A1_REAL_COPY_EXACT_232_LEDGER_HASHES_PASS
+[[ "$(docker exec "$clone" psql -U postgres -d ozzyl_billing -X -qAt -c 'SELECT count(*) FROM schema_migrations')" == 232 ]]
+verify_original_rows
+# Replay eligibility: every installed entry must match exact staged bytes; no pending SQL.
+# Canonical runner replay itself is tested independently by populated232 QA.
+cloneledger | cmp -s - "$stage/expected232"
+echo A1_REAL_COPY_REPLAY_ZERO_PENDING_PASS
+
 # Read back effective restricted roles and functions on the real-data clone.
 # This complements synthetic QA and cannot be satisfied by a staged SQL file alone.
 security="$(docker exec "$clone" psql -U postgres -d ozzyl_billing -X -qAt -v ON_ERROR_STOP=1 -c "
