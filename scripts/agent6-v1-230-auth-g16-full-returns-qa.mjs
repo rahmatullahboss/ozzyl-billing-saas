@@ -142,7 +142,7 @@ try{
   if(selected.includes('tracked same-line mixed whole packs and remaining reservation cancellation')){
    assert.match(output,/A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS/);
    console.log('A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS');
-   if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES' && selected.includes('tracked same-line mixed whole packs and remaining reservation cancellation')){
+   if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES'){
     assert.match(output,/A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS/,
      'Original Fastify/PG18 postcommit restart replay check did not execute');
     console.log('A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS');
