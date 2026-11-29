@@ -16,6 +16,10 @@ Existing Fastify checks:
 
 Before and after all attempted forgery, compare **both tenants'** shop-wide persisted `electronics_serial_events`, `stock_movements`, `cogs_stock_events`, `refund_records`, `idempotency_keys`, `invoice_payments`, `invoice_order_partial_returns`, `location_stock_events`, `electronics_serial_pack_events`, `audit_events`, `catalog_products.stock_on_hand` sum and `location_stock.physical_base` sum, plus original source product serial/physical custody facts. All equality assertions must hold.
 
+## New same-shop wrong-original event SQL-level denial
+
+A second direct `ozzyl_app` SECURITY DEFINER call uses the **first shop's genuine authorized owner/session**, an actual damaged RETURN_NONSTOCK serial unit A, and the **different** returned serial unit B's real signed original event. Unlike the foreign-shop attempt, this passes the shop-scoped unit lookup and proceeds to the effective original-event association guard. It fails exactly **SQLSTATE 23514 / G16_SERIAL_NONSTOCK_ORIGINAL_RECEIPT_REQUIRED**; source and foreign tenant refund/payment/stock/serial/COGS/pack/idempotency/audit counts and physical stock sums are identical before/after. Both tests execute in disposable PG18 without weakening roles or triggers. This is specifically **wrong original unit-event association**, not fabricated cross-historical line proof or same-XID partial return trigger corruption.
+
 ## Actual local execution
 
 ```sh

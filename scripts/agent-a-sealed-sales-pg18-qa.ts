@@ -1090,6 +1090,23 @@ try{
    assert.deepEqual(await ledgerForShop(shop),originalOwnerBefore);
    assert.deepEqual(await nonstockLedger(),foreignBefore);
    assert.deepEqual(await facts(),after);
+   // SQL-level same-shop original event binding: a valid original unit and
+   // valid signed same-shop actor may not borrow the other returned unit's
+   // genuine event. This deliberately passes the unit lookup but fails the
+   // later original-event association guard within the SECURITY DEFINER.
+   assert.equal(proof.rows.length,2);
+   await assert.rejects(scope(app,tx=>tx.query(`SELECT public.g16_serial_nonstock_disposition(
+     $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,
+     $7::bigint,$8::text,$9::text,$10::text,$11::text,$12::boolean)`,[
+       shop,proof.rows[0].id,proof.rows[1].event_id,qloc,owner,hash,
+       1,'HOLD',proof.rows[0].serial_number,'QA-SQL-CROSS-EVENT',
+       'Valid original shop but mismatched second unit original returned event',true
+     ])),(e:any)=>e.code==='23514'&&
+       /G16_SERIAL_NONSTOCK_ORIGINAL_RECEIPT_REQUIRED/.test(String(e.message)));
+   assert.deepEqual(await ledgerForShop(foreignShop),foreignOwnerBefore);
+   assert.deepEqual(await ledgerForShop(shop),originalOwnerBefore);
+   assert.deepEqual(await nonstockLedger(),foreignBefore);
+   assert.deepEqual(await facts(),after);
    for(const u of proof.rows){
     const found=await get(nonstock+'?serialNumber='+encodeURIComponent(u.serial_number));assert.equal(found.statusCode,200,found.body);assert.equal(found.json().units[0].id,u.id);
     const hold={unitId:u.id,originalReturnEventId:u.event_id,serialNumber:u.serial_number,action:'HOLD',reference:'QA-DAMAGE-HOLD',inspectionEvidence:'Witnessed physical serial in quarantine',confirmed:true};
