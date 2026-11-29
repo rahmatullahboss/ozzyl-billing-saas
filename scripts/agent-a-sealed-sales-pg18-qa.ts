@@ -269,6 +269,30 @@ try{
    const scan=await get(current.path+'/serial-scan?'+new URLSearchParams({lineId:current.line,lane:'dispatch',expectedRevision:'2',serialNumber:carton}));
    assert.equal(scan.statusCode,200,scan.body);assert.deepEqual(scan.json().units[0].memberIds.slice().sort(),ids.slice().sort());
    const before=await exact();
+   // SQL-level malformed pack membership attacks; no trigger/role bypass.
+   // A rejected transaction must leave money/stock/serial/COGS/audit unchanged.
+   const packAudit=async()=>scope(admin,async tx=>(await tx.query(`SELECT
+     (SELECT count(*)::int FROM electronics_serial_pack_memberships WHERE shop_id=$1) members,
+     (SELECT count(*)::int FROM electronics_serial_pack_events WHERE shop_id=$1) packEvents,
+     (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serialEvents,
+     (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stockEvents,
+     (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
+     (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
+     (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+     (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locations,
+     (SELECT count(*)::int FROM audit_events WHERE shop_id=$1) auditEvents`,[shop])).rows[0]);
+   const beforePackAudit=await packAudit(),beforeBalances=await balances();
+   for(const attempt of [
+     {sql:"DELETE FROM electronics_serial_pack_memberships WHERE shop_id=$1 AND unit_id=$2",error:'SERIAL_PACK_DELETE_FORBIDDEN'},
+     {sql:"UPDATE electronics_serial_pack_memberships SET box_id=NULL WHERE shop_id=$1 AND unit_id=$2",error:'SERIAL_PACK_NEW_EVENT_REQUIRED'},
+     {sql:"UPDATE electronics_serial_pack_memberships SET receipt_line_id=$3 WHERE shop_id=$1 AND unit_id=$2",error:'SERIAL_PACK_PROVENANCE_IMMUTABLE',receipt:randomUUID()}
+   ]){
+     await assert.rejects(scope(admin,tx=>tx.query(attempt.sql,[shop,ids[0],...(attempt.receipt?[attempt.receipt]:[])])),
+       (error:any)=>error.code==='23514'&&String(error.message).includes(attempt.error));
+     assert.deepEqual(await exact(),before);
+     assert.deepEqual(await packAudit(),beforePackAudit);
+     assert.deepEqual(await balances(),beforeBalances);
+   }
    const packRead=async(loc:string)=>{const r=await get('/products/'+product+'/physical-packs?locationId='+loc);assert.equal(r.statusCode,200,r.body);return r.json().serialPack;};
    assert.deepEqual((await packRead(location)).availableUnitIds.slice().sort(),before.map(u=>u.id).sort());
    const partial=await post(current.path+'/dispatch',{expectedRevision:2,lines:[{lineId:current.line,dispatchBase:2,dispatchSerialIds:ids.slice(0,2)}]});
@@ -880,6 +904,18 @@ try{
   }),(error:any)=>error.code==='42501'&&/G16_PARTIAL_RETURN_WRITER_REQUIRED/.test(error.message));
   assert.deepEqual(await exactReturnLedger(),beforeInvalidLineLedger);
   assert.deepEqual(await facts(),before);
+  // Isolated PostgreSQL-only attempted role simulation, not an authenticated
+  // original app path: restricted definer role cannot INSERT raw header rows.
+  // This is an ACL denial; deferred same-XID evidence remains untested here.
+  const incompleteApprovedXid=randomUUID();
+  await assert.rejects(scope(admin,async tx=>{
+   await tx.query('SET LOCAL ROLE ozzyl_g16_bill_poster');
+   await tx.query('SET CONSTRAINTS ALL DEFERRED');
+   await tx.query("INSERT INTO invoice_order_partial_returns(shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,100,0,'Synthetic definer incomplete serial receipt')",[shop,incompleteApprovedXid,invoice,owner]);
+   await tx.query("INSERT INTO invoice_order_partial_return_lines(shop_id,partial_return_id,invoice_id,invoice_line_id,quantity,unhanded_quantity,received_quantity,released_pieces,restocked_pieces,credit_minor,inspected,restockable) VALUES($1,$2,$3,$4,1,0,1,0,1,100,true,true)",[shop,incompleteApprovedXid,invoice,piece.id]);
+  }),(error:any)=>error.code==='42501'&&/permission denied for table invoice_order_partial_returns/.test(String(error.message)));
+  assert.deepEqual(await exactReturnLedger(),beforeInvalidLineLedger);
+  assert.deepEqual(await facts(),before);
   const idem=key(),pair=await Promise.all([post(path,payload,idem),post(path,payload,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
   const result=pair[0].json();assert.equal(result.status,'POSTED');assert.equal(result.adjustedTotalMinor,100);assert.equal(result.cumulativeCreditMinor,300);assert.equal(result.dueMinor,0);
   const events=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_partial_return_id=$2 GROUP BY event_type ORDER BY event_type",[shop,result.returnId]));
@@ -1290,13 +1326,27 @@ try{
      console.log('AGENT_A_TRACKED_NONSTOCK_UNKNOWN_COST_PASS genuine legacy immediate refund taints cost; recovery and idempotency fully roll back');
      return;
     }
-    const idem=key(),pair=await Promise.all([post(ep,recovery,idem),post(ep,recovery,idem)]);
-   for(const r of pair)assert.equal(r.statusCode,200,r.body);
-   assert.equal(pair[0].json().eventId,pair[1].json().eventId);assert.deepEqual(pair.map(r=>r.json().replayed).sort(),[false,true]);assert.equal(pair[0].json().recoveredCogsMinor,'100');
-   assert.deepEqual(await counts(),{...original,stocks:original.stocks+1,costs:original.costs+1});
+    const sideEffects=async()=>scope(app,async tx=>(await tx.query(`SELECT
+      (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serials,
+      (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locations,
+      (SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1 AND action='G16_NONSTOCK_SALVAGE_RESTORE') keys,
+      (SELECT count(*)::int FROM audit_events WHERE shop_id=$1) audits`,[shop])).rows[0]);
+    const beforeRestoreSideEffects=await sideEffects();
+    const distinctKeys=[key(),key()];
+    const pair=await Promise.all(distinctKeys.map(idem=>post(ep,recovery,idem)));
+    assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,409],pair.map(r=>r.body).join(' / '));
+    const restoredReply=pair.find(r=>r.statusCode===200)!;
+    assert.equal(restoredReply.json().recoveredCogsMinor,'100');
+    assert.deepEqual(await counts(),{...original,stocks:original.stocks+1,costs:original.costs+1});
+    const afterRestoreEffects=await sideEffects();
+    assert.deepEqual(afterRestoreEffects,{...beforeRestoreSideEffects,
+      serials:beforeRestoreSideEffects.serials+1,
+      locations:beforeRestoreSideEffects.locations+1,
+      keys:beforeRestoreSideEffects.keys+1
+    },'Losing distinct-key salvage restore must not double-post money, serial, stock or COGS');
    const restored=await facts();assert.equal(restored.physical,after.physical+1);assert.equal(restored.available,after.available+1);assert.equal(restored.location,after.location+1);assert.equal(restored.reserved,after.reserved);
    assert.equal((await post(ep,recovery)).statusCode,409);assert.deepEqual(await facts(),restored);
-   const receipt=await scope(app,tx=>tx.query("SELECT m.delta_pieces::int delta,e.cost_minor::int cost,e.unknown_after::int unknown,ev.event_type,u.state,m.order_partial_return_id FROM stock_movements m JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id JOIN electronics_serial_events ev ON ev.shop_id=m.shop_id AND ev.id=m.nonstock_salvage_event_id JOIN electronics_serial_units u ON u.shop_id=ev.shop_id AND u.id=ev.unit_id WHERE m.shop_id=$1 AND m.id=$2",[shop,pair[0].json().stockMovementId]));
+   const receipt=await scope(app,tx=>tx.query("SELECT m.delta_pieces::int delta,e.cost_minor::int cost,e.unknown_after::int unknown,ev.event_type,u.state,m.order_partial_return_id FROM stock_movements m JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id JOIN electronics_serial_events ev ON ev.shop_id=m.shop_id AND ev.id=m.nonstock_salvage_event_id JOIN electronics_serial_units u ON u.shop_id=ev.shop_id AND u.id=ev.unit_id WHERE m.shop_id=$1 AND m.id=$2",[shop,restoredReply.json().stockMovementId]));
    assert.deepEqual(receipt.rows,[{delta:1,cost:100,unknown:0,event_type:'NONSTOCK_SALVAGED',state:'AVAILABLE',order_partial_return_id:result.returnId}]);
    const ready=await get(nonstock+'?serialNumber='+encodeURIComponent(unit.serial_number));assert.deepEqual(ready.json().units,[]);
    const sibling=await get(nonstock+'?serialNumber='+encodeURIComponent(other.serial_number));assert.equal(sibling.json().units[0].physicalStatus,'SALVAGE_REJECTED');
