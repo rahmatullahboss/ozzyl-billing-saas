@@ -29,7 +29,7 @@ An independent A2 source reviewer of initial `e03ec90a` returned **HOLD** for fu
 - `inactiveLegacyLotsWithoutOriginalGrn` now also requires manual original-source reconciliation for historically depleted lots; those may still have original-cost implications if a return later occurs. This is intentionally conservative, not a fabricated zero-cost valuation.
 - Original Pharmacy `pg_temp` fixtures now include zero-stock/no-GRN history. **5 imported cost variants detected**, never replacing missing source with WAC.
 
-A00 reran only the directly changed isolated A2 PG18 test, exit **0** (~16.900s), with the existing 87→232 rollback/replay, 15 FORCE RLS, all effective SQL function/trigger checks PASS. A second independent source review of this hardened exact branch remains necessary; overall A2 admission remains HOLD.
+A00 reran only the directly changed isolated A2 PG18 test, exit **0** (~16.900s), with the existing 87→232 rollback/replay, 15 FORCE RLS, all effective SQL function/trigger checks PASS. The first separate A2 source-agent attempt timed out without a verdict. The subsequent tightly scoped independent A2 read-only diff review of exact `b5310f2ac479e7fa54091c7b2452b889849d9398` returned **scoped PASS** for duplicate-member detection, zero/NULL sealed capacity and depleted historical lot missing original GRN, all using temporary synthetic tables only. It did **not** independently execute a database test, inspect real historical customer rows or certify complete semantic equivalence. Overall A2 admission remains **HOLD**.
 
 ## Actual disposable PostgreSQL18 test receipt
 
