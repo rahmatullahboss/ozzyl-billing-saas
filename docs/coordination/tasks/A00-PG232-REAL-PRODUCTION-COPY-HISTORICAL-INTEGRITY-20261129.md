@@ -26,4 +26,8 @@ A00_REAL_PRODCOPY_QA=YES NODE_ENV=test bash scripts/a00-production-copy-offline-
 
 All seven original source files are still unadmitted. This real-data read-only scan is materially stronger than zero findings on an empty synthetic database, but as the present live 72-schema has no Pharmacy lot/Serial pack tables, absence of anomalies in these newly created tables **does not** prove imported legacy V1 pack/GRN fidelity in a future restore containing those tables, nor original approved-writer same-XID semantic behavior. It also does **not** substitute for encrypted independent R2 DB+media byte restore, exact-candidate restored-app authenticated smoke, recovery RPO/RTO, independent A2 whole semantic approval, A6 final certification, or physical Android/merchant acceptance.
 
+## A2 separate exact-SHA source review
+
+A2 checkout at exact `f2c773b6470e4e3769b0e6d6123f256f6cffee2d` independently reran the changed real-copy QA (exit **0**, ~10.689 seconds) and a separately invoked A2 source reviewer returned **scoped PASS** for shared SQL generators, read-only clone execution, complete count-shape validation, original 103 data table parity and cleanup. **Full A2 seven-alternative semantic admission remains HOLD.** Because actual live 72-schema did not contain pack/Pharmacy lot tables, finding zero anomalies in the new empty 232 tables does not prove absence of malicious malformed historical imports; future imported data must be independently reconstructed and reviewed. Exact restored-app authenticated byte-based R2 recovery and physical acceptance remain pending.
+
 No additional backup performed; no Production write and no infrastructure cutover.
