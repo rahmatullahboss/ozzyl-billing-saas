@@ -1367,11 +1367,44 @@ try{
   const quote=await post(path+'/preview',draft);assert.equal(quote.statusCode,200,quote.body);assert.equal(quote.json().expectedCreditMinor,600);assert.equal(quote.json().effects[0].restockedPieces,2);assert.equal(quote.json().effects[0].releasedPieces,2);
   const body={...draft,confirmed:true,reason:'One intact and one damaged complete box, cancel reserved box',expectedCreditBeforeMinor:0,expectedCreditMinor:600,returnLocationId:location,...(paidMixed?{method:'MANUAL_BANK',branchId:branch}:{})};
   const before=await facts();
+   // Full transaction state, not just stock-on-hand, before every rejected
+   // original paid mixed-pack partition and distinct-key replay.
+   const mixedLedger=async()=>scope(admin,async tx=>{
+    const out:Record<string,{rows:number;digest:string}>={};
+    for(const table of [
+     'invoices','invoice_payments','invoice_order_partial_returns',
+     'invoice_order_partial_return_lines','refund_records',
+     'g16_refund_payment_allocations','stock_movements',
+     'location_stock','location_stock_events','catalog_products',
+     'cogs_stock_events','cogs_product_valuations','electronics_serial_units',
+     'electronics_serial_events','electronics_serial_pack_invoice_groups',
+     'electronics_serial_pack_memberships','electronics_serial_pack_events',
+     'electronics_serial_partial_return_units','idempotency_keys','audit_events'
+    ]){
+     const rows=await tx.query(`SELECT count(*)::int AS rows,
+      md5(coalesce(string_agg(md5(to_jsonb(t)::text),'|' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest
+      FROM public.${table} t WHERE t.shop_id=$1`,[shop]);
+     out[table]=rows.rows[0];
+    }
+    return out;
+   });
+   const beforeMixedLedger=await mixedLedger();
   for(const wrong of [{...item,damagedPackSerialNumbers:[badKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],goodKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],badKeys[0]]},{...item,damagedPackSerialNumbers:serials.slice(4,8)},{...item,damagedPackSerialNumbers:serials.slice(8,10)},{...item,intactSealsInspected:undefined},{...item,physicalPackIds:[boxes[0],boxes[2]]}]){
-    const denied=await post(path,{...body,items:[wrong]});assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await facts(),before);
+    const denied=await post(path,{...body,items:[wrong]});assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await facts(),before);assert.deepEqual(await mixedLedger(),beforeMixedLedger,'Rejected mixed partition mutated money/stock/custody/COGS/idempotency/audit');
   }
   const idem=key(),pair=await Promise.all([post(path,body,idem),post(path,body,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
   const result=pair[0].json();assert.equal(result.returnId,pair[1].json().returnId);assert.equal(result.refundAmountMinor,paidMixed?600:0);
+   const postedMixedLedger=await mixedLedger();
+   // Direct PostgreSQL-role attack against committed deferred mixed partition.
+   // The transaction is rolled back even if a privilege regression permits it.
+   await assert.rejects(scope(app,async tx=>{
+    await tx.query("UPDATE invoice_order_partial_return_lines SET damaged_unit_ids=NULL WHERE shop_id=$1 AND partial_return_id=$2 AND invoice_line_id=$3",[shop,result.returnId,line]);
+    throw Error('DIRECT_MIXED_PARTITION_CORRUPTION_PERMITTED');
+   }),(e:any)=>e.code==='42501'||e.code==='23514');
+   assert.deepEqual(await mixedLedger(),postedMixedLedger,
+    'Direct app SQL mixed-partition corruption mutated a committed ledger');
+   const distinctKeyDuplicate=await post(path,body,key());assert.equal(distinctKeyDuplicate.statusCode,409,distinctKeyDuplicate.body);
+   assert.deepEqual(await mixedLedger(),postedMixedLedger,'Distinct-key duplicate mutated posted mixed money/stock/serial/COGS/audit');
   if(paidMixed){const finance=await scope(app,tx=>tx.query("SELECT f.amount_minor::int amount,coalesce(sum(a.amount_minor),0)::int allocated,count(a.payment_id)::int sources FROM refund_records f LEFT JOIN g16_refund_payment_allocations a ON a.shop_id=f.shop_id AND a.refund_id=f.id WHERE f.shop_id=$1 AND f.partial_return_id=$2 GROUP BY f.id",[shop,result.returnId]));assert.deepEqual(finance.rows,[{amount:600,allocated:600,sources:1}]);}
   const after=await facts();assert.equal(after.physical,before.physical+2);assert.equal(after.location,before.location+2);assert.equal(after.available,before.available+4);assert.equal(after.reserved,before.reserved-2);assert.equal(after.delivered,before.delivered-4);
   const proof=await scope(app,tx=>tx.query("SELECT a.credit_minor::int credit,a.restocked_pieces::int restored,a.released_pieces::int released,cardinality(a.damaged_unit_ids)::int damaged,s.delta_pieces::int delta,e.cost_minor::int cost FROM invoice_order_partial_return_lines a JOIN stock_movements s ON s.shop_id=a.shop_id AND s.order_partial_return_id=a.partial_return_id AND s.invoice_line_id=a.invoice_line_id LEFT JOIN cogs_stock_events e ON e.shop_id=s.shop_id AND e.stock_movement_id=s.id WHERE a.shop_id=$1 AND a.partial_return_id=$2",[shop,result.returnId]));assert.deepEqual(proof.rows.map(({credit,restored,released,damaged,delta})=>({credit,restored,released,damaged,delta})),[{credit:600,restored:2,released:2,damaged:2,delta:2}]);assert.equal(proof.rows[0].cost,200,JSON.stringify(proof.rows));
@@ -1423,9 +1456,9 @@ try{
    const recovery={unitId:unit.id,originalReturnEventId:unit.event_id,serialNumber:unit.serial_number,destinationLocationId:location,reference:'TRACKED-SALVAGE-RESTORE',inspectionEvidence:'Confirmed physical usability at original saleable shelf',confirmed:true};
    const lookup=await get(nonstock+'?serialNumber='+encodeURIComponent(unit.serial_number));assert.equal(lookup.statusCode,200,lookup.body);assert.equal(lookup.json().units[0].salvageDestinationId,location);
    const counts=async()=>scope(app,async tx=>(await tx.query("SELECT (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,(SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,(SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1) partials,(SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) stocks,(SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs",[shop])).rows[0]);
-   const original=await counts();
+   const original=await counts(),originalRecoveryLedger=await mixedLedger();
    for(const bad of [{...recovery,serialNumber:'WRONG'},{...recovery,originalReturnEventId:randomUUID()},{...recovery,destinationLocationId:qloc},{...recovery,unitId:other.id,serialNumber:other.serial_number,originalReturnEventId:other.event_id}]){
-    const denied=await post(ep,bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await counts(),original);assert.deepEqual(await facts(),after);
+    const denied=await post(ep,bad);assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);assert.deepEqual(await counts(),original);assert.deepEqual(await facts(),after);assert.deepEqual(await mixedLedger(),originalRecoveryLedger,'Denied Nonstock recovery modified finance/stock/serial/COGS/audit row content');
    }
    if(process.env.AGENT_A_TRACKED_NONSTOCK_UNKNOWN_COST_QA==='YES'){
      // Genuine legacy immediate refund without newer COGS successor, not direct valuation DML.
@@ -1472,7 +1505,9 @@ try{
       keys:beforeRestoreSideEffects.keys+1
     },'Losing distinct-key salvage restore must not double-post money, serial, stock or COGS');
    const restored=await facts();assert.equal(restored.physical,after.physical+1);assert.equal(restored.available,after.available+1);assert.equal(restored.location,after.location+1);assert.equal(restored.reserved,after.reserved);
-   assert.equal((await post(ep,recovery)).statusCode,409);assert.deepEqual(await facts(),restored);
+   const afterRecoveryLedger=await mixedLedger();
+    assert.equal((await post(ep,recovery)).statusCode,409);assert.deepEqual(await facts(),restored);
+    assert.deepEqual(await mixedLedger(),afterRecoveryLedger,'Postcommit Nonstock replay changed original finance/custody/COGS/audit ledgers');
    const receipt=await scope(app,tx=>tx.query("SELECT m.delta_pieces::int delta,e.cost_minor::int cost,e.unknown_after::int unknown,ev.event_type,u.state,m.order_partial_return_id FROM stock_movements m JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id JOIN electronics_serial_events ev ON ev.shop_id=m.shop_id AND ev.id=m.nonstock_salvage_event_id JOIN electronics_serial_units u ON u.shop_id=ev.shop_id AND u.id=ev.unit_id WHERE m.shop_id=$1 AND m.id=$2",[shop,restoredReply.json().stockMovementId]));
    assert.deepEqual(receipt.rows,[{delta:1,cost:100,unknown:0,event_type:'NONSTOCK_SALVAGED',state:'AVAILABLE',order_partial_return_id:result.returnId}]);
    const ready=await get(nonstock+'?serialNumber='+encodeURIComponent(unit.serial_number));assert.deepEqual(ready.json().units,[]);
