@@ -292,7 +292,19 @@ try{
    const moved=(await exact()).filter(u=>ids.includes(u.id));assert.ok(moved.every(u=>u.origin_location_id===location&&u.location_id===destination&&u.custody_location_id===destination));
    assert.equal((await options('locationId='+destination+'&sellingUnitId='+cartonUnit)).json().units[0].id,carton);
    if(process.env.A00_SEALED_TRANSFER_ONLY_QA==='YES'){
-   const destBill=await post('/bills',{...bill([invoiceLine([carton],cartonUnit)],400),sourceLocationId:destination});assert.equal(destBill.statusCode,201,destBill.body);
+    const relocatedLedger=async()=>scope(admin,async tx=>(await tx.query(`SELECT
+      (SELECT count(*)::int FROM invoices WHERE shop_id=$1) invoices,
+      (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+      (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+      (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
+      (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serials,
+      (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locations`,[shop])).rows[0]);
+    const movedBefore=await relocatedLedger(),balancesBefore=await balances();
+    const staleSourceSale=await post('/bills',{...bill([invoiceLine([carton],cartonUnit)],400),sourceLocationId:location});
+    assert.equal(staleSourceSale.statusCode,409,staleSourceSale.body);
+    assert.deepEqual(await relocatedLedger(),movedBefore);
+    assert.deepEqual(await balances(),balancesBefore);
+    const destBill=await post('/bills',{...bill([invoiceLine([carton],cartonUnit)],400),sourceLocationId:destination});assert.equal(destBill.statusCode,201,destBill.body);
    const destLine=await scope(app,async tx=>(await tx.query("SELECT id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2",[shop,destBill.json().id])).rows[0].id);
    const destRefund=await post('/bills/'+destBill.json().id+'/refund',{confirmed:true,reason:'Exact intact relocated carton refund',method:'MANUAL_BANK',expectedAmountMinor:400,branchId:otherBranch,receivedItems:[{invoiceLineId:destLine,returnLocationId:destination,inspected:true,physicalPackIds:[carton],intactSealsInspected:true}]},randomUUID());
    assert.equal(destRefund.statusCode,201,destRefund.body);assert.deepEqual(await balances(),{global:13,src:9,dst:4,transit:0});
@@ -939,11 +951,17 @@ try{
      (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds`,[shop])).rows[0]);
    // Cross-tenant authenticated boundary: a genuine current-shop RETURNED
    // receipt cannot be used through a different merchant's shop endpoint.
-   const foreignShop=randomUUID(),foreignOwner=randomUUID();
+   const foreignShop=randomUUID(),foreignOwner=randomUUID(),
+    foreignBranch=randomUUID(),foreignLocation=randomUUID(),
+    foreignToken=randomUUID()+randomUUID();
    await scope(admin,async tx=>{
     await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Foreign QA','synthetic',now())",[foreignOwner,foreignOwner+'@example.invalid']);
     await tx.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Foreign tenant QA',$3,now()+interval '30 days')",[foreignShop,'foreign-'+foreignShop.slice(0,12),foreignOwner]);
     await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[foreignShop,foreignOwner]);
+    await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(foreignToken).digest('hex'),foreignOwner]);
+    await tx.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'FOREIGN','Foreign QA branch',$3)",[foreignShop,foreignBranch,foreignOwner]);
+    await tx.query("INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,'FQUAR','Foreign QA quarantine','QUARANTINE',$4)",[foreignShop,foreignLocation,foreignBranch,foreignOwner]);
+    await tx.query("INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest) VALUES($1,'ACTIVE',1,'synthetic-foreign-empty','qa-foreign-only')",[foreignShop]);
    });
    const foreignBefore=await nonstockLedger();
    const deniedForeign=await fastify!.inject({method:'POST',
@@ -953,6 +971,27 @@ try{
       serialNumber:proof.rows[0].serial_number,action:'HOLD',
       reference:'QA-FOREIGN-ORIGIN',inspectionEvidence:'Cross-tenant historical event must never be accepted',confirmed:true}});
    assert.equal(deniedForeign.statusCode,403,deniedForeign.body);
+   assert.deepEqual(await nonstockLedger(),foreignBefore);
+   assert.deepEqual(await facts(),after);
+   const ledgerForShop=async(targetShop:string)=>(await admin.query(`SELECT
+     (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serials,
+     (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+     (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
+     (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
+     (SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1) idempotency`,[targetShop])).rows[0];
+   const foreignOwnerBefore=await ledgerForShop(foreignShop);
+   const originalOwnerBefore=await ledgerForShop(shop);
+   const forgedOrigin=await fastify!.inject({method:'POST',
+     url:'/api/shops/'+foreignShop+'/inventory-locations/'+foreignLocation+'/nonstock-serials',
+     headers:{cookie:'ozzyl_session='+foreignToken,'x-ozzyl-client':'1','idempotency-key':key()},
+     payload:{unitId:proof.rows[0].id,originalReturnEventId:proof.rows[0].event_id,
+       serialNumber:proof.rows[0].serial_number,action:'HOLD',
+       reference:'QA-FOREIGN-OWNER-ORIGIN',
+       inspectionEvidence:'Foreign owner cannot reuse another merchant original RETURNED event',confirmed:true}});
+   assert.equal(forgedOrigin.statusCode,409,forgedOrigin.body);
+   assert.equal(forgedOrigin.json().code,'G16_SERIAL_NONSTOCK_UNIT_INVALID',forgedOrigin.body);
+   assert.deepEqual(await ledgerForShop(foreignShop),foreignOwnerBefore);
+   assert.deepEqual(await ledgerForShop(shop),originalOwnerBefore);
    assert.deepEqual(await nonstockLedger(),foreignBefore);
    assert.deepEqual(await facts(),after);
    for(const u of proof.rows){
