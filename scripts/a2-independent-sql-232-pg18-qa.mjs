@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,randomUUID} from 'node:crypto';
 import {mkdtempSync,mkdirSync,writeFileSync,readFileSync,copyFileSync,symlinkSync,
  realpathSync,rmSync} from 'node:fs';
 import {join,resolve} from 'node:path';
@@ -173,6 +173,79 @@ try{
   await roleClient.query('ROLLBACK');
  }finally{await roleClient.query('ROLLBACK').catch(()=>undefined);await roleClient.end();}
  console.log('A2_232_NEGATIVE_RESTRICTED_ROLE_GLOBAL_ACCESS_DENIED_PASS');
+
+ // A00 supplemental SQL-layer foreign-tenant writer probe (not HTTP-only).
+ // Real synthetic shop owners exist only inside this disposable transaction.
+ const boundary=new pg.Client({connectionString:url('v1qa'),connectionTimeoutMillis:5000});
+ await boundary.connect();
+ try{
+  await boundary.query('BEGIN');
+  const shopA=randomUUID(),shopB=randomUUID(),ownerA=randomUUID(),ownerB=randomUUID();
+  for(const [id,label] of [[ownerA,'a'],[ownerB,'b']])
+   await boundary.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,$3,'qa-hash',now())",
+    [id,'sql-tenant-'+label+'-'+container+'@example.invalid','SQL tenant '+label]);
+  for(const [id,owner,label] of [[shopA,ownerA,'a'],[shopB,ownerB,'b']])
+   await boundary.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,$3,$4,now()+interval '1 day')",
+    [id,'sql-'+label+'-'+container,'SQL only tenant '+label,owner]);
+  const readLedger=async()=>{
+   const rows={};
+   for(const name of ['invoice_order_partial_returns','electronics_serial_events','audit_events'])
+    rows[name]=(await boundary.query(`SELECT count(*)::int count,
+     md5(coalesce(string_agg(md5(to_jsonb(t)::text),'|' ORDER BY md5(to_jsonb(t)::text)),'')) digest
+     FROM public.${name} t`)).rows[0];
+   return rows;
+  };
+  const before=await readLedger();
+  const checked=(await boundary.query("SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class WHERE relnamespace='public'::regnamespace AND relname IN ('invoice_order_partial_returns','electronics_serial_events')")).rows;
+  assert.equal(checked.length,2);
+  assert.ok(checked.every(x=>x.relrowsecurity&&x.relforcerowsecurity));
+  await boundary.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+  await boundary.query('SET LOCAL ROLE ozzyl_app');
+  assert.equal((await boundary.query('SELECT current_user AS actor')).rows[0].actor,'ozzyl_app');
+  const forged=[
+   ["INSERT INTO public.invoice_order_partial_returns(shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,1,0,'Foreign shop forgery')",
+    [shopB,randomUUID(),randomUUID(),ownerB]],
+   ["INSERT INTO public.electronics_serial_events(shop_id,unit_id,event_type,actor_user_id,note) VALUES($1,$2,'RETURNED',$3,'Foreign shop direct SQL event')",
+    [shopB,randomUUID(),ownerB]]
+  ];
+  for(const [statement,params] of forged){
+   await boundary.query('SAVEPOINT forbidden_sql');
+   await assert.rejects(boundary.query(statement,params),
+    e=>e.code==='42501'&&/row-level security|permission denied|tenant|principal/i.test(String(e.message)));
+   await boundary.query('ROLLBACK TO SAVEPOINT forbidden_sql');
+  }
+  await boundary.query('RESET ROLE');
+  assert.deepEqual(await readLedger(),before);
+  console.log('A00_232_FOREIGN_SHOP_DIRECT_SQL_HEADER_AND_SERIAL_DENIED_PASS');
+ }finally{await boundary.query('ROLLBACK').catch(()=>undefined);await boundary.end();}
+ // Verify the same denial from a genuine runtime LOGIN session, rather than
+ // inferring it from the migration owner's SET ROLE simulation above.
+ const appLoginUrl=url('v1qa').replace('://postgres@','://ozzyl_app@');
+ const appLogin=new pg.Client({connectionString:appLoginUrl,connectionTimeoutMillis:5000});
+ await appLogin.connect();
+ try{
+  assert.deepEqual((await appLogin.query('SELECT session_user AS session,current_user AS current')).rows,
+   [{session:'ozzyl_app',current:'ozzyl_app'}]);
+  await appLogin.query('BEGIN');
+  const localTenant=randomUUID(),foreignTenant=randomUUID();
+  await appLogin.query("SELECT set_config('app.shop_id',$1,true)",[localTenant]);
+  await appLogin.query('SAVEPOINT app_denied');
+  await assert.rejects(appLogin.query('SET LOCAL ROLE ozzyl_g16_bill_poster'),
+   e=>e.code==='42501','Runtime SQL login must not assume trusted poster');
+  await appLogin.query('ROLLBACK TO SAVEPOINT app_denied');
+  for(const [sql,params] of [
+   ["INSERT INTO invoice_order_partial_returns(shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,1,0,'Foreign shop header')",
+    [foreignTenant,randomUUID(),randomUUID(),randomUUID()]],
+   ["INSERT INTO electronics_serial_events(shop_id,unit_id,event_type,actor_user_id,note) VALUES($1,$2,'RETURNED',$3,'Foreign shop Serial')",
+    [foreignTenant,randomUUID(),randomUUID()]]
+  ]){
+   await appLogin.query('SAVEPOINT app_denied');
+   await assert.rejects(appLogin.query(sql,params),
+    e=>e.code==='42501'&&/row-level security|permission denied|tenant|principal/i.test(String(e.message)));
+   await appLogin.query('ROLLBACK TO SAVEPOINT app_denied');
+  }
+  console.log('A00_232_ACTUAL_APP_SESSION_SQL_FOREIGN_TENANT_AND_TRUSTED_ROLE_DENIED_PASS');
+ }finally{await appLogin.query('ROLLBACK').catch(()=>undefined);await appLogin.end();}
  const replay=migrate();
  assert.equal(replay.applied,0);
  assert.equal(replay.skipped,232);
