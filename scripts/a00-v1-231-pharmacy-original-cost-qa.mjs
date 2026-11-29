@@ -61,6 +61,13 @@ let adapted=String.raw`
  ];
  for(const phrase of required)assert.ok(passes.some(x=>x.includes(phrase)),'Missing original source-owned QA '+phrase);
  assert.match(output,/PHARMACY_LOCATION_SUMMARY 8\/8 PASS/);
+ if(process.env.A00_GRN_ORIGINAL_PO_COGS_READ_QA==='YES'){
+  assert.match(output,/A00_ORIGINAL_GRN_PO_HISTORICAL_PHYSICAL_COST_PARITY_PASS/,
+   'Original authenticated historical/physical COGS reader fail-closed receipt missing');
+  assert.match(output,/A00_ORIGINAL_PHARMACY_SALE_COGS_MUTATED_SOURCE_UNKNOWN_PASS/,
+   'Original authenticated invoice SALE must reject mutated GRN/PO cost source');
+  console.log('A00_232_ORIGINAL_GRN_PO_HISTORICAL_PHYSICAL_COST_PARITY_PASS');
+ }
  console.log('A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS '+JSON.stringify({
   fullNumberedSchema:231,originalAuthenticatedCases:passes.length,
   sourceOwnedOriginalLotCostMinor:500,postedWacMinor:543,

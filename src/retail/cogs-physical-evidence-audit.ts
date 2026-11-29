@@ -121,7 +121,9 @@ export const COGS_PHYSICAL_PROOF_SQL=`
  LEFT JOIN purchase_receipt_lines pr ON pr.shop_id=m.shop_id
    AND pr.id=m.purchase_receipt_line_id AND pr.product_id=m.product_id
  LEFT JOIN purchase_order_lines pol ON pol.shop_id=pr.shop_id
-   AND pol.id=pr.purchase_order_line_id AND pol.product_id=pr.product_id
+   AND pol.id=pr.purchase_order_line_id AND pol.purchase_order_id=pr.order_id AND pol.product_id=pr.product_id
+   AND pr.received_pack_quantity*pol.base_units_per_pack=pr.received_base_units
+   AND pr.received_cost_minor=ROUND(pr.received_pack_quantity*pol.unit_cost_minor)
  LEFT JOIN stock_movements reversed ON reversed.shop_id=m.shop_id
    AND reversed.id=m.reverses_id AND reversed.kind='SALE'
    AND reversed.product_id=m.product_id AND reversed.invoice_line_id=m.invoice_line_id
@@ -138,7 +140,9 @@ export const COGS_PHYSICAL_PROOF_SQL=`
  LEFT JOIN purchase_receipt_lines spr ON spr.shop_id=sr.shop_id
    AND spr.id=sr.purchase_receipt_line_id AND spr.product_id=sr.product_id
  LEFT JOIN purchase_order_lines spol ON spol.shop_id=spr.shop_id
-   AND spol.id=spr.purchase_order_line_id AND spol.product_id=spr.product_id
+   AND spol.id=spr.purchase_order_line_id AND spol.purchase_order_id=spr.order_id AND spol.product_id=spr.product_id
+   AND spr.received_pack_quantity*spol.base_units_per_pack=spr.received_base_units
+   AND spr.received_cost_minor=ROUND(spr.received_pack_quantity*spol.unit_cost_minor)
  WHERE m.shop_id=$1 AND m.product_id=$2
  ORDER BY m.created_at DESC,m.id DESC LIMIT $3`;
 
@@ -155,10 +159,11 @@ const SOURCE_LOOKUP_SQL=`
  JOIN purchase_receipt_lines pr ON pr.shop_id=e.shop_id
   AND pr.id=e.source_purchase_receipt_line_id AND pr.product_id=e.product_id
  JOIN purchase_order_lines pol ON pol.shop_id=pr.shop_id
-  AND pol.id=pr.purchase_order_line_id AND pol.product_id=pr.product_id
+  AND pol.id=pr.purchase_order_line_id AND pol.purchase_order_id=pr.order_id AND pol.product_id=pr.product_id
   AND (pr.received_pack_quantity*pol.base_units_per_pack)=pr.received_base_units
+  AND pr.received_cost_minor=ROUND(pr.received_pack_quantity*pol.unit_cost_minor)
  JOIN stock_movements m ON m.shop_id=e.shop_id
-  AND m.id=e.stock_movement_id AND m.purchase_receipt_line_id=pr.id
+  AND m.id=e.stock_movement_id AND m.kind='PURCHASE' AND m.product_id=pr.product_id AND m.purchase_receipt_line_id=pr.id
   AND m.delta_pieces=pr.received_base_units
   AND m.before_pieces=pr.stock_before AND m.after_pieces=pr.stock_after
  WHERE e.shop_id=$1 AND e.product_id=$2 AND e.kind='PURCHASE'

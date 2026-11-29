@@ -122,8 +122,10 @@ export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string
             AND o.id::text=x->>'referenceId' AND o.recorded_at::text=x->>'sourceVersion' AND o.recorded_at<=e.recorded_at))
         OR (x->>'kind'='VERIFIED_RECEIPT' AND EXISTS(
           SELECT 1 FROM cogs_stock_events a JOIN purchase_receipt_lines l ON l.shop_id=a.shop_id AND l.id=a.source_purchase_receipt_line_id AND l.product_id=a.product_id
-           JOIN purchase_order_lines pl ON pl.shop_id=l.shop_id AND pl.id=l.purchase_order_line_id AND pl.product_id=l.product_id
-           JOIN stock_movements sm ON sm.shop_id=a.shop_id AND sm.id=a.stock_movement_id AND sm.purchase_receipt_line_id=l.id
+           JOIN purchase_order_lines pl ON pl.shop_id=l.shop_id AND pl.id=l.purchase_order_line_id AND pl.purchase_order_id=l.order_id AND pl.product_id=l.product_id
+             AND l.received_pack_quantity*pl.base_units_per_pack=l.received_base_units
+             AND l.received_cost_minor=ROUND(l.received_pack_quantity*pl.unit_cost_minor)
+           JOIN stock_movements sm ON sm.shop_id=a.shop_id AND sm.id=a.stock_movement_id AND sm.kind='PURCHASE' AND sm.purchase_receipt_line_id=l.id
              AND sm.product_id=l.product_id AND sm.delta_pieces=l.received_base_units AND sm.before_pieces=l.stock_before AND sm.after_pieces=l.stock_after
           WHERE a.shop_id=m.shop_id AND a.product_id=m.product_id AND a.kind='PURCHASE'
             AND l.id::text=x->>'referenceId' AND a.valuation_version::text=x->>'sourceVersion' AND a.valuation_version<e.valuation_version
@@ -136,7 +138,9 @@ export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string
  LEFT JOIN purchase_receipt_lines pr ON pr.shop_id=m.shop_id AND pr.id=m.purchase_receipt_line_id
    AND pr.id=e.source_purchase_receipt_line_id AND pr.product_id=m.product_id AND pr.received_base_units=m.delta_pieces
    AND pr.stock_before=m.before_pieces AND pr.stock_after=m.after_pieces
- LEFT JOIN purchase_order_lines pol ON pol.shop_id=pr.shop_id AND pol.id=pr.purchase_order_line_id AND pol.product_id=pr.product_id AND pr.received_pack_quantity*pol.base_units_per_pack=pr.received_base_units
+ LEFT JOIN purchase_order_lines pol ON pol.shop_id=pr.shop_id AND pol.id=pr.purchase_order_line_id AND pol.purchase_order_id=pr.order_id AND pol.product_id=pr.product_id
+   AND pr.received_pack_quantity*pol.base_units_per_pack=pr.received_base_units
+   AND pr.received_cost_minor=ROUND(pr.received_pack_quantity*pol.unit_cost_minor)
  LEFT JOIN stock_movements rm ON rm.shop_id=m.shop_id AND rm.id=m.reverses_id AND rm.product_id=m.product_id AND rm.invoice_line_id=m.invoice_line_id AND rm.kind='SALE'
  LEFT JOIN cogs_stock_events re ON re.shop_id=rm.shop_id AND re.stock_movement_id=rm.id AND re.product_id=rm.product_id AND re.kind='SALE'
  WHERE m.shop_id=$1 AND m.product_id=$2 AND (m.created_at<$3 OR e.recorded_at<$3)
