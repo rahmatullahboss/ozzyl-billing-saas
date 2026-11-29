@@ -30,4 +30,8 @@ Run the already-existing `scripts/cp88-r2-joined-media-restore-qa.mjs` from a **
 
 After independent R2 joined restore: complete exact reviewed 232-schema restored-app authenticated smoke and private media, verify original financial/stock row hashes and measure RPO/RTO, postcommit repair and failback on isolated restore before issuing Production GO.
 
+## Independent A6 recovery-source review
+
+In the separately clean A6 checkout, exact `eda640e4a2f3b93da8871606d83b7b1f4adfe857` executed this read-only script, exit **0**, with identical UTC generation/time gap and counts. A separate A6 read-only source reviewer returned **scoped metadata PASS** for private nonsymlink log-file guard, newest marker selection, paired V2 naming/timestamps/digest-format, nonexposure of object paths/hashes/secrets and no remote network access. It explicitly retained **full recovery HOLD** pending actual independent R2 GET+SHA/decryption, restored application authenticated/private-media smoke, original row hashes and measured RPO/RTO/failback. This is not an external R2 byte-restore signoff.
+
 No additional backup generated. No source SQL or customer data changed. Main merge, backup marker and this metadata report are **not** a successful deployment.
