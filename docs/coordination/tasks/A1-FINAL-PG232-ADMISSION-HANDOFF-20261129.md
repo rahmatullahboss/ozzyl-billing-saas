@@ -62,4 +62,3 @@ No newly reproduced SQL product defect in A1's targeted migration runs. Unresolv
 ## A00 action
 
 Review task diff and exact candidate SHA; preserve existing review-only manifest and original SQL. Obtain individual seven semantic dispositions and independent final exact-SHA Agent5 acceptance, verify installation lineage and number reservation, confirm qualified recovery and applicable merchant/hardware/operator acceptance. Do not register, deploy or apply 145 proposals based solely on this engineering handoff. If Main changes in SQL/app, re-pin and re-test relevant source. A1 does not approve the migration.
-
