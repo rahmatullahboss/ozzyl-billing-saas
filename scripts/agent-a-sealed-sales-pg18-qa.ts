@@ -765,7 +765,8 @@ try{
    (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
    (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serials,
    (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locations,
-   (SELECT count(*)::int FROM electronics_serial_pack_return_inspections WHERE shop_id=$1) inspections`,[shop])).rows[0]);
+   (SELECT count(*)::int FROM electronics_serial_pack_return_inspections WHERE shop_id=$1) inspections,
+   (SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1) idempotency`,[shop])).rows[0]);
   const beforeMixedLedger=await mixedLedger();
   for(const wrongItems of [
    [received[0]],
@@ -790,8 +791,17 @@ try{
   const commitCount=await scope(app,tx=>tx.query("SELECT count(*)::int n FROM invoice_order_returns WHERE shop_id=$1 AND invoice_id=$2",[shop,invoice]));
   assert.equal(commitCount.rows[0].n,1);
   const afterSingle=await mixedLedger();
-  assert.equal(afterSingle.refunds,beforeMixedLedger.refunds+1);
-  assert.deepEqual(afterSingle.inspections,beforeMixedLedger.inspections+1);
+  assert.deepEqual(afterSingle,{
+   ...beforeMixedLedger,
+   refunds:beforeMixedLedger.refunds+1,
+   inspections:beforeMixedLedger.inspections+1,
+   payments:beforeMixedLedger.payments,
+   movements:beforeMixedLedger.movements+2,
+   costs:beforeMixedLedger.costs+2,
+   serials:beforeMixedLedger.serials+6,
+   locations:beforeMixedLedger.locations+2,
+   idempotency:beforeMixedLedger.idempotency+1
+  },'Distinct-key losing request must add zero finance, stock, COGS, serial, location or idempotency side effects');
   const after=await facts();assert.equal(after.available,4);assert.equal(after.physical,4);assert.equal(after.reserved,0);
   const audit=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_return_id=$2 GROUP BY event_type ORDER BY event_type",[shop,result.returnId]));
   assert.deepEqual(audit.rows,[{event_type:'RESTOCKED',n:3},{event_type:'RETURNED',n:3}]);
