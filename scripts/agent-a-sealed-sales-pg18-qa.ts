@@ -853,7 +853,11 @@ try{
     (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
     (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serials,
     (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
-    (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs`,[shop])).rows[0]);
+    (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
+    (SELECT count(*)::int FROM invoice_order_partial_return_lines WHERE shop_id=$1) partialLines,
+    (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+    (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locationEvents,
+    (SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1) idempotency`,[shop])).rows[0]);
   const beforeInvalidLineLedger=await exactReturnLedger();
   for(const invalidLineItems of [
     [{...receive,invoiceLineId:piece.id},release],
@@ -865,6 +869,17 @@ try{
     assert.deepEqual(await facts(),before);
     assert.deepEqual(await exactReturnLedger(),beforeInvalidLineLedger);
   }
+  // Original PG18 restricted-writer boundary: a direct synthetic owner
+  // INSERT lacking the approved G16 financial/serial writer must be denied
+  // before deferred evidence evaluation. Never bypass its executor role.
+  const forgedPartial=randomUUID();
+  await assert.rejects(scope(admin,async tx=>{
+   await tx.query('SET CONSTRAINTS ALL DEFERRED');
+   await tx.query("INSERT INTO invoice_order_partial_returns(shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,100,0,'Synthetic incomplete same XID serial return')",[shop,forgedPartial,invoice,owner]);
+   await tx.query("INSERT INTO invoice_order_partial_return_lines(shop_id,partial_return_id,invoice_id,invoice_line_id,quantity,unhanded_quantity,received_quantity,released_pieces,restocked_pieces,credit_minor,inspected,restockable) VALUES($1,$2,$3,$4,1,0,1,0,1,100,true,true)",[shop,forgedPartial,invoice,piece.id]);
+  }),(error:any)=>error.code==='42501'&&/G16_PARTIAL_RETURN_WRITER_REQUIRED/.test(error.message));
+  assert.deepEqual(await exactReturnLedger(),beforeInvalidLineLedger);
+  assert.deepEqual(await facts(),before);
   const idem=key(),pair=await Promise.all([post(path,payload,idem),post(path,payload,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
   const result=pair[0].json();assert.equal(result.status,'POSTED');assert.equal(result.adjustedTotalMinor,100);assert.equal(result.cumulativeCreditMinor,300);assert.equal(result.dueMinor,0);
   const events=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_partial_return_id=$2 GROUP BY event_type ORDER BY event_type",[shop,result.returnId]));
