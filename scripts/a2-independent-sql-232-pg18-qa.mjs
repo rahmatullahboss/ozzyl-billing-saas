@@ -10,6 +10,7 @@ import {join,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
 import pg from 'pg';
+import {assertSevenEffectiveSqlCatalog} from './a2-seven-effective-sql-catalog.mjs';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_V1_DISPOSABLE_PG18,'YES','Explicit test opt-in required');
 assert.notEqual(process.env.NODE_ENV,'production');
@@ -135,6 +136,8 @@ try{
  console.log('A2_232_EFFECTIVE_FUNCTION_ACL_RLS_PASS '+JSON.stringify({invoker:true,forceRls:rls.length,defaults:defaults.length,acl}));
  const client=new pg.Client({connectionString:url('v1qa'),connectionTimeoutMillis:5000});await client.connect();
  try{
+   const sevenCatalog=await assertSevenEffectiveSqlCatalog(client);
+   console.log('A2_232_SEVEN_EFFECTIVE_SQL_CATALOG_PASS '+JSON.stringify(sevenCatalog));
   await client.query('BEGIN');
   await client.query('GRANT SELECT(id) ON public.shops TO ozzyl_marketing_writer');
   await client.query(readFileSync(join(root,'sql/review/a00_g11_marketing_scoped_owner_acl_UNNUMBERED.sql'),'utf8'));
