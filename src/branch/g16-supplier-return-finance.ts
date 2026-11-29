@@ -23,6 +23,11 @@ export async function g16SupplierReturnFinanceTx(tx:G16Tx,shop:string,branch:str
          AND o.id::text=s->>'referenceId' AND o.recorded_at::text=s->>'sourceVersion'))
        OR (s->>'kind'='VERIFIED_RECEIPT' AND EXISTS(SELECT 1 FROM cogs_stock_events p JOIN purchase_receipt_lines l
          ON l.shop_id=p.shop_id AND l.id=p.source_purchase_receipt_line_id AND l.product_id=p.product_id
+         JOIN purchase_order_lines pol ON pol.shop_id=l.shop_id
+           AND pol.id=l.purchase_order_line_id AND pol.purchase_order_id=l.order_id
+           AND pol.product_id=l.product_id
+           AND l.received_pack_quantity*pol.base_units_per_pack=l.received_base_units
+           AND l.received_cost_minor=ROUND(l.received_pack_quantity*pol.unit_cost_minor)
          JOIN stock_movements sm ON sm.shop_id=p.shop_id AND sm.id=p.stock_movement_id AND sm.kind='PURCHASE'
          AND sm.product_id=p.product_id AND sm.purchase_receipt_line_id=l.id
          AND sm.delta_pieces=l.received_base_units AND sm.before_pieces=l.stock_before AND sm.after_pieces=l.stock_after

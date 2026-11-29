@@ -195,6 +195,90 @@ try{
    const facts=(await db.query("SELECT r.credit_minor::text credit,c.cost_minor::text cost,c.unknown_reason FROM purchase_supplier_returns r JOIN stock_movements m ON m.shop_id=r.shop_id AND m.purchase_supplier_return_id=r.id JOIN cogs_stock_events c ON c.shop_id=m.shop_id AND c.stock_movement_id=m.id WHERE r.shop_id=$1 ORDER BY c.valuation_version",[shop])).rows;
    assert.deepEqual(facts,noncashCandidate?[{credit:'100',cost:'120',unknown_reason:null},{credit:'200',cost:'240',unknown_reason:null},{credit:'100',cost:'120',unknown_reason:null}]:[{credit:'100',cost:'120',unknown_reason:null},{credit:'200',cost:'240',unknown_reason:null}]);
    console.log('PASS physical supplier returns consume original WAC separately from GRN credit, AP, receivable and cash; exact signed variance');
+   if(process.env.A00_SUPPLIER_IMPORTED_PO_PROVENANCE_QA==='YES'){
+    // A true committed original supplier RETURN carries both approved opening
+    // and original RECEIPT cost layers. Corrupt only the historical PO factor
+    // inside a disposable PostgreSQL 18 transaction; the same original report
+    // must immediately stop reporting the inherited cost as VERIFIED.
+    const source=(await db.query(`SELECT c.source_evidence AS evidence
+       FROM cogs_stock_events c JOIN stock_movements m ON m.shop_id=c.shop_id
+          AND m.id=c.stock_movement_id AND m.kind='SUPPLIER_RETURN'
+       WHERE c.shop_id=$1 ORDER BY c.valuation_version`,[shop])).rows;
+    assert.ok(source.length>=2);
+    assert.ok(source.some(row=>row.evidence.some((e:any)=>e.kind==='VERIFIED_RECEIPT')),
+      'Original supplier return must use a real GRN cost source, not a synthetic WAC-only proof');
+    const {g16SupplierReturnFinanceTx}=await import('../src/branch/g16-supplier-return-finance.js');
+    const c=await db.connect();
+    try{
+     await c.query('BEGIN');
+     await c.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+     const originalLedger=async()=>{
+      const result:Record<string,{rows:number;digest:string}>={};
+      for(const table of [
+       'purchase_order_lines','purchase_receipt_lines','purchase_payables',
+       'purchase_supplier_returns','purchase_supplier_return_allocations',
+       'purchase_supplier_payments','purchase_supplier_refund_receipts',
+       'refund_records','invoices','invoice_payments','catalog_products',
+       'stock_movements','location_stock','location_stock_events',
+       'cogs_stock_events','cogs_product_valuations','cash_drawer_events',
+       'idempotency_keys','audit_events'
+      ]){
+       const r=await c.query(`SELECT count(*)::int AS rows,
+        md5(coalesce(string_agg(md5(to_jsonb(t)::text),'|' ORDER BY md5(to_jsonb(t)::text)),'')) AS digest
+        FROM public.${table} t WHERE t.shop_id=$1`,[shop]);
+       result[table]=r.rows[0];
+      }
+      return result;
+     };
+     const beforeLedger=await originalLedger();
+     const prior=await g16SupplierReturnFinanceTx(c,shop,branch,today,today);
+     assert.equal(prior.shop.known,String(g));
+     // This pair of fields must be updated together to preserve original
+     // SQL CHECK(ordered_base_units=base_units_per_pack*pack_quantity).
+     const plan=async()=>g16SupplierReturnFinanceTx(c,shop,branch,today,today);
+     const deniedCost=async(reason:string)=>{
+      const malformed=await plan();
+      assert.equal(malformed.shop.known,'0',reason+': original cost must be UNKNOWN');
+      assert.equal(malformed.shop.unknown,String(g));
+      assert.equal(malformed.shop.exactCarryingCostMinor,null);
+      assert.equal(malformed.shop.creditMinor,String(n*50),
+       'Historical source drift cannot delete original supplier payable credit');
+     };
+     await c.query('SAVEPOINT original_grn_quantity');
+     const altered=await c.query(`UPDATE purchase_order_lines
+        SET base_units_per_pack=base_units_per_pack+1,
+            ordered_base_units=(base_units_per_pack+1)*pack_quantity
+        WHERE shop_id=$1 AND purchase_order_id=$2 AND product_id=$3
+        RETURNING id`,[shop,po,product]);
+     assert.equal(altered.rowCount,1);
+     await deniedCost('Mismatched original GRN pack factor and physical quantity');
+     await c.query('ROLLBACK TO SAVEPOINT original_grn_quantity');
+     assert.deepEqual(await originalLedger(),beforeLedger,
+      'Rejected quantity provenance must not alter original money/stock/COGS/audit row content');
+     assert.equal((await plan()).shop.known,String(g));
+     await c.query('SAVEPOINT original_grn_acquisition_cost');
+     const alteredCost=await c.query(`UPDATE purchase_order_lines
+        SET unit_cost_minor=unit_cost_minor+1,
+            line_total_minor=ROUND((unit_cost_minor+1)*pack_quantity)
+        WHERE shop_id=$1 AND purchase_order_id=$2 AND product_id=$3
+        RETURNING id`,[shop,po,product]);
+     assert.equal(alteredCost.rowCount,1);
+     await deniedCost('Mismatched original GRN acquisition cost and PO contract');
+     await c.query('ROLLBACK TO SAVEPOINT original_grn_acquisition_cost');
+     assert.deepEqual(await originalLedger(),beforeLedger,
+      'Rejected acquisition cost provenance must not alter original finance/stock rows');
+     assert.equal((await plan()).shop.known,String(g),
+      'Restored source must reinstate verified original WAC report');
+    }finally{
+     await c.query('ROLLBACK');
+     c.release();
+    }
+    const preserved=(await db.query(`SELECT pol.base_units_per_pack::text AS factor
+       FROM purchase_order_lines pol WHERE pol.shop_id=$1 AND pol.purchase_order_id=$2 AND pol.product_id=$3`,
+       [shop,po,product])).rows[0]?.factor;
+    assert.equal(preserved,'2');
+    console.log('A00_SUPPLIER_RETURN_CORRUPT_ORIGINAL_PO_FINANCE_UNKNOWN_PASS');
+   }
  }else{
    const report=ok(await send('/reports/branch-summary?branchId='+branch+'&from='+today+'&to='+today)).financePeriod.supplierReturnCost;
    assert.equal(report.branch.unknown,noncashCandidate?'3':'2');assert.equal(report.branch.exactCarryingCostMinor,null);

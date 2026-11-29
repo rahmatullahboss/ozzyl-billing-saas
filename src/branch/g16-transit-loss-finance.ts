@@ -29,6 +29,11 @@ export async function g16TransitLossFinanceTx(tx:G16Tx,shop:string,branch:string
        AND o.product_id=ev.product_id AND o.id::text=x->>'referenceId' AND o.recorded_at::text=x->>'sourceVersion'))
      OR (x->>'kind'='VERIFIED_RECEIPT' AND EXISTS(SELECT 1 FROM cogs_stock_events p JOIN purchase_receipt_lines r
        ON r.shop_id=p.shop_id AND r.id=p.source_purchase_receipt_line_id AND r.product_id=p.product_id
+       JOIN purchase_order_lines pol ON pol.shop_id=r.shop_id
+        AND pol.id=r.purchase_order_line_id AND pol.purchase_order_id=r.order_id
+        AND pol.product_id=r.product_id
+        AND r.received_pack_quantity*pol.base_units_per_pack=r.received_base_units
+        AND r.received_cost_minor=ROUND(r.received_pack_quantity*pol.unit_cost_minor)
        JOIN stock_movements sm ON sm.shop_id=p.shop_id AND sm.id=p.stock_movement_id AND sm.kind='PURCHASE'
        AND sm.purchase_receipt_line_id=r.id AND sm.product_id=r.product_id AND sm.delta_pieces=r.received_base_units
        AND sm.before_pieces=r.stock_before AND sm.after_pieces=r.stock_after
