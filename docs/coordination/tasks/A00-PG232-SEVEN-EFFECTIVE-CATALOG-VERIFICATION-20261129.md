@@ -18,6 +18,12 @@
 
 **Actual catalog:** 7 effective functions, 2 enabled initially-deferred exact partial-return constraint triggers, 2 enabled pack metadata guard triggers. Canonical A2 isolated PostgreSQL18 rehearsal also passed **87→231→232**, failed last step rolling back to 231, exact 232 replay skip, preserved 87 historical checksums, FORCE RLS 15 and narrow Marketing-owner ACL/negative column grants.
 
+### A2 independent source-review refinement
+
+The first independent A2 source reviewer returned **scoped catalog PASS / binding PARTIAL**, pointing out that printed function owners, app EXECUTE permissions and overloaded function counts were not actually asserted, and pack trigger names were checked only by attachment table. A00 strengthened the disposable catalog oracle to require exactly **seven function signatures**, exact expected `proowner`, SECURITY DEFINER/INVOKER and app EXECUTE values for every function, **two exact named** container/membership metadata triggers, and before-row INSERT+UPDATE+DELETE (`tgtype & 31 === 31`). An app's catalog-level EXECUTE on the COGS trigger function is recorded as-is, **not** equated to ability to invoke a trigger without its firing table.
+
+The directly changed A2 isolated PostgreSQL 18 command rerun exited **0** (~17.619 seconds), with seven functions and four exact triggers as before. This hardens installation/ACL drift detection only; no assertion claims equivalence of all business paths. Independent re-review of the hardened exact SHA is required; overall A2 admission remains HOLD.
+
 ### Test-first correction
 
 Initial run failed because the new test incorrectly assumed the second original pack relation was `electronics_serial_packs`. Registered physical-membership SQL defines **`electronics_serial_pack_containers`** (and `electronics_serial_pack_memberships`). Fixed the QA expectation only, reran original A2 232 migration QA with **exit 0** (~17.250 seconds). The mismatched test assumption was not a source SQL defect; no migration was changed.

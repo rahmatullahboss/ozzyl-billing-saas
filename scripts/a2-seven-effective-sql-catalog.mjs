@@ -10,22 +10,22 @@ import assert from 'node:assert/strict';
 
 const seven=[
  {id:'sealed-loose-full',name:'g16_restore_original_full_tracked_return',
-  markers:['g16_restore_original_mixed_full_return'],definer:true},
+  markers:['g16_restore_original_mixed_full_return'],definer:true,owner:'ozzyl_g16_bill_poster',appExecute:true},
  {id:'pharmacy-original-cogs',name:'cogs_record_stock_movement',
-  markers:['MISSING_RECEIPT_PROVENANCE','NON_SALE_PURCHASE_ASSET']},
+  markers:['MISSING_RECEIPT_PROVENANCE','NON_SALE_PURCHASE_ASSET'],definer:false,owner:'postgres',appExecute:true},
  {id:'exact-partial',name:'g16_serial_combined_partial_line_complete',
-  markers:['SERIAL_PARTIAL_EXACT_EVIDENCE_REQUIRED','pg_current_xact_id'],definer:true},
+  markers:['SERIAL_PARTIAL_EXACT_EVIDENCE_REQUIRED','pg_current_xact_id'],definer:true,owner:'ozzyl_g16_bill_poster',appExecute:false},
  {id:'nonstock-disposition',name:'g16_serial_nonstock_disposition',
   markers:['G16_SERIAL_NONSTOCK_ORIGINAL_RECEIPT_REQUIRED',
-    'G16_SERIAL_NONSTOCK_UNIT_INVALID'],definer:true},
+    'G16_SERIAL_NONSTOCK_UNIT_INVALID'],definer:true,owner:'ozzyl_g16_bill_poster',appExecute:true},
  {id:'joint-nonstock-salvage',name:'g16_restore_nonstock_tracked_serial',
   markers:['G16_NONSTOCK_SALVAGE_ORIGINAL_EVIDENCE_REQUIRED',
-    'g16_tracked_salvage_pending'],definer:true},
+    'g16_tracked_salvage_pending'],definer:true,owner:'ozzyl_g16_bill_poster',appExecute:true},
  {id:'joint-mixed-partial',name:'g16_partial_mixed_return_complete',
-  markers:['SERIAL_PARTIAL_MIXED_INCOMPLETE','pg_current_xact_id']},
+  markers:['SERIAL_PARTIAL_MIXED_INCOMPLETE','pg_current_xact_id'],definer:false,owner:'postgres',appExecute:false},
  {id:'sealed-custody',name:'electronics_pack_metadata_guard',
   markers:['SERIAL_PACK_DELETE_FORBIDDEN','SERIAL_PACK_PROVENANCE_IMMUTABLE',
-    'SERIAL_PACK_NEW_EVENT_REQUIRED']}
+    'SERIAL_PACK_NEW_EVENT_REQUIRED'],definer:false,owner:'postgres',appExecute:false}
 ];
 
 export async function assertSevenEffectiveSqlCatalog(client){
@@ -36,6 +36,7 @@ export async function assertSevenEffectiveSqlCatalog(client){
     FROM pg_proc p JOIN pg_namespace n ON n.oid=p.pronamespace
     WHERE n.nspname='public' AND p.proname=ANY($1::text[])
     ORDER BY p.proname`,[names])).rows;
+ assert.equal(rows.length,seven.length,'Missing or overloaded final effective function signatures');
  const byName=new Map(rows.map(x=>[x.proname,x]));
  assert.equal(byName.size,seven.length,'Each final effective function must be installed exactly once');
  const verdict=[];
@@ -43,8 +44,9 @@ export async function assertSevenEffectiveSqlCatalog(client){
   const fn=byName.get(item.name);
   assert.ok(fn,'Missing final function for '+item.id);
   assert.equal(typeof fn.definition,'string');
-  if(item.definer!==undefined)
-   assert.equal(fn.prosecdef,item.definer,item.name+' SECURITY DEFINER identity drift');
+  assert.equal(fn.prosecdef,item.definer,item.name+' SECURITY DEFINER identity drift');
+  assert.equal(fn.owner,item.owner,item.name+' owner/definer privilege drift');
+  assert.equal(fn.app_execute,item.appExecute,item.name+' app EXECUTE ACL drift');
   for(const marker of item.markers)
    assert.ok(fn.definition.includes(marker),item.id+' effective function missing '+marker);
   verdict.push({
@@ -76,12 +78,22 @@ export async function assertSevenEffectiveSqlCatalog(client){
   assert.equal(trig.tgenabled,'O');
  }
  const packGuard=(await client.query(`SELECT t.tgname,t.tgrelid::regclass::text AS relation,
-    t.tgenabled,p.proname AS function_name
+    t.tgenabled,t.tgtype,p.proname AS function_name
     FROM pg_trigger t JOIN pg_proc p ON p.oid=t.tgfoid
     WHERE NOT t.tgisinternal AND p.proname='electronics_pack_metadata_guard'`)).rows;
- for(const table of ['electronics_serial_pack_memberships','electronics_serial_pack_containers'])
-  assert.ok(packGuard.some(x=>x.relation===table && x.tgenabled==='O'),
-   'Final sealed metadata mutation guard not attached to '+table);
+ const expectedPack=[
+  ['serial_pack_containers_guard','electronics_serial_pack_containers'],
+  ['serial_pack_memberships_guard','electronics_serial_pack_memberships']
+ ];
+ assert.equal(packGuard.length,2,'Pack metadata trigger duplicate or missing');
+ for(const [name,table] of expectedPack){
+  const match=packGuard.filter(x=>x.tgname===name&&x.relation===table);
+  assert.equal(match.length,1,'Missing exact metadata guard '+name);
+  assert.equal(match[0].function_name,'electronics_pack_metadata_guard');
+  assert.equal(match[0].tgenabled,'O');
+  // BEFORE, ROW, INSERT, UPDATE and DELETE: 2+1+4+16+8 = 31.
+  assert.equal(match[0].tgtype & 31,31,'Pack original metadata DML coverage drift');
+ }
  const checks={
   sevenAlternatives:verdict,exactDeferredTriggers:triggers.length,
   sealedPackGuardAttachments:packGuard.length,
