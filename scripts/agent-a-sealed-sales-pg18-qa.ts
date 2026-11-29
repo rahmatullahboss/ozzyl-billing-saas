@@ -916,6 +916,61 @@ try{
   }),(error:any)=>error.code==='42501'&&/permission denied for table invoice_order_partial_returns/.test(String(error.message)));
   assert.deepEqual(await exactReturnLedger(),beforeInvalidLineLedger);
   assert.deepEqual(await facts(),before);
+  // Original signed application -> SECURITY DEFINER function, not synthetic
+  // direct line INSERT. The same-XID header/refund are real original rows.
+  // The ordinary PCS writer MUST reject an attempted packed or loose SERIAL
+  // return before posting monetary, stock, serial, custody, COGS or audit effects.
+  const signedLedger=async()=>scope(admin,async tx=>{
+   const snapshot:Record<string,{rows:number;hash:string}>={};
+   for(const table of [
+    'invoice_order_partial_returns','invoice_order_partial_return_lines',
+    'refund_records','invoice_payments','stock_movements','cogs_stock_events',
+    'electronics_serial_events','electronics_serial_units',
+    'electronics_serial_pack_memberships','electronics_serial_pack_events',
+    'location_stock','catalog_products','idempotency_keys','audit_events'
+   ]){
+    const q=await tx.query(`SELECT count(*)::int AS rows,
+     md5(coalesce(string_agg(md5(to_jsonb(x)::text),'|' ORDER BY md5(to_jsonb(x)::text)),'')) AS hash
+     FROM public.${table} x WHERE x.shop_id=$1`,[shop]);
+    snapshot[table]=q.rows[0];
+   }
+   return snapshot;
+  });
+  const signedBefore=await signedLedger();
+  for(const {line,credit,evidence,expectedError} of [
+    {line:piece,credit:100,evidence:{},expectedError:'SERIAL_PARTIAL_RETURN_EXACT_SERIALS_REQUIRED'},
+    {line:piece,credit:100,evidence:{serialNumbers:[serials[12]]},expectedError:'SERIAL_PARTIAL_RETURN_QUANTITY_MISMATCH'},
+    {line:packed,credit:200,evidence:{},expectedError:'SERIAL_PARTIAL_RETURN_INTACT_PACK_REQUIRED'},
+    {line:packed,credit:200,evidence:{physicalPackIds:[boxes[1]],intactSealsInspected:true},expectedError:'SERIAL_PARTIAL_RETURN_QUANTITY_MISMATCH'}
+   ]){
+   await assert.rejects(scope(app,async tx=>{
+    const header=await tx.query(`INSERT INTO invoice_order_partial_returns
+      (shop_id,invoice_id,actor_user_id,credit_minor,refund_minor,reason)
+      VALUES($1,$2,$3,$4,$4,'Original same-XID signed serial custody denial')
+      RETURNING id`,[shop,invoice,owner,credit]);
+    assert.equal(header.rowCount,1);
+    const forgedId=header.rows[0].id;
+    const original=await tx.query('SELECT cashier_user_id FROM invoices WHERE shop_id=$1 AND id=$2',[shop,invoice]);
+    assert.equal(original.rowCount,1);
+    await tx.query(`INSERT INTO refund_records(
+      shop_id,invoice_id,actor_user_id,original_cashier_user_id,
+      partial_return_id,amount_minor,method,reason,refund_branch_id)
+      VALUES($1,$2,$3,$4,$5,$6,'MANUAL_BANK',
+       'Original same-XID signed serial custody denial',$7)`,
+      [shop,invoice,owner,original.rows[0].cashier_user_id,forgedId,credit,branch]);
+    await tx.query(`SELECT public.g16_apply_original_partial_return(
+      $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::bigint,$7::uuid,$8::jsonb)`,
+      [shop,invoice,forgedId,owner,hash,1,null,JSON.stringify([{
+        invoiceLineId:line.id,quantity:'1',unhandedQuantity:'0',
+        receivedQuantity:'1',creditMinor:String(credit),
+        returnLocationId:location,inspected:true,restockable:true,...evidence
+      }])]);
+   }),(error:any)=>error.code==='23514'&&
+      String(error.message).includes(expectedError));
+   assert.deepEqual(await signedLedger(),signedBefore);
+   assert.deepEqual(await exactReturnLedger(),beforeInvalidLineLedger);
+   assert.deepEqual(await facts(),before);
+  }
   const idem=key(),pair=await Promise.all([post(path,payload,idem),post(path,payload,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
   const result=pair[0].json();assert.equal(result.status,'POSTED');assert.equal(result.adjustedTotalMinor,100);assert.equal(result.cumulativeCreditMinor,300);assert.equal(result.dueMinor,0);
   const events=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_partial_return_id=$2 GROUP BY event_type ORDER BY event_type",[shop,result.returnId]));
