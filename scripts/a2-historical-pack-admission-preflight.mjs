@@ -52,11 +52,17 @@ export async function historicalPackViolationCounts(client,schema='public'){
    GROUP BY e.shop_id,e.receipt_line_id,e.product_id
  ) SELECT
    (SELECT count(*)::int FROM sealed_box
-     WHERE members<>capacity OR valid_members<>capacity) AS "incompleteSealedBoxes",
+     WHERE capacity IS NULL OR capacity NOT BETWEEN 1 AND 500
+       OR members<>capacity OR valid_members<>capacity) AS "incompleteSealedBoxes",
    (SELECT count(*)::int FROM sealed_carton
-     WHERE children<>capacity OR valid_children<>capacity) AS "incompleteSealedCartons",
+     WHERE capacity IS NULL OR capacity NOT BETWEEN 1 AND 500
+       OR children<>capacity OR valid_children<>capacity) AS "incompleteSealedCartons",
    (SELECT count(*)::int FROM originals
      WHERE units=0 OR original_members<>units) AS "missingOriginalMembers",
+   (SELECT count(*)::int FROM (
+     SELECT shop_id,unit_id FROM ${t('electronics_serial_pack_memberships')}
+     GROUP BY shop_id,unit_id HAVING count(*)>1
+   ) duplicated) AS "duplicateOriginalMembers",
    (SELECT count(*)::int FROM ${t('electronics_serial_pack_memberships')} m
      LEFT JOIN ${t('electronics_serial_pack_containers')} b
        ON b.shop_id=m.shop_id AND b.id=m.box_id
@@ -123,6 +129,14 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
   {
    sql:'UPDATE pg_temp.electronics_serial_pack_memberships SET receipt_line_id=$2 WHERE unit_id=$1',
    args:[unit2,uuid(202)],keys:['incompleteSealedBoxes','missingOriginalMembers','wrongBoxProvenance']
+  },
+  {
+   sql:'UPDATE pg_temp.electronics_serial_pack_containers SET capacity=0 WHERE id=$1',
+   args:[box],keys:['incompleteSealedBoxes']
+  },
+  {
+   sql:'INSERT INTO pg_temp.electronics_serial_pack_memberships (shop_id,unit_id,product_id,receipt_line_id,location_id,box_id) VALUES($1,$2,$3,$4,$5,$6)',
+   args:[shop,unit1,product,receipt,location,box],keys:['incompleteSealedBoxes','duplicateOriginalMembers']
   },
   {
    sql:"UPDATE pg_temp.electronics_serial_pack_containers SET state='OPEN' WHERE id=$1",

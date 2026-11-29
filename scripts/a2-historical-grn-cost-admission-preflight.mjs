@@ -20,6 +20,9 @@ export async function historicalGrnCostCounts(client,schema='public'){
       WHERE b.purchase_receipt_line_id IS NULL AND
        b.saleable_pieces+b.quarantined_pieces>0) AS "activeBatchesWithoutOriginalGrn",
    (SELECT count(*)::int FROM ${t('pharmacy_batches')} b
+      WHERE b.purchase_receipt_line_id IS NULL AND
+        b.saleable_pieces+b.quarantined_pieces=0) AS "inactiveLegacyLotsWithoutOriginalGrn",
+   (SELECT count(*)::int FROM ${t('pharmacy_batches')} b
       LEFT JOIN ${t('purchase_receipt_lines')} l
        ON l.shop_id=b.shop_id AND l.id=b.purchase_receipt_line_id
       WHERE b.purchase_receipt_line_id IS NOT NULL AND
@@ -60,6 +63,8 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
  const attacks=[
   {sql:'UPDATE pg_temp.pharmacy_batches SET purchase_receipt_line_id=NULL WHERE id=$1',
    args:[batch],code:'activeBatchesWithoutOriginalGrn'},
+  {sql:'UPDATE pg_temp.pharmacy_batches SET purchase_receipt_line_id=NULL,saleable_pieces=0 WHERE id=$1',
+   args:[batch],code:'inactiveLegacyLotsWithoutOriginalGrn'},
   {sql:'UPDATE pg_temp.purchase_receipt_lines SET received_cost_minor=NULL WHERE id=$1',
    args:[grn],code:'invalidOriginalAcquisitionEvidence'},
   {sql:'UPDATE pg_temp.purchase_receipt_lines SET product_id=$2 WHERE id=$1',
