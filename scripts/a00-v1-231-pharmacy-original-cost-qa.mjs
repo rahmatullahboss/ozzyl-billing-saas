@@ -66,6 +66,9 @@ let adapted=String.raw`
    'Original authenticated historical/physical COGS reader fail-closed receipt missing');
   assert.match(output,/A00_ORIGINAL_PHARMACY_SALE_COGS_MUTATED_SOURCE_UNKNOWN_PASS/,
    'Original authenticated invoice SALE must reject mutated GRN/PO cost source');
+  if(process.env.A00_GRN_MARGIN_CROSS_REPORT_QA==='YES')
+   assert.match(output,/A00_ORIGINAL_PHARMACY_RI06_LOT_MARGIN_CROSS_REPORT_PARITY_PASS/,
+    'Original authenticated RI06 margin and Pharmacy rational lot cost must reject forged original PO source');
   console.log('A00_232_ORIGINAL_GRN_PO_HISTORICAL_PHYSICAL_COST_PARITY_PASS');
  }
  console.log('A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS '+JSON.stringify({

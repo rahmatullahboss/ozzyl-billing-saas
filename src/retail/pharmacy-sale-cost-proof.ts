@@ -37,6 +37,8 @@ export async function loadPharmacySaleCostProof(tx:PoolClient,shop:string,produc
    COALESCE(e.kind='SALE' AND e.product_id=m.product_id AND e.saleable_delta=-e.pieces
     AND e.quarantine_delta=0 AND e.original_sale_event_id IS NULL AND b.product_id=m.product_id
     AND c.product_id=m.product_id AND c.purchase_receipt_line_id=b.purchase_receipt_line_id
+    AND pol.id IS NOT NULL AND c.original_base=l.received_base_units
+    AND c.original_cost_minor=l.received_cost_minor
     AND c.original_base>=e.pieces AND c.original_cost_minor>=0
     AND (SELECT count(*) FROM pharmacy_original_grn_cost_evidence x WHERE x.shop_id=c.shop_id AND x.batch_id=c.batch_id)=1
     AND (SELECT sum(x.pieces) FROM pharmacy_batch_events x WHERE x.shop_id=e.shop_id AND x.batch_id=e.batch_id AND x.kind='SALE')
@@ -50,6 +52,13 @@ export async function loadPharmacySaleCostProof(tx:PoolClient,shop:string,produc
  LEFT JOIN pharmacy_batch_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id AND e.kind='SALE'
  LEFT JOIN pharmacy_batches b ON b.shop_id=e.shop_id AND b.id=e.batch_id AND b.product_id=e.product_id
  LEFT JOIN pharmacy_original_grn_cost_evidence c ON c.shop_id=b.shop_id AND c.batch_id=b.id
+ LEFT JOIN purchase_receipt_lines l ON l.shop_id=c.shop_id AND l.id=c.purchase_receipt_line_id
+   AND l.order_id=c.order_id AND l.product_id=c.product_id
+ LEFT JOIN purchase_order_lines pol ON pol.shop_id=l.shop_id
+   AND pol.id=l.purchase_order_line_id AND pol.purchase_order_id=l.order_id
+   AND pol.product_id=l.product_id
+   AND l.received_pack_quantity*pol.base_units_per_pack=l.received_base_units
+   AND l.received_cost_minor=ROUND(l.received_pack_quantity*pol.unit_cost_minor)
  LEFT JOIN cogs_stock_events v ON v.shop_id=m.shop_id AND v.stock_movement_id=m.id
  WHERE m.shop_id=$1 AND m.product_id=$2 AND m.id=ANY($3::uuid[]) AND m.kind='SALE'
  ORDER BY m.id,e.id LIMIT 5001`,[shop,product,ids])).rows;

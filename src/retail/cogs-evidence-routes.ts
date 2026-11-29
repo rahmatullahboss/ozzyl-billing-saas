@@ -13,6 +13,7 @@ import {loadHistoricalBranchProductValuation} from './cogs-historical-branch-val
 import {loadPhysicalCogsEvidence} from './cogs-physical-evidence-audit.js';
 import {loadPharmacySaleCostProof} from './pharmacy-sale-cost-proof.js';
 import {verifiedImmediateRefundInvoices} from './ri06-immediate-refund-margin.js';
+import {originalCogsProductHasSourceSql} from './original-cogs-source-proof.js';
 
 export class CogsHttpError extends Error{
   constructor(readonly statusCode:number,readonly code:string,message:string){
@@ -243,12 +244,7 @@ export function registerCogsEvidenceRoutes(app:FastifyInstance):void{
             v.unknown_base::text AS unknown_base,
             v.known_asset_minor::text AS known_asset_minor,
             v.version::text AS version,
-            (EXISTS(SELECT 1 FROM cogs_opening_evidence o
-                WHERE o.shop_id=p.shop_id AND o.product_id=p.id)
-              OR EXISTS(SELECT 1 FROM cogs_stock_events e
-                WHERE e.shop_id=p.shop_id AND e.product_id=p.id
-                  AND e.kind='PURCHASE' AND e.source_purchase_receipt_line_id IS NOT NULL))
-              AS has_source
+            ${originalCogsProductHasSourceSql('p')} AS has_source
           FROM catalog_products p
           LEFT JOIN cogs_product_valuations v ON v.shop_id=p.shop_id AND v.product_id=p.id
           WHERE p.shop_id=$1 AND p.track_stock=true

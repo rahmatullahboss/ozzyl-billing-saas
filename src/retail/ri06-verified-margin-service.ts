@@ -3,6 +3,7 @@ import {verifiedGrossMargin,summarizeVerifiedMarginPage,invalidateVerifiedMargin
 import {allocateVerifiedProductMargin,summarizeVerifiedProductsOnPage} from './ri06-product-margin.js';
 import {isUnitCode,quantityToBaseUnits} from '../../shared/quantity-units.js';
 import {verifiedImmediateRefundInvoices} from './ri06-immediate-refund-margin.js';
+import {originalCogsSourceProofSql} from './original-cogs-source-proof.js';
 
 const MAX_PAGE_ROWS=25;
 const MAX_JOIN_ROWS=5000;
@@ -31,7 +32,7 @@ type LineRow={invoice_id:string;id:string;line_no:number;product_id:string|null;
 type EventRow={id:string;invoice_line_id:string;kind:string;delta_pieces:string;
  movement_product_id:string|null;evidence_product_id:string|null;evidence_line_id:string|null;
  evidence_id:string|null;cost_minor:string|null;unknown_reason:string|null;
- source_evidence:unknown};
+ source_evidence:unknown;source_verified:boolean};
 const mapDays=(days:number):MarginSourceScanDays=>{
  if(days!==30&&days!==60&&days!==90&&days!==180)throw Error('RI06_INVALID_WINDOW');
  return days;
@@ -142,7 +143,8 @@ export async function loadVerifiedMarginPage(
    "SELECT m.id,m.invoice_line_id,m.kind,m.delta_pieces::text,"+
    " m.product_id AS movement_product_id,e.product_id AS evidence_product_id,"+
    " e.invoice_line_id AS evidence_line_id,"+
-   " e.id AS evidence_id,e.cost_minor::text,e.unknown_reason,e.source_evidence"+
+   " e.id AS evidence_id,e.cost_minor::text,e.unknown_reason,e.source_evidence,("+
+   originalCogsSourceProofSql('m','e')+") AS source_verified"+
    " FROM stock_movements m"+
    " JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id"+
    " LEFT JOIN cogs_stock_events e ON e.shop_id=m.shop_id AND e.stock_movement_id=m.id"+
@@ -206,7 +208,7 @@ export async function loadVerifiedMarginPage(
          evt.movement_product_id===line.product_id&&
          evt.evidence_product_id===line.product_id&&
          evt.evidence_line_id===line.id;
-       const sourceBacked=provenanceMatchesLine&&evt.unknown_reason===null &&
+       const sourceBacked=provenanceMatchesLine&&evt.unknown_reason===null &&evt.source_verified===true &&
          Array.isArray(sources)&&sources.length>0 &&
          sources.every(s=>s&&typeof s==='object'&&
            ['APPROVED_OPENING','VERIFIED_RECEIPT'].includes((s as {kind?:string}).kind??'')&&

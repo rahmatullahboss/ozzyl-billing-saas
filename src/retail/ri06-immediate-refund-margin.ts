@@ -1,4 +1,5 @@
 import type {PoolClient} from 'pg';
+import {originalCogsSourceProofSql} from './original-cogs-source-proof.js';
 
 /** Certified terminal immediate returns only. Original immutable receipt plus
  * actual stock/valuation evidence, not refund cash movement as a second sale
@@ -37,17 +38,7 @@ export async function verifiedImmediateRefundInvoices(tx:PoolClient,shop:string,
    AND c.physical_base=s.delta_pieces AND c.on_hand_before=s.before_pieces AND c.on_hand_after=s.after_pieces
    AND c.unknown_before=0 AND c.unknown_after=0 AND c.unknown_reason IS NULL
    AND c.cost_minor>=0 AND c.asset_before-c.asset_after=c.cost_minor
-   AND jsonb_array_length(c.source_evidence) BETWEEN 1 AND 500
-   AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(c.source_evidence) x WHERE NOT COALESCE(
-      (x->>'kind'='APPROVED_OPENING' AND EXISTS(SELECT 1 FROM cogs_opening_evidence o WHERE o.shop_id=s.shop_id
-        AND o.product_id=s.product_id AND o.id::text=x->>'referenceId' AND o.recorded_at::text=x->>'sourceVersion'))
-      OR (x->>'kind'='VERIFIED_RECEIPT' AND EXISTS(SELECT 1 FROM cogs_stock_events p
-        JOIN purchase_receipt_lines pr ON pr.shop_id=p.shop_id AND pr.id=p.source_purchase_receipt_line_id AND pr.product_id=p.product_id
-        JOIN stock_movements pm ON pm.shop_id=p.shop_id AND pm.id=p.stock_movement_id AND pm.kind='PURCHASE'
-          AND pm.purchase_receipt_line_id=pr.id AND pm.product_id=pr.product_id
-          AND pm.delta_pieces=pr.received_base_units AND pm.before_pieces=pr.stock_before AND pm.after_pieces=pr.stock_after
-        WHERE p.shop_id=s.shop_id AND p.product_id=s.product_id AND p.kind='PURCHASE'
-          AND pr.id::text=x->>'referenceId' AND p.valuation_version::text=x->>'sourceVersion')),false))
+   AND ${originalCogsSourceProofSql('s','c')}
    AND (
      (q.reversal_movement_id IS NOT NULL AND m.kind='REFUND' AND m.reverses_id=s.id
      AND m.invoice_line_id=l.id AND m.product_id=l.product_id AND m.location_id=q.location_id AND m.actor_user_id=r.actor_user_id

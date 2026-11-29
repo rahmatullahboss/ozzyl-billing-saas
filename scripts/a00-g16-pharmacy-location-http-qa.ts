@@ -105,7 +105,22 @@ try{
   const {loadHistoricalProductValuation}=await import('../src/retail/cogs-historical-valuation.js');
   const {loadPhysicalCogsEvidence}=await import('../src/retail/cogs-physical-evidence-audit.js');
   const day=new Date(Date.now()+21600000).toISOString().slice(0,10);
+  const coverageQa=process.env.A00_GRN_MARGIN_CROSS_REPORT_QA==='YES';
+  if(coverageQa){
+    const coverage=await send('GET','/retail/cogs/coverage?page=1&limit=25');
+    assert.equal(coverage.statusCode,200,coverage.body);
+    assert.equal(coverage.json().items.find((p:any)=>p.productId===product)?.coverage,'KNOWN',
+      'Original authenticated Pharmacy onhand asset coverage should have real source-backed PO/GRN');
+    const analytics=await send('GET','/retail/analytics/insights?from='+day+'&to='+day);
+    assert.equal(analytics.statusCode,200,analytics.body);
+    assert.equal(analytics.json().verifiedValuation?.unknownProducts,0,
+      'Original authenticated inventory analytics must match source-backed Pharmacy valuation');
+  }
   await scope(admin,async tx=>{
+   const {originalCogsProductHasSourceSql}=await import('../src/retail/original-cogs-source-proof.js');
+   const hasSource=async()=>((await tx.query(`SELECT ${originalCogsProductHasSourceSql('p')} AS proven
+     FROM catalog_products p WHERE p.shop_id=$1 AND p.id=$2`,[shop,product])).rows[0]?.proven);
+   if(coverageQa)assert.equal(await hasSource(),true);
    const before=await loadHistoricalProductValuation(tx,shop,product,day);
    assert.equal(before?.status,'KNOWN','Original three authenticated GRNs must reconstruct exact historical asset: '+JSON.stringify(before));
    const original=await loadPhysicalCogsEvidence(tx,shop,product,100);
@@ -139,6 +154,8 @@ try{
           line_total_minor=ROUND((unit_cost_minor+1)*pack_quantity)
       WHERE shop_id=$1 AND id=$2 RETURNING id`,[shop,source[0].id]);
    assert.equal(altered.rowCount,1);
+   if(coverageQa)assert.equal(await hasSource(),false,
+     'Even with two valid original GRNs, one inconsistent PO price must make the entire inventory source UNKNOWN');
    const corruptHistory=await loadHistoricalProductValuation(tx,shop,product,day);
    assert.equal(corruptHistory?.status,'UNKNOWN',
       'Original PO acquisition cost must not be replaced by mutable WAC in historical valuation');
@@ -149,12 +166,15 @@ try{
    assert.deepEqual(await fingerprint(),originalRows,
      'Rejected imported-cost condition must preserve 17 original Finance/Stock/COGS/audit row hashes');
    assert.equal((await loadHistoricalProductValuation(tx,shop,product,day))?.status,'KNOWN');
+   if(coverageQa)assert.equal(await hasSource(),true);
    await tx.query('SAVEPOINT corrupted_physical_pack_contract');
    const changedFactor=await tx.query(`UPDATE purchase_order_lines
       SET base_units_per_pack=base_units_per_pack+1,
           ordered_base_units=(base_units_per_pack+1)*pack_quantity
       WHERE shop_id=$1 AND id=$2 RETURNING id`,[shop,source[0].id]);
    assert.equal(changedFactor.rowCount,1);
+   if(coverageQa)assert.equal(await hasSource(),false,
+     'Wrong original PO physical pack factor must never keep inventory source VERIFIED');
    const quantityHistory=await loadHistoricalProductValuation(tx,shop,product,day);
    assert.equal(quantityHistory?.status,'UNKNOWN',
       'Wrong original GRN physical base cannot keep historical WAC asset as verified');
@@ -165,6 +185,7 @@ try{
    assert.deepEqual(await fingerprint(),originalRows,
      'Rejected original pack ratio must not alter 17 Finance/Stock/COGS/audit row hashes');
    assert.equal((await loadHistoricalProductValuation(tx,shop,product,day))?.status,'KNOWN');
+   if(coverageQa)assert.equal(await hasSource(),true);
    assert.equal((await loadPhysicalCogsEvidence(tx,shop,product,100)).events
      .filter((e:any)=>e.movementKind==='PURCHASE'&&e.status==='ORIGINAL_RECEIPT_VERIFIED').length,3);
   });
@@ -239,6 +260,22 @@ try{
        assert.equal(verified[0].status,'POOLED_WAC_SOURCE_VERIFIED',
          'Original authenticated invoice must cite authentic GRN acquisition costs');
        assert.equal(verified[0].verifiedPhysicalCostMinor,'543');
+       const marginCheck=process.env.A00_GRN_MARGIN_CROSS_REPORT_QA==='YES';
+       const marginReader=marginCheck?await import('../src/retail/ri06-verified-margin-service.js'):null;
+       const pharmacyCostReader=marginCheck?await import('../src/retail/pharmacy-sale-cost-proof.js'):null;
+       const readMargin=async()=>{
+         const report=await marginReader!.loadVerifiedMarginPage(tx,shop,30,1,25);
+         return report.invoices.find((i:any)=>i.invoiceId===r.json().id)??null;
+       };
+       const readLot=async(entries:any)=>pharmacyCostReader!.loadPharmacySaleCostProof(tx,shop,product,entries);
+       if(marginCheck){
+         const margin=await readMargin();
+         assert.equal(margin?.coverage,'KNOWN',
+           'Original real sold Pharmacy invoice must be a verified finance cost source: '+JSON.stringify(margin));
+         const lots=await readLot(original.events);
+         assert.ok(lots?.movements.some((m:any)=>m.movementId===verified[0].movementId&&m.acquisition!==null&&m.postedWacMinor==='543'),
+           'Authenticated original lot rational cost and actual WAC must agree on source, not value');
+       }
        const source=(await tx.query(`SELECT pol.id FROM pharmacy_batches b
          JOIN purchase_receipt_lines l ON l.shop_id=b.shop_id AND l.id=b.purchase_receipt_line_id
          JOIN purchase_order_lines pol ON pol.shop_id=l.shop_id AND pol.id=l.purchase_order_line_id
@@ -267,12 +304,28 @@ try{
        assert.equal(sale[0].status,'UNKNOWN_SOURCE_LINK',
          'Historical original Sale COGS must not stay verified after original PO cost drift');
        assert.equal(sale[0].verifiedPhysicalCostMinor,null);
+       if(marginCheck){
+         const corruptedMargin=await readMargin();
+         assert.notEqual(corruptedMargin?.coverage,'KNOWN',
+           'RI06 original finance margin cannot verify a forged original PO acquisition price');
+         assert.equal(corruptedMargin?.grossMarginMinor,null);
+         const corruptedLot=await readLot(forged.events);
+         assert.ok(corruptedLot?.movements.every((m:any)=>m.acquisition===null&&m.postedWacMinor===null),
+           'Pharmacy original lot cost cannot remain verified when original GRN price contradicts PO');
+       }
        await tx.query('ROLLBACK TO SAVEPOINT forged_po_original_sale');
        assert.deepEqual(await digest(),before,'Wrong original PO cannot change 10 related money, stock, proof and audit fingerprints');
        const after=await loadPhysicalCogsEvidence(tx,shop,product,100);
        assert.equal(after.events.filter((e:any)=>e.movementKind==='SALE')[0].status,'POOLED_WAC_SOURCE_VERIFIED');
+       if(marginCheck){
+         assert.equal((await readMargin())?.coverage,'KNOWN');
+         const restoredLot=await readLot(after.events);
+         assert.ok(restoredLot?.movements.some((m:any)=>m.acquisition!==null&&m.postedWacMinor==='543'));
+       }
      });
      console.log('A00_ORIGINAL_PHARMACY_SALE_COGS_MUTATED_SOURCE_UNKNOWN_PASS');
+     if(process.env.A00_GRN_MARGIN_CROSS_REPORT_QA==='YES')
+       console.log('A00_ORIGINAL_PHARMACY_RI06_LOT_MARGIN_CROSS_REPORT_PARITY_PASS');
    }
    pass('mandatory new manufacturer, exact original rational purchase basis, historical sale allocation, immutable original evidence and no cross-tenant read');
     if(costProofQa){

@@ -8,11 +8,12 @@ import {loadVerifiedMarginPage} from '../src/retail/ri06-verified-margin-service
  * PostgreSQL/RLS/restore acceptance. Keeps per-line cost reconciliation under
  * direct service regression in addition to the pure BigInt calculation.
  */
-function transactionFor(returnCostMinor:string,options:{badCredit?:boolean;wrongProduct?:boolean}={}):PoolClient{
+function transactionFor(returnCostMinor:string,options:{badCredit?:boolean;wrongProduct?:boolean;sourceInvalid?:boolean}={}):PoolClient{
   const provenance=[{kind:'VERIFIED_RECEIPT',referenceId:'receipt-1',sourceVersion:'v1'}];
   const event=(id:string,line:string,kind:'SALE'|'RETURN',delta:string,cost:string)=>({
     id,invoice_line_id:line,kind,delta_pieces:delta,evidence_id:'evidence-'+id,
     cost_minor:cost,unknown_reason:null,source_evidence:provenance,
+    source_verified:options.sourceInvalid&&id==='sale-a'?false:true,
     movement_product_id:line==='line-a'?'product-a':'product-b',
     evidence_product_id:options.wrongProduct?'foreign-product':(line==='line-a'?'product-a':'product-b'),
     evidence_line_id:line
@@ -84,6 +85,14 @@ test('RI06 service preserves exact margin when each line recovers at most its ow
     ['product-a','6000','0','6000'],
     ['product-b','3000','200','2800']
   ]);
+});
+test('RI06 rejects one false original purchase source even when the other SALE events remain verified',async()=>{
+ const report=await loadVerifiedMarginPage(transactionFor('100',{sourceInvalid:true}),'shop-a',30,1,20);
+ assert.equal(report.verifiedInvoicesOnPage,0);
+ assert.equal(report.unknownInvoicesOnPage,1);
+ assert.notEqual(report.invoices[0].coverage,'KNOWN');
+ assert.equal(report.invoices[0].grossMarginMinor,null);
+ assert.equal(report.fullPageGrossMarginMinor,null);
 });
 test('RI06 service enforces bounded page and supported 30/60/90 windows before SQL',async()=>{
   await assert.rejects(()=>loadVerifiedMarginPage(transactionFor('100'),'shop-a',31,1,20),/RI06_INVALID_WINDOW/);

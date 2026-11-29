@@ -2,6 +2,7 @@ import {scopedTx} from '../db.js';
 import type {RetailAnalyticsFilter,RetailAnalyticsResponse,TopRetailProduct,RetailDailySale} from './analytics-schema.js';
 import {bangladeshDateWindow} from './analytics-schema.js';
 import type {UnitCode} from '../../shared/quantity-units.js';
+import {originalCogsProductHasSourceSql} from './original-cogs-source-proof.js';
 
 export class RetailAnalyticsError extends Error {
   constructor(public readonly statusCode:number,public readonly code:string,message:string){
@@ -140,12 +141,7 @@ export async function getRetailAnalytics(
           v.on_hand_base::numeric AS valued_physical,
           v.unknown_base::numeric AS unknown,
           v.known_asset_minor::numeric AS asset,
-          (EXISTS(SELECT 1 FROM cogs_opening_evidence o
-             WHERE o.shop_id=p.shop_id AND o.product_id=p.id)
-           OR EXISTS(SELECT 1 FROM cogs_stock_events e
-             WHERE e.shop_id=p.shop_id AND e.product_id=p.id
-               AND e.kind='PURCHASE'
-               AND e.source_purchase_receipt_line_id IS NOT NULL)) AS has_source
+          ${originalCogsProductHasSourceSql('p')} AS has_source
         FROM catalog_products p
         LEFT JOIN cogs_product_valuations v
           ON v.shop_id=p.shop_id AND v.product_id=p.id
