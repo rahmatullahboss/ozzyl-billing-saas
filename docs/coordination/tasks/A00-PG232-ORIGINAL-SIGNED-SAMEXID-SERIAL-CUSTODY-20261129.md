@@ -30,4 +30,8 @@ NODE_ENV=test node scripts/a3-232-g16-business-qa.mjs serial-partial
 
 Final **exit 0** (~35.076 s), original **14-case** Fastify/PostgreSQL18 suite PASS, `A00_G16_232_AUTHENTICATED_EXACT_SERIAL_PARTIAL_PASS`, `A3_232_SERIAL_PARTIAL_ORIGINAL_AUTHENTICATED_PASS`, isolated disposal cleanup PASS. The four SQL attacks are nested in an existing original case and are **not counted as four new independent suite cases**.
 
+## Separate A2 checkout and independent scoped source review
+
+Dedicated A2 checkout detached at exact `6662b1c790f602f5c87aab83e8729d5e187b22e3` executed the original authenticated 232-schema Serial Partial QA command, exit **0** (~35.689s), with 14 original cases and disposable cleanup PASS. A separately invoked A2 read-only diff reviewer (first broad attempt timed out with no verdict; subsequent bounded diff review succeeded) gave **scoped PASS**: verified original signed `ozzyl_app` transaction, 4 malformed unit/pack cases, actual existing SECURITY DEFINER path, exact 23514 denials and 14-table hash parity. **Full seven-alternative A2 semantic admission remains HOLD.** The reviewer did not independently execute the DB test or sign the V1 release.
+
 **Remaining semantic limitation:** This directly verifies genuine signed approved original writer rejecting malformed same-XID *input and wrong original unit/pack association*. It does not prove that a hypothetical privileged/unrestricted writer can insert a full malformed deferred mixed-return partition yet still satisfy all final triggers; original deferred mixed partition and complete seven-excluded-source semantic equivalence remain A2 HOLD. This is not independent A2 signoff or final A6 physical/recovery certification.
