@@ -21,4 +21,8 @@ NODE_ENV=test A00_G16_232_PHARMACY_ORIGINAL_COST_QA=YES node scripts/a00-v1-231-
 ```
 Exit **0**, ~27.355s, receipt `A00_G16_232_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS`; **8 original authenticated cases** (no inflated count). Actual original GRN acquisition COGS **500 minor** vs posted shop WAC **543 minor**; exact lot/FEFO, tenant/role and once-only original sale readback retained. Disposable PG18 cleanup PASS.
 
+## A2 isolated-checkout and independent scoped source review
+
+Dedicated A2 checkout `/data/pos/a2-independent-final-a1-20261129` was detached at exact `0279ef8da51d631befcb8abf6c487105aacf1712`. The affected original 232-schema Pharmacy authenticated PG18 command was executed there by A00 coordination, exit **0**, ~27.773s, **8/8 original cases** and disposable cleanup PASS. A separately invoked independent A2 read-only source reviewer inspected the changed test and original historical #093 source guard and unique index. **Scoped PASS** for the two exact SQLSTATE denial assertions, original cost-source uniqueness and unchanged money/stock/COGS/audit. **Full A2 seven-alternative admission stays HOLD.** No independent Production or owner certification is implied.
+
 This verifies **new ambiguity creation is fail-closed**, but does **not** prove behavior on an archive containing already-malformed/multi-source legacy GRN rows, historical manual correction of ambiguous cost under mixed supplier returns, or complete seven-SQL semantic equivalence. Current actual Production 72-schema has zero purchase receipt lines and no Pharmacy batch tables; no live customer values inspected. Independent A2 full SQL admission stays HOLD, A6 whole V1 stays NO-GO, no Production migration/deploy.
