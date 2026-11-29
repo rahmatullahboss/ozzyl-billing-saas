@@ -24,6 +24,10 @@ The first independent A2 source reviewer returned **scoped catalog PASS / bindin
 
 The directly changed A2 isolated PostgreSQL 18 command rerun exited **0** (~17.619 seconds), with seven functions and four exact triggers as before. This hardens installation/ACL drift detection only; no assertion claims equivalence of all business paths. Independent re-review of the hardened exact SHA is required; overall A2 admission remains HOLD.
 
+### Independent A2 final scoped catalog review
+
+The dedicated A2 checkout was detached at exact `7cbff6bdce91bacf51fdd74841d848b7e96fd6cc`. A00 coordinated the original PostgreSQL18 disposable 232 migration/catalog command there, exit **0** (~16.390 seconds). A separately invoked A2 read-only source reviewer checked the hardened assertions and returned **scoped PASS**: no overloads, seven precise owner/SECURITY DEFINER/app EXECUTE invariants, the two exact enabled initially deferred partial triggers, and both named BEFORE ROW INSERT/UPDATE/DELETE pack guards. Its full seven-alternative **semantic admission verdict remains HOLD**; marker substring tests are drift checks, not proof of imported malformed-pack or approved-writer forged-XID business behavior. No release signature or Production SQL admission was issued.
+
 ### Test-first correction
 
 Initial run failed because the new test incorrectly assumed the second original pack relation was `electronics_serial_packs`. Registered physical-membership SQL defines **`electronics_serial_pack_containers`** (and `electronics_serial_pack_memberships`). Fixed the QA expectation only, reran original A2 232 migration QA with **exit 0** (~17.250 seconds). The mismatched test assumption was not a source SQL defect; no migration was changed.
