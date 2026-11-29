@@ -30,4 +30,13 @@ A00_REAL_PRODCOPY_QA=YES NODE_ENV=test bash scripts/a00-production-copy-offline-
 
 Original authenticated sealed transfer **3/3** PASS (~27.235s) and tracked mixed paid Nonstock **3/3** PASS (~29.988s), both carrying `A00_PACK_EVENT_LINK_ORIGINAL_AUTHENTICATED_PASS`. Full 232 isolated schema/catalog/migration test PASS (~16.307s) with eight imported pack and eight Pharmacy/COGS synthetic anomalies, 87 historical SHA parity, two deferred partial triggers/two pack guards and rollback/replay. Actual read-only network-none real Production-derived 72→232 clone PASS after one test-only expected-category syntax correction (~11.327s), with **six pack + seven Pharmacy** categories zero, 103 original table row hashes preserved, original live ledger 72, clone cleaned.
 
+## Separate agent worktree execution (exact task SHA)
+
+Both existing clean isolated agent worktrees were detached to exact `78b59c64cd1eac7be885d61ec7f61fc730fd050d`; A00 coordinated independent-environment execution without treating it as an independent reviewer signature:
+
+- **A2 checkout:** 232-schema effective seven-function owner/ACL / two deferred / two pack-guard tests PASS (~16.391s), eight imported pack and eight original Pharmacy/COGS synthetic anomalies, canonical rollback/replay/hash preservation. Original Production-derived 72→232 tmpfs clone PASS (~11.343s), 103 original data tables, 6 pack + 7 Pharmacy checks, original installed ledger unchanged at 72, clone removed.
+- **A3 checkout:** original authenticated sealed-transfer 3/3 PASS (~26.724s), tracked mixed Nonstock 3/3 PASS (~30.423s), both with mandatory explicit `A00_PACK_EVENT_LINK_ORIGINAL_AUTHENTICATED_PASS` marker and isolated cleanup.
+
+No separate A2 full seven-SQL semantic admission certificate or A6 final 12-area release certificate resulted from these executions.
+
 **Coverage limitation:** current Production 72-schema has no original pack tables; new final-232 tables in the cloned 72→232 upgrade are empty. Zero counts there are not proof that future imported legacy pack data is clean, or a merchant's physical stock count/witness. Synthetic compromised event rows prove admission detection; actual original authenticated signed GRN/opened life cycles show nonfalse-positive checks on tested legal state. Full A2 seven-excluded-alternative semantic approval, R2 encrypted byte restore, A6 12-area GO and physical Android/printer merchant acceptance remain separately HOLD.
