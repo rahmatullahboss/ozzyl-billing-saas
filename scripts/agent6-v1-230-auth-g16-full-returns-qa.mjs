@@ -145,7 +145,15 @@ try{
     assert.match(output,/A00_APP_CANNOT_ASSUME_APPROVED_WRITER_PASS/,
      'Original PG18 approved writer role and raw serial evidence ACL proof missing');
     console.log('A00_APP_CANNOT_ASSUME_APPROVED_WRITER_PASS');
-   if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES'){
+   if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){
+     assert.match(output,/A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS/,
+      'Real original PG18 precommit process death and rollback missing');
+     console.log('A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS');
+     assert.match(output,/A00_G16_REAL_PROCESS_SIGKILL_AFTER_COMMIT_ACK_PASS/,
+      'Real Fastify child did not die after original PG18 COMMIT acknowledgment');
+     console.log('A00_G16_REAL_PROCESS_SIGKILL_AFTER_COMMIT_ACK_PASS');
+    }
+    if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES'){
     assert.match(output,/A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS/,
      'Original Fastify/PG18 postcommit restart replay check did not execute');
     console.log('A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS');

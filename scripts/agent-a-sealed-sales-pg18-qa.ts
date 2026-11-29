@@ -1551,7 +1551,49 @@ try{
       (SELECT count(*)::int FROM audit_events WHERE shop_id=$1) audits`,[shop])).rows[0]);
     const beforeRestoreSideEffects=await sideEffects();
     const distinctKeys=[key(),key()];
-    const pair=await Promise.all(distinctKeys.map(idem=>post(ep,recovery,idem)));
+    let pair:Awaited<ReturnType<typeof post>>[];
+    if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){
+     // Genuine Fastify child processes lose their HTTP connection either
+     // just before COMMIT (rollback) or after PG18 acknowledges COMMIT.
+     // The synthetic shop and disposable PG18 DB survive for hash assertions.
+     // The original app POST uses scopedTx(ozzyl_app), with a dedicated
+     // SECURITY DEFINER posting function; no fake trusted-role fallback.
+     const {killOriginalNonstockAtCommit}=await import('./a00-g16-salvage-commit-ack-runner.mjs');
+     const worker={shop,endpoint:ep,sessionToken:token,idempotencyKey:distinctKeys[0],body:recovery};
+     const pre=await killOriginalNonstockAtCommit({...worker,phase:'PRECOMMIT'});
+     assert.equal(pre.terminated,'SIGKILL');
+     assert.deepEqual(await mixedLedger(),originalRecoveryLedger,
+      'SIGKILL before COMMIT left an uncommitted original Finance/Stock/Serial/COGS/Audit row');
+     assert.deepEqual(await counts(),original);
+     assert.deepEqual(await facts(),after);
+     const absent=await scope(app,tx=>tx.query(
+      "SELECT count(*)::int n FROM idempotency_keys WHERE shop_id=$1 AND action='G16_NONSTOCK_SALVAGE_RESTORE' AND idem_key=$2",
+      [shop,distinctKeys[0]]));
+     assert.equal(absent.rows[0].n,0,'Precommit process death left an original idempotency row');
+     console.log('A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS');
+     const postAck=await killOriginalNonstockAtCommit({...worker,phase:'POSTACK'});
+     assert.equal(postAck.terminated,'SIGKILL');
+     const committed=await scope(app,tx=>tx.query(
+      "SELECT response_json->>'eventId' AS event_id,response_json->>'stockMovementId' AS movement_id FROM idempotency_keys WHERE shop_id=$1 AND action='G16_NONSTOCK_SALVAGE_RESTORE' AND idem_key=$2",
+      [shop,distinctKeys[0]]));
+     assert.equal(committed.rows.length,1,'Committed child must leave durable original idempotency');
+     assert.ok(committed.rows[0].event_id&&committed.rows[0].movement_id);
+     const atCrashLedger=await mixedLedger();
+     pair=[await post(ep,recovery,distinctKeys[0]),await post(ep,recovery,distinctKeys[1])];
+     assert.equal(pair[0].statusCode,200,pair[0].body);
+     assert.equal(pair[0].json().replayed,true);
+     assert.equal(pair[0].json().eventId,committed.rows[0].event_id);
+     assert.equal(pair[0].json().stockMovementId,committed.rows[0].movement_id);
+     assert.deepEqual(await mixedLedger(),atCrashLedger,
+      'Replaying an actual killed committed G16 process changed money/stock/serial/custody/COGS/audit');
+     const wrongPayload=await post(ep,{...recovery,reference:'Different original request on committed key'},distinctKeys[0]);
+     assert.equal(wrongPayload.statusCode,409,wrongPayload.body);
+     assert.deepEqual(await mixedLedger(),atCrashLedger,
+      'Different-payload replay after actual process death modified durable original ledgers');
+     console.log('A00_G16_REAL_PROCESS_SIGKILL_AFTER_COMMIT_ACK_PASS');
+    }else{
+     pair=await Promise.all(distinctKeys.map(idem=>post(ep,recovery,idem)));
+    }
     assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,409],pair.map(r=>r.body).join(' / '));
     const deniedReply=pair.find(r=>r.statusCode===409)!;
     assert.equal(deniedReply.json().code,'G16_NONSTOCK_SALVAGE_ORIGINAL_EVIDENCE_REQUIRED',deniedReply.body);
