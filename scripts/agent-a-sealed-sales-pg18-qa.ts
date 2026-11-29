@@ -789,6 +789,25 @@ try{
     const bad=await post(path,{...payload,items:[invalid,release]});assert.equal(bad.statusCode,409,bad.body);assert.deepEqual(await facts(),before);
   }
   const wrongRelease=await post(path,{...payload,items:[receive,{...release,releaseSerialNumbers:[serials[10]]}]});assert.equal(wrongRelease.statusCode,409,wrongRelease.body);assert.deepEqual(await facts(),before);
+  // Exact original line identity: rejected serial/pack attempts must leave
+  // refund, stock, serial and cost history unchanged.
+  const exactReturnLedger=async()=>scope(admin,async tx=>(await tx.query(`SELECT
+    (SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1) partials,
+    (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
+    (SELECT count(*)::int FROM electronics_serial_events WHERE shop_id=$1) serials,
+    (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
+    (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs`,[shop])).rows[0]);
+  const beforeInvalidLineLedger=await exactReturnLedger();
+  for(const invalidLineItems of [
+    [{...receive,invoiceLineId:piece.id},release],
+    [receive,{...release,invoiceLineId:packed.id}],
+    [receive,{...release,invoiceLineId:randomUUID()}]
+  ]){
+    const denied=await post(path,{...payload,items:invalidLineItems});
+    assert.ok(denied.statusCode>=400&&denied.statusCode<500,denied.body);
+    assert.deepEqual(await facts(),before);
+    assert.deepEqual(await exactReturnLedger(),beforeInvalidLineLedger);
+  }
   const idem=key(),pair=await Promise.all([post(path,payload,idem),post(path,payload,idem)]);assert.deepEqual(pair.map(r=>r.statusCode).sort(),[200,201],pair.map(r=>r.body).join(' / '));
   const result=pair[0].json();assert.equal(result.status,'POSTED');assert.equal(result.adjustedTotalMinor,100);assert.equal(result.cumulativeCreditMinor,300);assert.equal(result.dueMinor,0);
   const events=await scope(app,tx=>tx.query("SELECT event_type,count(*)::int n FROM electronics_serial_events WHERE shop_id=$1 AND order_partial_return_id=$2 GROUP BY event_type ORDER BY event_type",[shop,result.returnId]));
