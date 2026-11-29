@@ -70,7 +70,11 @@ export async function loadPharmacySaleCostProof(tx:PoolClient,shop:string,produc
   const lots:Lot[]=found.filter(r=>r.batchId!==null).map(r=>({batchId:r.batchId!,batchNumber:r.batchNumber!,
     manufacturer:r.manufacturer,receiptLineId:r.receiptLineId,pieces:r.pieces!,originalBase:r.originalBase,
     originalCostMinor:r.originalCostMinor,valid:r.valid}));
-  const acquisition=acquisitionRational(lots,-BigInt(e.movementBase));
+  // A mathematically valid lot price is not a VERIFIED acquisition report
+   // when another original PURCHASE source in the WAC pool is malformed.
+   // One invalid imported COGS event invalidates the entire sale proof.
+   const acquisition=e.inventoryAssetDeltaVerified
+     ?acquisitionRational(lots,-BigInt(e.movementBase)):null;
   const posted=found.every(r=>r.posted)&&e.inventoryAssetDeltaVerified?e.verifiedPhysicalCostMinor:null;
   return {movementId:e.movementId,originalSoldBase:String(-BigInt(e.movementBase)),lots,
     acquisition,postedWacMinor:posted,roundedAcquisitionMinusWacMinor:acquisition&&posted!==null?

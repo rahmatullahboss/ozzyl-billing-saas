@@ -69,7 +69,12 @@ let adapted=String.raw`
   if(process.env.A00_GRN_MARGIN_CROSS_REPORT_QA==='YES')
    assert.match(output,/A00_ORIGINAL_PHARMACY_RI06_LOT_MARGIN_CROSS_REPORT_PARITY_PASS/,
     'Original authenticated RI06 margin and Pharmacy rational lot cost must reject forged original PO source');
-  console.log('A00_232_ORIGINAL_GRN_PO_HISTORICAL_PHYSICAL_COST_PARITY_PASS');
+  if(process.env.A00_GRN_COGS_EVENT_LINEAGE_QA==='YES'){
+    assert.match(output,/A00_IMPORTED_COGS_PURCHASE_EVENT_CROSS_REPORT_PARITY_PASS/);
+    assert.match(output,/A00_IMPORTED_PURCHASE_SIDECAR_ORIGINAL_RI06_LOT_MARGIN_PARITY_PASS/);
+    console.log('A00_232_IMPORTED_PURCHASE_COGS_SIDECAR_ALL_REPORTS_PARITY_PASS');
+   }
+   console.log('A00_232_ORIGINAL_GRN_PO_HISTORICAL_PHYSICAL_COST_PARITY_PASS');
  }
  console.log('A00_G16_231_PHARMACY_ORIGINAL_GRN_VS_WAC_PASS '+JSON.stringify({
   fullNumberedSchema:231,originalAuthenticatedCases:passes.length,

@@ -32,7 +32,11 @@ export async function g16SupplierReturnFinanceTx(tx:G16Tx,shop:string,branch:str
          AND sm.product_id=p.product_id AND sm.purchase_receipt_line_id=l.id
          AND sm.delta_pieces=l.received_base_units AND sm.before_pieces=l.stock_before AND sm.after_pieces=l.stock_after
          WHERE p.shop_id=r.shop_id AND p.product_id=r.product_id AND p.kind='PURCHASE'
-          AND l.id::text=s->>'referenceId' AND p.valuation_version::text=s->>'sourceVersion')),false))
+          AND l.id::text=s->>'referenceId' AND p.valuation_version::text=s->>'sourceVersion'
+            AND p.physical_base=sm.delta_pieces
+            AND p.on_hand_before=sm.before_pieces
+            AND p.on_hand_after=sm.after_pieces
+            AND p.valuation_version>=2)),false))
  THEN c.cost_minor::numeric ELSE NULL END AS cost
  FROM purchase_supplier_returns r
  LEFT JOIN stock_movements m ON m.shop_id=r.shop_id AND m.purchase_supplier_return_id=r.id AND m.kind='SUPPLIER_RETURN'

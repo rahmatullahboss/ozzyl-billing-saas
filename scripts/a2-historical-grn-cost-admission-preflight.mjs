@@ -68,7 +68,15 @@ export function historicalGrnCostScanSql(schema='public'){
        ON pc.shop_id=e.shop_id AND pc.product_id=e.product_id
       WHERE e.kind='PURCHASE' AND
        (e.cost_minor IS NOT NULL OR
-        e.unknown_reason IS DISTINCT FROM 'NON_SALE_PURCHASE_ASSET'))
+        e.unknown_reason IS DISTINCT FROM 'NON_SALE_PURCHASE_ASSET'
+         OR e.valuation_version<2
+         OR NOT EXISTS(SELECT 1 FROM ${t('stock_movements')} m
+            WHERE m.shop_id=e.shop_id AND m.id=e.stock_movement_id
+              AND m.product_id=e.product_id AND m.kind='PURCHASE'
+              AND m.purchase_receipt_line_id=e.source_purchase_receipt_line_id
+              AND m.delta_pieces=e.physical_base
+              AND m.before_pieces=e.on_hand_before
+              AND m.after_pieces=e.on_hand_after)))
        AS "pharmacyPurchaseSidecarMalformed"`;
 }
 export async function historicalGrnCostCounts(client,schema='public'){
@@ -99,12 +107,17 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
   SELECT shop_id,product_id FROM public.pharmacy_product_controls WHERE FALSE`);
  await client.query(`CREATE TEMP TABLE cogs_stock_events AS
   SELECT shop_id,product_id,kind,cost_minor,unknown_reason,
-   source_purchase_receipt_line_id
+   source_purchase_receipt_line_id,stock_movement_id,
+   physical_base,on_hand_before,on_hand_after,valuation_version
   FROM public.cogs_stock_events WHERE FALSE`);
+ await client.query(`CREATE TEMP TABLE stock_movements AS
+  SELECT shop_id,id,product_id,kind,purchase_receipt_line_id,
+   delta_pieces,before_pieces,after_pieces
+  FROM public.stock_movements WHERE FALSE`);
  await client.query(`CREATE TEMP TABLE cogs_product_valuations AS
   SELECT shop_id,product_id,unknown_base FROM public.cogs_product_valuations WHERE FALSE`);
  const uuid=i=>'00000000-0000-4000-8000-'+String(i).padStart(12,'0');
- const [shop,product,grn,batch,order,po]=[201,202,203,204,207,208].map(uuid);
+ const [shop,product,grn,batch,order,po,movement]=[201,202,203,204,207,208,209].map(uuid);
  await client.query(`INSERT INTO pg_temp.purchase_order_lines(
   shop_id,id,purchase_order_id,product_id,base_units_per_pack,unit_cost_minor)
   VALUES($1,$2,$3,$4,1,100)`,[shop,po,order,product]);
@@ -120,9 +133,14 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
   await client.query('INSERT INTO pg_temp.cogs_product_valuations(shop_id,product_id,unknown_base) VALUES($1,$2,0)',[shop,product]);
   // PURCHASE is an asset entry rather than recognized sale COGS; its exact
   // original receipt provenance must still be verifiable.
+  await client.query(`INSERT INTO pg_temp.stock_movements(
+   shop_id,id,product_id,kind,purchase_receipt_line_id,delta_pieces,before_pieces,after_pieces)
+   VALUES($1,$2,$3,'PURCHASE',$4,5,0,5)`,[shop,movement,product,grn]);
   await client.query(`INSERT INTO pg_temp.cogs_stock_events(
-   shop_id,product_id,kind,cost_minor,unknown_reason,source_purchase_receipt_line_id)
-   VALUES($1,$2,'PURCHASE',NULL,'NON_SALE_PURCHASE_ASSET',$3)`,[shop,product,grn]);
+   shop_id,product_id,kind,cost_minor,unknown_reason,source_purchase_receipt_line_id,
+   stock_movement_id,physical_base,on_hand_before,on_hand_after,valuation_version)
+   VALUES($1,$2,'PURCHASE',NULL,'NON_SALE_PURCHASE_ASSET',$3,$4,5,0,5,2)`,
+   [shop,product,grn,movement]);
  assertHistoricalGrnCostReady(await historicalGrnCostCounts(client,'pg_temp'));
  const attacks=[
   {sql:'UPDATE pg_temp.pharmacy_batches SET purchase_receipt_line_id=NULL WHERE id=$1',
@@ -162,7 +180,19 @@ export async function verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(cli
     // when the original PURCHASE sidecar explicitly admits unknown evidence.
     sql:"UPDATE pg_temp.cogs_stock_events SET unknown_reason='MISSING_RECEIPT_PROVENANCE' WHERE shop_id=$1 AND kind='PURCHASE'",
     args:[shop],code:'pharmacyPurchaseSidecarMalformed'
-   }
+   },
+   // Original imported PURCHASE sidecar must agree with the immutable
+   // physical movement, not merely carry a plausible GRN identifier.
+   {sql:"UPDATE pg_temp.cogs_stock_events SET physical_base=6 WHERE shop_id=$1 AND kind='PURCHASE'",
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'},
+   {sql:"UPDATE pg_temp.cogs_stock_events SET on_hand_before=1 WHERE shop_id=$1 AND kind='PURCHASE'",
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'},
+   {sql:"UPDATE pg_temp.cogs_stock_events SET on_hand_after=6 WHERE shop_id=$1 AND kind='PURCHASE'",
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'},
+   {sql:"UPDATE pg_temp.cogs_stock_events SET valuation_version=1 WHERE shop_id=$1 AND kind='PURCHASE'",
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'},
+   {sql:"UPDATE pg_temp.stock_movements SET purchase_receipt_line_id=NULL WHERE shop_id=$1 AND kind='PURCHASE'",
+    args:[shop],code:'pharmacyPurchaseSidecarMalformed'}
   );
   for(const attack of attacks){
   await client.query('BEGIN');

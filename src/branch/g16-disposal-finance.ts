@@ -44,7 +44,11 @@ export async function g16DisposalFinanceTx(tx:G16Tx,shop:string,branch:string,fr
             AND sm.product_id=p.product_id AND sm.purchase_receipt_line_id=r.id
             AND sm.delta_pieces=r.received_base_units AND sm.before_pieces=r.stock_before AND sm.after_pieces=r.stock_after
           WHERE p.shop_id=m.shop_id AND p.product_id=m.product_id AND p.kind='PURCHASE'
-            AND r.id::text=s->>'referenceId' AND p.valuation_version::text=s->>'sourceVersion')),false))
+            AND r.id::text=s->>'referenceId' AND p.valuation_version::text=s->>'sourceVersion'
+            AND p.physical_base=sm.delta_pieces
+            AND p.on_hand_before=sm.before_pieces
+            AND p.on_hand_after=sm.after_pieces
+            AND p.valuation_version>=2)),false))
    AND (SELECT count(*) FROM receipts x WHERE x.shop_id=q.shop_id AND x.stock_movement_id=q.stock_movement_id)=1
  THEN c.cost_minor::numeric ELSE NULL END AS cost
  FROM receipts q

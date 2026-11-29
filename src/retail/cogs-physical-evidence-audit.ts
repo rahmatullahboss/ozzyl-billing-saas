@@ -19,6 +19,7 @@ type MovementRow={
   nonstock_salvage_event_id?:string|null;nonstock_salvage_proven?:boolean;
   source_purchase_receipt_line_id:string|null;
   receipt_id:string|null;receipt_base:string|null;receipt_cost_minor:string|null;
+   purchase_event_source_valid?:boolean;
   receipt_pack_quantity:string|null;receipt_base_per_pack:string|null;
   supplier_source_receipt_line_id:string|null;source_base:string|null;
   source_cost_minor:string|null;source_pack_quantity:string|null;
@@ -80,6 +81,9 @@ export const COGS_PHYSICAL_PROOF_SQL=`
   m.order_return_id,m.order_partial_return_id,m.created_at,
   e.id AS evidence_id,e.valuation_version::text,e.cost_minor::text,
   e.unknown_reason,e.source_evidence,e.source_purchase_receipt_line_id,
+   COALESCE(e.kind='PURCHASE' AND e.physical_base=m.delta_pieces
+     AND e.on_hand_before=m.before_pieces AND e.on_hand_after=m.after_pieces
+     AND e.valuation_version>=2,false) AS purchase_event_source_valid,
   COALESCE(e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces AND e.on_hand_after=m.after_pieces
     AND e.unknown_before=0 AND e.unknown_after=0 AND e.unknown_reason IS NULL AND e.cost_minor IS NOT NULL
     AND CASE WHEN m.kind IN('DAMAGE','SUPPLIER_RETURN') THEN m.delta_pieces<0 AND e.asset_before-e.asset_after=e.cost_minor
@@ -166,6 +170,8 @@ const SOURCE_LOOKUP_SQL=`
   AND m.id=e.stock_movement_id AND m.kind='PURCHASE' AND m.product_id=pr.product_id AND m.purchase_receipt_line_id=pr.id
   AND m.delta_pieces=pr.received_base_units
   AND m.before_pieces=pr.stock_before AND m.after_pieces=pr.stock_after
+   AND e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces
+   AND e.on_hand_after=m.after_pieces AND e.valuation_version>=2
  WHERE e.shop_id=$1 AND e.product_id=$2 AND e.kind='PURCHASE'
   AND e.source_purchase_receipt_line_id=ANY($3::uuid[])
  UNION ALL
@@ -222,7 +228,8 @@ export function classifyOriginalCogsEvidence(
         !unsigned.test(receiptBase)||!unsigned.test(receiptCost)||
         !signed.test(r.delta_pieces)||BigInt(r.delta_pieces)<=0n||
         r.delta_pieces!==receiptBase||
-        r.source_purchase_receipt_line_id!==receiptLineId)
+        r.source_purchase_receipt_line_id!==receiptLineId||
+         r.purchase_event_source_valid!==true)
         status='UNKNOWN_ORIGINAL_RECEIPT';
       else status='ORIGINAL_RECEIPT_VERIFIED';
     }else if(r.kind==='SUPPLIER_RETURN'){

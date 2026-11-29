@@ -26,7 +26,11 @@ export function originalCogsProductHasSourceSql(productAlias:'p'):string{
       AND pm.before_pieces=pr.stock_before AND pm.after_pieces=pr.stock_after
       AND pm.id=${e}.stock_movement_id
     WHERE pr.shop_id=${e}.shop_id AND pr.product_id=${e}.product_id
-      AND pr.id=${e}.source_purchase_receipt_line_id)`;
+      AND pr.id=${e}.source_purchase_receipt_line_id
+       AND ${e}.physical_base=pm.delta_pieces
+       AND ${e}.on_hand_before=pm.before_pieces
+       AND ${e}.on_hand_after=pm.after_pieces
+       AND ${e}.valuation_version>=2)`;
  return `(
   (EXISTS(SELECT 1 FROM cogs_opening_evidence o WHERE o.shop_id=${p}.shop_id
     AND o.product_id=${p}.id)
@@ -67,5 +71,9 @@ export function originalCogsSourceProofSql(stockAlias:'m'|'s',costAlias:'e'|'c')
        AND pm.before_pieces=pr.stock_before AND pm.after_pieces=pr.stock_after
       WHERE p.shop_id=${m}.shop_id AND p.product_id=${m}.product_id AND p.kind='PURCHASE'
        AND pr.id::text=src->>'referenceId'
-       AND p.valuation_version::text=src->>'sourceVersion')),false)),false)`;
+       AND p.valuation_version::text=src->>'sourceVersion'
+        AND p.physical_base=pm.delta_pieces
+        AND p.on_hand_before=pm.before_pieces
+        AND p.on_hand_after=pm.after_pieces
+        AND p.valuation_version>=2)),false)),false)`;
 }

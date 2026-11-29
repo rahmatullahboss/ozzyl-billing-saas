@@ -186,6 +186,33 @@ try{
      'Rejected original pack ratio must not alter 17 Finance/Stock/COGS/audit row hashes');
    assert.equal((await loadHistoricalProductValuation(tx,shop,product,day))?.status,'KNOWN');
    if(coverageQa)assert.equal(await hasSource(),true);
+   if(process.env.A00_GRN_COGS_EVENT_LINEAGE_QA==='YES'){
+     // Actual authenticated GRN provenance, with only an imported-history
+     // corruption staged inside this disposable local SQL transaction.
+     // A valid PO/GRN and movement do NOT certify an inconsistent COGS sidecar.
+     await tx.query('SAVEPOINT corrupt_imported_cogs_purchase_event');
+     await tx.query('ALTER TABLE cogs_stock_events DISABLE TRIGGER cogs_stock_immutable');
+     const corrupted=await tx.query(`UPDATE cogs_stock_events
+       SET physical_base=physical_base+1
+       WHERE shop_id=$1 AND source_purchase_receipt_line_id=(
+         SELECT pr.id FROM purchase_receipt_lines pr
+         JOIN purchase_order_lines po ON po.shop_id=pr.shop_id AND po.id=pr.purchase_order_line_id
+         WHERE pr.shop_id=$1 AND po.id=$2
+       ) AND kind='PURCHASE' RETURNING id`,[shop,source[0].id]);
+     assert.equal(corrupted.rowCount,1);
+     assert.equal(await hasSource(),false,
+       'A malformed imported COGS PURCHASE delta cannot remain verified');
+     assert.equal((await loadHistoricalProductValuation(tx,shop,product,day))?.status,'UNKNOWN');
+     const invalidPhysical=await loadPhysicalCogsEvidence(tx,shop,product,100);
+     assert.equal(invalidPhysical.events.filter((e:any)=>e.movementKind==='PURCHASE'&&
+       e.status==='UNKNOWN_ORIGINAL_RECEIPT').length,1,
+       'Malformed original PURCHASE sidecar must fail cross-report evidence');
+     await tx.query('ROLLBACK TO SAVEPOINT corrupt_imported_cogs_purchase_event');
+     assert.deepEqual(await fingerprint(),originalRows,
+       'Imported sidecar corruption rollback changed original Finance/Stock/COGS/Audit');
+     assert.equal(await hasSource(),true);
+     console.log('A00_IMPORTED_COGS_PURCHASE_EVENT_CROSS_REPORT_PARITY_PASS');
+   }
    assert.equal((await loadPhysicalCogsEvidence(tx,shop,product,100)).events
      .filter((e:any)=>e.movementKind==='PURCHASE'&&e.status==='ORIGINAL_RECEIPT_VERIFIED').length,3);
   });
@@ -321,6 +348,33 @@ try{
          assert.equal((await readMargin())?.coverage,'KNOWN');
          const restoredLot=await readLot(after.events);
          assert.ok(restoredLot?.movements.some((m:any)=>m.acquisition!==null&&m.postedWacMinor==='543'));
+          if(process.env.A00_GRN_COGS_EVENT_LINEAGE_QA==='YES'){
+            await tx.query('SAVEPOINT forged_imported_sale_purchase_sidecar');
+            await tx.query('ALTER TABLE cogs_stock_events DISABLE TRIGGER cogs_stock_immutable');
+            const imported=await tx.query(`UPDATE cogs_stock_events e
+              SET physical_base=e.physical_base+1
+              FROM purchase_receipt_lines pr
+              WHERE e.shop_id=$1 AND pr.shop_id=e.shop_id
+                AND pr.id=e.source_purchase_receipt_line_id
+                AND pr.purchase_order_line_id=$2 AND e.kind='PURCHASE' RETURNING e.id`,
+              [shop,source[0].id]);
+            assert.equal(imported.rowCount,1);
+            const importedPhysical=await loadPhysicalCogsEvidence(tx,shop,product,100);
+            assert.equal(importedPhysical.events.filter((e:any)=>e.movementKind==='SALE')[0].status,
+              'UNKNOWN_SOURCE_LINK','Imported bad PURCHASE COGS event must invalidate original SALE');
+            const importedMargin=await readMargin();
+            assert.notEqual(importedMargin?.coverage,'KNOWN');
+            assert.equal(importedMargin?.grossMarginMinor,null);
+            const importedLots=await readLot(importedPhysical.events);
+            assert.ok(importedLots?.movements.every((m:any)=>
+              m.acquisition===null&&m.postedWacMinor===null),
+              'Imported sidecar corruption cannot certify Pharmacy acquisition while historical COGS is UNKNOWN');
+            await tx.query('ROLLBACK TO SAVEPOINT forged_imported_sale_purchase_sidecar');
+            assert.deepEqual(await digest(),before,
+              'Imported PURCHASE sidecar corruption rollback changed posted money, stock, COGS or audit');
+            assert.equal((await readMargin())?.coverage,'KNOWN');
+            console.log('A00_IMPORTED_PURCHASE_SIDECAR_ORIGINAL_RI06_LOT_MARGIN_PARITY_PASS');
+          }
        }
      });
      console.log('A00_ORIGINAL_PHARMACY_SALE_COGS_MUTATED_SOURCE_UNKNOWN_PASS');

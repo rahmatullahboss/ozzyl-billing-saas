@@ -269,6 +269,21 @@ try{
       'Rejected acquisition cost provenance must not alter original finance/stock rows');
      assert.equal((await plan()).shop.known,String(g),
       'Restored source must reinstate verified original WAC report');
+      if(process.env.A00_SUPPLIER_COGS_SIDECAR_QA==='YES'){
+       await c.query('SAVEPOINT imported_malformed_purchase_sidecar');
+       await c.query('ALTER TABLE cogs_stock_events DISABLE TRIGGER cogs_stock_immutable');
+       const imported=await c.query(`UPDATE cogs_stock_events
+         SET physical_base=physical_base+1
+         WHERE shop_id=$1 AND source_purchase_receipt_line_id=$2 AND kind='PURCHASE'
+         RETURNING id`,[shop,receiptLine]);
+       assert.equal(imported.rowCount,1);
+       await deniedCost('Malformed imported original PURCHASE COGS sidecar');
+       await c.query('ROLLBACK TO SAVEPOINT imported_malformed_purchase_sidecar');
+       assert.deepEqual(await originalLedger(),beforeLedger,
+        'Malformed imported COGS sidecar rollback changed original Finance/Stock/Audit');
+       assert.equal((await plan()).shop.known,String(g));
+       console.log('A00_ORIGINAL_SUPPLIER_FINANCE_IMPORTED_COGS_SIDECAR_UNKNOWN_PASS');
+      }
     }finally{
      await c.query('ROLLBACK');
      c.release();

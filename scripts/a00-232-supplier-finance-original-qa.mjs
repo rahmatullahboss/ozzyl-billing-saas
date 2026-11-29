@@ -46,6 +46,10 @@ const injection=String.raw`
   assert.equal(supplier.status,0,'Original supplier cash HTTP or GRN import cost proof failed: '+output.slice(-18000));
   assert.ok(output.includes('AGENT_C_SUPPLIER_SETTLEMENT_HTTP 5/5 PASS'));
   assert.match(output,/A00_SUPPLIER_RETURN_CORRUPT_ORIGINAL_PO_FINANCE_UNKNOWN_PASS/);
+   if(process.env.A00_SUPPLIER_COGS_SIDECAR_QA==='YES'){
+    assert.match(output,/A00_ORIGINAL_SUPPLIER_FINANCE_IMPORTED_COGS_SIDECAR_UNKNOWN_PASS/);
+    console.log('A00_232_SUPPLIER_IMPORTED_PURCHASE_COGS_EVENT_FINANCE_PARITY_PASS');
+   }
   console.log('A00_232_ORIGINAL_SUPPLIER_GRN_PO_PROVENANCE_AUTHENTICATED_PASS');
  }finally{
   try{unlinkSync(file)}catch{}

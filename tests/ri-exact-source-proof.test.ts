@@ -61,12 +61,29 @@ test('Original purchase receipt exactly matches its acquisition movement and cos
       purchase_receipt_line_id:receipt,source_purchase_receipt_line_id:receipt,
       receipt_id:receipt,receipt_base:'10',receipt_cost_minor:'2000',
       receipt_pack_quantity:'2',receipt_base_per_pack:'5',
+       purchase_event_source_valid:true,
       cost_minor:null,unknown_reason:'NON_SALE_PURCHASE_ASSET',source_evidence:[]})
   ],sources);
   assert.equal(row.status,'ORIGINAL_RECEIPT_VERIFIED');
   assert.equal(row.originalReceiptCostMinor,'2000');
   assert.equal(row.verifiedPhysicalCostMinor,null,
     'Acquisition is not sale-recognized COGS');
+});
+test('Malformed imported PURCHASE sidecar cannot certify original receipt acquisition',()=>{
+  const receiptEvent=base({kind:'PURCHASE',delta_pieces:'10',invoice_line_id:null,
+    purchase_receipt_line_id:receipt,source_purchase_receipt_line_id:receipt,
+    receipt_id:receipt,receipt_base:'10',receipt_cost_minor:'2000',
+    receipt_pack_quantity:'2',receipt_base_per_pack:'5',
+    cost_minor:null,unknown_reason:'NON_SALE_PURCHASE_ASSET',source_evidence:[]});
+  const [invalid,unproven]=classifyOriginalCogsEvidence([
+    {...receiptEvent,purchase_event_source_valid:false},
+    {...receiptEvent,purchase_event_source_valid:undefined}
+  ],sources);
+  for(const row of [invalid,unproven]){
+    assert.equal(row.status,'UNKNOWN_ORIGINAL_RECEIPT');
+    assert.equal(row.originalReceiptCostMinor,null);
+    assert.equal(row.verifiedPhysicalCostMinor,null);
+  }
 });
 test('Supplier return links exact original receipt, but credit and physical WAC remain UNKNOWN',()=>{
   const [row]=classifyOriginalCogsEvidence([
