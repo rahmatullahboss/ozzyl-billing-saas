@@ -10,7 +10,7 @@ import {historicalGrnCostScanSql} from './a2-historical-grn-cost-admission-prefl
 
 const expected={
  pack:['incompleteSealedBoxes','incompleteSealedCartons','missingOriginalMembers',
-  'duplicateOriginalMembers','wrongBoxProvenance'],
+  'duplicateOriginalMembers','wrongBoxProvenance','wrongPackLastEventProvenance'],
  grn:['activeBatchesWithoutOriginalGrn','inactiveLegacyLotsWithoutOriginalGrn',
   'invalidOriginalAcquisitionEvidence','duplicatedOriginalGrnSources',
    'unknownPharmacyRecognizedCogs','unreconciledPharmacyOpeningBase',

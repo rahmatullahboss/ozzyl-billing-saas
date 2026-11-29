@@ -133,6 +133,12 @@ try{
   encoding:'utf8',maxBuffer:18*1024*1024,timeout:110000});
  const output=String(result.stdout??'')+'\n'+String(result.stderr??'');
  if(result.error||result.status!==0)throw Error('Authenticated G16 original full returns failed: '+output.slice(-18000));
+  if(process.env.A00_PACK_EVENT_LINK_QA==='YES'){
+   assert.match(output,/A00_PACK_EVENT_LINK_REAL_ORIGINAL_GRN_PASS/);
+   if(selected.includes('tracked same-line mixed whole packs and remaining reservation cancellation'))
+    assert.match(output,/A00_PACK_EVENT_LINK_REAL_NONSTOCK_OPEN_PASS/);
+   console.log('A00_PACK_EVENT_LINK_ORIGINAL_AUTHENTICATED_PASS');
+  }
  const cases=output.split('\n').filter(x=>x.startsWith('AGENT_A_SEALED_PASS '));
  assert.equal(cases.length,selected.length);
  for(const label of selected)assert.ok(cases.some(x=>x.includes(label)),label);

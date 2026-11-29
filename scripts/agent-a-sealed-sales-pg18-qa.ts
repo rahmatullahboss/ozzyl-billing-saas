@@ -102,6 +102,12 @@ try{
  locationId:location,cartons:[{id:carton,boxes:children.map((id,i)=>({id,serialNumbers:serials.slice(i*2,i*2+2)}))}],
  boxes:boxes.map((id,i)=>({id,serialNumbers:serials.slice(4+i*2,6+i*2)})),looseSerialNumbers:[serials[12]]}}]});assert.equal(r.statusCode,201,r.body);
  assert.equal((await facts()).physical,13);
+  if(process.env.A00_PACK_EVENT_LINK_QA==='YES'){
+   const {historicalPackViolationCounts,assertHistoricalPackClean}=
+    await import('./a2-historical-pack-admission-preflight.mjs');
+   assertHistoricalPackClean(await scope(admin,tx=>historicalPackViolationCounts(tx)));
+   console.log('A00_PACK_EVENT_LINK_REAL_ORIGINAL_GRN_PASS');
+  }
  });
  if(process.env.AGENT_A_EXACT_PACK_EXCHANGE_QUOTE_QA==='YES')await pass('exact G10 original and replacement sealed physical pack quote evidence',async()=>{
    // Provisional G10 allocation read schema only in this isolated test, never
@@ -1445,6 +1451,12 @@ try{
    assert.deepEqual(meta.rows,[{state:'OPEN',location_id:qloc,origin_location_id:location,members:0}]);
    const detached=await scope(app,tx=>tx.query("SELECT u.state,m.box_id,m.location_id FROM electronics_serial_units u JOIN electronics_serial_pack_memberships m ON m.shop_id=u.shop_id AND m.unit_id=u.id WHERE u.shop_id=$1 AND u.id=ANY($2::uuid[])",[shop,members.map(x=>x.unitId)]));
    assert.equal(detached.rows.length,2);assert.ok(detached.rows.every(x=>x.state==='RETURN_NONSTOCK'&&x.box_id===null&&x.location_id===location));
+   if(process.env.A00_PACK_EVENT_LINK_QA==='YES'){
+    const {historicalPackViolationCounts,assertHistoricalPackClean}=
+     await import('./a2-historical-pack-admission-preflight.mjs');
+    assertHistoricalPackClean(await scope(admin,tx=>historicalPackViolationCounts(tx)));
+    console.log('A00_PACK_EVENT_LINK_REAL_NONSTOCK_OPEN_PASS');
+   }
    assert.equal((await post(packEndpoint+'/open',open)).statusCode,409);assert.equal((await get(packEndpoint+'?rootId='+boxes[1])).json().pack,null);
    assert.deepEqual(await facts(),after);
    console.log('AGENT_A_NONSTOCK_PACK_OPEN_PASS original physical held member witnesses, duplicate denial, exact metadata, no stock/COGS/refund');

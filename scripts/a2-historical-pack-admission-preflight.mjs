@@ -70,7 +70,23 @@ export function historicalPackScanSql(schema='public'){
        OR b.kind<>'BOX' OR b.state<>'SEALED'
        OR b.product_id<>m.product_id
        OR b.receipt_line_id<>m.receipt_line_id
-       OR b.location_id<>m.location_id)) AS "wrongBoxProvenance"`;
+       OR b.location_id<>m.location_id)) AS "wrongBoxProvenance",
+   (SELECT count(*)::int FROM (
+     SELECT shop_id,product_id,receipt_line_id,last_event_id,kind,state
+     FROM ${t('electronics_serial_pack_containers')}
+     UNION ALL
+     SELECT shop_id,product_id,receipt_line_id,last_event_id,
+       NULL::text AS kind,NULL::text AS state
+     FROM ${t('electronics_serial_pack_memberships')}
+   ) last_link
+   LEFT JOIN ${t('electronics_serial_pack_events')} e
+     ON e.shop_id=last_link.shop_id AND e.id=last_link.last_event_id
+   WHERE e.id IS NULL
+     OR e.product_id IS DISTINCT FROM last_link.product_id
+     OR (e.kind='GRN' AND e.receipt_line_id IS DISTINCT FROM last_link.receipt_line_id)
+     OR (last_link.state='OPEN' AND e.kind='GRN')
+     OR (last_link.state='SEALED' AND e.kind IN ('OPEN_BOX','OPEN_CARTON'))
+   ) AS "wrongPackLastEventProvenance"`;
 }
 export async function historicalPackViolationCounts(client,schema='public'){
  const rows=(await client.query(historicalPackScanSql(schema))).rows;
@@ -89,9 +105,9 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
  // constraints; real public tables and their triggers remain intact.
  const tables={
   electronics_serial_pack_containers:
-   'shop_id,id,product_id,receipt_line_id,location_id,kind,state,capacity,parent_carton_id',
+   'shop_id,id,product_id,receipt_line_id,location_id,kind,state,capacity,parent_carton_id,last_event_id',
   electronics_serial_pack_memberships:
-   'shop_id,unit_id,product_id,receipt_line_id,location_id,box_id',
+   'shop_id,unit_id,product_id,receipt_line_id,location_id,box_id,last_event_id',
   electronics_serial_pack_events:
    'shop_id,id,product_id,receipt_line_id,kind',
   electronics_serial_units:'shop_id,id,product_id,receipt_line_id'
@@ -104,10 +120,10 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
  const [shop,product,receipt,location,carton,box,unit1,unit2,event]=
   [101,102,103,104,105,106,107,108,109].map(uuid);
  await client.query(`INSERT INTO pg_temp.electronics_serial_pack_containers
-    (shop_id,id,product_id,receipt_line_id,location_id,kind,state,capacity,parent_carton_id)
-    VALUES ($1,$5,$2,$3,$4,'CARTON','SEALED',1,NULL),
-           ($1,$6,$2,$3,$4,'BOX','SEALED',2,$5)`,
-    [shop,product,receipt,location,carton,box]);
+    (shop_id,id,product_id,receipt_line_id,location_id,kind,state,capacity,parent_carton_id,last_event_id)
+    VALUES ($1,$5,$2,$3,$4,'CARTON','SEALED',1,NULL,$7),
+           ($1,$6,$2,$3,$4,'BOX','SEALED',2,$5,$7)`,
+    [shop,product,receipt,location,carton,box,event]);
  await client.query(`INSERT INTO pg_temp.electronics_serial_units
     (shop_id,id,product_id,receipt_line_id)
     VALUES ($1,$4,$2,$3),($1,$5,$2,$3)`,
@@ -116,9 +132,9 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
     (shop_id,id,product_id,receipt_line_id,kind)
     VALUES ($1,$4,$2,$3,'GRN')`,[shop,product,receipt,event]);
  await client.query(`INSERT INTO pg_temp.electronics_serial_pack_memberships
-    (shop_id,unit_id,product_id,receipt_line_id,location_id,box_id)
-    VALUES ($1,$5,$2,$3,$4,$7),($1,$6,$2,$3,$4,$7)`,
-    [shop,product,receipt,location,unit1,unit2,box]);
+    (shop_id,unit_id,product_id,receipt_line_id,location_id,box_id,last_event_id)
+    VALUES ($1,$5,$2,$3,$4,$7,$8),($1,$6,$2,$3,$4,$7,$8)`,
+    [shop,product,receipt,location,unit1,unit2,box,event]);
  assertHistoricalPackClean(await historicalPackViolationCounts(client,'pg_temp'));
  const negative=[
   {
@@ -143,7 +159,25 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
   },
   {
    sql:"UPDATE pg_temp.electronics_serial_pack_containers SET state='OPEN' WHERE id=$1",
-   args:[box],keys:['incompleteSealedCartons','wrongBoxProvenance']
+   args:[box],keys:['incompleteSealedCartons','wrongBoxProvenance','wrongPackLastEventProvenance']
+  },
+  {
+   sql:`WITH e AS (INSERT INTO pg_temp.electronics_serial_pack_events(
+     shop_id,id,product_id,receipt_line_id,kind)
+     VALUES($1,$3,$4,$5,'OPEN_BOX') RETURNING id)
+     UPDATE pg_temp.electronics_serial_pack_memberships m
+     SET last_event_id=e.id FROM e WHERE m.unit_id=$2`,
+   args:[shop,unit1,uuid(340),uuid(341),receipt],
+   keys:['wrongPackLastEventProvenance']
+  },
+  {
+   sql:`WITH e AS (INSERT INTO pg_temp.electronics_serial_pack_events(
+     shop_id,id,product_id,receipt_line_id,kind)
+     VALUES($1,$3,$4,$5,'GRN') RETURNING id)
+     UPDATE pg_temp.electronics_serial_pack_containers c
+     SET last_event_id=e.id FROM e WHERE c.id=$2`,
+   args:[shop,box,uuid(342),product,uuid(343)],
+   keys:['wrongPackLastEventProvenance']
   }
  ];
  for(const attack of negative){
