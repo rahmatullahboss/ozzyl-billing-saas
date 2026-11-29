@@ -76,7 +76,10 @@ try{
   console.log(line.slice(0,2400));
  }
  assert.equal(run.status,0,'A3 232 '+mode+' failed: '+output.slice(-16000));
- assert.ok(output.includes(task.marker),'A3 verified receipt absent: '+task.marker);
+  const historicalCost=(mode==='tracked-mixed'&&process.env.A00_G16_232_HISTORICAL_COST_TRANSITION_QA==='YES');
+  const receipt=historicalCost?'A00_G16_232_TRACKED_NONSTOCK_HISTORICAL_TRANSITION_PASS':task.marker;
+  assert.ok(output.includes(receipt),'A3 verified receipt absent: '+receipt);
+  if(historicalCost)assert.match(output,/A00_G16_232_HISTORICAL_TRANSITION_ROLLBACK_PASS/);
  assert.ok(output.includes('"originalAuthenticatedCases":'+task.count)||
            (mode==='paid-partial'&&output.includes('"actualG16Cases":3')),
            'Source-owned original case count absent');
