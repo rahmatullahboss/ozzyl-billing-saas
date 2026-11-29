@@ -39,6 +39,16 @@ Command: `NODE_ENV=test node scripts/a3-232-g16-business-qa.mjs tracked-mixed` �
 
 A2 separately reviewed exact initial task commit `26dd54e5` from its own checkout. Verdict: **HOLD for full release**, while confirming the three SQLSTATE+message membership denials, rollback snapshots, partial raw-write ACL denial, and 200/409 salvage race source assertions. A2 noted the original loser error body and stored idempotency identity were not pinned. The revised A00 fixture asserts **409 / `G16_NONSTOCK_SALVAGE_ORIGINAL_EVIDENCE_REQUIRED`** and reads exactly one of the two supplied key values from real `idempotency_keys` with the winning receipt's exact `eventId`. Directly changed original 232-schema `tracked-mixed` test rerun exit **0** (~31.977s). This strengthens once-only evidence; independent full A2 approval remains HOLD and a separate final re-review is still required.
 
+## Independent A2 checkout verification and current full-admission verdict
+
+The dedicated A2 checkout `/data/pos/a2-independent-final-a1-20261129` was detached at exact reviewed test SHA `fc9f764d65ca992bf0e9f1bc0ae6208e030e2cb7`. Three original authenticated local isolated PG18 test commands were run there, separate from A00's original development checkout:
+
+- `NODE_ENV=test node scripts/a3-232-g16-business-qa.mjs sealed-transfer` — exit **0**, ~29.276s, original 3 cases.
+- `NODE_ENV=test node scripts/a3-232-g16-business-qa.mjs serial-partial` — exit **0**, ~35.240s, original 14 cases.
+- `NODE_ENV=test node scripts/a3-232-g16-business-qa.mjs tracked-mixed` — exit **0**, ~29.826s, original 3 cases.
+
+All three reported PG18 disposable cleanup PASS. These commands were orchestrated by A00 in the separate A2 checkout, **not** autonomous A2 source-agent execution; do not fabricate a signer. An independently invoked separate **A2 read-only source reviewer** then inspected final effective SQL, altered source assertions and legacy boundaries. Its verdict on exact `fc9f764d`: **scoped PASS** for pack SQLSTATE+message rollback, restricted partial writer, and exact dual-key salvage single-event/receipt; **overall A2 SQL admission HOLD** because preexisting/imported malformed rows, approved app-writer same-XID corruption, ambiguous historic GRN cost, cross-tenant genuine SQL forgery, postcommit restore and full seven alternatives remain insufficiently proven. No final independent release signature.
+
 ## Production scope and remaining review
 
 Live read-only PostgreSQL 18 at historical schema ledger **72** has **no** `electronics_serial_pack_memberships`, `electronics_serial_units`, `pharmacy_batches` or `pharmacy_original_grn_cost_evidence` relation and **zero** original `purchase_receipt_lines`. This reduces current live historical-data incidence but does not certify the future full-232 behavior or the missing legacy-history synthetic adversarial cases. User-facing customer rows were not exposed. Existing verified DB+private-media backup was not duplicated.
