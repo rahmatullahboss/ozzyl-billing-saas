@@ -86,8 +86,13 @@ try{
  assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
   if(process.env.A00_PACK_EVENT_LINK_QA==='YES')
    assert.match(output,/A00_PACK_EVENT_LINK_ORIGINAL_AUTHENTICATED_PASS/);
-  if(mode==='tracked-mixed')
+  if(mode==='tracked-mixed'){
    assert.match(output,/A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS/);
+   if(process.env.A00_FORGED_COMPLETE_APP_POSTER_QA==='YES'){
+    assert.match(output,/A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS/);
+    console.log('A00_APP_POSTER_SAME_XID_MIXED_GRAPH_RECEIPT_VERIFIED_PASS');
+   }
+  }
  assert.doesNotMatch(output,/GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED/);
  console.log('A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS');
 }catch(error){

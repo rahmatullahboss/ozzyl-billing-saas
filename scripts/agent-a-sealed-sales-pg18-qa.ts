@@ -1484,6 +1484,16 @@ try{
      assert.deepEqual(await mixedLedger(),beforeMixedLedger,
       'Wrong-session approved role attempted to forge original same-XID Serial partition');
      console.log('A00_APPROVED_ROLE_WRONG_SESSION_COMPLETE_FORGERY_REJECTED_PASS');
+     if(process.env.A00_FORGED_COMPLETE_APP_POSTER_QA==='YES'){
+       const {qaForgedApprovedPosterMixed}=await import('./a00-qa-app-poster-forged-mixed.js');
+       await qaForgedApprovedPosterMixed({
+         admin,app,scope,shop,invoice,line,owner,
+         receiveBoxes:[boxes[0],boxes[1]],
+         releaseBoxes:[boxes[2]],
+         damagedIds:badOriginalUnitIds,
+         before:beforeMixedLedger,fingerprint:mixedLedger
+       });
+     }
     }
 
   for(const wrong of [{...item,damagedPackSerialNumbers:[badKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],goodKeys[0]]},{...item,damagedPackSerialNumbers:[badKeys[0],badKeys[0]]},{...item,damagedPackSerialNumbers:serials.slice(4,8)},{...item,damagedPackSerialNumbers:serials.slice(8,10)},{...item,intactSealsInspected:undefined},{...item,physicalPackIds:[boxes[0],boxes[2]]}]){

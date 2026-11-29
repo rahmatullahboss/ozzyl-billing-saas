@@ -149,6 +149,18 @@ try{
      assert.match(output,/A00_APPROVED_ROLE_WRONG_SESSION_COMPLETE_FORGERY_REJECTED_PASS/,
       'Original signed complete-looking partition under wrong SQL session must fail at original evidence guard');
      console.log('A00_APPROVED_ROLE_WRONG_SESSION_COMPLETE_FORGERY_REJECTED_PASS');
+      if(process.env.A00_FORGED_COMPLETE_APP_POSTER_QA==='YES'){
+       assert.match(output,/A00_REAL_APP_SESSION_APPROVED_WRITER_IDENTITY_PASS/,
+        'Actual app PostgreSQL login did not enter trusted SECURITY DEFINER writer');
+       assert.match(output,/A00_REAL_APP_POSTER_SAME_XID_ALL_SIX_Q_EIGHT_EVENTS_STAGED_ROLLBACK_PASS/,
+        'Actual app session did not stage complete six Serial evidence and eight events with original XID');
+       assert.match(output,/A00_REAL_APP_POSTER_GUARD_DENIAL_PASS/,
+        'Original custody/security rejection was not directly exercised by the real app session');
+       console.log(output.split('\n').find(x=>x.includes('A00_REAL_APP_POSTER_GUARD_DENIAL_PASS')));
+       assert.match(output,/A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS/,
+        'Actual app poster mixed same-XID signed forgery negative was skipped');
+       console.log('A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS');
+      }
     }
     if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){
      assert.match(output,/A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS/,
