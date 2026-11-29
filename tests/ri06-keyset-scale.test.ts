@@ -67,6 +67,7 @@ function keysetTx(count:number,options:SyntheticTestOptions={}){
             evidence_line_id:invoice.id,
             evidence_id:missing?null:'cost-'+i,
             cost_minor:missing?null:'200',unknown_reason:missing?'MISSING_COST_EVIDENCE':null,
+            source_verified:!missing,
             source_evidence:missing?[]:[{
               kind:'APPROVED_OPENING',referenceId:'opening-'+i,sourceVersion:'v1'
             }]

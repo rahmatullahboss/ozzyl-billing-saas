@@ -147,7 +147,7 @@ test('G14 full comparison service reads two pages under shop scope and reconcile
     delta_pieces:'-1',movement_product_id:'product-'+n,
     evidence_product_id:'product-'+n,evidence_line_id:'line-'+n,
     evidence_id:'evidence-'+n,cost_minor:'300',unknown_reason:null,
-    source_evidence:provenance
+    source_evidence:provenance,source_verified:true
   });
   const rows=[
     [{as_of:asOf,as_of_dhaka_date:local,total:String(count)}],
