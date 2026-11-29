@@ -27,6 +27,12 @@ Both exited **0** (~29.607s and ~30.137s); original authenticated Fastify/Postgr
 - Original unknown-cost predecessor: `A00_G16_232_HISTORICAL_TRANSITION_ROLLBACK_PASS`, `A00_G16_232_TRACKED_NONSTOCK_HISTORICAL_TRANSITION_PASS`; original 189-era COGS predecessor temporarily installed/restored inside private PG18 only to create a real unknown-cost historical refund, final 232 writer refuses fabricated salvage and rolls back.
 - No alternative omitted SQL appended. Nested adversarial checks are **not additional separate case counts**.
 
+## Separate A3 exact-SHA execution and A2 review availability
+
+Separate **clean A3 checkout** detached at task SHA `62f2d81e87c806639878360ab47b5b73eecbb403` executed the original authenticated 232-schema `tracked-mixed` test, **exit 0** (~29.055 seconds), three original Fastify/PG18 cases and disposable cleanup PASS. It checked the new full-ledger side-effect equality against the actual signed original business actions, not source grep alone.
+
+Two independently invoked A2 OpenCode source-review attempts on that SHA timed out without a returned verdict; **no new independent A2 PASS** is claimed. A00 code/QA integration does not grant SQL semantic admission. Previous A2 exact Main `d261ae07` review remains **HOLD** for seven excluded alternatives. A2 can repeat a scoped source review once the reviewer service is responsive; final release must not promote based on A00-only test acceptance.
+
 ## Admission limits
 
 Original paid mixed partition atomicity, direct app SQL mutation denial, one-time salvage and historical unknown-cost refusal are actual executable scope proofs for excluded alternatives `serial_p0_joint_partial_nonstock`, `serial_p0_joint_nonstock_disposition` and `agent_e_g16_joint_pharmacy_cost_salvage` (the latter only shared cost semantics, not physical Pharmacy supplier return). They are **not** full independent proof against a malicious database superuser or deliberately modified SECURITY DEFINER function creating a structurally valid yet false same-XID deferred partition; the authorized app role cannot directly mutate these rows. No imported historical data with genuine legacy malformed membership is proven by a newly empty post-232 table. A2 full semantic admission, independent DB+media R2 restore, A6 whole 12-area exact-SHA certification and physical merchant Android/printer UAT remain separately gated.
