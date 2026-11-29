@@ -72,11 +72,12 @@ export function historicalPackScanSql(schema='public'){
        OR b.receipt_line_id<>m.receipt_line_id
        OR b.location_id<>m.location_id)) AS "wrongBoxProvenance",
    (SELECT count(*)::int FROM (
-     SELECT shop_id,product_id,receipt_line_id,last_event_id,kind,state
+     SELECT shop_id,id AS target_id,product_id,receipt_line_id,last_event_id,kind,state,
+        'CONTAINER'::text AS target_kind
      FROM ${t('electronics_serial_pack_containers')}
      UNION ALL
-     SELECT shop_id,product_id,receipt_line_id,last_event_id,
-       NULL::text AS kind,NULL::text AS state
+     SELECT shop_id,unit_id AS target_id,product_id,receipt_line_id,last_event_id,
+       NULL::text AS kind,NULL::text AS state,'UNIT'::text AS target_kind
      FROM ${t('electronics_serial_pack_memberships')}
    ) last_link
    LEFT JOIN ${t('electronics_serial_pack_events')} e
@@ -86,6 +87,10 @@ export function historicalPackScanSql(schema='public'){
      OR (e.kind='GRN' AND e.receipt_line_id IS DISTINCT FROM last_link.receipt_line_id)
      OR (last_link.state='OPEN' AND e.kind='GRN')
      OR (last_link.state='SEALED' AND e.kind IN ('OPEN_BOX','OPEN_CARTON'))
+      OR (last_link.target_kind='CONTAINER' AND
+        NOT coalesce(last_link.target_id=ANY(e.affected_container_ids),false))
+      OR (last_link.target_kind='UNIT' AND
+        NOT coalesce(last_link.target_id=ANY(e.affected_unit_ids),false))
    ) AS "wrongPackLastEventProvenance"`;
 }
 export async function historicalPackViolationCounts(client,schema='public'){
@@ -109,7 +114,7 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
   electronics_serial_pack_memberships:
    'shop_id,unit_id,product_id,receipt_line_id,location_id,box_id,last_event_id',
   electronics_serial_pack_events:
-   'shop_id,id,product_id,receipt_line_id,kind',
+   'shop_id,id,product_id,receipt_line_id,kind,affected_container_ids,affected_unit_ids',
   electronics_serial_units:'shop_id,id,product_id,receipt_line_id'
  };
  for(const [name,cols] of Object.entries(tables)){
@@ -129,8 +134,8 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
     VALUES ($1,$4,$2,$3),($1,$5,$2,$3)`,
     [shop,product,receipt,unit1,unit2]);
  await client.query(`INSERT INTO pg_temp.electronics_serial_pack_events
-    (shop_id,id,product_id,receipt_line_id,kind)
-    VALUES ($1,$4,$2,$3,'GRN')`,[shop,product,receipt,event]);
+    (shop_id,id,product_id,receipt_line_id,kind,affected_container_ids,affected_unit_ids)
+    VALUES ($1,$4,$2,$3,'GRN',ARRAY[$5::uuid,$6::uuid],ARRAY[$7::uuid,$8::uuid])`,[shop,product,receipt,event,carton,box,unit1,unit2]);
  await client.query(`INSERT INTO pg_temp.electronics_serial_pack_memberships
     (shop_id,unit_id,product_id,receipt_line_id,location_id,box_id,last_event_id)
     VALUES ($1,$5,$2,$3,$4,$7,$8),($1,$6,$2,$3,$4,$7,$8)`,
@@ -180,6 +185,28 @@ export async function verifyHistoricalPackDetectorWithDisposableFixtures(client)
    keys:['wrongPackLastEventProvenance']
   }
  ];
+ negative.push(
+  {
+    // Borrow a same-shop/product/receipt event from another container.
+    sql:`WITH e AS (INSERT INTO pg_temp.electronics_serial_pack_events(
+      shop_id,id,product_id,receipt_line_id,kind,affected_container_ids,affected_unit_ids)
+      VALUES($1,$3,$4,$5,'TRANSFER_ACCEPT',ARRAY[$6::uuid],ARRAY[$7::uuid]) RETURNING id)
+      UPDATE pg_temp.electronics_serial_pack_containers c
+      SET last_event_id=e.id FROM e WHERE c.id=$2`,
+    args:[shop,box,uuid(344),product,receipt,uuid(345),uuid(346)],
+    keys:['wrongPackLastEventProvenance']
+  },
+  {
+    // The original serial does not appear among that event's affected units.
+    sql:`WITH e AS (INSERT INTO pg_temp.electronics_serial_pack_events(
+      shop_id,id,product_id,receipt_line_id,kind,affected_container_ids,affected_unit_ids)
+      VALUES($1,$3,$4,$5,'TRANSFER_ACCEPT',ARRAY[$6::uuid],ARRAY[$7::uuid]) RETURNING id)
+      UPDATE pg_temp.electronics_serial_pack_memberships m
+      SET last_event_id=e.id FROM e WHERE m.unit_id=$2`,
+    args:[shop,unit1,uuid(347),product,receipt,box,uuid(348)],
+    keys:['wrongPackLastEventProvenance']
+  }
+ );
  for(const attack of negative){
   await client.query('BEGIN');
   try{
