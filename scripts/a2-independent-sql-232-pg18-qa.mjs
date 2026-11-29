@@ -11,6 +11,10 @@ import {tmpdir} from 'node:os';
 import {createServer} from 'node:net';
 import pg from 'pg';
 import {assertSevenEffectiveSqlCatalog} from './a2-seven-effective-sql-catalog.mjs';
+import {historicalPackViolationCounts,assertHistoricalPackClean,
+  verifyHistoricalPackDetectorWithDisposableFixtures} from './a2-historical-pack-admission-preflight.mjs';
+import {historicalGrnCostCounts,assertHistoricalGrnCostReady,
+  verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures} from './a2-historical-grn-cost-admission-preflight.mjs';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_V1_DISPOSABLE_PG18,'YES','Explicit test opt-in required');
 assert.notEqual(process.env.NODE_ENV,'production');
@@ -138,6 +142,14 @@ try{
  try{
    const sevenCatalog=await assertSevenEffectiveSqlCatalog(client);
    console.log('A2_232_SEVEN_EFFECTIVE_SQL_CATALOG_PASS '+JSON.stringify(sevenCatalog));
+   const historical=await historicalPackViolationCounts(client);
+   assertHistoricalPackClean(historical);
+   const legacyDetector=await verifyHistoricalPackDetectorWithDisposableFixtures(client);
+   console.log('A2_232_HISTORICAL_IMPORT_DETECTOR_PASS '+JSON.stringify({historical,legacyDetector}));
+   const historicCosts=await historicalGrnCostCounts(client);
+   assertHistoricalGrnCostReady(historicCosts);
+   const legacyCosts=await verifyHistoricalGrnCostDiagnosticWithTemporaryFixtures(client);
+   console.log('A2_232_HISTORICAL_GRN_COST_DETECTOR_PASS '+JSON.stringify({historicCosts,legacyCosts}));
   await client.query('BEGIN');
   await client.query('GRANT SELECT(id) ON public.shops TO ozzyl_marketing_writer');
   await client.query(readFileSync(join(root,'sql/review/a00_g11_marketing_scoped_owner_acl_UNNUMBERED.sql'),'utf8'));
