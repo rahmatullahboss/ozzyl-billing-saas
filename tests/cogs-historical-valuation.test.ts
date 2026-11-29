@@ -5,7 +5,7 @@ const opening={id:'opening',physical:'10',asset:'400',recorded:'2026-11-18T18:00
 const cutoff='2026-11-20T18:00:00Z';
 const sale={id:'sale',kind:'SALE',occurred:'2026-11-19T00:00:00Z',recorded:'2026-11-19T00:00:01Z',
  before:'10',after:'8',delta:'-2',version:'2',evidenceBefore:'10',evidenceAfter:'8',evidenceDelta:'-2',
- assetBefore:'400',assetAfter:'320',unknownBefore:'0',unknownAfter:'0',cost:'80',receiptCost:null,sourceReceipt:null,
+ assetBefore:'400',assetAfter:'320',unknownBefore:'0',unknownAfter:'0',cost:'80',purchaseReason:null,receiptCost:null,sourceReceipt:null,
  sourceEvidence:[{kind:'APPROVED_OPENING',referenceId:'opening',sourceVersion:'timestamp'}],
  sourceVerified:true,reversedCost:null,reversedSaleValid:false};
 const restored={...sale,id:'restored',kind:'RETURN',occurred:'2026-11-20T00:00:00Z',recorded:'2026-11-20T00:00:01Z',

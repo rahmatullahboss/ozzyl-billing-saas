@@ -42,7 +42,8 @@ export async function g16TransitLossFinanceTx(tx:G16Tx,shop:string,branch:string
             AND p.physical_base=sm.delta_pieces
             AND p.on_hand_before=sm.before_pieces
             AND p.on_hand_after=sm.after_pieces
-            AND p.valuation_version>=2)),false))
+            AND p.valuation_version>=2
+            AND p.cost_minor IS NULL AND p.unknown_reason='NON_SALE_PURCHASE_ASSET')),false))
  THEN c.cost_minor::numeric ELSE NULL END) cost
  FROM stock_movements s LEFT JOIN cogs_stock_events c ON c.shop_id=s.shop_id AND c.stock_movement_id=s.id
  WHERE s.shop_id=ev.shop_id AND s.product_id=ev.product_id AND s.kind='OUT' AND s.actor_user_id=ev.actor_user_id

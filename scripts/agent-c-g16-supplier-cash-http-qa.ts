@@ -282,7 +282,20 @@ try{
        assert.deepEqual(await originalLedger(),beforeLedger,
         'Malformed imported COGS sidecar rollback changed original Finance/Stock/Audit');
        assert.equal((await plan()).shop.known,String(g));
-       console.log('A00_ORIGINAL_SUPPLIER_FINANCE_IMPORTED_COGS_SIDECAR_UNKNOWN_PASS');
+       await c.query('SAVEPOINT imported_purchase_cost_class');
+        await c.query('ALTER TABLE cogs_stock_events DISABLE TRIGGER cogs_stock_immutable');
+        const invalidReason=await c.query(`UPDATE cogs_stock_events
+          SET unknown_reason='MISSING_RECEIPT_PROVENANCE'
+          WHERE shop_id=$1 AND source_purchase_receipt_line_id=$2 AND kind='PURCHASE'
+          RETURNING id`,[shop,receiptLine]);
+        assert.equal(invalidReason.rowCount,1);
+        await deniedCost('Misclassified imported original PURCHASE COGS sidecar');
+        await c.query('ROLLBACK TO SAVEPOINT imported_purchase_cost_class');
+        assert.deepEqual(await originalLedger(),beforeLedger,
+         'Misclassified imported PURCHASE rollback changed original Finance/Stock/Audit');
+        assert.equal((await plan()).shop.known,String(g));
+        console.log('A00_ORIGINAL_SUPPLIER_IMPORTED_PURCHASE_COST_CLASS_UNKNOWN_PASS');
+        console.log('A00_ORIGINAL_SUPPLIER_FINANCE_IMPORTED_COGS_SIDECAR_UNKNOWN_PASS');
       }
     }finally{
      await c.query('ROLLBACK');

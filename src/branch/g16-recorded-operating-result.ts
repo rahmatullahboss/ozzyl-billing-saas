@@ -81,7 +81,8 @@ const periodCostSql=`
             AND p.physical_base=sm.delta_pieces
             AND p.on_hand_before=sm.before_pieces
             AND p.on_hand_after=sm.after_pieces
-            AND p.valuation_version>=2)),false))
+            AND p.valuation_version>=2
+            AND p.cost_minor IS NULL AND p.unknown_reason='NON_SALE_PURCHASE_ASSET')),false))
  THEN c.cost_minor::text ELSE NULL END AS cost
  FROM stock_movements m CROSS JOIN bounds b
  LEFT JOIN invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id

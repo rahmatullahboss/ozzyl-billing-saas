@@ -9,7 +9,7 @@ type HistoryRow={
  before:string;after:string;delta:string;version:string|null;
  evidenceBefore:string|null;evidenceAfter:string|null;evidenceDelta:string|null;
  assetBefore:string|null;assetAfter:string|null;unknownBefore:string|null;unknownAfter:string|null;
- cost:string|null;receiptCost:string|null;sourceEvidence:unknown;sourceReceipt:string|null;sourceVerified:boolean;
+ cost:string|null;purchaseReason:string|null;receiptCost:string|null;sourceEvidence:unknown;sourceReceipt:string|null;sourceVerified:boolean;
  reversedCost:string|null;reversedSaleValid:boolean;
 };
 type Opening={id:string;physical:string;asset:string;recorded:Date|string};
@@ -76,7 +76,7 @@ export function reconcileHistoricalValuation(opening:Opening|null,rows:readonly 
       r.sourceEvidence.every(v=>v&&typeof v.referenceId==='string'&&typeof v.sourceVersion==='string'&&
        ['APPROVED_OPENING','VERIFIED_RECEIPT'].includes(v.kind));
     const valid=ub===0n&&(
-      (r.kind==='PURCHASE'&&receipt!==null&&r.sourceReceipt!==null&&aa===ab+receipt)||
+      (r.kind==='PURCHASE'&&r.cost===null&&r.purchaseReason==='NON_SALE_PURCHASE_ASSET'&&receipt!==null&&r.sourceReceipt!==null&&aa===ab+receipt)||
       (r.kind==='SALE'&&cost!==null&&source&&BigInt(r.delta)<0n&&aa===ab-cost)||
       (r.kind==='RETURN'&&cost!==null&&source&&BigInt(r.delta)>0n&&aa===ab+cost)||
       (r.kind==='VOID'&&cost!==null&&r.reversedSaleValid&&reversed===cost&&aa===ab+cost));
@@ -111,6 +111,7 @@ export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string
    e.valuation_version::text AS version,e.on_hand_before::text AS "evidenceBefore",e.on_hand_after::text AS "evidenceAfter",
    e.physical_base::text AS "evidenceDelta",e.asset_before::text AS "assetBefore",e.asset_after::text AS "assetAfter",
    e.unknown_before::text AS "unknownBefore",e.unknown_after::text AS "unknownAfter",e.cost_minor::text AS cost,
+    e.unknown_reason AS "purchaseReason",
    e.source_evidence AS "sourceEvidence",
    CASE WHEN pol.id IS NOT NULL THEN pr.id END AS "sourceReceipt",
    CASE WHEN pol.id IS NOT NULL THEN pr.received_cost_minor::text END AS "receiptCost",
@@ -130,6 +131,7 @@ export async function loadHistoricalProductValuation(tx:PoolClient,shopId:string
               AND a.physical_base=sm.delta_pieces
               AND a.on_hand_before=sm.before_pieces
               AND a.on_hand_after=sm.after_pieces AND a.valuation_version>=2
+              AND a.cost_minor IS NULL AND a.unknown_reason='NON_SALE_PURCHASE_ASSET'
           WHERE a.shop_id=m.shop_id AND a.product_id=m.product_id AND a.kind='PURCHASE'
             AND l.id::text=x->>'referenceId' AND a.valuation_version::text=x->>'sourceVersion' AND a.valuation_version<e.valuation_version
             AND l.received_pack_quantity*pl.base_units_per_pack=l.received_base_units))

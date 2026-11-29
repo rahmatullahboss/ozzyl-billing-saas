@@ -211,6 +211,29 @@ try{
      assert.deepEqual(await fingerprint(),originalRows,
        'Imported sidecar corruption rollback changed original Finance/Stock/COGS/Audit');
      assert.equal(await hasSource(),true);
+     // A historical PURCHASE is inventory-asset evidence, never recognized
+     // COGS. A malformed imported classification must not certify valuation.
+     await tx.query('SAVEPOINT corrupt_imported_purchase_cost_class');
+     await tx.query('ALTER TABLE cogs_stock_events DISABLE TRIGGER cogs_stock_immutable');
+     const wrongClass=await tx.query(`UPDATE cogs_stock_events
+       SET unknown_reason='MISSING_RECEIPT_PROVENANCE'
+       WHERE shop_id=$1 AND source_purchase_receipt_line_id=(
+         SELECT pr.id FROM purchase_receipt_lines pr
+         JOIN purchase_order_lines po ON po.shop_id=pr.shop_id
+          AND po.id=pr.purchase_order_line_id
+         WHERE pr.shop_id=$1 AND po.id=$2
+       ) AND kind='PURCHASE' RETURNING id`,[shop,source[0].id]);
+     assert.equal(wrongClass.rowCount,1);
+     assert.equal(await hasSource(),false,
+       'A misclassified imported PURCHASE cannot certify inventory');
+     assert.equal((await loadHistoricalProductValuation(tx,shop,product,day))?.status,'UNKNOWN');
+     const invalidClassPhysical=await loadPhysicalCogsEvidence(tx,shop,product,100);
+     assert.equal(invalidClassPhysical.events.filter((e:any)=>e.movementKind==='PURCHASE'&&
+       e.status==='UNKNOWN_ORIGINAL_RECEIPT').length,1);
+     await tx.query('ROLLBACK TO SAVEPOINT corrupt_imported_purchase_cost_class');
+     assert.deepEqual(await fingerprint(),originalRows);
+     assert.equal(await hasSource(),true);
+     console.log('A00_IMPORTED_PURCHASE_COGS_COST_CLASS_SOURCE_PARITY_PASS');
      console.log('A00_IMPORTED_COGS_PURCHASE_EVENT_CROSS_REPORT_PARITY_PASS');
    }
    assert.equal((await loadPhysicalCogsEvidence(tx,shop,product,100)).events
@@ -373,7 +396,30 @@ try{
             assert.deepEqual(await digest(),before,
               'Imported PURCHASE sidecar corruption rollback changed posted money, stock, COGS or audit');
             assert.equal((await readMargin())?.coverage,'KNOWN');
-            console.log('A00_IMPORTED_PURCHASE_SIDECAR_ORIGINAL_RI06_LOT_MARGIN_PARITY_PASS');
+            await tx.query('SAVEPOINT forged_imported_cost_classification');
+             await tx.query('ALTER TABLE cogs_stock_events DISABLE TRIGGER cogs_stock_immutable');
+             const wrongClass=await tx.query(`UPDATE cogs_stock_events e
+               SET unknown_reason='MISSING_RECEIPT_PROVENANCE'
+               FROM purchase_receipt_lines pr
+               WHERE e.shop_id=$1 AND pr.shop_id=e.shop_id
+                 AND pr.id=e.source_purchase_receipt_line_id
+                 AND pr.purchase_order_line_id=$2 AND e.kind='PURCHASE' RETURNING e.id`,
+               [shop,source[0].id]);
+             assert.equal(wrongClass.rowCount,1);
+             const badClassPhysical=await loadPhysicalCogsEvidence(tx,shop,product,100);
+             assert.equal(badClassPhysical.events.filter((e:any)=>e.movementKind==='SALE')[0].status,
+               'UNKNOWN_SOURCE_LINK','Imported PURCHASE cost classification invalidates signed SALE proof');
+             const badClassMargin=await readMargin();
+             assert.notEqual(badClassMargin?.coverage,'KNOWN');
+             assert.equal(badClassMargin?.grossMarginMinor,null);
+             const badClassLots=await readLot(badClassPhysical.events);
+             assert.ok(badClassLots?.movements.every((m:any)=>
+               m.acquisition===null&&m.postedWacMinor===null));
+             await tx.query('ROLLBACK TO SAVEPOINT forged_imported_cost_classification');
+             assert.deepEqual(await digest(),before);
+             assert.equal((await readMargin())?.coverage,'KNOWN');
+             console.log('A00_IMPORTED_PURCHASE_COST_CLASS_ORIGINAL_RI06_PARITY_PASS');
+             console.log('A00_IMPORTED_PURCHASE_SIDECAR_ORIGINAL_RI06_LOT_MARGIN_PARITY_PASS');
           }
        }
      });
