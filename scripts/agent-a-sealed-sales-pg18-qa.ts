@@ -1049,7 +1049,14 @@ try{
      (SELECT count(*)::int FROM stock_movements WHERE shop_id=$1) movements,
      (SELECT count(*)::int FROM cogs_stock_events WHERE shop_id=$1) costs,
      (SELECT count(*)::int FROM refund_records WHERE shop_id=$1) refunds,
-     (SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1) idempotency`,[targetShop])).rows[0];
+     (SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1) idempotency,
+     (SELECT count(*)::int FROM invoice_payments WHERE shop_id=$1) payments,
+     (SELECT count(*)::int FROM invoice_order_partial_returns WHERE shop_id=$1) partials,
+     (SELECT count(*)::int FROM location_stock_events WHERE shop_id=$1) locationEvents,
+     (SELECT count(*)::int FROM electronics_serial_pack_events WHERE shop_id=$1) packEvents,
+     (SELECT count(*)::int FROM audit_events WHERE shop_id=$1) audit,
+     (SELECT coalesce(sum(stock_on_hand),0)::bigint FROM catalog_products WHERE shop_id=$1) stockUnits,
+     (SELECT coalesce(sum(physical_base),0)::bigint FROM location_stock WHERE shop_id=$1) locationUnits`,[targetShop])).rows[0];
    const foreignOwnerBefore=await ledgerForShop(foreignShop);
    const originalOwnerBefore=await ledgerForShop(shop);
    const forgedOrigin=await fastify!.inject({method:'POST',
@@ -1061,6 +1068,24 @@ try{
        inspectionEvidence:'Foreign owner cannot reuse another merchant original RETURNED event',confirmed:true}});
    assert.equal(forgedOrigin.statusCode,409,forgedOrigin.body);
    assert.equal(forgedOrigin.json().code,'G16_SERIAL_NONSTOCK_UNIT_INVALID',forgedOrigin.body);
+   assert.deepEqual(await ledgerForShop(foreignShop),foreignOwnerBefore);
+   assert.deepEqual(await ledgerForShop(shop),originalOwnerBefore);
+   assert.deepEqual(await nonstockLedger(),foreignBefore);
+   assert.deepEqual(await facts(),after);
+   // Direct SQL attack (not HTTP): real app PostgreSQL login, foreign owner's
+   // valid session hash, matching foreign-shop SQL context and original first
+   // merchant's signed serial/event. No helper privilege or trigger bypass.
+   await assert.rejects(scope(app,async tx=>{
+     await tx.query("SELECT set_config('app.shop_id',$1,true)",[foreignShop]);
+     await tx.query(`SELECT public.g16_serial_nonstock_disposition(
+       $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::uuid,$6::text,
+       $7::bigint,$8::text,$9::text,$10::text,$11::text,$12::boolean)`,[
+       foreignShop,proof.rows[0].id,proof.rows[0].event_id,foreignLocation,
+       foreignOwner,createHash('sha256').update(foreignToken).digest('hex'),
+       1,'HOLD',proof.rows[0].serial_number,'QA-SQL-FOREIGN-ORIGIN',
+       'Foreign owner must never claim another merchant original RETURNED event at SQL level',true
+     ]);
+   }),(e:any)=>e.code==='23514'&&/G16_SERIAL_NONSTOCK_UNIT_INVALID/.test(String(e.message)));
    assert.deepEqual(await ledgerForShop(foreignShop),foreignOwnerBefore);
    assert.deepEqual(await ledgerForShop(shop),originalOwnerBefore);
    assert.deepEqual(await nonstockLedger(),foreignBefore);
