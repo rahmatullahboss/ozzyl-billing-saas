@@ -182,3 +182,47 @@ Read-only Docker/DB inspection:
 6. Only then reserve/admit the proposed migration order, guarded non-force integrate to Main, verify remote Main, deploy the existing image architecture in place, verify image digest/ledger/checksums/live readback and record a rollback receipt.
 
 Until every mandatory gate is genuinely PASS, Main integration as a production release, Production migration, Docker replacement and Production deployment remain prohibited.
+
+## Continuation 2026-11-30 — rebased existing V1 source integration (NOT RELEASE ACCEPTANCE)
+
+**Current integration branch:** `task/a00-pg248-android-ocr-rebased-20261130`  
+**Current branch HEAD:** `96dcfaa867b50332bc9202a9d005e3ce6b8f8c2f`  
+**Main base:** `5e42f9ee353a39eb68c119e91d8b1381dfb44c38`  
+**Branch ancestry:** 14 commits ahead / 0 behind Main; 51 changed paths in the current diff.
+
+### Source integration dispositions
+
+- **PG248 candidate** `bdfd6b89e25284b0c7a47f1a5141f0690297a0b6`: preserved as the original 10-commit, 24-file QA/migration-review candidate. It contains no application runtime, Android, or canonical migration-manifest change by itself.
+- **PR #148 OCR**: source-only rebase integrated in `cec522b1a3747f7b0f082baba63740a668387fcd` (17 files). Rebased from the old integration base `d89f15894269f6150a31bde4734d1c349352ece7`; only `src/app.ts` overlapped Main. Current Main's application source was retained and the OCR route import/registration added.
+- **PR #113 Android bill history + native Google**: source-only rebase integrated in `b5b240e65b71fe6dc95a0194bd55f656b5aa958e` (10 files). Rebased from old base `309d17871b4cb53abed16f3d2a13f59908afae0d`. Current Main's USB printer registration and Android source were preserved; native Credential Manager dependencies/plugin, path-aware nonce transport, authenticated cashier bill-history endpoint and UI were integrated.
+- **Shared `src/app.ts` overlap** between OCR and Android was reconciled in `41031614c0eda1a02b64a99ac2c9e5e9b01e57b1`; both `registerDocumentAIRoutes` and `/api/shops/:shopId/my/bills` are present.
+- **Security corrections** in `96dcfaa867b50332bc9202a9d005e3ce6b8f8c2f`: OCR upstream POST/GET use `redirect:'manual'`; Android native transport forwards only `ozzyl_session` and `ozzyl_google_nonce` cookies; added JUnit cookie allowlist tests and extended OCR/Android contract tests.
+- **PR #147** was not separately merged; it remains duplicate OCR source relative to #148. **PR #148 and #113** source has been rebased into the integration branch, not merged to Main. **PR #142** remains historical QA-only evidence, not current exact-SHA acceptance. **PR #130** remains docs-only and is not treated as completion.
+- **PR #146, #145 and #126** remain already merged; no repeat merge was performed.
+
+### Source review — not authenticated execution
+
+- OCR route source requires shop membership and active subscription, limits/rate-controls requests, accepts only bounded WebP, uses fixed private origins and server-held credentials, and returns `reviewRequired:true` / `authoritative:false` suggestions only.
+- Google auth source uses the existing server nonce endpoint, HttpOnly/SameSite-Strict nonce cookie scoped to `/api/auth/google`, server-side audience/signature/nonce/email verification and one-time nonce consumption.
+- Android API policy pins `https://billing.ozzyl.com`, allowlists methods/headers, rejects ambiguous paths, and the OkHttp client disables redirects and retries. Cookie forwarding is now restricted to the two required cookie names.
+- These are source-level review observations only. No authenticated PostgreSQL 18 or physical Android execution was performed on this branch.
+
+### Acceptance and release disposition — unchanged HOLD
+
+- PG248 exact-SHA authenticated Fastify/PG18/React-Chromium acceptance: **NOT RUN on this combined branch**.
+- Seven excluded SQL semantic equivalence: **NOT PROVEN**.
+- A2: previous independent verdict **HOLD / NOT ADMITTED** on a different candidate; no A2 approval for `96dcfaa867b50332bc9202a9d005e3ce6b8f8c2f`.
+- Eight security areas: source review only; exact-SHA positive/negative/adversarial runtime acceptance **NOT RUN**.
+- A6: previous whole-V1 **NO-GO** on a different baseline; no A6 GO for `96dcfaa867b50332bc9202a9d005e3ce6b8f8c2f`.
+- CP88: no R2 GET/decryption/restore/media parity/authenticated restored-app smoke/RPO/RTO/failback in this continuation.
+- Android H01–H09: no Android 10 physical device, scanner, POS58/POS80 print output, owner-signed artifact, or merchant witness; physical acceptance remains BLOCKED.
+- Production SQL authorization and Owner migration admission remain **FALSE**. No Production SQL, synthetic transaction, feature activation, backup/restore, Main merge or deployment was performed.
+
+### Environment and preservation
+
+- CodexPro host still reports `CI=1`; QA guard was not changed or bypassed. No ADB is configured on this host; available Remote Desktop devices remain Offline.
+- Original local worktree's 150 modified files and 3 untracked QA scripts were not reset, cleaned, stashed, or overwritten.
+- Existing preservation archive SHA-256 reverified: `d679f8102929cc56e3088545d6f0ce9f07eec84f2b5b773b91c988799603f715`; no duplicate archive created.
+- Production baseline is not modified by this work. The combined branch is an integration candidate, not a release certificate.
+
+**Final disposition:** Source rebase and scoped security corrections are INTEGRATED on this isolated branch. PG248/A2/A6/CP88/physical acceptance and Owner admission remain OPEN. Main and Production remain unchanged.
