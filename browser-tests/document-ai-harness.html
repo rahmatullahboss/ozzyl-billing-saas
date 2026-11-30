@@ -1,0 +1,47 @@
+<!doctype html>
+<html lang="bn"><head><meta charset="UTF-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>OCR draft-only isolated browser acceptance</title></head>
+<body style="margin:0;padding:16px;box-sizing:border-box;font-family:system-ui,sans-serif">
+<div id="root"></div>
+<script type="module">
+import React from 'react';
+import {createRoot} from 'react-dom/client';
+import {DocumentScanAssist} from '../web/DocumentScanAssist.tsx';
+const shopId='11111111-1111-4111-8111-111111111111';
+const forms={
+  billing:[{key:'productName',label:'পণ্যের নাম'},{key:'quantity',label:'পরিমাণ'},{key:'unitPrice',label:'মূল্য'}],
+  catalog:[{key:'name',label:'নাম'},{key:'sku',label:'SKU'},{key:'price',label:'বিক্রয়মূল্য'},{key:'costPrice',label:'ক্রয়মূল্য'}],
+  supplier:[{key:'supplierName',label:'সরবরাহকারী'},{key:'reference',label:'ইনভয়েস রেফারেন্স'}],
+  expense:[{key:'amount',label:'টাকার পরিমাণ'},{key:'reference',label:'রেফারেন্স'},{key:'description',label:'বিবরণ'}],
+  customer:[{key:'customerName',label:'গ্রাহক'},{key:'phone',label:'মোবাইল'},{key:'address',label:'ঠিকানা'}]
+};
+window.__ocrApplied=[];
+window.__businessSubmitted=[];
+function Harness(){
+ const [kind,setKind]=React.useState('expense');
+ const [shop,setShop]=React.useState(shopId);
+ const [values,setValues]=React.useState({});
+ const fields=forms[kind];
+ return React.createElement('div',{style:{maxWidth:680,margin:'auto'}},
+  React.createElement('h2',null,'Ozzyl draft-only OCR browser QA'),
+  React.createElement('label',null,'Shop context',
+   React.createElement('select',{'aria-label':'OCR shop context',value:shop,
+    onChange:e=>{setShop(e.target.value);setValues({});}},
+    React.createElement('option',{value:shopId},'Primary shop'),
+    React.createElement('option',{value:'22222222-2222-4222-8222-222222222222'},'Second shop'))),
+  React.createElement('label',null,'ফর্ম',
+   React.createElement('select',{'aria-label':'OCR form kind',value:kind,onChange:e=>{setKind(e.target.value);setValues({});}},
+    Object.keys(forms).map(key=>React.createElement('option',{key,value:key},key)))),
+  React.createElement('form',{onSubmit:e=>{e.preventDefault();window.__businessSubmitted.push({...values});}},
+   React.createElement(DocumentScanAssist,{key:kind,shopId:shop,fields,onApply:incoming=>{
+     window.__ocrApplied.push(incoming);
+     setValues(previous=>({...previous,...incoming}));
+   }}),
+   ...fields.map(field=>React.createElement('label',{key:field.key,style:{display:'block',margin:'8px 0'}},
+    field.label,React.createElement('input',{'aria-label':'Form '+field.label,
+    value:values[field.key]??'',onChange:e=>setValues(prev=>({...prev,[field.key]:e.target.value}))}))),
+   React.createElement('button',{type:'submit',style:{marginTop:10}},'মূল ফর্ম Save')));
+}
+createRoot(document.getElementById('root')).render(React.createElement(Harness));
+</script>
+</body></html>

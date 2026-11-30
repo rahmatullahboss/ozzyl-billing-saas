@@ -6,6 +6,7 @@ import {createCustomer,editCustomer,emptyCustomer,findCustomers,fromCustomer,loa
 import './customer-management.css';
 import {CustomerIntelligencePanel} from './CustomerIntelligencePanel.js';
 import {useLanguage} from './i18n.js';
+import {DocumentScanAssist} from './DocumentScanAssist.js';
 import {MarketingConsentPanel} from './MarketingConsentPanel.js';
 import {marketingConsentTransport} from './MarketingConsentApi.js';
 import {G11CustomerCampaignSection} from './G11CustomerCampaignSection.js';
@@ -94,6 +95,19 @@ export function CustomerManagement({shopId,owner,onStartBill,onOpenEmi}:{shopId:
       </div>
       <div className="customer-side">
         <form className="panel customer-editor" onSubmit={save}>
+          <DocumentScanAssist shopId={shopId} disabled={busy}
+            fields={[
+              {key:'customerName',label:'গ্রাহকের নাম'},
+              {key:'phone',label:'ফোন নম্বর'},
+              {key:'address',label:'ঠিকানা'}
+            ]}
+            onApply={found=>setDraft(current=>({
+              ...current,
+              ...(found.customerName?{name:found.customerName}:{}),
+              ...(found.phone?{phone:found.phone}:{}),
+              ...(found.address?{address:found.address}:{})
+            }))}/>
+
           <h2><Plus size={18}/>{t(editing?'customers.edit':'customers.new')}</h2>
           <label>{t('common.name')} *<input required value={draft.name} maxLength={120} onChange={e=>setDraft({...draft,name:e.target.value})}/></label>
           <label>{t('common.phone')} *<input required type="tel" inputMode="tel" value={draft.phone} maxLength={22}
