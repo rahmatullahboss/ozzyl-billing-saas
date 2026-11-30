@@ -114,6 +114,7 @@ Prior source-identical evidence (including R04 1/1, historical Finance/Pharmacy 
 - All seven excluded historical SQL semantic equivalence rows remain NOT PROVEN.
 - The 234 rehearsal and all newly invoked business PG18 runs were withdrawn as non-admissible because the host was `CI=1`.
 - No A2 admission or Production SQL authorization was issued.
+- Exact branch SHA `fd24376a13d16379211705d95956d1984213799c` received independent A2 re-review: **HOLD**. The exact diff from parent `8dd0b64` contains only QA-host guards and documentation; the seven semantic gaps and non-admissible CI test classification are unchanged.
 
 ### A6 — whole V1
 
@@ -137,6 +138,8 @@ Prior source-identical evidence (including R04 1/1, historical Finance/Pharmacy 
 | 12 | Concurrency, idempotency, rollback, duplicate prevention | PARTIAL |
 
 Area 12 is PARTIAL because the true PostgreSQL crash-at-COMMIT/post-ack WAL test in this continuation ran on `CI=1`; its technical output is non-admissible. No admissible non-CI provenance is established for the earlier SIGKILL receipts in the reviewed record.
+
+- Exact branch SHA `fd24376a13d16379211705d95956d1984213799c` received independent A6 re-review: **NO-GO / HOLD**. The reviewer confirmed no application/SQL/manifest/deployment changes after parent `8dd0b64`; no 12-area status changed.
 
 ## 6. CP88 backup/recovery
 
