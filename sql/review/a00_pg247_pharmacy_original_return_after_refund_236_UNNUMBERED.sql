@@ -9,9 +9,12 @@ DO $preflight$
 DECLARE p record; f text;
 BEGIN
  SELECT pr.prosecdef,pr.proowner::regrole::text AS owner,
-   pg_get_functiondef(pr.oid) AS definition INTO p
- FROM pg_proc pr WHERE pr.oid=to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)');
+   pg_get_functiondef(pr.oid) AS definition,
+   pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(pr.prosrc,'UTF8')),'hex') AS prosrc_sha256
+ INTO p
+ FROM pg_catalog.pg_proc pr WHERE pr.oid=to_regprocedure('public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)');
  IF p IS NULL OR p.prosecdef IS DISTINCT FROM true OR p.owner IS DISTINCT FROM 'ozzyl_g16_bill_poster'
+    OR p.prosrc_sha256 IS DISTINCT FROM '2ca4ff9c92bc1cf62876b624e9c75f9c8c494061b8c0f9f5e8255356a116bfdf'
  THEN RAISE EXCEPTION 'A00_PG247_ORIGINAL_WRITER_IDENTITY_DRIFT'; END IF;
  f:=p.definition;
  IF position('ORDER BY CASE WHEN method' in f)=0

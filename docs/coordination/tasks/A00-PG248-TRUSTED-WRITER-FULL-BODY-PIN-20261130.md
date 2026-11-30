@@ -6,11 +6,20 @@ This is an A00 engineering follow-up on the 2026-11-30 PG248 review-only candida
 
 - Base task candidate: `7c494c20925c26474c4e125b1adecb0111f46a1c`.
 - PG247 review-only source: `sql/review/a00_pg247_pharmacy_original_return_after_refund_236_UNNUMBERED.sql`
-  - SHA-256: `547089654dafa083b204f774cf5cb883479dfa4b1795852e2fa3be37a707091d`.
-- PG248 review-only source after this correction: `sql/review/a00_pg248_serial_partial_return_trusted_writer_UNNUMBERED.sql`
+  - SHA-256 after full-body precondition pin: `efc33db06db5629bd97b5275d1d5e6316a0c303c5fe0254b4384047f7dcea58f`.
+- PG248 review-only source: `sql/review/a00_pg248_serial_partial_return_trusted_writer_UNNUMBERED.sql`
   - SHA-256: `d1483898ccb843c07482ade8a86c2f5372d480cf42578093db6ae663fa3ade15`.
 
-## Security correction
+## PG247 precondition hardening
+
+PG247 now pins the complete pre-PG247 `pg_proc.prosrc` body of the original #236 `g16_apply_original_partial_return` writer before applying its Pharmacy refund-selector correction.
+
+- Expected pre-PG247 body SHA-256: `2ca4ff9c92bc1cf62876b624e9c75f9c8c494061b8c0f9f5e8255356a116bfdf`.
+- The exact #236 source body was extracted from `sql/candidates/agent6_g16_manual_partial_refund_select_successor_UNNUMBERED.sql`; all four PG247 exact replacement needles were present exactly once.
+- Replaying those four PG247 replacements against that source body yields `ff7b8b5be8a2b88853d3b97ed4bc755138b649a1504a7eeb69122d2384b2f79f`, which is the post-PG247 body hash required by PG248.
+- Disposable PG18 72→234 rehearsal with the new PG247 SQL SHA passed, proving the original precondition matches the actual staged database and PG248's postcondition.
+
+## PG248 security correction
 
 The previous PG248 preflight checked selected marker substrings in the effective Warranty wrapper. That was not a complete function-body integrity check: a replacement body could preserve those marker strings in comments or dead code while changing the actual behavior.
 
@@ -23,7 +32,7 @@ Disposable PostgreSQL 18 readback after applying the ordered PG247 then PG248 re
 | `g16_apply_approved_warranty_nonstock_return` | `ozzyl_g16_bill_poster` | true | `pg_catalog, public` | true | `0fd01078ea73e3b58c2f8765e124df2087d33606e046d1fa21bb15d4202c3ed5` |
 | `g16_apply_original_partial_return` | `ozzyl_g16_bill_poster` | true | `pg_catalog, public` | true | `ff7b8b5be8a2b88853d3b97ed4bc755138b649a1504a7eeb69122d2384b2f79f` |
 
-These hashes identify the effective bodies in the disposable PG18 package after PG247. The hash pin is not an independent security certification. A2 must still test marker-preserving wrapper substitution, the `current_query()` allowlist threat, direct-writer authorization and the complete same-XID graph boundary.
+The independent A2 reviewer rechecked the `current_query()` allowlist against the actual parameterized Node `pg` callers: direct partial return `AS result` at `src/order-partial-return-repository.ts:294`, Warranty wrapper `AS receipt` at `src/commerce/exchange-g16-warranty-original-return.ts:72-79`, and the original PG18 serial-partial 14/14 plus Warranty/cash-role 6/6 receipts. The reviewer corrected that scoped finding to **PASS within intended partial-return unit-transition scope**; no concrete caller mismatch or bypass was substantiated. This does not close the seven excluded SQL alternatives or the overall A2 admission HOLD.
 
 ## 234-entry disposable migration rehearsal
 
@@ -66,9 +75,9 @@ Earlier exact-candidate Pharmacy original React/Chromium, Pharmacy original-cost
 
 ## Remaining admission and release boundaries
 
-- The seven excluded historical SQL alternatives still require the full A2 historical-intent-to-effective-successor semantic matrix and independent admission. Catalog identity and the above original cases do not by themselves certify all seven.
-- A2 independent overall PASS for this new exact candidate: **NOT RECEIVED**.
-- A6 independent 12-area GO for this new exact candidate: **NOT RECEIVED**.
+- The seven excluded historical SQL alternatives still require the full A2 historical-intent-to-effective-successor semantic matrix and independent admission. Catalog identity and the above original cases do not by themselves certify all seven. The independent A2 reviewer identified missing authentic imported malformed pack/GRN history, complete historical source-to-successor proof, and exhaustive original negative/rollback evidence; overall verdict remains **HOLD**.
+- Independent A2 review on prior exact candidate `03c1535069596158dc1cd3a569ea76eaa0c21f1f`: **HOLD**. Its scoped `current_query()` finding was corrected to **PASS within intended partial-return unit-transition scope** after matching the exact parameterized Node `pg` callers and original 14/14 + 6/6 receipts. The PG247 full-body precondition changes the SQL SHA, so the resulting frozen candidate still requires A2 re-review.
+- Independent A6 whole-V1 review on prior exact candidate `03c1535069596158dc1cd3a569ea76eaa0c21f1f`: **NO-GO / HOLD**. Areas 02, 03, 06, 08, 10 and 11 remain BLOCKED; other areas remain PARTIAL. Missing CP88 actual restore/failback, Android 10/scanner/POS58/POS80/signing and merchant witness prevent GO. A6 must re-read the final frozen candidate SHA.
 - Actual CP88 paired encrypted DB/private-media retrieval, decryption, isolated restore, byte parity and failback are not newly qualified by this disposable migration rehearsal.
 - Android 10, physical barcode scanner, POS58/POS80 printer and merchant physical-count/signing acceptance remain unverified.
 - No Main merge, Production migration, Production deployment or live Finance/Stock write is authorized by this document.
