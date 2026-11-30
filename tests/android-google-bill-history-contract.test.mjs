@@ -38,3 +38,14 @@ test('native cookie transport respects path and never returns Set-Cookie to JS',
   assert.match(transport,/setCookie\(uri\.toString\(\), setCookie\)/);
   assert.match(transport,/return new Result\(status, data, kind/);
 });
+
+test('only receipt read opts into own historical bills; refund eligibility retains same-day fence',()=>{
+  const api=read('../src/app.ts');
+  assert.ok(api.includes('i.cashier_user_id=$3 AND ($4::boolean OR (i.created_at >= $5 AND i.created_at < $6))'));
+  assert.ok(api.includes('member.id,historicalReceipt,from,until'));
+  assert.ok(api.includes("sameDhakaDay && Boolean(profile?.cashier_refunds_enabled)"));
+  const detail=api.slice(api.indexOf("app.get('/api/shops/:shopId/bills/:billId',"),api.indexOf("app.get('/api/shops/:shopId/my/today'"));
+  assert.ok(detail.includes('loadBill(actor,p.billId);'));
+  assert.ok(detail.includes('loadBill(actor,p.billId,true);'));
+  assert.ok(detail.includes("reply.header('cache-control','private, no-store')"));
+});

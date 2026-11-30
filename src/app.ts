@@ -278,16 +278,18 @@ const formatInvoice = (r: Record<string,unknown>) => ({
   customerId:r.customer_id??null,customerName:r.customer_name??null,customerPhone:r.customer_phone??null,
   customerAddress:r.customer_address??null
 });
-async function loadBill(member: ShopActor, billId: string) {
+async function loadBill(member: ShopActor, billId: string, historicalReceipt=false) {
   return scopedTx(member.shopId, async tx => {
     const {from,until} = shopToday();
     const invoice = await tx.query(
       member.role === 'OWNER'
         ? 'SELECT i.*,u.display_name AS cashier_name FROM invoices i LEFT JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.id=$2'
-        : 'SELECT i.*,u.display_name AS cashier_name FROM invoices i LEFT JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.id=$2 AND i.cashier_user_id=$3 AND i.created_at >= $4 AND i.created_at < $5',
-      member.role==='OWNER'?[member.shopId,billId]:[member.shopId,billId,member.id,from,until]
+        : 'SELECT i.*,u.display_name AS cashier_name FROM invoices i LEFT JOIN users u ON u.id=i.cashier_user_id WHERE i.shop_id=$1 AND i.id=$2 AND i.cashier_user_id=$3 AND ($4::boolean OR (i.created_at >= $5 AND i.created_at < $6))',
+      member.role==='OWNER'?[member.shopId,billId]:[member.shopId,billId,member.id,historicalReceipt,from,until]
     );
     if (!invoice.rowCount) return null;
+    const issuedAt=new Date(invoice.rows[0].created_at).getTime();
+    const sameDhakaDay=issuedAt>=from.getTime() && issuedAt<until.getTime();
     const lines = await tx.query(`SELECT id,description,quantity::text AS quantity,unit_price_minor,total_minor,unit_code,
       to_jsonb(invoice_lines)->>'selling_unit_id' AS selling_unit_id,
       to_jsonb(invoice_lines)->>'selling_unit_code' AS selling_unit_code,
@@ -421,7 +423,7 @@ async function loadBill(member: ShopActor, billId: string) {
       coupon,
       discountMode:invoice.rows[0].discount_mode,
       discountRateBps:Number(invoice.rows[0].discount_rate_bps),
-      refundAllowed:invoice.rows[0].status==='POSTED' && !invoice.rows[0].tracked_order && (member.role==='OWNER'||Boolean(profile?.cashier_refunds_enabled)),
+      refundAllowed:invoice.rows[0].status==='POSTED' && !invoice.rows[0].tracked_order && (member.role==='OWNER'||(sameDhakaDay && Boolean(profile?.cashier_refunds_enabled))),
       // Preserve the historical single-refund shape; never misrepresent the
       // first of several partial refunds as the total.
       refund:refunds.length===1?refunds[0]:null,refunds,
@@ -1872,10 +1874,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(!result) bad('NOT_FOUND','বিল পাওয়া যায়নি',404);
     return result;
   });
-  app.get('/api/shops/:shopId/bills/:billId/receipt',async(request)=>{
+  // Own historical receipts are read-only; the generic detail route and refund writer retain their original day policy.
+  app.get('/api/shops/:shopId/bills/:billId/receipt',async(request,reply)=>{
+    reply.header('cache-control','private, no-store');
     const p=billParams.parse(request.params);
     const actor=await requireShop(request,p.shopId);
-    const result=await loadBill(actor,p.billId);
+    const result=await loadBill(actor,p.billId,true);
     if(!result) bad('NOT_FOUND','বিল পাওয়া যায়নি',404);
     return result;
   });

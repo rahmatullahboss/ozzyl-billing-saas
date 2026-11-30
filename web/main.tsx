@@ -474,6 +474,7 @@ function App(){
   useEffect(()=>{
     historyRequest.current++;
     setMyHistory(null);
+    setHistoryLoading(false);
     setHistoryError('');
     setShowMyHistory(false);
   },[shop?.id,session?.user.id]);
