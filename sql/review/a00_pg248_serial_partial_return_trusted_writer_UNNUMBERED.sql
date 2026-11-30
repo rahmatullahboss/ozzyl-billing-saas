@@ -62,6 +62,14 @@ $replacement$;
 BEGIN
   IF v_partial_writer_oid IS NULL OR v_warranty_writer_oid IS NULL
      OR pg_catalog.pg_has_role('ozzyl_app','ozzyl_g16_bill_poster','MEMBER')
+     -- Pin the complete stored bodies of both trusted writers after PG247.
+     -- Marker substrings alone are not proof: comments/dead branches can retain them.
+     OR (SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex')
+         FROM pg_catalog.pg_proc p WHERE p.oid=v_partial_writer_oid)
+        IS DISTINCT FROM 'ff7b8b5be8a2b88853d3b97ed4bc755138b649a1504a7eeb69122d2384b2f79f'
+     OR (SELECT pg_catalog.encode(pg_catalog.sha256(pg_catalog.convert_to(p.prosrc,'UTF8')),'hex')
+         FROM pg_catalog.pg_proc p WHERE p.oid=v_warranty_writer_oid)
+        IS DISTINCT FROM '0fd01078ea73e3b58c2f8765e124df2087d33606e046d1fa21bb15d4202c3ed5'
      OR position('g16_warranty_exchange_lock_sources' IN pg_catalog.pg_get_functiondef(v_warranty_writer_oid))=0
      OR position('g16_apply_original_partial_return' IN pg_catalog.pg_get_functiondef(v_warranty_writer_oid))=0
      OR position('G16_WARRANTY_ORIGINAL_RETURN_UNPROVEN' IN pg_catalog.pg_get_functiondef(v_warranty_writer_oid))=0
