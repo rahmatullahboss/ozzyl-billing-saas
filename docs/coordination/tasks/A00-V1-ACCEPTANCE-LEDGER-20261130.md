@@ -239,3 +239,12 @@ Until every mandatory gate is genuinely PASS, Main integration as a production r
 
 - PR #148 at old head `3c2fdc67c6bdadaeeb5dbd1efdd32817c84470e7` reports OCR backend 9/9, isolated Chromium 5/5, authenticated Fastify/Chromium 3/3 on an 87-migration disposable PostgreSQL 18 baseline, TypeScript and Vite/Fastify build PASS. These are retained as historical scoped evidence only; they are not a rerun on the combined 232-review/PG248 + Android + OCR source SHA.
 - PR #113 at old head `1d9d58f6835bb84c4a5d3dd8450b7cb02c92a75d` reports TypeScript/Vite/Fastify build, Capacitor sync, static contract 3/3, Gradle Java compile and debug APK assembly PASS. Its debug APK hash was `cd832bd81a19d808f413b12fb94de091bcf78316a7864c5ad9419b9b8c662f3a`. This is not a production-signed artifact, not an install/upgrade on Android 10, and not physical scanner/printer/merchant acceptance. It is not a build receipt for the rebased combined branch.
+
+## Existing PR cleanup — source preserved, no Main merge
+
+- **PR #148:** closed as superseded after its 17-file OCR source was rebased onto the current candidate. Original PR, body and historical QA evidence remain available; not merged.
+- **PR #147:** closed as duplicate OCR source; it was not separately merged.
+- **PR #113:** closed as superseded after its 10-file Android bill-history/native Google source was rebased. Original PR, body and historical Gradle/debug-build evidence remain available; not merged.
+- **PR #142:** remains historical QA-only; no current exact-SHA certification.
+- **PR #130:** remains docs-only; not used as implementation or completion evidence.
+- **PR #146, #145, #126:** remain already merged; no repeat merge.
