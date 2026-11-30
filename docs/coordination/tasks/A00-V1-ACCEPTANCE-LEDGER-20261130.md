@@ -232,7 +232,7 @@ Until every mandatory gate is genuinely PASS, Main integration as a production r
 - The current review packet `docs/coordination/tasks/A00-G11-OWNER-232-REVIEW-MANIFEST-20261129.json` was read from this branch: **87 registered + 145 proposed = 232**. Its `decision` is `ADMISSION_HOLD`, `productionSqlAuthorized=false`, and `a00NumberReservationApproved=false`.
 - `src/migration-manifest.ts` remains the existing runtime registry; the 232 JSON is the A00 review packet, not a newly admitted 232-entry Production registry. No canonical migration manifest was changed by these source integrations.
 - `scripts/a00-234-pg18-forward-qa.mjs` creates a **temporary** 234-entry disposable manifest: the 232 review packet plus the two unnumbered PG247/PG248 review-only SQL files as temporary orders 233/234 and proposed numbers 247/248. It uses the existing migration runner in a disposable Docker PostgreSQL 18 rehearsal, including populated-234 rollback and replay assertions. It does not modify the 232 packet, numbered historical SQL, runtime manifest, Production ledger or Production database.
-- **Provenance conflict:** the PG248 note reports a prior 234 rehearsal exit 0 while `CI=1`. The current 234 script explicitly asserts that `CI`, `CODESPACES` and `GITHUB_ACTIONS` are all unset, and its child runner inherits the parent environment. The reported `CI=1` execution and this script's guard cannot both describe the same process environment. No raw environment transcript resolves the discrepancy. Treat that prior 234 receipt as **NON-ADMISSIBLE / PROVENANCE UNRESOLVED**, not as acceptance. No new run was attempted here because the available host is CI-guarded.
+- **Provenance classification:** the PG248 note records the prior 234 rehearsal as run while `CI=1` and explicitly classifies it **NON-ADMISSIBLE**. The current `scripts/a00-234-pg18-forward-qa.mjs` now asserts that `CI`, `CODESPACES` and `GITHUB_ACTIONS` are unset; therefore this guarded source cannot produce an admissible rehearsal on the available CI host. The prior technical output may predate the guard, but no exact script SHA or runner transcript binds it to a specific revision. Treat it as **NON-ADMISSIBLE / REVISION PROVENANCE UNBOUND**, not as acceptance. No new run was attempted here because the available host remains CI-guarded.
 - The 234 rehearsal does not include or resolve the seven excluded historical SQL semantic alternatives. Their historical equivalence remains **NOT PROVEN**.
 
 ## Historical PR receipts — exact-source limitations
@@ -248,3 +248,27 @@ Until every mandatory gate is genuinely PASS, Main integration as a production r
 - **PR #142:** remains historical QA-only; no current exact-SHA certification.
 - **PR #130:** remains docs-only; not used as implementation or completion evidence.
 - **PR #146, #145, #126:** remain already merged; no repeat merge.
+
+## Additional Finance PR reconciliation — #127 / #128 / #129
+
+- **PR #127** (old A00 base `b740d555d9bb59590420d12a2344160416065fb3`) introduces original CASH recorded-amount correction and CASH↔manual bank/mobile reclassification, including an unnumbered SQL writer candidate.
+- **PR #128** is stacked on #127 and adds Cash Shift event presentation/unknown-event handling for that new correction event.
+- **PR #129** is the A00-based combined source-first candidate for the same #127/#128 paths; it is not a current-Main rebase and remains a QA-only candidate.
+- None is in the admitted 232 review packet or temporary 234 PG247/PG248 rehearsal; #127 adds a separate unnumbered SQL change beyond that packet. None was merged into the current V1 integration branch or Main.
+- **Ruling: #127/#128/#129 are V2 DEFERRED for this V1 release** — they introduce an additional original-CASH correction/reclassification business workflow and a new unnumbered SQL writer beyond the existing 232/234 review scope, while the owner instruction for this assignment forbids adding new business functionality and the writer has no A2 admission. **Cost if wrong:** this specific cash-correction workflow remains unavailable in V1 until the owner explicitly includes it and separately authorizes migration admission. Their PRs and source evidence remain preserved and open.
+
+## Final review — source integration only
+
+**Final review: self-review (no subagent tool).** The available CodexPro server reports `codexSessions=off`; no reviewer/agent dispatch tool is available. This is weaker than a fresh independent reviewer and is not A2 or A6 certification.
+
+Reviewed the integrated source slices at code SHA `96dcfaa867b50332bc9202a9d005e3ce6b8f8c2f` (current branch before ledger-only commits `82ccffaa1ae816d37cf527964359c14b08b3c50a)):
+
+- OCR: shop/subscription guards, private-origin allowlist, server-held token, bounded WebP, response-field allowlist, rate limits, no-store responses, manual redirect policy, review-required/non-authoritative suggestions, and explicit user Apply step.
+- Android identity/API: existing nonce issuance and one-time consume, HttpOnly/SameSite-Strict scoped nonce cookie, server-side ID-token verification, fixed HTTPS API host, restricted methods/headers, disabled OkHttp redirects/retries, path-aware cookie retrieval and explicit session/nonce cookie allowlist.
+- Previous-bill history: authenticated shop membership, cashier-only SQL predicate, parameterized search, bounded date window, read-only repeatable-read transaction and 150-row cap.
+- Integration: both OCR and bill-history routes are registered; existing USB printer plugin registration remains present.
+- No Critical/Important source-level defect was identified in these reviewed integration slices. This is not a whole-V1 runtime/security verdict: the combined branch's TypeScript/build, Fastify/PG18 and Android tests were **not run** here. The new JUnit and OCR redirect assertions are committed but unexecuted on this exact SHA.
+- Current environment diagnostics: `CI=1`; `adb devices -l` exits 127 (`adb: command not found`); Docker Engine is available, but no CI guard was bypassed; only one local workspace is registered; all Remote Desktop devices remain Offline.
+- **No independent exact-SHA reviewer**, no PG18 authenticated execution, no physical Android/merchant acceptance, no CP88 byte restore, and no Owner SQL admission. Release remains **NO-GO / OPEN**.
+
+**Ruling: Do not promote the source-integrated branch to Main or Production** — the exact-SHA A2/A6, CP88, physical and owner-admission gates are still unmet. **Cost if wrong:** unqualified SQL, financial, stock or device behavior could reach live merchant data.
