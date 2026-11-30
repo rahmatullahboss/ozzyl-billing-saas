@@ -36,4 +36,26 @@ public class OzzylApiPolicyTest {
         try { OzzylApiPolicy.checkedBody("GET","something"); fail(); } catch (IllegalArgumentException expected) {}
         try { OzzylApiPolicy.checkedBody("POST","x".repeat(262145)); fail(); } catch (IllegalArgumentException expected) {}
     }
+    @Test public void largerBodyAllowedOnlyForExistingOcrCreationRoute() {
+        String base = OzzylApiPolicy.ORIGIN + "/api/shops/11111111-1111-4111-8111-111111111111";
+        String body = "x".repeat(OzzylApiPolicy.MAX_REQUEST_BYTES + 1);
+        java.net.URI ocr = OzzylApiPolicy.checkedUri(base + "/document-ai/jobs");
+        OzzylApiPolicy.checkedBody(ocr, "POST", body);
+        OzzylApiPolicy.checkedBody(ocr, "POST", "x".repeat(OzzylApiPolicy.MAX_OCR_REQUEST_BYTES));
+        for (String path : new String[]{"/bills", "/document-ai/jobs?extra=1", "/document-ai/jobs/abc"}) {
+            try {
+                OzzylApiPolicy.checkedBody(OzzylApiPolicy.checkedUri(base + path), "POST", body);
+                fail("Oversized request accepted: " + path);
+            } catch (IllegalArgumentException expected) {}
+        }
+        for (String method : new String[]{"GET", "PUT", "PATCH", "DELETE"}) {
+            try { OzzylApiPolicy.checkedBody(ocr, method, body); fail("Oversized " + method); }
+            catch (IllegalArgumentException expected) {}
+        }
+        try {
+            OzzylApiPolicy.checkedBody(ocr, "POST", "x".repeat(OzzylApiPolicy.MAX_OCR_REQUEST_BYTES + 1));
+            fail("Oversized OCR body");
+        } catch (IllegalArgumentException expected) {}
+    }
+
 }

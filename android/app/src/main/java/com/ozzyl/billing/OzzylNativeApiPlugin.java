@@ -36,7 +36,7 @@ public final class OzzylNativeApiPlugin extends Plugin {
         try {
             uri = OzzylApiPolicy.checkedUri(call.getString("url"));
             method = OzzylApiPolicy.checkedMethod(call.getString("method", "GET"));
-            OzzylApiPolicy.checkedBody(method, body);
+            OzzylApiPolicy.checkedBody(uri, method, body);
             if (supplied.length() > 8) throw new IllegalArgumentException("Too many request headers");
             boolean clientMarker = false;
             java.util.Iterator<String> keys = supplied.keys();

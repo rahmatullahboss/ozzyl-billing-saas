@@ -157,3 +157,26 @@ test('Server amount and labelled amount agree after normalization',()=>{
 test('Ambiguous money candidates must not be applied',()=>{
  assert.deepEqual(extractDocumentCandidates('Amount: 500\nAmount: 800',{},['amount']),{});
 });
+
+test('OCR upstream redirect responses fail closed on creation and polling',()=>withEnv(async()=>{
+ const old=globalThis.fetch;
+ const calls:string[]=[];
+ globalThis.fetch=(async(input:RequestInfo|URL,init?:RequestInit)=>{
+   calls.push(String(input));
+   assert.equal(init?.redirect,'manual');
+   return new Response(null,{status:init?.method==='POST'?307:302,
+      headers:{location:'https://example.invalid/redirect-denied'}});
+ }) as typeof fetch;
+ const app=newApp();
+ try{
+   const started=await app.inject({method:'POST',url:'/api/shops/'+SHOP+'/document-ai/jobs',
+     headers:{'content-type':'application/json'},payload:JSON.stringify({imageDataUrl:validWebp()})});
+   const poll=await app.inject({method:'GET',url:'/api/shops/'+SHOP+'/document-ai/jobs/'+JOB});
+   for(const response of [started,poll]){
+     assert.equal(response.statusCode,503);
+     assert.equal(response.json().code,'OCR_UNAVAILABLE');
+     assert.equal(response.headers['cache-control'],'private, no-store');
+   }
+   assert.deepEqual(calls,['http://127.0.0.1:8798/v1/jobs','http://127.0.0.1:8798/v1/jobs/'+JOB]);
+ }finally{globalThis.fetch=old;await app.close();}
+}));

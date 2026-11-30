@@ -12,6 +12,9 @@ import java.util.Locale;
 final class OzzylApiPolicy {
     static final String ORIGIN = "https://billing.ozzyl.com";
     static final int MAX_REQUEST_BYTES = 256 * 1024;
+    // Existing OCR WebView compression emits at most 1,490,000 ASCII characters.
+    // Keep the ordinary financial/API body limit unchanged.
+    static final int MAX_OCR_REQUEST_BYTES = 1_500_000;
     static final int MAX_RESPONSE_BYTES = 8 * 1024 * 1024;
 
     private OzzylApiPolicy() {}
@@ -91,10 +94,19 @@ final class OzzylApiPolicy {
     }
 
     static void checkedBody(String method, String body) {
+        checkedBody(null, method, body);
+    }
+
+    static void checkedBody(URI uri, String method, String body) {
         if ("GET".equals(method) && body != null && !body.isEmpty()) {
             throw new IllegalArgumentException("GET body denied");
         }
-        if (body != null && body.getBytes(StandardCharsets.UTF_8).length > MAX_REQUEST_BYTES) {
+        // Only the already-existing shop OCR job creation route needs a larger JSON envelope.
+        // Callers must pass checkedUri() first; no query, encoded path or other method qualifies.
+        boolean ocr = uri != null && "POST".equals(method) && uri.getRawQuery() == null &&
+            uri.getRawPath().matches("/api/shops/[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}/document-ai/jobs");
+        int maxBytes = ocr ? MAX_OCR_REQUEST_BYTES : MAX_REQUEST_BYTES;
+        if (body != null && body.getBytes(StandardCharsets.UTF_8).length > maxBytes) {
             throw new IllegalArgumentException("Native request too large");
         }
     }
