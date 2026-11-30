@@ -314,7 +314,14 @@ if(pg248SerialTrusted) assert.match(output,/A00_PG248_REAL_APP_POSTER_FULL_SAME_
     console.log('A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS');
    }
   }
- const cases=output.split('\n').filter(x=>x.startsWith('AGENT_A_SEALED_PASS '));
+ if(review232&&process.env.A00_232_ONE_SIDED_SERIAL_QA==='YES'){
+   const oneSided=run(process.execPath,['scripts/a00-232-one-sided-serial-qa.mjs'],{
+    cwd:root,env:{...process.env,NODE_ENV:'test',G16_QA_PORT:String(dbPort),A00_COMBINED_DISPOSABLE_QA:'YES',A00_232_ONE_SIDED_SERIAL_QA:'YES'},
+    timeout:180000,maxBuffer:8*1024*1024});
+   assert.match(oneSided,/A00_232_ORIGINAL_ONE_SIDED_SERIAL_CUSTODY_9_OF_9_PASS/);
+   console.log('A00_232_ONE_SIDED_SERIAL_CUSTODY_PASS');
+  }
+  const cases=output.split('\n').filter(x=>x.startsWith('AGENT_A_SEALED_PASS '));
  assert.equal(cases.length,selected.length);
  for(const label of selected)assert.ok(cases.some(x=>x.includes(label)),label);
  if(process.env.A00_G16_BRANCH_WAREHOUSE_COUNT_QA==='YES'){

@@ -383,12 +383,7 @@ try{
    assert.match(funded,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_EQUAL_COMMIT_PASS/);
    assert.deepEqual(await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename'),before);
    console.log('A00_NUMBERED_'+totalMigrationFiles+'_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS');
-   if(populated232&&process.env.A00_232_ONE_SIDED_SERIAL_QA==='YES'){
-    const oneSided=run(process.execPath,['scripts/a00-232-one-sided-serial-qa.mjs'],{
-     cwd:root,env:{...env,A00_232_ONE_SIDED_SERIAL_QA:'YES'},timeout:120000,maxBuffer:8*1024*1024});
-    assert.match(oneSided,/A00_232_ORIGINAL_ONE_SIDED_SERIAL_CUSTODY_9_OF_9_PASS/);
-    console.log('A00_NUMBERED_232_ONE_SIDED_SERIAL_CUSTODY_PASS');
-   }
+
    if(financeSuccessor){
     const fresh=run(process.execPath,['scripts/agent6-positive-salvage-222-qa.mjs'],
      {cwd:root,env:{...env,AGENT6_POSITIVE_SALVAGE_QA:'YES',AGENT_A_TRACKED_MIXED_PACK_QA:'YES',

@@ -51,8 +51,7 @@ const migration=run('PG247/PG248 migration/catalog compatibility',
     AGENT6_MIGRATOR_DISPOSABLE_QA:'YES',
     A00_COMBINED_DISPOSABLE_QA:'YES',
     A00_PG247_FINANCE_COMPAT_QA:'YES',
-    A00_PG248_FINANCE_COMPAT_QA:'YES',
-    A00_232_ONE_SIDED_SERIAL_QA:'YES'
+    A00_PG248_FINANCE_COMPAT_QA:'YES'
   });
 assert.match(migration,/A00_PG247_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_WRITER_PASS/);
 assert.match(migration,/A00_PG248_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_SERIAL_GUARD_PASS/);
@@ -91,12 +90,14 @@ const business=run('PG247/PG248 authenticated business compatibility',
     AGENT6_G16_232_FULL_RETURN_QA:'YES',
     A00_COMBINED_DISPOSABLE_QA:'YES',
     A00_PG247_SERIAL_COMPAT_QA:'YES',
-    A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES'
+    A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES',
+    A00_232_ONE_SIDED_SERIAL_QA:'YES'
   });
 assert.match(business,/A00_PG248_BODYHASH_AND_EXACT_CALLER_ALLOWLIST_PASS/);
 assert.match(business,/A00_PG248_VALID_WARRANTY_NESTED_WRAPPER_PASS/);
 assert.match(business,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
 assert.match(business,/AGENT6_G16_FULL_232_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS/);
+assert.match(business,/A00_232_ONE_SIDED_SERIAL_CUSTODY_PASS/);
 
 const successorModes=['serial-partial','paid-partial','nonstock-disposal','immediate-mixed','tracked-mixed','sealed-transfer'];
 for(const mode of successorModes){
