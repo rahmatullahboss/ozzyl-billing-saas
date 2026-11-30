@@ -80,7 +80,7 @@ export function registerDocumentAIRoutes(app:FastifyInstance,{requireShop,requir
    form.set('file',new Blob([new Uint8Array(photo)],{type:'image/webp'}),'scan.webp');
    try{
      const response=await fetch(settings.origin+'/v1/jobs',{
-       method:'POST',headers:forwardHeaders(settings.token,shopId,member.id),
+       method:'POST',redirect:'manual',headers:forwardHeaders(settings.token,shopId,member.id),
        body:form,signal:AbortSignal.timeout(requestTimeout),
      });
      if(response.status===429)return reply.code(429).send({code:'OCR_BUSY',message:'OCR-এ আরেকটি ছবি পড়া হচ্ছে।'});
@@ -102,7 +102,7 @@ export function registerDocumentAIRoutes(app:FastifyInstance,{requireShop,requir
    if(!settings)return reply.code(503).send({code:'OCR_UNAVAILABLE'});
    try{
      const upstream=await fetch(settings.origin+'/v1/jobs/'+jobId,{
-       method:'GET',headers:forwardHeaders(settings.token,shopId,member.id),
+       method:'GET',redirect:'manual',headers:forwardHeaders(settings.token,shopId,member.id),
        signal:AbortSignal.timeout(requestTimeout),
      });
      if(upstream.status===404)return reply.code(404).send({code:'OCR_JOB_NOT_FOUND'});

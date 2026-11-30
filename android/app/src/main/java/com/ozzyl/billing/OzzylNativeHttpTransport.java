@@ -50,7 +50,7 @@ final class OzzylNativeHttpTransport {
             builder.header(key, supplied.getString(key));
         }
         // CookieManager enforces Path scoping; Google nonce is restricted to /api/auth/google.
-        String cookie = cookies.getCookie(uri.toString());
+        String cookie = allowedCookieHeader(cookies.getCookie(uri.toString()));
         if (cookie != null && !cookie.isEmpty()) builder.header("Cookie", cookie);
         RequestBody requestBody = body == null ? null :
             RequestBody.create(body, MediaType.parse("application/json; charset=utf-8"));
@@ -84,6 +84,21 @@ final class OzzylNativeHttpTransport {
             cookies.flush();
             return new Result(status, data, kind.isEmpty() ? "application/json" : kind);
         }
+    }
+
+    static String allowedCookieHeader(String raw) {
+        if (raw == null || raw.isEmpty()) return "";
+        StringBuilder allowed = new StringBuilder();
+        for (String part : raw.split(";")) {
+            String cookie = part.trim();
+            int separator = cookie.indexOf('=');
+            if (separator <= 0) continue;
+            String name = cookie.substring(0, separator).trim();
+            if (!"ozzyl_session".equals(name) && !"ozzyl_google_nonce".equals(name)) continue;
+            if (allowed.length() > 0) allowed.append("; ");
+            allowed.append(cookie);
+        }
+        return allowed.toString();
     }
 
     private static String readBounded(ResponseBody body) throws IOException {

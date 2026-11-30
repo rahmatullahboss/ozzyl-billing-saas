@@ -108,11 +108,11 @@ test('POS OCR denies other shops without calling OCR engine',()=>withEnv(async()
 
 test('POS OCR creates isolated private job and returns review-only OCR results',()=>withEnv(async()=>{
  const old=globalThis.fetch;
- const calls:Array<{url:string;tenant:string|null;actor:string|null;authorization:string|null}>=[];
+ const calls:Array<{url:string;tenant:string|null;actor:string|null;authorization:string|null;redirect:string|undefined}>=[];
  globalThis.fetch=(async(request:RequestInfo|URL,init?:RequestInit)=>{
    const url=String(request);
    const h=new Headers(init?.headers);
-   calls.push({url,tenant:h.get('x-ocr-tenant'),actor:h.get('x-ocr-actor'),authorization:h.get('authorization')});
+   calls.push({url,tenant:h.get('x-ocr-tenant'),actor:h.get('x-ocr-actor'),authorization:h.get('authorization'),redirect:init?.redirect});
    if(url.endsWith('/v1/jobs'))
      return new Response(JSON.stringify({version:1,status:'processing',jobId:JOB}),{status:202});
    return new Response(JSON.stringify({version:1,status:'ready',result:{
@@ -138,6 +138,8 @@ test('POS OCR creates isolated private job and returns review-only OCR results',
    assert.equal(calls[0].tenant,SHOP);
    assert.equal(calls[0].actor,ACTOR);
    assert.equal(calls[0].authorization,'Bearer '+TOKEN);
+   assert.equal(calls[0].redirect,'manual');
+   assert.equal(calls[1].redirect,'manual');
  }finally{globalThis.fetch=old;await app.close();}
 }));
 

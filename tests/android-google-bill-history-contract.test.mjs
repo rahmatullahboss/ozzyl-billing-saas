@@ -31,7 +31,9 @@ test('native Google sign-in uses the existing server nonce and credential verifi
 
 test('native cookie transport respects path and never returns Set-Cookie to JS',()=>{
   const transport=read('../android/app/src/main/java/com/ozzyl/billing/OzzylNativeHttpTransport.java');
-  assert.match(transport,/getCookie\(uri\.toString\(\)\)/);
+  assert.match(transport,/allowedCookieHeader\(cookies\.getCookie\(uri\.toString\(\)\)\)/);
+  assert.match(transport,/ozzyl_session/);
+  assert.match(transport,/ozzyl_google_nonce/);
   assert.match(transport,/ozzyl_google_nonce=/);
   assert.match(transport,/setCookie\(uri\.toString\(\), setCookie\)/);
   assert.match(transport,/return new Result\(status, data, kind/);
