@@ -5,13 +5,13 @@
 - Repository: `rahmatullahboss/ozzyl-billing-saas`.
 - Product architecture remains Fastify + Node.js + React/Vite + PostgreSQL + Capacitor Android. Hono/Workers is not in scope.
 - Main at last remote readback: `5e42f9ee353a39eb68c119e91d8b1381dfb44c38`.
-- Code candidate reviewed by independent A2/A6: `8dd0b64fdc204876148c8466e00ea195298057dc`.
-- Task branch: `task/a00-pg248-bodyhash-20261130`; remote branch readback matched `8dd0b64` before the current QA-host guard and evidence-ledger documentation delta.
-- Candidate branch was six commits ahead of Main before this final test-harness/documentation delta. This delta changes only local-QA host guards and acceptance documentation; it does not change POS runtime source, registered SQL, the 87 historical SQL files, or the canonical 232 manifest.
+- Final exact branch candidate: `5f4f8b2bd57372e63cbe3ef41f1f17eff2e73249`; application/SQL candidate parent: `8dd0b64fdc204876148c8466e00ea195298057dc`. The final commit adds only QA-host guards and documentation; independent A2/A6 parent verdicts remain HOLD/NO-GO pending exact-final-SHA confirmation.
+- Task branch: `task/a00-pg248-bodyhash-20261130`; remote branch readback matches final exact SHA `5f4f8b2bd57372e63cbe3ef41f1f17eff2e73249`.
+- Candidate branch is seven commits ahead of Main. The final delta from parent `8dd0b64` changes only local-QA host guards and acceptance documentation; it does not change POS runtime source, registered SQL, the 87 historical SQL files, or the canonical 232 manifest.
 - PR workflow is prohibited by repository `AGENTS.md`; no PR is created. The candidate is not merged to Main.
 - Production migration/deployment is **NOT AUTHORIZED**. No live Finance/Stock writes were made.
 
-**Overall release disposition: NO-GO / HOLD.** The exact-source independent A2 review returned HOLD; independent A6 returned NO-GO. No missing approval is inferred or fabricated.
+**Overall release disposition: NO-GO / HOLD.** The parent application/SQL candidate `8dd0b64` received independent A2 HOLD and A6 NO-GO. The final exact branch SHA `5f4f8b2b` contains only test-harness/documentation changes; its exact-SHA A2/A6 confirmation is being requested. No missing approval is inferred or fabricated.
 
 ## 2. Definitive migration inventory
 
@@ -46,7 +46,7 @@ Read-only Production ledger reconciliation:
 
 ## 3. Seven excluded historical SQL alternatives — A2 disposition
 
-All seven are under `sql/candidates/`. Independent A2 reviewed exact candidate `8dd0b64fdc204876148c8466e00ea195298057dc` and classified every one as **semantic equivalence NOT PROVEN**:
+All seven are under `sql/candidates/`. Independent A2 reviewed parent application/SQL candidate `8dd0b64fdc204876148c8466e00ea195298057dc` and classified every one as **semantic equivalence NOT PROVEN**. The final exact branch SHA `5f4f8b2b` changes no SQL source or manifest, so these seven semantic gaps remain open:
 
 | Excluded historical SQL | Reported effective successor / intent | Independent disposition |
 |---|---|---|
@@ -108,7 +108,7 @@ Prior source-identical evidence (including R04 1/1, historical Finance/Pharmacy 
 
 ### A2 — SQL admission
 
-- Exact reviewed source: `8dd0b64fdc204876148c8466e00ea195298057dc`.
+- Parent source review: `8dd0b64fdc204876148c8466e00ea195298057dc`; final exact branch candidate: `5f4f8b2bd57372e63cbe3ef41f1f17eff2e73249`.
 - Verdict: **HOLD / NOT ADMITTED**.
 - PG247 precondition/body calculation, PG248 expected writer hashes, and the three `current_query()` caller shapes received scoped source-review PASS.
 - All seven excluded historical SQL semantic equivalence rows remain NOT PROVEN.
@@ -117,7 +117,7 @@ Prior source-identical evidence (including R04 1/1, historical Finance/Pharmacy 
 
 ### A6 — whole V1
 
-- Exact reviewed source: `8dd0b64fdc204876148c8466e00ea195298057dc`.
+- Parent source review: `8dd0b64fdc204876148c8466e00ea195298057dc`; final exact branch candidate: `5f4f8b2bd57372e63cbe3ef41f1f17eff2e73249`.
 - Verdict: **NO-GO / HOLD**.
 - Corrected 12-area status:
 
