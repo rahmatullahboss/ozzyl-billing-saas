@@ -4,6 +4,8 @@ import {randomBytes} from 'node:crypto';
 import {readdirSync} from 'node:fs';
 import {Client} from 'pg';
 import {config} from '../src/config.js';
+if(process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS)
+  throw Error('REFUSE: A01 QA requires the approved local non-CI host');
 const app=new URL(config.databaseUrl),owner=new URL(config.ownerUrl);
 if(config.production||process.env.NODE_ENV==='production'||
   app.hostname!=='127.0.0.1'||owner.hostname!=='127.0.0.1'||

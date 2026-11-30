@@ -8,11 +8,15 @@ test('historical cashier receipt is own-only, read-only and cannot authorize ref
   assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'Local non-CI QA only');
   const {config}=await import('../src/config.js');
   const a=new URL(config.databaseUrl),o=new URL(config.ownerUrl);
+  const pg248=process.env.A00_PG248_HISTORICAL_RECEIPT_QA==='YES';
+  const a01Fixture=a.port==='55492'&&/^\/ozzyl_r08_qa_[0-9a-f]{16}$/.test(a.pathname)&&o.username==='ozzyl_owner';
+  const exactReviewFixture=pg248&&process.env.A00_COMBINED_DISPOSABLE_QA==='YES'
+    &&process.env.NODE_ENV==='test'&&/^55\d{3}$/.test(a.port)
+    &&a.port===process.env.G16_QA_PORT&&a.pathname==='/g16qa'&&o.username==='postgres';
   assert.ok(process.env.OZZYL_INTEGRATION_QA==='1'&&!config.production
     &&a.hostname==='127.0.0.1'&&o.hostname==='127.0.0.1'
-    &&a.port==='55492'&&o.port===a.port&&a.pathname===o.pathname
-    &&/^\/ozzyl_r08_qa_[0-9a-f]{16}$/.test(a.pathname)
-    &&a.username==='ozzyl_app'&&o.username==='ozzyl_owner','Disposable QA DB required');
+    &&o.port===a.port&&a.pathname===o.pathname&&a.username==='ozzyl_app'
+    &&(pg248?exactReviewFixture:a01Fixture),'Disposable QA DB required');
   const {buildApp}=await import('../src/app.js');
   const {pool}=await import('../src/db.js');
   const owner=new pg.Client({connectionString:config.ownerUrl});
@@ -21,6 +25,12 @@ test('historical cashier receipt is own-only, read-only and cannot authorize ref
   t.after(async()=>{await app.close();await pool.end();await owner.end();});
   const version=await owner.query("SELECT current_setting('server_version_num')::int AS v");
   assert.ok(version.rows[0].v>=180000&&version.rows[0].v<190000);
+  if(pg248){
+    const proof=(await owner.query("SELECT current_database() AS db,(SELECT count(*)::int FROM schema_migrations) AS ledger,pg_get_functiondef('public.g16_serial_unit_custody_guard()'::regprocedure) AS guard")).rows[0];
+    assert.equal(proof.db,'g16qa');
+    assert.equal(proof.ledger,232);
+    assert.match(proof.guard,/A00_PG248_TRUSTED_PARTIAL_RETURN_CALL_REQUIRED/);
+  }
   const shop=randomUUID(),otherShop=randomUUID();
   async function user(){
     const id=randomUUID(),token=randomUUID()+randomUUID();

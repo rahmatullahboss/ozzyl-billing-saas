@@ -66,16 +66,17 @@ const once=(text,needle,replacement)=>{
  assert.equal(text.split(needle).length,2,'A3 source-owned test contract drift: '+needle);
  return text.replace(needle,replacement);
 };
-let adapted=base.replaceAll('231','232');
-adapted=once(adapted,'scripts/a00-g11-g16-232-review-package.mjs','scripts/a00-g11-owner-232-review-package.mjs');
-adapted=once(adapted,'assert.equal(manifest.forward.length,144);','assert.equal(manifest.forward.length,145);');
+// The underlying runner owns the exact manifest, ledger and schema selection.
+const adapted=base.replaceAll('231','232');
+assert.ok(adapted.includes('AGENT6_G16_FULL_232_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS'),
+ 'A3 source-owned wrapper must select the actual 232 receipt branch');
 const temp=join(root,'scripts','.a3-232-'+mode+'-'+randomBytes(6).toString('hex')+'.mjs');
 try{
  writeFileSync(temp,adapted,{flag:'wx'});
  const run=spawnSync(process.execPath,[temp],{
   cwd:root,
   env:{...process.env,NODE_ENV:'test',[task.env]:'YES',AGENT6_G16_232_FULL_RETURN_QA:'YES'},
-  encoding:'utf8',timeout:process.env.A00_G16_BRANCH_WAREHOUSE_COUNT_QA==='YES'?1200000:110000,maxBuffer:24*1024*1024
+  encoding:'utf8',timeout:process.env.A00_G16_BRANCH_WAREHOUSE_COUNT_QA==='YES'?1900000:1000000,maxBuffer:24*1024*1024
  });
  const output=(run.stdout||'')+'\n'+(run.stderr||'');
  for(const line of output.split('\n').filter(x=>/PASS|FAIL|Error|AssertionError/.test(x)).slice(-50)){

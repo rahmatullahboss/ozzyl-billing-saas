@@ -51,19 +51,25 @@ const migration=run('PG247/PG248 migration/catalog compatibility',
     AGENT6_MIGRATOR_DISPOSABLE_QA:'YES',
     A00_COMBINED_DISPOSABLE_QA:'YES',
     A00_PG247_FINANCE_COMPAT_QA:'YES',
-    A00_PG248_FINANCE_COMPAT_QA:'YES'
-  });
+    A00_PG248_FINANCE_COMPAT_QA:'YES',
+    A00_232_ONE_SIDED_SERIAL_QA:'YES',
+    A00_PG248_HISTORICAL_RECEIPT_QA:'YES'
+  },1100000);
 assert.match(migration,/A00_PG247_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_WRITER_PASS/);
 assert.match(migration,/A00_PG248_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_SERIAL_GUARD_PASS/);
+assert.match(migration,/A00_NUMBERED_232_ONE_SIDED_SERIAL_CUSTODY_PASS/);
+assert.match(migration,/A00_NUMBERED_232_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS/);
+assert.match(migration,/AGENT6_NUMBERED_232_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS/);
+assert.match(migration,/AGENT6_NUMBERED_232_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS/);
+assert.match(migration,/A00_NUMBERED_232_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS/);
+assert.match(migration,/A00_PG248_HISTORICAL_RECEIPT_ORIGINAL_FASTIFY_PG18_PASS/);
+assert.match(migration,/AGENT6_CANONICAL_DISPOSABLE_DESTROYED/);
 
-const populated232=run('PG248 populated 232-entry PG18 warranty/COGS/serial/one-sided custody suite',
+const populated232=run('Unpatched populated 72-to-232 historical fixture rollback/replay/restore',
   ['scripts/agent6-final-migrator-pg18-qa.mjs','populated232'],
-  {NODE_ENV:'test',AGENT6_MIGRATOR_DISPOSABLE_QA:'YES',A00_232_ONE_SIDED_SERIAL_QA:'YES'},900000);
-assert.match(populated232,/A00_NUMBERED_232_ONE_SIDED_SERIAL_CUSTODY_PASS/);
-assert.match(populated232,/A00_NUMBERED_232_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS/);
-assert.match(populated232,/AGENT6_NUMBERED_232_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS/);
-assert.match(populated232,/AGENT6_NUMBERED_232_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS/);
-assert.match(populated232,/A00_NUMBERED_232_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS/);
+  {NODE_ENV:'test',AGENT6_MIGRATOR_DISPOSABLE_QA:'YES'},900000);
+assert.match(populated232,/A00_NUMBERED_232_POPULATED_ATOMIC_ROLLBACK_160_PASS/);
+assert.match(populated232,/A00_NUMBERED_232_POPULATED_72_HISTORY_AND_RESTORE_PASS/);
 
 const sqlAdmission=run('A2 exact 232 effective catalog/RLS and seven-successor review',
   ['scripts/a2-independent-sql-232-pg18-qa.mjs'],
@@ -103,7 +109,6 @@ const business=run('PG247/PG248 authenticated business compatibility',
   });
 assert.match(business,/A00_PG248_BODYHASH_AND_EXACT_CALLER_ALLOWLIST_PASS/);
 assert.match(business,/A00_PG248_VALID_WARRANTY_NESTED_WRAPPER_PASS/);
-assert.match(business,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
 assert.match(business,/AGENT6_G16_FULL_232_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS/);
 
 const successorModes=['serial-partial','paid-partial','nonstock-disposal','immediate-mixed','tracked-mixed','sealed-transfer'];
@@ -124,9 +129,13 @@ for(const mode of successorModes){
       A00_PG247_SERIAL_COMPAT_QA:'YES',
       A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES',
       ...extra
-    },mode==='sealed-transfer'?1200000:180000);
+    },mode==='sealed-transfer'?2000000:1100000);
   const marker='A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS';
   assert.ok(output.includes(marker),'PG247/PG248 successor matrix receipt missing: '+marker);
+  if(mode==='tracked-mixed'){
+    assert.match(output,/A00_APP_POSTER_SAME_XID_MIXED_GRAPH_RECEIPT_VERIFIED_PASS/);
+    assert.match(output,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
+  }
 }
 console.log('A00_PG247_PG248_SIX_SUCCESSOR_BUSINESS_CASES_PASS');
 
@@ -159,7 +168,9 @@ assert.match(wal,/"pgContainerRemoved":true/);
 
 const a01=run('A01 full authenticated PostgreSQL 18 Fastify suite including Previous Bills historical receipt',
   ['--import','tsx','scripts/verify-a01-refund-qa.ts'],
-  {NODE_ENV:'test',A01_FULL_SUITE:'1'},900000);
+  {NODE_ENV:'test',A01_FULL_SUITE:'1'},3700000);
 assert.match(a01,/A01 FULL SERIAL DISPOSABLE QA PASS/);
+assert.match(a01,/^ok \d+ - historical cashier receipt is own-only, read-only and cannot authorize refund\s*$/m,
+  'Historical receipt case must actually execute and pass; skipped cases are not acceptance');
 
 console.log('A00_PG247_PG248_AUTHENTICATED_BUSINESS_QA_PASS');

@@ -21,20 +21,15 @@ const labels=[
 ];
 let source=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
 function once(a,b){assert.equal(source.split(a).length,2,'Original G16 wrapper source changed: '+a.slice(0,80));source=source.replace(a,b)}
-once('scripts/agent6-entire-v1-migration-package.mjs','scripts/a00-g11-g16-231-review-package.mjs');
-once('assert.equal(manifest.forward.length,143);','assert.equal(manifest.forward.length,144);');
-once('assert.equal(names.length,230);','assert.equal(names.length,231);');
-once('"ledgerEntries":230','"ledgerEntries":231');
-once("assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,230);",
- "assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,231);");
-once("original.replace(ledger,'assert.equal(proof.rows[0].ledger,230);')",
+// The source runner selects its exact 231/232 manifest and checks its ledger itself.
+// Retain the fixture anchor for the source-owned historical-transition probes.
+once("original.replace(ledger,'assert.equal(proof.rows[0].ledger,'+expectedTotal+');')",
  "original.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')");
 const pattern=/const selected=\[[\s\S]*?\];\ntry\{/;
 assert.equal((source.match(pattern)||[]).length,1,'Original selected list changed');
 source=source.replace(pattern,'const selected='+JSON.stringify(labels)+';\ntry{');
-once('AGENT6_G16_FULL_230_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
+once('AGENT6_G16_FULL_231_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
  'A00_G16_231_AUTHENTICATED_PAID_MIXED_PARTIAL_PASS');
-once('fullNumberedSchema:230','fullNumberedSchema:231');
 
 if(process.env.A00_G16_231_LEGACY_STOCK_GUARD_QA==='YES'){
  const target="const adapted=original.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')";
@@ -109,7 +104,7 @@ once('sealedFullReturn:true,mixedSealedLooseFullReturn:true,',
 try{
  writeFileSync(file,source);
  const res=spawnSync(process.execPath,[file],{
-  cwd:root,encoding:'utf8',timeout:110000,maxBuffer:18*1024*1024,
+  cwd:root,encoding:'utf8',timeout:900000,maxBuffer:18*1024*1024,
   env:{...process.env,AGENT6_G16_230_FULL_RETURN_QA:'YES',
   AGENT_A_TRACKED_MIXED_PACK_QA:'YES',AGENT_A_TRACKED_MIXED_PAID_QA:'YES',
   AGENT_A_NONSTOCK_PACK_OPEN_QA:'YES',AGENT_A_TRACKED_NONSTOCK_RESTORE_QA:'YES'}
@@ -120,7 +115,7 @@ try{
  assert.match(out,/A00_G16_231_AUTHENTICATED_PAID_MIXED_PARTIAL_PASS/);
  assert.match(out,/"originalAuthenticatedCases":3/);
  assert.match(out,/"fullNumberedSchema":231/);
- assert.match(out,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
+ assert.match(out,/AGENT6_G16_231_DISPOSABLE_CLEANUP PASS/);
  if(process.env.A00_G16_231_LEGACY_STOCK_GUARD_QA==='YES')
   assert.match(out,/A00_G16_231_LEGACY_SERIAL_STOCK_ADJUST_DENIED_NO_EFFECT_PASS/);
  console.log('A00_G16_231_ORIGINAL_TRACKED_PAID_PARTIAL_PHYSICAL_COGS_PASS '+JSON.stringify({

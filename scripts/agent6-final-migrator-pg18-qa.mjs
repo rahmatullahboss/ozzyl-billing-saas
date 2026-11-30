@@ -383,11 +383,23 @@ try{
    assert.match(funded,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_EQUAL_COMMIT_PASS/);
    assert.deepEqual(await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename'),before);
    console.log('A00_NUMBERED_'+totalMigrationFiles+'_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS');
-   if(populated232&&process.env.A00_232_ONE_SIDED_SERIAL_QA==='YES'){
+   if(business232&&process.env.A00_232_ONE_SIDED_SERIAL_QA==='YES'){
     const oneSided=run(process.execPath,['scripts/a00-232-one-sided-serial-qa.mjs'],{
      cwd:root,env:{...env,A00_232_ONE_SIDED_SERIAL_QA:'YES'},timeout:120000,maxBuffer:8*1024*1024});
     assert.match(oneSided,/A00_232_ORIGINAL_ONE_SIDED_SERIAL_CUSTODY_9_OF_9_PASS/);
     console.log('A00_NUMBERED_232_ONE_SIDED_SERIAL_CUSTODY_PASS');
+   }
+
+   if(business232&&process.env.A00_PG248_HISTORICAL_RECEIPT_QA==='YES'){
+    assert.equal(process.env.A00_PG248_FINANCE_COMPAT_QA,'YES');
+    const receipt=run(process.execPath,['--import','tsx','--test','--test-reporter=tap','tests/android-historical-receipt-pg18.test.ts'],{
+     cwd:root,env:{...env,DATABASE_URL:appUrl.toString(),DATABASE_OWNER_URL:url(dbName),
+      DATABASE_APP_PASSWORD:'qa',OZZYL_INTEGRATION_QA:'1',A00_PG248_HISTORICAL_RECEIPT_QA:'YES'},
+     timeout:120000,maxBuffer:8*1024*1024});
+    assert.match(receipt,/^ok \d+ - historical cashier receipt is own-only, read-only and cannot authorize refund\s*$/m);
+    assert.match(receipt,/# fail 0\b/);
+    assert.match(receipt,/# skipped 0\b/);
+    console.log('A00_PG248_HISTORICAL_RECEIPT_ORIGINAL_FASTIFY_PG18_PASS');
    }
 
    if(financeSuccessor){
@@ -400,11 +412,17 @@ try{
   }
  }
 }finally{
- if(started){
-  const own=spawnSync('docker',['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',container],{encoding:'utf8',timeout:5000});
-  if(own.status===0&&own.stdout.trim()===label)
-   spawnSync('docker',['stop','--time','1',container],{encoding:'utf8',timeout:20000});
- }
- rmSync(stage,{recursive:true,force:true});
+ let cleanupOk=!started;
+ try{
+  if(started){
+   const own=spawnSync('docker',['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',container],{encoding:'utf8',timeout:5000});
+   if(own.status===0&&own.stdout.trim()===label){
+    const stopped=spawnSync('docker',['stop','--time','1',container],{encoding:'utf8',timeout:20000});
+    const remaining=spawnSync('docker',['ps','-a','--filter','name='+container,'--format','{{.Names}}'],{encoding:'utf8',timeout:5000});
+    cleanupOk=stopped.status===0&&remaining.status===0&&!remaining.stdout.trim().split('\n').includes(container);
+   }
+  }
+ }finally{rmSync(stage,{recursive:true,force:true});}
+ if(!cleanupOk)throw Error('Owned disposable migration fixture cleanup not verified: '+container);
  console.log('AGENT6_CANONICAL_DISPOSABLE_DESTROYED');
 }

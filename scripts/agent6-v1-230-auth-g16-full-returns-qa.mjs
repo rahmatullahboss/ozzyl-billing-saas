@@ -297,7 +297,10 @@ try{
         assert.match(output,/A00_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/,
          'Complete approved-writer same-XID stock, COGS, location and custody forgery was not rejected');
         console.log('A00_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS');
-if(pg248SerialTrusted) assert.match(output,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
+if(pg248SerialTrusted){
+          assert.match(output,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
+          console.log('A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS');
+         }
       }
     }
     if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){

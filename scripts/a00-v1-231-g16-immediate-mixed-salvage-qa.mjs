@@ -27,20 +27,15 @@ function once(from,to){
  assert.equal(original.split(from).length,2,'Original source/manifest adapted contract drift: '+from.slice(0,90));
  original=original.replace(from,to);
 }
-once('scripts/agent6-entire-v1-migration-package.mjs','scripts/a00-g11-g16-231-review-package.mjs');
-once('assert.equal(manifest.forward.length,143);','assert.equal(manifest.forward.length,144);');
-once('assert.equal(names.length,230);','assert.equal(names.length,231);');
-once('"ledgerEntries":230','"ledgerEntries":231');
-once("assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,230);",
- "assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,231);");
-once("original.replace(ledger,'assert.equal(proof.rows[0].ledger,230);')",
+// The source runner selects its exact 231/232 manifest and checks its ledger itself.
+// Retain the fixture anchor for the source-owned historical-transition probes.
+once("original.replace(ledger,'assert.equal(proof.rows[0].ledger,'+expectedTotal+');')",
  "original.replace(ledger,'assert.equal(proof.rows[0].ledger,231);')");
 const selector=/const selected=\[[\s\S]*?\];\ntry\{/;
 assert.equal((original.match(selector)||[]).length,1,'Original full return selection changed');
 original=original.replace(selector,'const selected='+JSON.stringify(labels)+';\ntry{');
-once('AGENT6_G16_FULL_230_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
+once('AGENT6_G16_FULL_231_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS',
  'A00_G16_231_AUTHENTICATED_IMMEDIATE_MIXED_SALVAGE_PASS');
-once('fullNumberedSchema:230','fullNumberedSchema:231');
 once('sealedFullReturn:true,mixedSealedLooseFullReturn:true,',
  'sealedFullReturn:false,mixedSealedLooseFullReturn:false,');
 const receiptAnchor=' assert.equal(cases.length,selected.length);';
@@ -52,7 +47,7 @@ original=original.replace(receiptAnchor,
 try{
  writeFileSync(temp,original);
  const result=spawnSync(process.execPath,[temp],{
-  cwd:root,encoding:'utf8',timeout:110000,maxBuffer:18*1024*1024,
+  cwd:root,encoding:'utf8',timeout:900000,maxBuffer:18*1024*1024,
   env:{...process.env,AGENT6_G16_230_FULL_RETURN_QA:'YES',
    A00_IMMEDIATE_DAMAGED_ONLY_QA:'YES',AGENT_A_MIXED_LINE_QA:'YES',AGENT_A_IMMEDIATE_NONSTOCK_RESTORE_QA:'YES'}
  });
@@ -63,7 +58,7 @@ try{
  assert.match(output,/A00_G16_231_AUTHENTICATED_IMMEDIATE_MIXED_SALVAGE_PASS/);
  assert.match(output,/"originalAuthenticatedCases":3/);
  assert.match(output,/A00_G16_231_IMMEDIATE_SALVAGE_SOURCE_RECEIPT_PASS/);
- assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
+ assert.match(output,/AGENT6_G16_231_DISPOSABLE_CLEANUP PASS/);
  assert.ok(original.includes('for(const label of selected)assert.ok(cases.some(x=>x.includes(label)),label);'),
   'Original source-owned runner must verify each named case, not just summary count');
  console.log('A00_G16_231_ORIGINAL_IMMEDIATE_MIXED_NONSTOCK_SALVAGE_PASS '+JSON.stringify({

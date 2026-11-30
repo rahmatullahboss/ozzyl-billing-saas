@@ -22,10 +22,10 @@ assert.ok(original.includes('g16qa'),'Original Agent B test must target its orig
 assert.ok(original.includes('AGENT1_ONE_SIDED_SERIAL_QA'),
   'Original Agent B test must include the one-sided serial authority assertions');
 
-const adapted=original.replaceAll('g16qa','agent6qa').replace('ledger,87','ledger,232');
-assert.notEqual(adapted,original,'The 232 adapter must change only the database name and expected ledger');
+const adapted=original.replace('ledger,87','ledger,232').replace('unmodified 87-entry migration ledger','reviewed 232-entry migration ledger');
+assert.notEqual(adapted,original,'The 232 adapter must change only the expected ledger and its case label');
 assert.equal((adapted.match(/ledger,232/g)||[]).length,1);
-assert.ok(adapted.includes("assert.equal(q.rows[0].db,'agent6qa')"));
+assert.ok(adapted.includes("assert.equal(q.rows[0].db,'g16qa')"));
 
 const tempPath=join(root,'scripts','.a00-232-one-sided-serial-'+process.pid+'.ts');
 writeFileSync(tempPath,adapted,{flag:'wx'});
