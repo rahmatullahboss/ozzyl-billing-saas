@@ -56,6 +56,15 @@ const migration=run('PG247/PG248 migration/catalog compatibility',
 assert.match(migration,/A00_PG247_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_WRITER_PASS/);
 assert.match(migration,/A00_PG248_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_SERIAL_GUARD_PASS/);
 
+const populated232=run('PG248 populated 232-entry PG18 warranty/COGS/serial/one-sided custody suite',
+  ['scripts/agent6-final-migrator-pg18-qa.mjs','populated232'],
+  {NODE_ENV:'test',AGENT6_MIGRATOR_DISPOSABLE_QA:'YES',A00_232_ONE_SIDED_SERIAL_QA:'YES'},900000);
+assert.match(populated232,/A00_NUMBERED_232_ONE_SIDED_SERIAL_CUSTODY_PASS/);
+assert.match(populated232,/A00_NUMBERED_232_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS/);
+assert.match(populated232,/AGENT6_NUMBERED_232_COGS_SALVAGE_SCHEMA_AND_CLASSIFIER_PASS/);
+assert.match(populated232,/AGENT6_NUMBERED_232_COGS_RESTRICTED_APP_AND_MIGRATION_DENIAL_PASS/);
+assert.match(populated232,/A00_NUMBERED_232_AUTHENTICATED_CASH_AND_ZERO_BACKED_PASS/);
+
 const sqlAdmission=run('A2 exact 232 effective catalog/RLS and seven-successor review',
   ['scripts/a2-independent-sql-232-pg18-qa.mjs'],
   {NODE_ENV:'test',AGENT6_V1_DISPOSABLE_PG18:'YES'});
@@ -90,14 +99,12 @@ const business=run('PG247/PG248 authenticated business compatibility',
     AGENT6_G16_232_FULL_RETURN_QA:'YES',
     A00_COMBINED_DISPOSABLE_QA:'YES',
     A00_PG247_SERIAL_COMPAT_QA:'YES',
-    A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES',
-    A00_232_ONE_SIDED_SERIAL_QA:'YES'
+    A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES'
   });
 assert.match(business,/A00_PG248_BODYHASH_AND_EXACT_CALLER_ALLOWLIST_PASS/);
 assert.match(business,/A00_PG248_VALID_WARRANTY_NESTED_WRAPPER_PASS/);
 assert.match(business,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
 assert.match(business,/AGENT6_G16_FULL_232_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS/);
-assert.match(business,/A00_232_ONE_SIDED_SERIAL_CUSTODY_PASS/);
 
 const successorModes=['serial-partial','paid-partial','nonstock-disposal','immediate-mixed','tracked-mixed','sealed-transfer'];
 for(const mode of successorModes){
