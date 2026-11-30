@@ -1,0 +1,181 @@
+# A00 Master Engineering — V1 exact-SHA acceptance ledger (2026-11-30)
+
+## 1. Release identity and disposition
+
+- Repository: `rahmatullahboss/ozzyl-billing-saas`.
+- Product architecture remains Fastify + Node.js + React/Vite + PostgreSQL + Capacitor Android. Hono/Workers is not in scope.
+- Main at last remote readback: `5e42f9ee353a39eb68c119e91d8b1381dfb44c38`.
+- Code candidate reviewed by independent A2/A6: `8dd0b64fdc204876148c8466e00ea195298057dc`.
+- Task branch: `task/a00-pg248-bodyhash-20261130`; remote branch readback matched `8dd0b64` before the current QA-host guard and evidence-ledger documentation delta.
+- Candidate branch was six commits ahead of Main before this final test-harness/documentation delta. This delta changes only local-QA host guards and acceptance documentation; it does not change POS runtime source, registered SQL, the 87 historical SQL files, or the canonical 232 manifest.
+- PR workflow is prohibited by repository `AGENTS.md`; no PR is created. The candidate is not merged to Main.
+- Production migration/deployment is **NOT AUTHORIZED**. No live Finance/Stock writes were made.
+
+**Overall release disposition: NO-GO / HOLD.** The exact-source independent A2 review returned HOLD; independent A6 returned NO-GO. No missing approval is inferred or fabricated.
+
+## 2. Definitive migration inventory
+
+| Item | Verified count | Meaning |
+|---|---:|---|
+| Historically registered migration sources | 87 | Immutable registered source set |
+| Production installed migration ledger | 72 | Actual `ozzyl_billing.schema_migrations` rows |
+| Installed baseline entries | 17 | Rows with `baselined=true` within the 72 installed rows |
+| Installed non-baseline entries | 55 | Remaining rows within the same 72 |
+| Proposed forward migrations | 145 | Review-only, not admitted |
+| Canonical review package | 232 | 87 registered + 145 proposed |
+| PG247/PG248 review-only additions | 2 | Additional unnumbered proposals; not admitted |
+| Temporary rehearsal package | 234 | 87 + 145 + 2; not a migration admission |
+
+Read-only Production ledger reconciliation:
+- Rows: 72; baseline rows: 17; non-baseline rows: 55.
+- First filename: `001_init.sql`; last filename: `086_auth_session_delete_lockdown.sql`.
+- Raw ledger SHA-256: `926eb3ad6275f77aeb298df2f3e6bdd543aef68ad46eb55361f9860096515ca7`.
+- Historical source checksums and the live ledger remain unchanged.
+- Admission checker: `technicalReconciliationPassed=true`, `productionSqlAuthorized=false`, `ownerAuthorizationEstablished=false`, `releaseReady=false`.
+- Live-lineage checker reports all listed installations attested/inspected, but retains four release blockers: `PROPOSED_145_MIGRATIONS_NOT_ADMITTED`, `INDEPENDENT_V1_FINAL_CERTIFICATION_MISSING`, `ANDROID_MERCHANT_HARDWARE_ACCEPTANCE_MISSING`, `QUALIFIED_EXACT_SHA_RELEASE_SIGNOFF_PENDING`.
+
+### PG247 / PG248 source-level review
+
+- PG247 source: `sql/review/a00_pg247_pharmacy_original_return_after_refund_236_UNNUMBERED.sql`; SHA-256 `efc33db06db5629bd97b5275d1d5e6316a0c303c5fe0254b4384047f7dcea58f`.
+- PG248 source: `sql/review/a00_pg248_serial_partial_return_trusted_writer_UNNUMBERED.sql`; SHA-256 `d1483898ccb843c07482ade8a86c2f5372d480cf42578093db6ae663fa3ade15`.
+- PG247 expected original #236 writer `pg_proc.prosrc` SHA-256: `2ca4ff9c92bc1cf62876b624e9c75f9c8c494061b8c0f9f5e8255356a116bfdf`.
+- Static reconstruction found all four PG247 replacement needles exactly once and yields expected post-PG247 writer body SHA-256 `ff7b8b5be8a2b88853d3b97ed4bc755138b649a1504a7eeb69122d2384b2f79f`.
+- PG248 expected complete trusted-writer body hashes: Warranty wrapper `0fd01078ea73e3b58c2f8765e124df2087d33606e046d1fa21bb15d4202c3ed5`; original partial-return writer `ff7b8b5be8a2b88853d3b97ed4bc755138b649a1504a7eeb69122d2384b2f79f`.
+- Independent A2 source review accepted the `current_query()` allowlist shape within the intended partial-return unit-transition scope. The three parameterized call shapes are present at `src/order-partial-return-repository.ts:294`, `src/commerce/exchange-g16-warranty-original-return.ts:72-79`, and `scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts:582-586` (executed in that historical source-owned test at lines 608-614). No concrete bypass or legitimate caller mismatch was substantiated by that scoped review.
+- These are source-level findings. Current-host PG18 rehearsal output is non-admissible under the CI policy; no new non-CI runtime catalog/ACL/body readback is certified here.
+
+## 3. Seven excluded historical SQL alternatives — A2 disposition
+
+All seven are under `sql/candidates/`. Independent A2 reviewed exact candidate `8dd0b64fdc204876148c8466e00ea195298057dc` and classified every one as **semantic equivalence NOT PROVEN**:
+
+| Excluded historical SQL | Reported effective successor / intent | Independent disposition |
+|---|---|---|
+| `a00_sealed_loose_return_compat_UNNUMBERED.sql` | #138 `serial_p0_canonical_mixed_returns`; original full refund and physical pack/member identity | NOT PROVEN — authentic imported malformed pack history and privileged complete event-chain proof absent |
+| `agent_e_g16_joint_pharmacy_cost_salvage_UNNUMBERED.sql` | #202 `agent_c_g16_pharmacy_damaged_supplier_return`; GRN acquisition cost and COGS provenance | NOT PROVEN — authentic imported damaged supplier-return/GRN history and issuer parity absent |
+| `serial_p0_g16_exact_partial_return_UNNUMBERED.sql` | #191 `agent_a_tracked_mixed_pack_return`; delivered serial/custody and exact partial quantity | NOT PROVEN — fully forged complete same-XID approved-writer graph not independently admitted |
+| `serial_p0_g16_nonstock_disposition_UNNUMBERED.sql` | #142/#187/#191 serial Nonstock disposition | NOT PROVEN — authentic malformed imported origin and malicious privileged event-producer evidence absent |
+| `serial_p0_joint_nonstock_disposition_UNNUMBERED.sql` | #191 `g16_restore_nonstock_tracked_serial`; one stock/COGS/Serial effect, no duplicate refund | NOT PROVEN — post-COMMIT replay observations are not admissible crash-boundary or historical-provenance proof |
+| `serial_p0_joint_partial_nonstock_UNNUMBERED.sql` | #191 deferred mixed-partial and serial constraints | NOT PROVEN — full forged same-XID partition and admissible crash/restart evidence absent |
+| `serial_p0_sealed_sale_custody_UNNUMBERED.sql` | #124 sealed transfer and #138/#191 pack metadata/custody guards | NOT PROVEN — authentic imported detached/partial/malformed pack history and merchant physical count absent |
+
+A2 did not establish a new confirmed application/SQL defect in this review, but did not grant semantic admission. Catalog identity, function-name matching, synthetic anomaly fixtures, or a successful disposable manifest replay do not substitute for historical business equivalence.
+
+### Why historical proof is blocked by current Production data
+
+The latest read-only Production inventory shows:
+- `purchase_receipt_lines`: 0 rows.
+- `purchase_order_lines`: 0 rows.
+- `cogs_stock_events`: 0 rows.
+- `cogs_product_valuations`: 0 rows.
+- No `pharmacy_batches` or `pharmacy_product_controls` tables.
+- No `electronics_serial_units` or pack-membership tables.
+- `stock_movements`: 5 rows; `PURCHASE` movements: 0.
+
+This is an observed data-availability boundary, not proof of a candidate code defect. Authentic imported GRN/PO/COGS/serial/pack history cannot be validated against those absent/empty Production source tables. No synthetic fixture is represented as real imported history.
+
+## 4. QA evidence admissibility correction
+
+The current execution environment was explicitly read as `CI=1` (`GITHUB_ACTIONS` unset). Repository `AGENTS.md` forbids CI/Codespaces testing. Therefore all PG18/business QA commands run in this continuation are **NON-ADMISSIBLE technical observations**, regardless of exit 0 or PASS markers:
+
+- `scripts/a00-234-pg18-forward-qa.mjs` 72→234 rehearsal.
+- `scripts/a3-232-g16-business-qa.mjs`: tracked-mixed, serial-partial, paid-partial, immediate-mixed, nonstock-disposal, sealed-transfer.
+- `scripts/a00-232-warranty-boundary-qa.mjs`: cash-role and cash-only.
+- Disposable PG18 SIGKILL/WAL probe.
+- Fastify precommit/post-ack SIGKILL receipts with no independently established non-CI provenance.
+
+These are not acceptance evidence and are withdrawn from all PASS counts. The disposable 234 rehearsal does not admit migrations. The apparent Area 12 upgrade to PASS was withdrawn; Area 12 remains PARTIAL.
+
+### CI-guard hardening
+
+The following test-only entrypoints now explicitly reject `CI`, `CODESPACES`, and `GITHUB_ACTIONS` so the same host-policy mistake cannot silently recur:
+- `scripts/a00-234-pg18-forward-qa.mjs`
+- `scripts/a00-r04-analytics-local-pg18-qa.mjs`
+- `scripts/a2-independent-sql-232-pg18-qa.mjs`
+- `scripts/a3-232-g16-business-qa.mjs`
+- `scripts/a00-232-warranty-boundary-qa.mjs`
+- `scripts/agent6-final-migrator-pg18-qa.mjs`
+- `scripts/a00-pg18-wal-crash-qa.mjs`
+- `scripts/a00-g16-salvage-commit-ack-kill-worker.mjs`
+- `scripts/a00-g16-salvage-commit-ack-runner.mjs`
+- `scripts/a00-qa-app-poster-forged-mixed.ts`
+- `scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts`
+
+This is test-harness safety hardening only. No test was run after the guard edits because the available host remains `CI=1`. Static diffs were reviewed; a valid non-CI run is still required.
+
+Prior source-identical evidence (including R04 1/1, historical Finance/Pharmacy suites, `npm test` 48/48, ops 18/18, typecheck/build and other recorded receipts) may be reused only where the original exact-source logs prove non-CI provenance and the relevant source/schema contract is unchanged. These scoped receipts are not whole-V1 certification.
+
+## 5. Independent A2 and A6 certification
+
+### A2 — SQL admission
+
+- Exact reviewed source: `8dd0b64fdc204876148c8466e00ea195298057dc`.
+- Verdict: **HOLD / NOT ADMITTED**.
+- PG247 precondition/body calculation, PG248 expected writer hashes, and the three `current_query()` caller shapes received scoped source-review PASS.
+- All seven excluded historical SQL semantic equivalence rows remain NOT PROVEN.
+- The 234 rehearsal and all newly invoked business PG18 runs were withdrawn as non-admissible because the host was `CI=1`.
+- No A2 admission or Production SQL authorization was issued.
+
+### A6 — whole V1
+
+- Exact reviewed source: `8dd0b64fdc204876148c8466e00ea195298057dc`.
+- Verdict: **NO-GO / HOLD**.
+- Corrected 12-area status:
+
+| ID | Area | Status |
+|---|---|---|
+| 01 | POS checkout, invoicing, customer, payments | PARTIAL |
+| 02 | G10/G11/G16 MUS carton/box/piece, Serial/IMEI | BLOCKED |
+| 03 | Branch/warehouse stock, transfer, physical/Serial custody | BLOCKED |
+| 04 | Finance/GL, Cash Shift, correction, payment allocations | PARTIAL |
+| 05 | Full/partial returns, original refunds, EMI | PARTIAL |
+| 06 | Funded Warranty/Exchange | BLOCKED |
+| 07 | Authenticated Cash Refund | PARTIAL |
+| 08 | Pharmacy GRN/FEFO, original acquisition COGS, supplier return | BLOCKED |
+| 09 | Backend/frontend functionality | PARTIAL |
+| 10 | Android 10, scanner, POS58/POS80, owner signing | BLOCKED |
+| 11 | Migration, encrypted DB+media restoration | BLOCKED |
+| 12 | Concurrency, idempotency, rollback, duplicate prevention | PARTIAL |
+
+Area 12 is PARTIAL because the true PostgreSQL crash-at-COMMIT/post-ack WAL test in this continuation ran on `CI=1`; its technical output is non-admissible. No admissible non-CI provenance is established for the earlier SIGKILL receipts in the reviewed record.
+
+## 6. CP88 backup/recovery
+
+Read-only backup checker reports:
+- 31 successful markers.
+- Latest paired DB/private-media marker: `2026-11-29T03:25:02.072Z`.
+- One media object and one active metadata reference.
+- The checker reads the existing log only; it does not GET ciphertext, decrypt, restore, smoke the restored app, or verify failback.
+
+CP88 remains **BLOCKED** until an authorized non-CI owner-controlled host performs actual paired encrypted DB + private-media retrieval, checksum verification, decryption, isolated PostgreSQL 18 restore, private-media byte parity, authenticated Fastify smoke, migration rehearsal, measured RPO/RTO and failback. The CI guard must not be suppressed. Both authorized Remote Desktop accounts currently report all devices offline.
+
+## 7. Physical Android and merchant acceptance
+
+Physical acceptance remains **BLOCKED**:
+- No connected Android 10/API 29 device.
+- No physical barcode scanner/IMEI scanner tested.
+- No POS58/POS80 USB/OTG or Bluetooth printer output.
+- No owner-controlled signed APK/AAB with certificate continuity and artifact hash.
+- No merchant physical inventory count, Serial/pack custody witness or signed operator acceptance.
+
+Emulator, debug APK, mock scanner/printer, synthetic stock or software test results are not physical acceptance.
+
+## 8. Existing Production identity and unchanged state
+
+Read-only Docker/DB inspection:
+- Compose project: `ozzyl-billing`.
+- Application container: `ozzyl-billing-app-1`, running/healthy.
+- Config image: `ozzyl-billing:candidate-31d8e757`.
+- Image ID/digest: `sha256:2a5e14a6d8f1d1b766ae900794d8147ad1eeec06ae978edccbdbcef1e7e413d1`.
+- Database: `ozzyl_billing`; 72 migration rows, 17 baselined, 55 non-baselined; raw ledger hash above.
+- No Production migration, container replacement, Finance/Stock writes, or application deployment was performed.
+
+## 9. Remaining mandatory gates and permitted next actions
+
+1. Provide an authorized non-CI local POS host with approved protected key custody and read-only R2 access. Run the guarded original PG18 migration/security/crash suite there; do not unset or falsify CI.
+2. Obtain the authentic historical source data needed for the seven excluded SQLs (or a verified, authorized historical restore) and complete each original authenticated positive/negative, exactly-once Finance/Stock/Serial, rollback and provenance comparison. If data cannot be recovered, keep A2 HOLD.
+3. Perform CP88 paired DB/private-media actual restore, byte parity, authenticated smoke, RPO/RTO and failback.
+4. Provide Android 10, scanner, applicable POS58/POS80 printers, signed artifact/owner key ceremony and merchant witness; execute H01–H09.
+5. Re-freeze an immutable exact candidate and obtain independent A2 PASS and A6 GO on that exact SHA.
+6. Only then reserve/admit the proposed migration order, guarded non-force integrate to Main, verify remote Main, deploy the existing image architecture in place, verify image digest/ledger/checksums/live readback and record a rollback receipt.
+
+Until every mandatory gate is genuinely PASS, Main integration as a production release, Production migration, Docker replacement and Production deployment remain prohibited.

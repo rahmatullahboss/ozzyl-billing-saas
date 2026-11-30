@@ -11,7 +11,7 @@ import {fingerprintHistoricalBilling,seedHistoricalBilling72} from './qa-fixture
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_MIGRATOR_DISPOSABLE_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces QA forbidden');
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';

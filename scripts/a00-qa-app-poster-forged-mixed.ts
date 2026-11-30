@@ -17,7 +17,7 @@ export async function qaForgedApprovedPosterMixed(opts:{
  const {admin,app,scope,shop,invoice,line,owner,receiveBoxes,releaseBoxes,damagedIds,before,fingerprint}=opts;
  assert.equal(process.env.NODE_ENV,'test','Only disposable test mode may install temporary QA SECDEF');
  assert.equal(process.env.A00_FORGED_COMPLETE_APP_POSTER_QA,'YES','Explicit forged graph QA opt-in required');
- assert.ok(!process.env.GITHUB_ACTIONS,'Remote CI runner forbidden');
+ assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces runner forbidden');
  assert.match(process.env.DATABASE_OWNER_URL||'',/^postgres:\/\/postgres@127\.0\.0\.1:55\d{3}\/g16qa$/);
  assert.match(process.env.DATABASE_URL||'',/^postgres:\/\/ozzyl_app@127\.0\.0\.1:55\d{3}\/g16qa$/);
  const name='a00_qa_mixed_'+randomUUID().replaceAll('-','');

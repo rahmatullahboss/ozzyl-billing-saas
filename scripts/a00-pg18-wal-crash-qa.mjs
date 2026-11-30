@@ -12,7 +12,7 @@ import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.NODE_ENV,'test');
 assert.equal(process.env.A00_PG18_WAL_CRASH_QA,'YES');
-assert.ok(!process.env.GITHUB_ACTIONS,'No CI or remote run');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'No CI/Codespaces/remote run');
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[name],'Refuse inherited external PostgreSQL endpoint '+name);
 const suffix=randomBytes(7).toString('hex');

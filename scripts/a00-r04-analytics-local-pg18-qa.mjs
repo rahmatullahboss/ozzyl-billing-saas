@@ -20,7 +20,7 @@ import {dirname,resolve} from 'node:path';
 
 assert.equal(process.env.NODE_ENV,'test','R04 requires NODE_ENV=test');
 assert.equal(process.env.A00_R04_LOCAL_PG18,'YES','R04 requires explicit local opt-in');
-assert.ok(!process.env.GITHUB_ACTIONS,'GitHub Actions QA forbidden');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces QA forbidden');
 assert.ok(!process.env.DATABASE_URL&&!process.env.DATABASE_OWNER_URL,
  'Do not inherit any existing database URLs in isolated R04 QA');
 

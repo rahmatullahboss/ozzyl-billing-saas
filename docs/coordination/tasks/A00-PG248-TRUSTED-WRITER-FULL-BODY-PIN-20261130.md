@@ -17,7 +17,7 @@ PG247 now pins the complete pre-PG247 `pg_proc.prosrc` body of the original #236
 - Expected pre-PG247 body SHA-256: `2ca4ff9c92bc1cf62876b624e9c75f9c8c494061b8c0f9f5e8255356a116bfdf`.
 - The exact #236 source body was extracted from `sql/candidates/agent6_g16_manual_partial_refund_select_successor_UNNUMBERED.sql`; all four PG247 exact replacement needles were present exactly once.
 - Replaying those four PG247 replacements against that source body yields `ff7b8b5be8a2b88853d3b97ed4bc755138b649a1504a7eeb69122d2384b2f79f`, which is the post-PG247 body hash required by PG248.
-- Disposable PG18 72→234 rehearsal with the new PG247 SQL SHA passed, proving the original precondition matches the actual staged database and PG248's postcondition.
+- Static reconstruction confirms the four PG247 replacement needles occur exactly once and produce the expected PG248 precondition body hash. The 72→234 disposable PostgreSQL rehearsal was executed on a host with `CI=1`; despite technical exit 0, `AGENTS.md` forbids CI/Codespaces testing. It is **NON-ADMISSIBLE** and does not prove staged-database pre/postconditions or migration admission.
 
 ## PG248 security correction
 
@@ -25,59 +25,46 @@ The previous PG248 preflight checked selected marker substrings in the effective
 
 The preflight now pins the complete stored `pg_proc.prosrc` bodies of both trusted SECURITY DEFINER writers, after PG247 has been applied, in addition to the existing owner, SECURITY DEFINER, app EXECUTE, `search_path`, membership and marker checks.
 
-Disposable PostgreSQL 18 readback after applying the ordered PG247 then PG248 review SQL:
+Expected effective-writer identity and complete-body hashes (source-derived values; **not** a new admissible PostgreSQL catalog readback for this candidate because the available execution host has `CI=1`):
 
-| Trusted writer | Owner | SECDEF | search_path | app EXECUTE | SHA-256 of complete `prosrc` |
+| Trusted writer | Expected owner | Expected SECDEF | Expected search_path | Expected app EXECUTE | Expected SHA-256 of complete `prosrc` |
 |---|---|---:|---|---:|---|
 | `g16_apply_approved_warranty_nonstock_return` | `ozzyl_g16_bill_poster` | true | `pg_catalog, public` | true | `0fd01078ea73e3b58c2f8765e124df2087d33606e046d1fa21bb15d4202c3ed5` |
 | `g16_apply_original_partial_return` | `ozzyl_g16_bill_poster` | true | `pg_catalog, public` | true | `ff7b8b5be8a2b88853d3b97ed4bc755138b649a1504a7eeb69122d2384b2f79f` |
 
+These expected hashes and the static SQL source are reviewable, but the new PG18 rehearsal output is non-admissible under the repository's CI policy. Runtime owner/ACL/search_path/body readback must be repeated on an authorized non-CI host before SQL admission.
+
 The independent A2 reviewer rechecked the `current_query()` allowlist against the actual parameterized Node `pg` callers: direct partial return `AS result` at `src/order-partial-return-repository.ts:294`, Warranty wrapper `AS receipt` at `src/commerce/exchange-g16-warranty-original-return.ts:72-79`, and the original PG18 serial-partial 14/14 plus Warranty/cash-role 6/6 receipts. The reviewer corrected that scoped finding to **PASS within intended partial-return unit-transition scope**; no concrete caller mismatch or bypass was substantiated. This does not close the seven excluded SQL alternatives or the overall A2 admission HOLD.
 
-## 234-entry disposable migration rehearsal
+## 234-entry disposable migration rehearsal — technical observation only
 
-The untracked-at-start A00 QA harness `scripts/a00-234-pg18-forward-qa.mjs` creates a temporary manifest only. It does not modify `src/migration-manifest.ts`, the canonical 232 review manifest, any historical SQL/checksum, or Production.
+The A00 harness `scripts/a00-234-pg18-forward-qa.mjs` creates a temporary manifest only. It does not modify `src/migration-manifest.ts`, the canonical 232 review manifest, any historical SQL/checksum, or Production.
 
 - Historical registered source entries: 87.
 - Canonical 232 review packet forward proposals: 145.
 - PG247 and PG248 review-only additions: 2.
-- Temporary package: 87 + 147 = 234 entries.
+- Temporary package shape: 87 + 145 + 2 = 234 entries.
 - Temporary order 233 / proposed number 247: PG247, SHA-256 above.
 - Temporary order 234 / proposed number 248: PG248, SHA-256 above.
-- Existing Production ledger observed read-only: 72 entries.
-- Disposable baseline: 72 applied / 72 ledger rows.
-- Disposable upgrade: 162 applied / 72 skipped / 234 ledger rows.
-- Deliberate final-step failure: atomic rollback of the 162-step upgrade.
-- Replay: 0 applied / 234 skipped / 234 ledger rows.
-- Historical 72-entry ledger and 9-group synthetic historical fixture fingerprints were retained; disposable dump/restore readback passed.
-- Canonical 232 manifest remained unchanged; `productionSqlAuthorized=false`; admission remains HOLD.
+- Existing Production ledger was read-only observed as 72 entries.
+- Technical output reported 72 applied / 72 rows at baseline, 162 applied / 72 skipped / 234 rows after upgrade, atomic rollback of the 162-step attempt, and replay 0 applied / 234 skipped.
+- The canonical 232 manifest remained unchanged and `productionSqlAuthorized=false`.
 
-## Original authenticated business regression after the body-hash correction
+**Evidence classification:** this rehearsal ran while `CI=1`. It is **NON-ADMISSIBLE** under `AGENTS.md`, regardless of its technical exit code/output. Do not count it as migration acceptance, admission, production-copy parity, or rollback certification. Repeat only on an authorized non-CI local host after the CI guards in this candidate are integrated.
 
-All commands below used disposable PostgreSQL 18 and explicitly unset inherited external database targets. Production was not touched.
+## Business QA commands executed during this continuation — non-admissible
 
-| Original source-owned scenario | Result |
-|---|---|
-| Complete forged approved-writer same-XID graph and app-poster graph | PASS; forged app graph rejected with SQLSTATE 23514; legitimate tracked mixed 3/3 |
-| Serial partial return | 14/14 PASS |
-| Paid mixed partial return | 3/3 PASS |
-| Immediate mixed Nonstock salvage | 3/3 PASS |
-| Nonstock disposal, including foreign-owner and wrong-original event negatives | 14/14 PASS |
-| Sealed carton transfer and return | 3/3 PASS |
-| Warranty/Cash role boundary | PASS; Warranty/exchange 6/6; original cash-role boundary |
-| Cash-only privileged tamper boundary | PASS |
-| Fastify worker SIGKILL before COMMIT | PASS; uncommitted work rolled back |
-| Fastify worker SIGKILL after PostgreSQL COMMIT acknowledgement | PASS; committed state retained |
-| Postcommit new-worker restart/replay | PASS; same durable idempotency receipt and no duplicate Finance/Stock/Serial/COGS effects |
-| Historical unknown-cost salvage transition | PASS; no fabricated cost; full rollback |
+The following disposable PostgreSQL 18/business harnesses were also invoked while `CI=1`: `tracked-mixed`, `serial-partial`, `paid-partial`, `immediate-mixed`, `nonstock-disposal`, `sealed-transfer`, Warranty `cash-role` and `cash-only`, plus the PG18 SIGKILL/WAL probe. Their exit-0/marker output is retained only as technical/development observation and **must not be represented as acceptance PASS**. The prior Fastify worker precommit/post-ack SIGKILL receipts have no proven non-CI provenance in the reviewed record and are likewise not admissible here.
 
-Earlier exact-candidate Pharmacy original React/Chromium, Pharmacy original-cost, Supplier Finance and other unaffected evidence is retained; it was not repeated solely for this preflight-only correction.
+The independent A2 source reviewer did verify that the `current_query()` allowlist matches all three parameterized caller shapes: direct partial return `AS result` at `src/order-partial-return-repository.ts:294`, Warranty wrapper `AS receipt` at `src/commerce/exchange-g16-warranty-original-return.ts:72-79`, and the original boundary test `AS result` at `scripts/agent2-active-g16-exchange-boundary-pg18-qa.ts:582-586` executed at `:608-614`. This is a scoped source-review finding only, not whole A2 admission.
+
+Earlier Pharmacy React/Chromium, Pharmacy original-cost, Supplier Finance and other exact-source receipts may be reused only where their original logs prove non-CI provenance and the relevant source dependency is unchanged; otherwise they remain unverified technical history.
 
 ## Remaining admission and release boundaries
 
-- The seven excluded historical SQL alternatives still require the full A2 historical-intent-to-effective-successor semantic matrix and independent admission. Catalog identity and the above original cases do not by themselves certify all seven. The independent A2 reviewer identified missing authentic imported malformed pack/GRN history, complete historical source-to-successor proof, and exhaustive original negative/rollback evidence; overall verdict remains **HOLD**.
-- Independent A2 review on prior exact candidate `03c1535069596158dc1cd3a569ea76eaa0c21f1f`: **HOLD**. Its scoped `current_query()` finding was corrected to **PASS within intended partial-return unit-transition scope** after matching the exact parameterized Node `pg` callers and original 14/14 + 6/6 receipts. The PG247 full-body precondition changes the SQL SHA, so the resulting frozen candidate still requires A2 re-review.
-- Independent A6 whole-V1 review on prior exact candidate `03c1535069596158dc1cd3a569ea76eaa0c21f1f`: **NO-GO / HOLD**. Areas 02, 03, 06, 08, 10 and 11 remain BLOCKED; other areas remain PARTIAL. Missing CP88 actual restore/failback, Android 10/scanner/POS58/POS80/signing and merchant witness prevent GO. A6 must re-read the final frozen candidate SHA.
-- Actual CP88 paired encrypted DB/private-media retrieval, decryption, isolated restore, byte parity and failback are not newly qualified by this disposable migration rehearsal.
-- Android 10, physical barcode scanner, POS58/POS80 printer and merchant physical-count/signing acceptance remain unverified.
-- No Main merge, Production migration, Production deployment or live Finance/Stock write is authorized by this document.
+- The seven excluded historical SQL alternatives remain **NOT PROVEN** semantically; all seven are individually listed in `A00-V1-ACCEPTANCE-LEDGER-20261130.md`. Authentic imported malformed pack/GRN/Serial history is absent from the current Production source tables, so the historical intent-to-effective-successor proof cannot be completed from current live data.
+- Independent A2 review of exact candidate `8dd0b64fdc204876148c8466e00ea195298057dc`: **HOLD / NOT ADMITTED**. PG247/PG248 source hashes and the `current_query()` callsite shapes pass scoped source review; the seven SQL semantics remain open. The 234 rehearsal and new business QA runs in this continuation were executed under `CI=1` and are non-admissible.
+- Independent A6 review of exact candidate `8dd0b64fdc204876148c8466e00ea195298057dc`: **NO-GO / HOLD**. Areas 02, 03, 06, 08, 10 and 11 are BLOCKED; areas 01, 04, 05, 07, 09 and 12 are PARTIAL. Area 12's apparent upgrade to PASS was withdrawn because the supporting crash/WAL test ran under `CI=1`.
+- The latest backup log contains 31 successful markers and a paired DB/private-media restore marker, but the checker reads marker metadata only. Actual CP88 R2 ciphertext GET, decryption, isolated restore, byte parity, authenticated app smoke, RPO/RTO and failback remain unverified.
+- Android 10, physical barcode scanner, POS58/POS80 printer, signed APK/AAB and merchant physical-count/witness acceptance remain unverified; both authorized Remote Desktop accounts report devices offline.
+- Current branch candidate `8dd0b64` is six commits ahead of remote Main `5e42f9ee`; it is pushed, not merged. No PR is opened (repository policy forbids PR workflow). No Main merge, Production migration, Production deployment or live Finance/Stock write is authorized.

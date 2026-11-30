@@ -12,7 +12,7 @@ import {join,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces QA forbidden');
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE']){
  assert.ok(!process.env[name],'A3: refusing external database target: '+name);
 }

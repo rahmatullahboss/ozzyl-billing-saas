@@ -8,7 +8,7 @@ import {spawn} from 'node:child_process';
 export async function killOriginalNonstockAtCommit({phase,shop,endpoint,sessionToken,idempotencyKey,body}){
  assert.ok(phase==='PRECOMMIT'||phase==='POSTACK');
  assert.equal(process.env.NODE_ENV,'test');
- assert.ok(!process.env.GITHUB_ACTIONS);
+ assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces QA forbidden');
  assert.match(process.env.G16_QA_PORT??'',/^55\d{3}$/);
  const child=spawn(process.execPath,
   ['--import','tsx','scripts/a00-g16-salvage-commit-ack-kill-worker.mjs'],

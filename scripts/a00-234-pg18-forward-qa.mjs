@@ -13,7 +13,7 @@ import {fileURLToPath} from 'node:url';
 
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
 assert.equal(process.env.NODE_ENV,'test');
-assert.notEqual(process.env.GITHUB_ACTIONS,'true','CI/cloud QA is forbidden');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces QA is forbidden');
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
   assert.ok(!process.env[key],'External PostgreSQL target prohibited: '+key);
 

@@ -11,7 +11,7 @@ import pg from 'pg';
 
 assert.equal(process.env.A00_G16_COMMIT_ACK_KILL_WORKER,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces QA forbidden');
 const phase=process.env.A00_G16_COMMIT_ACK_KILL_PHASE;
 assert.ok(phase==='PRECOMMIT'||phase==='POSTACK');
 const localPort=process.env.G16_QA_PORT??'';
