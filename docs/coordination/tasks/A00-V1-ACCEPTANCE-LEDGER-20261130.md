@@ -186,7 +186,7 @@ Until every mandatory gate is genuinely PASS, Main integration as a production r
 ## Continuation 2026-11-30 — rebased existing V1 source integration (NOT RELEASE ACCEPTANCE)
 
 **Current integration branch:** `task/a00-pg248-android-ocr-rebased-20261130`  
-**Current branch HEAD:** `96dcfaa867b50332bc9202a9d005e3ce6b8f8c2f`  
+**Source integration code SHA before the ledger snapshot:** `96dcfaa867b50332bc9202a9d005e3ce6b8f8c2f`  
 **Main base:** `5e42f9ee353a39eb68c119e91d8b1381dfb44c38`  
 **Branch ancestry:** 14 commits ahead / 0 behind Main; 51 changed paths in the current diff.
 
@@ -226,3 +226,16 @@ Until every mandatory gate is genuinely PASS, Main integration as a production r
 - Production baseline is not modified by this work. The combined branch is an integration candidate, not a release certificate.
 
 **Final disposition:** Source rebase and scoped security corrections are INTEGRATED on this isolated branch. PG248/A2/A6/CP88/physical acceptance and Owner admission remain OPEN. Main and Production remain unchanged.
+
+## 234-entry temporary rehearsal — provenance and scope reconciliation
+
+- The current review packet `docs/coordination/tasks/A00-G11-OWNER-232-REVIEW-MANIFEST-20261129.json` was read from this branch: **87 registered + 145 proposed = 232**. Its `decision` is `ADMISSION_HOLD`, `productionSqlAuthorized=false`, and `a00NumberReservationApproved=false`.
+- `src/migration-manifest.ts` remains the existing runtime registry; the 232 JSON is the A00 review packet, not a newly admitted 232-entry Production registry. No canonical migration manifest was changed by these source integrations.
+- `scripts/a00-234-pg18-forward-qa.mjs` creates a **temporary** 234-entry disposable manifest: the 232 review packet plus the two unnumbered PG247/PG248 review-only SQL files as temporary orders 233/234 and proposed numbers 247/248. It uses the existing migration runner in a disposable Docker PostgreSQL 18 rehearsal, including populated-234 rollback and replay assertions. It does not modify the 232 packet, numbered historical SQL, runtime manifest, Production ledger or Production database.
+- **Provenance conflict:** the PG248 note reports a prior 234 rehearsal exit 0 while `CI=1`. The current 234 script explicitly asserts that `CI`, `CODESPACES` and `GITHUB_ACTIONS` are all unset, and its child runner inherits the parent environment. The reported `CI=1` execution and this script's guard cannot both describe the same process environment. No raw environment transcript resolves the discrepancy. Treat that prior 234 receipt as **NON-ADMISSIBLE / PROVENANCE UNRESOLVED**, not as acceptance. No new run was attempted here because the available host is CI-guarded.
+- The 234 rehearsal does not include or resolve the seven excluded historical SQL semantic alternatives. Their historical equivalence remains **NOT PROVEN**.
+
+## Historical PR receipts — exact-source limitations
+
+- PR #148 at old head `3c2fdc67c6bdadaeeb5dbd1efdd32817c84470e7` reports OCR backend 9/9, isolated Chromium 5/5, authenticated Fastify/Chromium 3/3 on an 87-migration disposable PostgreSQL 18 baseline, TypeScript and Vite/Fastify build PASS. These are retained as historical scoped evidence only; they are not a rerun on the combined 232-review/PG248 + Android + OCR source SHA.
+- PR #113 at old head `1d9d58f6835bb84c4a5d3dd8450b7cb02c92a75d` reports TypeScript/Vite/Fastify build, Capacitor sync, static contract 3/3, Gradle Java compile and debug APK assembly PASS. Its debug APK hash was `cd832bd81a19d808f413b12fb94de091bcf78316a7864c5ad9419b9b8c662f3a`. This is not a production-signed artifact, not an install/upgrade on Android 10, and not physical scanner/printer/merchant acceptance. It is not a build receipt for the rebased combined branch.
