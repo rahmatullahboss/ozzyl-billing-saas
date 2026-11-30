@@ -15,7 +15,8 @@
 import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {realpathSync} from 'node:fs';
+import {lstatSync,readlinkSync,realpathSync} from 'node:fs';
+import {dirname,resolve} from 'node:path';
 
 assert.equal(process.env.NODE_ENV,'test','R04 requires NODE_ENV=test');
 assert.equal(process.env.A00_R04_LOCAL_PG18,'YES','R04 requires explicit local opt-in');
@@ -111,11 +112,18 @@ try {
   '-c','CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS']);
 
  const root=process.cwd();
- // Local POS worktrees may intentionally share an existing node_modules via
- // a symlink outside the task checkout. Bind it READ-ONLY at its exact path.
- // Never rewrite the symlink or copy another agent's dependencies.
- const modules=realpathSync(root+'/node_modules');
- assert.ok(modules.startsWith('/data/pos/')&&modules.endsWith('/node_modules'),
+ // Worktrees may share a node_modules symlink chain. Mount the immediate
+ // link target's parent and the real target's parent READ-ONLY so Docker can
+ // resolve both hops without changing a protected symlink or copying modules.
+ const nodeModulesPath=root+'/node_modules';
+ const modules=realpathSync(nodeModulesPath);
+ const linkTarget=lstatSync(nodeModulesPath).isSymbolicLink()
+  ? readlinkSync(nodeModulesPath) : modules;
+ const linkPath=linkTarget.startsWith('/')?linkTarget:resolve(root,linkTarget);
+ assert.ok(linkPath.endsWith('/node_modules')&&modules.endsWith('/node_modules'),
+  'Refuse a non-node_modules dependency target');
+ const dependencyRoots=[...new Set([dirname(linkPath),dirname(modules)])];
+ assert.ok(dependencyRoots.every(p=>p.startsWith('/data/pos/')),
   'Refuse a dependency mount outside the authorized POS workspace');
  // This intentionally runs the unchanged *original* test with the same
  // localhost:55492 guard; host-namespace port 55492 is irrelevant.
@@ -124,7 +132,7 @@ try {
   '--label','ozzyl.qa='+nodeLabel,
   '--network','container:'+pgName,
   '--mount','type=bind,src='+root+',dst='+root+',readonly',
-  '--mount','type=bind,src='+modules+',dst='+modules+',readonly',
+  ...dependencyRoots.flatMap(p=>['--mount','type=bind,src='+p+',dst='+p+',readonly']),
   '--workdir',root,
   '--user',String(process.getuid?.()??1000)+':'+String(process.getgid?.()??1000),
   '-e','NODE_ENV=test',
