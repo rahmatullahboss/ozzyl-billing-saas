@@ -10,6 +10,7 @@ public class MainActivity extends BridgeActivity {
         registerPlugin(OzzylUsbPrinterPlugin.class);
         registerPlugin(OzzylSystemPrintPlugin.class);
         registerPlugin(OzzylNativeApiPlugin.class);
+        registerPlugin(OzzylGoogleAuthPlugin.class);
         registerPlugin(OzzylReportExportPlugin.class);
         registerPlugin(OzzylNativeMediaPlugin.class);
         registerPlugin(OzzylNativeScannerPlugin.class);

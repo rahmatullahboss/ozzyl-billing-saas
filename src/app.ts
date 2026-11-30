@@ -17,7 +17,6 @@ import { pool, scopedTx } from './db.js';
 import {resolveBillRecoveryEvidence} from './bill-recovery-policy.js';
 import {authControlClient,revokeAuthenticatedSession} from './auth-control-db.js';
 import { config } from './config.js';
-import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
 import {resolveSellingUnitCheckoutLinesTx,resolveSellingUnitBarcodeTx} from './selling-unit-checkout.js';
@@ -1895,6 +1894,24 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       return {date,count:totals.rows[0].count,totalMinor:reportMinor(totals.rows[0].total),bills:r.rows.map(formatInvoice)};
     },{isolation:'REPEATABLE READ',readOnly:true});
   });
+  // Own-bill history stays scoped to the authenticated cashier.
+  // Shop-wide finance totals remain restricted to owner-only /reports.
+  app.get('/api/shops/:shopId/my/bills',async(request)=>{
+    const {shopId}=idParams.parse(request.params);
+    const actor=await requireShop(request,shopId);
+    const {from,to,q}=z.object({
+      from:z.string(),to:z.string(),q:z.string().trim().regex(/^\d{1,18}$/).optional()
+    }).parse(request.query);
+    const range=dateWindow(from,to);
+    return scopedTx(shopId,async tx=>{
+      const result=await tx.query(
+        "SELECT id,invoice_no,status,total_minor,paid_minor,created_at FROM invoices WHERE shop_id=$1 AND cashier_user_id=$2 AND created_at >= $3 AND created_at < $4 AND ($5::text IS NULL OR lpad(invoice_no::text,greatest(length(invoice_no::text),6),'0') LIKE '%' || $5::text || '%') ORDER BY created_at DESC,id DESC LIMIT 151",
+        [shopId,actor.id,range.begin,range.endExclusive,q??null]
+      );
+      const truncated=result.rows.length>150;
+      return {from,to,truncated,bills:result.rows.slice(0,150).map(formatInvoice)};
+    },{isolation:'REPEATABLE READ',readOnly:true});
+  });
   app.get('/api/shops/:shopId/reports',async(request)=>{
     const {shopId}=idParams.parse(request.params);
     await requireShop(request,shopId,true);
@@ -2098,7 +2115,6 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerStorefrontCourierRoutes(app,{requireShop,requireActive});
   registerStorefrontDomainRoutes(app,{requireShop,requireActive});
   registerExpenseRoutes(app,{requireShop,requireActive});
-  registerDocumentAIRoutes(app,{requireShop,requireActive});
   // In a shop pilot the compiled React app and API share one HTTPS origin.
   if(config.production || process.env.SERVE_WEB==='true'){
     await app.register(fastifyStatic,{root:resolve(process.cwd(),'dist/web'),prefix:'/'});

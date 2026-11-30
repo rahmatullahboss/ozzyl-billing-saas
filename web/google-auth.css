@@ -2,6 +2,9 @@
 .google-auth-divider{display:flex;align-items:center;gap:10px;color:#81969b;font-size:12px}
 .google-auth-divider:before,.google-auth-divider:after{content:'';height:1px;flex:1;background:#dbe7e6}
 .google-auth-slot{width:100%;min-height:41px;display:flex;justify-content:center}
+.google-auth-native-button{display:flex;justify-content:center;align-items:center;width:100%;min-height:48px;padding:10px 16px;background:#fff;border:1px solid #bacdd0;border-radius:12px;color:#17434b;font:inherit;font-size:15px;font-weight:700;cursor:pointer}
+.google-auth-native-button:disabled{opacity:.65;cursor:wait}
+.google-auth-native-button:focus-visible{outline:3px solid #2d9b91;outline-offset:2px}
 .google-auth-loading,.google-auth-error{font-size:11px;line-height:1.6;color:#779297;text-align:center;margin:0}
 .google-auth-error{color:#ac6258}
 .google-signup-confirmation{display:flex;align-items:flex-start;gap:11px;padding:14px 15px;margin:14px 0 18px;border:1px solid #a9dfc4;background:#effbf3;border-radius:12px;color:#14744e;box-shadow:0 2px 10px rgba(18,115,77,.05)}

@@ -124,6 +124,7 @@ type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string;catalogSavedCount?:number};
 type ReceiptData=Bill&{customerId?:string|null;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode;originalBatches?:import('../shared/pharmacy-invoice-print.js').OriginalInvoiceBatch[]}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
+type MyBillHistory={from:string;to:string;truncated:boolean;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
 type Row={id:string;description:string;quantity:string;price:string;productId?:string;
   saveToCatalog?:boolean;sellingUnitId?:string;sellingUnitRevision?:number;
@@ -215,6 +216,14 @@ function App(){
 
   const [bluetoothPrinter,setBluetoothPrinter]=useState<PrinterConnection|null>(null);
   const [today,setToday]=useState<Today|null>(null);
+  const [showMyHistory,setShowMyHistory]=useState(false);
+  const [myHistory,setMyHistory]=useState<MyBillHistory|null>(null);
+  const [historyFrom,setHistoryFrom]=useState(dayOffset(29));
+  const [historyTo,setHistoryTo]=useState(day());
+  const [historyNumber,setHistoryNumber]=useState('');
+  const [historyLoading,setHistoryLoading]=useState(false);
+  const [historyError,setHistoryError]=useState('');
+  const historyRequest=useRef(0);
   const [report,setReport]=useState<Report|null>(null);
   const [reportLoading,setReportLoading]=useState(false);
   const reportRequest=useRef(0);
@@ -462,6 +471,43 @@ function App(){
       wholesaleAuthorized:shop.role==='OWNER'
     })));
   }catch(e){setError((e as Error).message);}}
+  useEffect(()=>{
+    historyRequest.current++;
+    setMyHistory(null);
+    setHistoryError('');
+    setShowMyHistory(false);
+  },[shop?.id,session?.user.id]);
+  async function refreshMyHistory(start=historyFrom,end=historyTo,number=historyNumber){
+    if(!shop)return;
+    const requestId=++historyRequest.current;
+    setHistoryLoading(true);
+    setHistoryError('');
+    setMyHistory(null);
+    if(!/^\d{4}-\d{2}-\d{2}$/.test(start)||!/^\d{4}-\d{2}-\d{2}$/.test(end)||start>end){
+      setHistoryError(language==='bn'?'সঠিক তারিখ নির্বাচন করুন।':'Select a valid date range.');
+      setHistoryLoading(false);
+      return;
+    }
+    if(number && !/^\d{1,18}$/.test(number)){
+      setHistoryError(language==='bn'?'বিল নম্বরে শুধু সংখ্যা লিখুন।':'Enter digits only for invoice number.');
+      setHistoryLoading(false);
+      return;
+    }
+    try{
+      const query='?from='+encodeURIComponent(start)+'&to='+encodeURIComponent(end)+(number?'&q='+encodeURIComponent(number):'');
+      const result=await api<MyBillHistory>('/shops/'+shop.id+'/my/bills'+query);
+      if(requestId===historyRequest.current)setMyHistory(result);
+    }catch(e){
+      if(requestId===historyRequest.current)setHistoryError((e as Error).message);
+    }finally{
+      if(requestId===historyRequest.current)setHistoryLoading(false);
+    }
+  }
+  function quickMyHistory(days:number){
+    const start=dayOffset(days-1),end=day();
+    setHistoryFrom(start);setHistoryTo(end);
+    void refreshMyHistory(start,end);
+  }
   async function refreshReport(start=from,end=to){
     if(!shop)return;
     const requestId=++reportRequest.current;
@@ -1455,8 +1501,29 @@ function App(){
         {view==='billing'&&holdMode==='LOCAL'&&<p className="tool-muted" role="status">Hold আপাতত শুধু এই ডিভাইসে থাকে; G12 সার্ভার মোড এখনো চালু হয়নি।</p>}
         {view==='billing'&&holdMode==='ERROR'&&<button type="button" className="secondary" onClick={()=>void refreshRemoteHolds(shop.id)}>Hold সার্ভার পুনরায় যাচাই</button>}
         {view==='instant-print'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><InstantPrintWorkspace key={shop.id} shopId={shop.id} shopName={shop.name}/></React.Suspense>}
-        {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>api<Today>('/shops/'+shop.id+'/my/today').then(setToday)}>{t('common.refresh')}</button></div>
-          <div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
+        {view==='today'&&<><div className="heading"><div><div className="eyebrow">{t('app.myActivity')}</div><h1>{showMyHistory?(language==='bn'?'আমার বিল হিস্ট্রি':'My bill history'):t('app.myActivity')}</h1><p>{t('app.myOnly')}</p></div><button className="secondary" onClick={()=>{if(showMyHistory)void refreshMyHistory();else api<Today>('/shops/'+shop.id+'/my/today').then(setToday).catch(e=>setError(e.message));}}>{t('common.refresh')}</button></div>
+          <div className="insight-shortcuts" aria-label={language==='bn'?'বিলের সময় নির্বাচন':'Choose bill period'}>
+            <button type="button" aria-pressed={!showMyHistory} onClick={()=>setShowMyHistory(false)}>{language==='bn'?'আজকের বিল':'Today'}</button>
+            <button type="button" aria-pressed={showMyHistory} onClick={()=>{setShowMyHistory(true);void refreshMyHistory();}}>{language==='bn'?'পুরোনো বিল':'Previous bills'}</button>
+            {owner&&<button type="button" onClick={()=>setView('reports')}>{language==='bn'?'দোকানের সব বিল':'All shop bills'}</button>}
+          </div>
+          {showMyHistory?<>
+            <div className="filters" role="search">
+              <label>{t('app.from')}<input aria-label={t('app.from')} type="date" value={historyFrom} onChange={e=>setHistoryFrom(e.target.value)}/></label>
+              <label>{t('app.to')}<input aria-label={t('app.to')} type="date" value={historyTo} onChange={e=>setHistoryTo(e.target.value)}/></label>
+              <label>{language==='bn'?'বিল নম্বর':'Invoice number'}<input aria-label={language==='bn'?'বিল নম্বর':'Invoice number'} inputMode="numeric" placeholder={language==='bn'?'শুধু সংখ্যা':'Digits only'} maxLength={18} value={historyNumber} onChange={e=>setHistoryNumber(e.target.value.trim())}/></label>
+              <button className="primary" type="button" disabled={historyLoading} onClick={()=>void refreshMyHistory()}>{language==='bn'?'খুঁজুন':'Search'}</button>
+            </div>
+            <div className="insight-shortcuts">
+              <button type="button" onClick={()=>quickMyHistory(7)}>{t('app.last7')}</button>
+              <button type="button" onClick={()=>quickMyHistory(30)}>{t('app.last30')}</button>
+              <button type="button" onClick={()=>quickMyHistory(90)}>{language==='bn'?'গত ৯০ দিন':'Last 90 days'}</button>
+            </div>
+            {historyError&&<p className="alert error" role="alert">{historyError}</p>}
+            {historyLoading&&<p role="status">{t('common.loading')}</p>}
+            {!historyLoading&&myHistory&&<><p className="tool-muted" role="status">{language==='bn'?'পাওয়া বিল: ':'Bills found: '}{myHistory.bills.length}</p><BillTable bills={myHistory.bills} open={openBill}/>{myHistory.truncated&&<p className="tool-muted">{language==='bn'?'প্রথম ১৫০টি বিল দেখানো হয়েছে। আরও বিলের জন্য তারিখ কমিয়ে খুঁজুন।':'Showing 150 bills. Narrow the date range to find older invoices.'}</p>}</>}
+          </>:<><div className="metrics"><Stat title={t('app.myBills')} value={String(today?.count??'—')}/><Stat title={t('app.mySales')} value={today?formatBDT(today.totalMinor):'—'}/></div><BillTable bills={today?.bills||[]} open={openBill}/></>}
+        </>}
         {view==='reports'&&owner&&<><div className="heading"><div><div className="eyebrow">{t('common.owner')}</div><h1>{t('app.shopReports')}</h1><p>{t('app.salesNotProfit')}</p></div></div>
           {import.meta.env.VITE_G13_RECONCILIATION_ENABLED==='1'&&<>
             <button type="button" className="secondary" aria-expanded={reconciliationExpanded}
