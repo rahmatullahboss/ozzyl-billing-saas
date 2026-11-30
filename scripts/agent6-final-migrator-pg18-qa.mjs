@@ -390,6 +390,19 @@ try{
     console.log('A00_NUMBERED_232_ONE_SIDED_SERIAL_CUSTODY_PASS');
    }
 
+   if(business232&&process.env.A00_232_ORIGINAL_CASH_QA==='YES'){
+    assert.equal(process.env.A00_PG248_FINANCE_COMPAT_QA,'YES');
+    const tracked=run(process.execPath,['--import','tsx','scripts/agent3-original-cash-correction-pg18-qa.ts'],{
+     cwd:root,env:{...env,AGENT3_CASH_CORRECTION_DISPOSABLE_QA:'YES'},timeout:180000,maxBuffer:8*1024*1024});
+    assert.match(tracked,/A00_232_ORIGINAL_TRACKED_CASH_CORRECTION_PASS/);
+    console.log('A00_232_ORIGINAL_TRACKED_CASH_CORRECTION_PASS');
+    const immediate=run(process.execPath,['--import','tsx','scripts/agent3-immediate-cash-method-pg18-qa.ts'],{
+     cwd:root,env:{...env,AGENT3_IMMEDIATE_DISPOSABLE_QA:'YES'},timeout:180000,maxBuffer:8*1024*1024});
+    assert.match(immediate,/A00_232_ORIGINAL_IMMEDIATE_CASH_METHOD_PASS/);
+    console.log('A00_232_ORIGINAL_IMMEDIATE_CASH_METHOD_PASS');
+    assert.deepEqual(await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename'),before);
+   }
+
    if(business232&&process.env.A00_PG248_HISTORICAL_RECEIPT_QA==='YES'){
     assert.equal(process.env.A00_PG248_FINANCE_COMPAT_QA,'YES');
     const receipt=run(process.execPath,['--import','tsx','--test','--test-reporter=tap','tests/android-historical-receipt-pg18.test.ts'],{

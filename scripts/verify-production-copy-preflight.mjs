@@ -4,7 +4,8 @@
 // Absolutely no query or migration is sent to the live PostgreSQL service.
 import {randomBytes,createDecipheriv,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
-import {readFile,lstat} from 'node:fs/promises';
+import {readFile,lstat,rm} from 'node:fs/promises';
+import assert from 'node:assert/strict';
 import {createServer} from 'node:net';
 import {resolve,dirname,isAbsolute,sep} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -14,12 +15,17 @@ import {verifyRestoredFinanceIntegrity} from './verify-finance-integrity.mjs';
 import {restrictedRestoreRoleBootstrapSql,verifyRestrictedRestoreRoleEvidence} from './cp88-restored-role-bootstrap.mjs';
 import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs';
 import {verifyRestoredArchiveMigrationPrefix} from './cp88-archive-migration-prefix.mjs';
+import {loadCP88Review232Plan,stageCP88Review232} from './cp88-review232-plan.mjs';
+import {restoreMediaArchive} from './cp88-media-restore-evidence.mjs';
 import {
   archiveSnapshotInfo,expectedManifestFiles,expectedMigrationChecksum,
   verifyMigrationLedger,assertMigrationCommandResults
 } from './cp87-backup-evidence.mjs';
 
+if(process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production')throw Error('Local non-CI restore exercise only');
 if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')throw Error('Production backup project guard failed');
+const review232=process.env.CP88_REVIEW_232_QA==='YES';
+const recoveryStarted=Date.now();
 const base=resolve(process.env.BILLING_BACKUP_DIR||'backups/production');
 const fileArg=process.argv[2];
 if(!fileArg)throw Error('Pass one local encrypted .pgc.gcm production backup');
@@ -39,12 +45,24 @@ if(dump.length<700)throw Error('Too-small decrypted PostgreSQL dump');
 rawKey.fill(0);
 const candidateRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const archiveInfo=archiveSnapshotInfo(filename);
-const candidateFiles=expectedManifestFiles(
+const plan=review232?loadCP88Review232Plan():null;
+const candidateFiles=plan?plan.files:expectedManifestFiles(
   await readFile(resolve(candidateRoot,'src/migration-manifest.ts'),'utf8'));
-const candidateChecksums=await Promise.all(candidateFiles.map(async name=>
-  expectedMigrationChecksum(
-    await readFile(resolve(candidateRoot,'sql',name),'utf8'))
-));
+const candidateChecksums=plan?plan.checksums:await Promise.all(candidateFiles.map(async name=>
+  expectedMigrationChecksum(await readFile(resolve(candidateRoot,'sql',name),'utf8'))));
+const historicalFiles=review232?candidateFiles.slice(0,72):candidateFiles;
+const historicalChecksums=review232?candidateChecksums.slice(0,72):candidateChecksums;
+assertDealerRecoveryLineage(historicalFiles);
+if(review232){
+ assert.equal(process.env.CP88_R2_QA_READONLY,'YES');
+ assert.equal(process.env.NODE_ENV,'test');
+ assert.match(process.env.CP88_EXPECTED_SHA??'',/^[a-f0-9]{40}$/);
+ assert.equal(spawnSync('git',['rev-parse','HEAD'],{cwd:candidateRoot,encoding:'utf8'}).stdout.trim(),process.env.CP88_EXPECTED_SHA);
+ const state=spawnSync('git',['status','--porcelain'],{cwd:candidateRoot,encoding:'utf8'});
+ assert.equal(state.status,0);assert.equal(state.stdout.trim(),'');
+ assert.match(base,/^\/tmp\/ozzyl-cp88-join-[^/]+$/);
+ assert.equal(process.env.CP88_RESTORED_MEDIA_CIPHER,resolve(base,'private-media.mb1.gcm'));
+}
 const container='ozzyl-prodcopy-preflight-'+randomBytes(6).toString('hex');
 const pwOwner=randomBytes(30).toString('base64url');
 const pwApp=randomBytes(30).toString('base64url');
@@ -97,10 +115,11 @@ const optional={
   purchaseOrders:"SELECT count(*)::text||':'||coalesce(sum(total_minor),0)::text||':'||md5(coalesce(string_agg(id::text||':'||status||':'||total_minor::text,'|' ORDER BY id),'')) AS value FROM purchase_orders",
   purchaseOrderLines:"SELECT count(*)::text||':'||coalesce(sum(ordered_base_units),0)::text||':'||coalesce(sum(line_total_minor),0)::text AS value FROM purchase_order_lines"
 };
-let started=false,client;
+let started=false,client,staged;
+let reviewReceipt={};
 try{
   execute('docker',['run','--rm','-d','--name',container,
-    '--security-opt=no-new-privileges',
+    '--security-opt=no-new-privileges','--label','ozzyl.qa=cp88-owned-restore',
     '-p','127.0.0.1:'+port+':5432','-e','POSTGRES_DB=ozzyl_billing',
     '-e','POSTGRES_USER=ozzyl_owner','-e','POSTGRES_PASSWORD='+pwOwner,
     'postgres:18'],undefined,undefined,35000);
@@ -131,9 +150,9 @@ try{
   // Checked against actual restored DB: role attributes and membership must
   // exactly match the restricted, immutable source; no privilege escalation.
   const restoredGroups=await verifyRestrictedRestoreRoleEvidence(client);
-  async function fingerprint(){
+  async function fingerprint(dbClient=client){
     const result={};
-    for(const [name,sql] of Object.entries(financial))result[name]=String((await client.query(sql)).rows[0].value);
+    for(const [name,sql] of Object.entries(financial))result[name]=String((await dbClient.query(sql)).rows[0].value);
     for(const [name,sql] of Object.entries(optional)){
       const table=name==='expenses'?'expenses':name==='refunds'?'refund_records':
         name==='taxSnapshots'?'invoice_tax_snapshots':name==='categories'?'catalog_categories':
@@ -141,15 +160,15 @@ try{
         name==='customers'?'customers':name==='handovers'?'invoice_handovers':
         name==='suppliers'?'retail_suppliers':name==='purchaseOrders'?'purchase_orders':
         name==='purchaseOrderLines'?'purchase_order_lines':'invoice_handover_lines';
-      if((await client.query('SELECT to_regclass($1) AS value',[table])).rows[0].value)
-        result[name]=String((await client.query(sql)).rows[0].value);
+      if((await dbClient.query('SELECT to_regclass($1) AS value',[table])).rows[0].value)
+        result[name]=String((await dbClient.query(sql)).rows[0].value);
     }
     return result;
   }
   // CP88: independently restored DB metadata, not the running production DB.
   // Only a canonical aggregate digest is emitted, never private object names.
-  async function mediaReferenceDigest(){
-    const rows=(await client.query(
+  async function mediaReferenceDigest(dbClient=client){
+    const rows=(await dbClient.query(
       'SELECT object_key,content_sha256,byte_size FROM product_media ORDER BY object_key'
     )).rows;
     const records=rows.map(r=>[r.object_key,r.content_sha256,Number(r.byte_size)]);
@@ -165,12 +184,15 @@ try{
   const archiveLedger=(await client.query(
     'SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
   const preUpgradeArchive=verifyRestoredArchiveMigrationPrefix(
-    archiveLedger,candidateFiles,candidateChecksums);
+    archiveLedger,historicalFiles,historicalChecksums);
+  if(review232)assert.equal(preUpgradeArchive.preUpgradeArchiveLedgerEntries,72,'Exact original production archive required');
   const mediaBefore=await mediaReferenceDigest();
   const before=await fingerprint();
   const migrationRuns=[];
+  if(review232)staged=stageCP88Review232(plan);
   for(let n=0;n<2;n++){
-    const raw=execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
+    const raw=review232?execute(process.execPath,['--import','tsx',resolve(staged.runtime,'src/migrate.ts')],undefined,qaEnv,420000):
+      execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
     const last=raw.split(/\r?\n/).filter(Boolean).at(-1);
     try{migrationRuns.push(JSON.parse(last));}
     catch{throw Error('CP88 restored migration emitted no canonical JSON receipt');}
@@ -225,7 +247,7 @@ try{
   // Preserve the entire 040–069 source lineage, not a retired 054 count.
   // Actual archive SHA256 prefix and candidate replay remain independently
   // checked by verifyMigrationLedger() above; this is only the source scope.
-  const dealerSqlFiles=assertDealerRecoveryLineage(candidateFiles);
+  const dealerSqlFiles=assertDealerRecoveryLineage(historicalFiles);
   const dealerSql=await Promise.all(dealerSqlFiles.map(name=>
     readFile(resolve(candidateRoot,'sql',name),'utf8')));
   const dealerNames=[...new Set(dealerSql.flatMap(sql=>
@@ -316,6 +338,45 @@ try{
   // Validate full money/stock handover invariants on a single read-only
   // snapshot of the actual restored dataset, before synthetic RLS probes.
   const financeIntegrity=await verifyRestoredFinanceIntegrity(client);
+  if(review232){
+    // Media bytes are restored once into the same private exercise root, then
+    // resolved via the genuine authenticated Fastify image and receipt routes.
+    const mediaKey=Buffer.from(process.env.BILLING_BACKUP_KEY_B64??'','base64');
+    let restoredMedia;
+    try{
+      restoredMedia=await restoreMediaArchive({ciphertext:await readFile(process.env.CP88_RESTORED_MEDIA_CIPHER),
+        backupKey:mediaKey,destination:resolve(base,'verified-restored-media'),
+        expectedCount:mediaBefore.count,expectedDigest:mediaBefore.hash});
+    }finally{mediaKey.fill(0);}
+    const smokeRaw=execute(process.execPath,['--import','tsx','scripts/cp88-restored-fastify-smoke.ts'],undefined,{
+      ...qaEnv,CP88_REVIEW_232_QA:'YES',CP88_R2_QA_READONLY:'YES',CP88_DISPOSABLE_CONTAINER:container,
+      OZZYL_MEDIA_STORAGE:'local',OZZYL_MEDIA_DIR:resolve(base,'verified-restored-media')
+    },180000);
+    const smoke=JSON.parse(smokeRaw.split(/\r?\n/).filter(Boolean).at(-1));
+    assert.equal(smoke.status,'CP88_AUTHENTICATED_RESTORED_FASTIFY_PASS');
+    assert.equal(smoke.originalReceiptReadback,true);
+    assert.equal(smoke.privateMediaReferencesResolved,mediaBefore.count);
+    const candidateRecoverySeconds=Math.ceil((Date.now()-recoveryStarted)/1000);
+    // Isolated data failback: restore the original encrypted dump again into
+    // a fresh DB on this owned disposable instance, never downgrade production.
+    const failbackStarted=Date.now(),failbackDb='ozzyl_cp88_failback_'+randomBytes(8).toString('hex');
+    await client.query('CREATE DATABASE "'+failbackDb+'"');
+    execute('docker',['exec','-i',container,'pg_restore','-U','ozzyl_owner','-d',failbackDb,
+      '--no-owner','--exit-on-error'],dump,undefined,180000);
+    const failbackUrl=new URL(qaEnv.DATABASE_OWNER_URL);failbackUrl.pathname='/'+failbackDb;
+    const failback=new pg.Client({connectionString:failbackUrl.toString()});
+    await failback.connect();
+    try{
+      const restoredLedger=(await failback.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+      assert.deepEqual(restoredLedger,archiveLedger,'Original failback ledger changed');
+      assert.deepEqual(await fingerprint(failback),before,'Original failback financial/stock fingerprint changed');
+      assert.deepEqual(await mediaReferenceDigest(failback),mediaBefore,'Original failback media metadata changed');
+      assert.equal((await failback.query("SELECT current_setting('server_version_num')::int AS n")).rows[0].n>=180000,true);
+    }finally{await failback.end();}
+    reviewReceipt={reviewOnly232:true,authenticatedRestoredFastify:true,restoredMedia,
+      isolatedArchiveFailback:true,candidateRecoverySeconds,isolatedFailbackSeconds:Math.ceil((Date.now()-failbackStarted)/1000),
+      productionFailbackCertified:false};
+  }
   // Synthetic second tenant exists only inside this disposable restored DB.
   // Original fingerprints were already compared, and the container is destroyed.
   const evidence=await client.query('SELECT shop_id,cashier_user_id,id FROM invoices LIMIT 1');
@@ -356,7 +417,7 @@ try{
   if(!balanced.rows[0].value)throw Error('Production-copy expense balance mismatch');
   console.log(JSON.stringify({
     status:'PASS',source:'local encrypted production backup, restored copy only',
-    ...archiveInfo,...preUpgradeArchive,...migrationReplay,...migrationIntegrity,
+    ...archiveInfo,...preUpgradeArchive,...migrationReplay,...migrationIntegrity,...reviewReceipt,
     originalSourceBackupFreshnessProven:false,
     productionGo:false,
     migrationAttempts:2,retainedBaselineMetrics:Object.keys(before).length,
@@ -380,5 +441,12 @@ try{
 }finally{
   if(client)await client.end().catch(()=>undefined);
   dump.fill(0);
-  if(started)try{execute('docker',['rm','-f',container]);}catch(error){console.error('Temporary container cleanup required:',String(error));}
+  if(staged)await rm(staged.stage,{recursive:true,force:true});
+  if(started){
+    const owned=execute('docker',['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',container]);
+    if(owned!=='cp88-owned-restore')throw Error('Disposable CP88 container ownership mismatch');
+    execute('docker',['rm','-f',container]);
+    const remaining=execute('docker',['ps','-a','--filter','name='+container,'--format','{{.Names}}']);
+    if(remaining.split('\n').includes(container))throw Error('Disposable CP88 container cleanup not verified');
+  }
 }

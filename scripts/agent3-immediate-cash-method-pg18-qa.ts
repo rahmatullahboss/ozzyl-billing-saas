@@ -6,6 +6,9 @@ for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST',
  if(process.env[k])throw Error('EXISTING_DATABASE_DENIED_'+k);
 if(process.env.NODE_ENV==='production'||process.env.AGENT3_IMMEDIATE_DISPOSABLE_QA!=='YES'||
  !/^55\d{3}$/.test(process.env.G16_QA_PORT??''))throw Error('DISPOSABLE_PG18_ONLY');
+const review232=process.env.A00_232_ORIGINAL_CASH_QA==='YES';
+if(review232)assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+const expectedLedger=review232?232:87;
 const target='127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa';
 const admin=new pg.Client({connectionString:'postgres://postgres@'+target});
 const [shop,foreignShop,owner,cashier,foreignOwner,branch]=Array.from({length:6},()=>randomUUID());
@@ -16,7 +19,12 @@ let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|null=nul
 try{
  await admin.connect();
  const schema=(await admin.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS pg,(SELECT count(*)::int FROM schema_migrations) AS migrations,to_regprocedure('public.g16_post_original_cash_payment_adjustment(uuid,uuid,uuid,uuid,uuid,text,bigint,text,uuid,bigint,boolean)') IS NOT NULL AS ready")).rows[0];
- assert.deepEqual([schema.db,Math.floor(schema.pg/10000),schema.migrations,schema.ready],['g16qa',18,87,true]);
+ assert.deepEqual([schema.db,Math.floor(schema.pg/10000),schema.migrations,schema.ready],['g16qa',18,expectedLedger,true]);
+  if(review232){
+   const names=['213_agent6_forward_agent3_original_cash_payment_reclassification.sql','214_agent6_forward_agent3_immediate_cash_method_successor.sql'];
+   const ledger=(await admin.query("SELECT filename FROM schema_migrations WHERE filename=ANY($1::text[]) ORDER BY filename",[names])).rows.map(r=>r.filename);
+   assert.deepEqual(ledger,names);
+  }
  for(const [id,token] of [[owner,ownerToken],[cashier,cashierToken],[foreignOwner,randomUUID()+randomUUID()]]){
   await admin.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Retail Cash QA','qa',now())",[id,id+'@example.invalid']);
   await admin.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '2 days')",[createHash('sha256').update(token).digest('hex'),id]);
@@ -226,8 +234,9 @@ try{
   assert.equal(operating.recordedOperatingResultMinor,null);
   console.log('PASS original physical sale/refund WAC 80/80, asset 400 restored; missing synthetic historical sale lines keep audited P/L UNKNOWN');
   console.log('PASS genuine mixed CASH/BANK original checkout, recorded refund, exact physical payout, owner/replay/shift close, no fake bank settlement');
- assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,87);
- console.log('PASS PG18 immediate CASH_SALE -> MANUAL_MOBILE, MANUAL_BANK -> CASH_SALE; original 87 ledger unchanged');
+ assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,expectedLedger);
+ console.log('PASS PG18 immediate CASH_SALE -> MANUAL_MOBILE, MANUAL_BANK -> CASH_SALE ; '+expectedLedger+' ledger unchanged');
+  if(review232)console.log('A00_232_ORIGINAL_IMMEDIATE_CASH_METHOD_PASS');
  console.log('PASS owner/open shift/count proof, noncash original net, replay, duplicate, cashier denial, invalid count, amount-only fail-closed');
  console.log('PASS signed original source/drawer; recorded-only first refund and explicit physical CASH payout on second, no provider settlement fiction');
 }finally{

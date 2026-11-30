@@ -21,6 +21,8 @@ import {archiveSnapshotInfo,expectedManifestFiles} from './cp87-backup-evidence.
 import {assertJoinedRestoredDbReceipt} from './cp88-restored-receipt-policy.mjs';
 import {restoreMediaArchive} from './cp88-media-restore-evidence.mjs';
 import {selectCP88PairedR2Receipt} from './cp88-paired-archive-receipt.mjs';
+import {loadCP88Review232Plan} from './cp88-review232-plan.mjs';
+import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const logFile='/data/pos/ozzyl-billing-production/logs/offsite-backup.log';
@@ -46,8 +48,11 @@ if(run('git',['rev-parse','HEAD'])!==expected||
   throw Error('CP88 source not exact clean tested SHA');
 // The exact clean Git SHA is the source of expected migration names/counts.
 // Never infer a post-upgrade ledger from the backup log's historic count.
-const candidateFiles=expectedManifestFiles(
+const review232=process.env.CP88_REVIEW_232_QA==='YES';
+const candidateFiles=review232?loadCP88Review232Plan().files:expectedManifestFiles(
   await readFile(join(root,'src/migration-manifest.ts'),'utf8'));
+// Fail before protected R2 access if the old 72-only recovery mode does not match.
+assertDealerRecoveryLineage(review232?candidateFiles.slice(0,72):candidateFiles);
 async function requireRealPrivate(path,maxBytes){
   const m=await lstat(path);
   if(!m.isFile()||m.isSymbolicLink()||
@@ -79,6 +84,7 @@ if(!backup||!backup.sourceBackupWithin48Hours||
 // Cloudflare management API listing credential unnecessary.
 const pair=selectCP88PairedR2Receipt(logBody,backup);
 let dir;
+const exerciseStarted=Date.now();
 try{
   dir=await mkdtemp(join(tmpdir(),'ozzyl-cp88-join-'));
   const dbFile=join(dir,backup.name);
@@ -95,8 +101,9 @@ try{
     throw Error('CP88 paired R2 ciphertext digest mismatch');
   const dbResult=run(process.execPath,[
     'scripts/verify-production-copy-preflight.mjs',dbFile
-  ],{timeout:120000,label:'isolated PostgreSQL restore',env:{
-    ...process.env,NODE_ENV:'test',BILLING_BACKUP_DIR:dir
+  ],{timeout:review232?1800000:120000,label:'isolated PostgreSQL restore',env:{
+    ...process.env,NODE_ENV:'test',BILLING_BACKUP_DIR:dir,
+    ...(review232?{CP88_RESTORED_MEDIA_CIPHER:mediaFile}: {})
   }});
   let db;
   try{db=JSON.parse(dbResult.split(/\r?\n/).filter(Boolean).at(-1));}
@@ -104,21 +111,33 @@ try{
   // Independent receipt authority: actual restored archive's historical
   // checksum prefix + source-derived post-upgrade count and replay. Abort
   // before even reading/decrypting private media if this evidence is invalid.
-  const dbReceipt=assertJoinedRestoredDbReceipt(db,backup,candidateFiles);
+  const dbReceipt=review232?assertJoinedRestoredDbReceipt(db,backup,candidateFiles,{review232:true}):
+    assertJoinedRestoredDbReceipt(db,backup,candidateFiles);
   const cipher=await readFile(mediaFile);
   if(cipher.length>128*1024*1024+4*1024*1024)
     throw Error('CP88 encrypted media archive exceeds safe size');
-  const media=await restoreMediaArchive({
+  const media=review232?db.restoredMedia:await restoreMediaArchive({
     ciphertext:cipher,
     backupKey:masterKey,
     destination:join(dir,'verified-restored-media'),
     expectedCount:db.productMediaReferenceCount,
     expectedDigest:db.productMediaReferenceSha256
   });
-  if(media.mediaObjectsRestored!==backup.logObjects)
-    throw Error('CP88 media restore count conflicts with R2 backup log');
+  if(media.mediaObjectsRestored!==backup.logObjects||
+     media.productMediaReferenceSha256!==db.productMediaReferenceSha256||
+     media.archiveEncryptedSha256!==pair.mediaCipherSha256||
+     media.independentWebpDiskRestore!==true)
+    throw Error('CP88 restored media evidence conflicts with paired archive and database');
   console.log(JSON.stringify({
-    status:'CP88_INDEPENDENT_DB_MEDIA_R2_RESTORE_PASS',
+    status:review232?'CP88_REVIEW232_JOINED_RESTORE_EXERCISE_PASS':'CP88_INDEPENDENT_DB_MEDIA_R2_RESTORE_PASS',
+    reviewOnly232:review232,
+    ...(review232?{authenticatedRestoredFastify:db.authenticatedRestoredFastify,
+      isolatedArchiveFailback:db.isolatedArchiveFailback,
+      backupAgeAtExerciseStartSeconds:Math.max(0,Math.round((exerciseStarted-Date.parse(backup.archiveSnapshotUtc))/1000)),
+      joinedExerciseElapsedSeconds:Math.round((Date.now()-exerciseStarted)/1000),
+      candidateRecoverySeconds:db.candidateRecoverySeconds,
+      isolatedFailbackSeconds:db.isolatedFailbackSeconds,
+      productionFailbackCertified:false}:{}),
     verifiedCodeSha:expected,
     databaseArchiveUtc:backup.archiveSnapshotUtc,
     mediaArchiveUtc:pair.mediaArchiveUtc,

@@ -9,6 +9,9 @@ for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_
  if(process.env[name])throw Error('LIVE_OR_EXISTING_TARGET_DENIED '+name);
 if(process.env.NODE_ENV==='production'||process.env.AGENT3_CASH_CORRECTION_DISPOSABLE_QA!=='YES'||
  !/^55\d{3}$/.test(process.env.G16_QA_PORT??''))throw Error('DISPOSABLE_PG18_ONLY');
+const review232=process.env.A00_232_ORIGINAL_CASH_QA==='YES';
+if(review232)assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
+const expectedLedger=review232?232:87;
 const target='127.0.0.1:'+process.env.G16_QA_PORT+'/g16qa';
 const admin=new pg.Client({connectionString:'postgres://postgres@'+target});
 const [shop,foreignShop,owner,cashier,foreignOwner,branch]=Array.from({length:6},()=>randomUUID());
@@ -20,7 +23,12 @@ try{
  const q=(await admin.query(`SELECT current_database() db,current_setting('server_version_num')::int pg,
  (SELECT count(*)::int FROM schema_migrations) migration,
  to_regprocedure('public.g16_post_original_cash_payment_adjustment(uuid,uuid,uuid,uuid,uuid,text,bigint,text,uuid,bigint,boolean)') IS NOT NULL AS ready`)).rows[0];
- assert.deepEqual([q.db,Math.floor(q.pg/10000),q.migration,q.ready],['g16qa',18,87,true]);
+ assert.deepEqual([q.db,Math.floor(q.pg/10000),q.migration,q.ready],['g16qa',18,expectedLedger,true]);
+  if(review232){
+   const names=['213_agent6_forward_agent3_original_cash_payment_reclassification.sql','214_agent6_forward_agent3_immediate_cash_method_successor.sql'];
+   const ledger=(await admin.query("SELECT filename FROM schema_migrations WHERE filename=ANY($1::text[]) ORDER BY filename",[names])).rows.map(r=>r.filename);
+   assert.deepEqual(ledger,names);
+  }
  const role=(await admin.query(`SELECT pg_get_userbyid(p.proowner) owner,p.prosecdef definer FROM pg_proc p
  WHERE p.oid=to_regprocedure('public.g16_post_original_cash_payment_adjustment(uuid,uuid,uuid,uuid,uuid,text,bigint,text,uuid,bigint,boolean)')`)).rows[0];
  assert.deepEqual(role,{owner:'ozzyl_g16_correction_writer',definer:true});
@@ -178,8 +186,9 @@ try{
  const afterClose=await review(original,10);
  assert.equal((await post(original.invoice,afterClose,'230')).statusCode,409);
  console.log('PASS rollback, immutable CLOSED shift, cash drawer counted close, no hidden collection adjustment');
- assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,87);
- console.log('PASS PG18 original CASH correction + CASH/Manual reclassification; 87 historical migrations unchanged, 111th SQL QA only');
+ assert.equal((await admin.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,expectedLedger);
+ console.log('PASS PG18 original CASH correction + CASH/Manual reclassification ; '+expectedLedger+' ledger unchanged');
+  if(review232)console.log('A00_232_ORIGINAL_TRACKED_CASH_CORRECTION_PASS');
 }finally{
  await app?.close().catch(()=>undefined);
  await admin.end().catch(()=>undefined);
