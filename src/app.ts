@@ -17,6 +17,7 @@ import { pool, scopedTx } from './db.js';
 import {resolveBillRecoveryEvidence} from './bill-recovery-policy.js';
 import {authControlClient,revokeAuthenticatedSession} from './auth-control-db.js';
 import { config } from './config.js';
+import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
 import {resolveSellingUnitCheckoutLinesTx,resolveSellingUnitBarcodeTx} from './selling-unit-checkout.js';
@@ -2115,6 +2116,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerStorefrontCourierRoutes(app,{requireShop,requireActive});
   registerStorefrontDomainRoutes(app,{requireShop,requireActive});
   registerExpenseRoutes(app,{requireShop,requireActive});
+  registerDocumentAIRoutes(app,{requireShop,requireActive});
   // In a shop pilot the compiled React app and API share one HTTPS origin.
   if(config.production || process.env.SERVE_WEB==='true'){
     await app.register(fastifyStatic,{root:resolve(process.cwd(),'dist/web'),prefix:'/'});
