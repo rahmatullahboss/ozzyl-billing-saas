@@ -12,7 +12,7 @@ import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.A00_G16_231_SEALED_TRANSFER_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[k],'External PostgreSQL target prohibited: '+k);
 const root=resolve(new URL('..',import.meta.url).pathname);

@@ -10,7 +10,7 @@ import {join,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[key],'Refusing external database: '+key);
 const root=resolve(new URL('..',import.meta.url).pathname);
@@ -19,7 +19,7 @@ const once=(source,from,to)=>{
  assert.equal(source.split(from).length,2,'Original QA contract moved: '+from);
  return source.replace(from,to);
 };
-let adapted=original.replaceAll('230','232');
+let adapted=original;
 adapted=once(adapted,'scripts/agent6-entire-v1-migration-package.mjs','scripts/a00-g11-owner-232-review-package.mjs');
 adapted=once(adapted,'assert.equal(manifest.forward.length,143);','assert.equal(manifest.forward.length,145);');
 const begin=adapted.indexOf(" const original=readFileSync(join(root,'scripts/agent-a-sealed-sales-pg18-qa.ts'),'utf8');");

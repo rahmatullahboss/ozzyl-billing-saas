@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
-for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])
+for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'])
  if(process.env[key])throw Error('EXISTING_TARGET_DENIED '+key);
 if(process.env.NODE_ENV==='production'||process.env.AGENT_D_DISPOSABLE_QA!=='YES'||process.env.G16_QA_PORT!=='55973')
  throw Error('DISPOSABLE_QA_REQUIRED');

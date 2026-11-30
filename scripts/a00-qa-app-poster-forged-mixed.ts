@@ -36,6 +36,29 @@ export async function qaForgedApprovedPosterMixed(opts:{
   const id=await scope(app,async tx=>(await tx.query(call,[...args,'IDENTITY'])).rows[0].outcome);
   assert.equal(id,'ozzyl_g16_bill_poster:ozzyl_app','Actual app session must enter approved definer role');
   console.log('A00_REAL_APP_SESSION_APPROVED_WRITER_IDENTITY_PASS');
+  if(process.env.A00_PG248_SERIAL_TRUSTED_WRITER_QA==='YES'){
+   assert.equal(process.env.A00_PG247_SERIAL_COMPAT_QA,'YES',
+     'PG248 trusted-writer attack QA requires the exact 232 + PG247 predecessor schema');
+   // PG248 deliberately rejects an unlisted SECURITY DEFINER wrapper at the
+   // first serial-custody write. The complete FORGE_FULL body still attempts
+   // the six-Q/eight-event same-XID graph; no partial ledger may persist.
+   await assert.rejects(scope(app,async tx=>{
+     await tx.query('INSERT INTO public.invoice_order_partial_returns(shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,600,0,$5)',
+       [shop,args[1],invoice,owner,'A00 PG248 full same-XID trusted-writer denial']);
+     return tx.query(call,[...args,'FORGE_FULL']);
+   }),(e:any)=>{
+     assert.equal(e.code,'23514','PG248 must reject the forged approved-writer graph with check-violation SQLSTATE');
+     assert.equal(String(e.message),'SERIAL_PACK_RETURN_ORIGINAL_SOURCE_REQUIRED',
+       'PG248 must fail closed on the trusted-writer exact-statement allowlist');
+     return true;
+   });
+   assert.deepEqual(await fingerprint(),before,
+     'PG248 rejection must leave Finance, Stock, Serial, Custody and audit fingerprints unchanged');
+   console.log('A00_REAL_APP_POSTER_GUARD_DENIAL_PASS');
+   console.log('A00_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS');
+   console.log('A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS');
+   return;
+  }
    await assert.rejects(scope(app,async tx=>{
      await tx.query('INSERT INTO public.invoice_order_partial_returns(shop_id,id,invoice_id,actor_user_id,credit_minor,refund_minor,reason) VALUES($1,$2,$3,$4,600,0,$5)',
        [shop,args[1],invoice,owner,'A00 full same-XID Serial event stage']);

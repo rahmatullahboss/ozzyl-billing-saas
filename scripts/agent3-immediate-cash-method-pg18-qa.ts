@@ -2,7 +2,7 @@
 import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import pg from 'pg';
-for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])
+for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'])
  if(process.env[k])throw Error('EXISTING_DATABASE_DENIED_'+k);
 if(process.env.NODE_ENV==='production'||process.env.AGENT3_IMMEDIATE_DISPOSABLE_QA!=='YES'||
  !/^55\d{3}$/.test(process.env.G16_QA_PORT??''))throw Error('DISPOSABLE_PG18_ONLY');

@@ -23,7 +23,7 @@ function git(args,{raw=false,allowFailure=false}={}){
   return raw?r.stdout:r.stdout.trim();
 }
 if(process.env.CP83_SOURCE_QA_LOCAL_ONLY!=='YES'||process.env.CI||
-    process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production')
+    process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production')
   fail('requires local-only nonproduction opt-in');
 if(!/^[0-9a-f]{40}$/.test(expected)||git(['rev-parse','HEAD'])!==expected)
   fail('exact HEAD SHA does not match; cannot claim source tests on this code');

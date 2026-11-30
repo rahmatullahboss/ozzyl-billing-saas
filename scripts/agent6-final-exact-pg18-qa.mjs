@@ -11,7 +11,7 @@ import {join,resolve} from 'node:path';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_FINAL_PG18_QA,'YES','explicit disposable QA required');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','G10_EXCHANGE_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE']){
  assert.ok(!process.env[k],'Existing database target denied: '+k);
 }

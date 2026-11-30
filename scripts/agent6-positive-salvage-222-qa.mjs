@@ -12,7 +12,7 @@ import {fileURLToPath} from 'node:url';
 const root=resolve(fileURLToPath(new URL('..',import.meta.url)));
 assert.equal(process.env.AGENT6_POSITIVE_SALVAGE_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.notEqual(process.env.GITHUB_ACTIONS,'true');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 assert.match(process.env.G16_QA_PORT??'',/^55[0-9]{3}$/);
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE']){
  assert.ok(!process.env[name],'External DB credential not allowed: '+name);

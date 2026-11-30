@@ -10,7 +10,7 @@ import {spawnSync} from 'node:child_process';
 import {join,resolve} from 'node:path';
 assert.equal(process.env.A00_G13_FULL_231_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key], 'Existing DB prohibited '+key);
 const root=resolve(new URL('..',import.meta.url).pathname);

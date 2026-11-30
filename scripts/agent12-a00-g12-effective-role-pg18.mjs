@@ -16,7 +16,7 @@ assert.notEqual(process.env.NODE_ENV,'production');
 // The local connector may expose CI=1; never change CI or GITHUB_ACTIONS.
 // Explicit opt-in, current SHA and 127.0.0.1-only ephemeral Docker are mandatory.
 assert.equal(process.argv[2],'--isolated-only');
-assert.ok(!process.env.GITHUB_ACTIONS,'remote GitHub Actions prohibited');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'remote GitHub Actions prohibited');
 assert.match(process.env.AGENT12_EXPECTED_SHA??'',/^[a-f0-9]{40}$/);
 const actualSha=spawnSync('git',['rev-parse','HEAD'],{encoding:'utf8',cwd:process.cwd()}).stdout?.trim();
 assert.equal(actualSha,process.env.AGENT12_EXPECTED_SHA,'exact candidate HEAD must be pinned');

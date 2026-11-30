@@ -11,7 +11,7 @@ import pg from 'pg';
 
 assert.equal(process.env.AGENT5_G11_AUTH_LOCAL_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 const sha='cbf4bb0a1f86c259b0f574e31e6f5ecf82fe5dae';
 const tag=randomBytes(6).toString('hex');
 const pgName='ozzyl-agent5-g11-http-pg-'+tag;

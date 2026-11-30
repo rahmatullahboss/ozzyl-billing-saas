@@ -9,7 +9,7 @@ import {createHash} from 'node:crypto';
 import pg from 'pg';
 
 if(process.env.NODE_ENV==='production'||process.env.AGENT4_PHARMACY_DISPOSABLE_QA!=='YES'||
- ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'].some(k=>process.env[k]))
+ ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'].some(k=>process.env[k]))
  throw Error('AGENT4_DISPOSABLE_QA_ONLY');
 const port=process.env.G16_QA_PORT;
 assert.match(port??'',/^55\d{3}$/);

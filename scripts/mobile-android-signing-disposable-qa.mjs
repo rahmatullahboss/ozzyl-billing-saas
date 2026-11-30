@@ -10,7 +10,7 @@ import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.A00_ANDROID_SIGNING_DISPOSABLE_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const name of ['OZZYL_ANDROID_RELEASE_KEYSTORE_PATH','OZZYL_ANDROID_RELEASE_STORE_PASSWORD',
  'OZZYL_ANDROID_RELEASE_KEY_ALIAS','OZZYL_ANDROID_RELEASE_KEY_PASSWORD'])
  assert.ok(!process.env[name],'Owner signing environment must not be used in disposable QA');

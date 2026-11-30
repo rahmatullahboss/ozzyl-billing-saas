@@ -1,0 +1,157 @@
+/**
+ * PG247/PG248 authenticated business regression on the exact 232-entry review package.
+ * Disposable PostgreSQL 18 only; never run on CI or against an external database.
+ */
+import assert from 'node:assert/strict';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {resolve} from 'node:path';
+
+const root=resolve(new URL('..',import.meta.url).pathname);
+assert.equal(process.env.NODE_ENV,'test','Explicit NODE_ENV=test is required');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,
+  'Independent non-CI host required; CI/Codespaces/GitHub Actions are not acceptance');
+for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','DATABASE_MIGRATION_URL','PGHOST','PGPORT','PGUSER','PGPASSWORD','PGDATABASE','G16_DATABASE_URL'])
+  assert.ok(!process.env[key],'External database target denied: '+key);
+const expectedSha=process.env.A00_PG247_PG248_EXPECTED_SHA;
+assert.match(String(expectedSha||''),/^[0-9a-f]{40}$/,'A00_PG247_PG248_EXPECTED_SHA must name the immutable candidate SHA');
+const head=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
+const branch=execFileSync('git',['branch','--show-current'],{cwd:root,encoding:'utf8'}).trim();
+const dirty=execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim();
+assert.equal(head,expectedSha,'QA source HEAD differs from the explicitly approved candidate SHA');
+assert.equal(branch,'task/a00-pg248-final-acceptance-20261130','QA must run on the final integrated candidate branch');
+assert.equal(dirty,'','Exact-SHA acceptance requires a clean, immutable worktree');
+const remoteHead=execFileSync('git',['rev-parse','origin/task/a00-pg248-final-acceptance-20261130'],{cwd:root,encoding:'utf8'}).trim();
+const mainHead=execFileSync('git',['rev-parse','origin/main'],{cwd:root,encoding:'utf8'}).trim();
+const ahead=Number(execFileSync('git',['rev-list','--count','origin/main..HEAD'],{cwd:root,encoding:'utf8'}).trim());
+const behind=Number(execFileSync('git',['rev-list','--count','HEAD..origin/main'],{cwd:root,encoding:'utf8'}).trim());
+assert.equal(remoteHead,expectedSha,'The pushed candidate branch must equal the immutable QA SHA; refresh origin refs first');
+assert.equal(behind,0,'Candidate must include the latest Main before independent acceptance');
+assert.ok(ahead>0,'Expected a review candidate ahead of Main, not the Main branch itself');
+console.log('A00_PG247_PG248_EXACT_CANDIDATE_SHA '+head+' MAIN '+mainHead+' AHEAD '+ahead+' BEHIND '+behind);
+
+function run(label,args,extraEnv,timeout=300000){
+  const result=spawnSync(process.execPath,args,{
+    cwd:root,
+    env:{...process.env,...extraEnv},
+    encoding:'utf8',
+    timeout,
+    maxBuffer:24*1024*1024
+  });
+  const output=String(result.stdout??'')+'\n'+String(result.stderr??'');
+  process.stdout.write(output);
+  if(result.error||result.status!==0)
+    throw Error(label+' failed: '+output.slice(-18000));
+  return output;
+}
+
+const migration=run('PG247/PG248 migration/catalog compatibility',
+  ['scripts/agent6-final-migrator-pg18-qa.mjs','business232'],
+  {
+    NODE_ENV:'test',
+    AGENT6_MIGRATOR_DISPOSABLE_QA:'YES',
+    A00_COMBINED_DISPOSABLE_QA:'YES',
+    A00_PG247_FINANCE_COMPAT_QA:'YES',
+    A00_PG248_FINANCE_COMPAT_QA:'YES',
+    A00_232_ONE_SIDED_SERIAL_QA:'YES'
+  });
+assert.match(migration,/A00_PG247_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_WRITER_PASS/);
+assert.match(migration,/A00_PG248_FINANCE_AFTER_PHARMACY_REPAIR_EFFECTIVE_SERIAL_GUARD_PASS/);
+
+const sqlAdmission=run('A2 exact 232 effective catalog/RLS and seven-successor review',
+  ['scripts/a2-independent-sql-232-pg18-qa.mjs'],
+  {NODE_ENV:'test',AGENT6_V1_DISPOSABLE_PG18:'YES'});
+assert.match(sqlAdmission,/A2_232_SEVEN_EFFECTIVE_SQL_CATALOG_PASS/);
+assert.match(sqlAdmission,/A2_232_CANONICAL_PG18_PASS/);
+
+const pharmacy=run('PG247 Pharmacy original COGS plus real React/Chromium/Fastify',
+  ['scripts/a00-232-pharmacy-real-react-qa.mjs'],
+  {NODE_ENV:'test',A00_232_PHARMACY_REAL_REACT_QA:'YES'},300000);
+assert.match(pharmacy,/A00_232_ORIGINAL_REAL_REACT_CHROMIUM_PHARMACY_FASTIFY_PG18_PASS/);
+
+const supplier=run('Supplier return and imported GRN/PO original Finance provenance',
+  ['scripts/a00-232-supplier-finance-original-qa.mjs'],
+  {NODE_ENV:'test',A00_SUPPLIER_COGS_SIDECAR_QA:'YES'},300000);
+assert.match(supplier,/A00_232_SUPPLIER_COST_ORIGINAL_PG18_PASS/);
+assert.match(supplier,/A00_232_SUPPLIER_IMPORTED_PURCHASE_COGS_EVENT_FINANCE_PARITY_PASS/);
+
+const financeLoss=run('Original disposal/transit/refund/Pharmacy Finance parity',
+  ['scripts/a00-232-finance-loss-original-qa.mjs'],
+  {NODE_ENV:'test',A00_232_DISPOSAL_TRANSIT_ORIGINAL_QA:'YES'},300000);
+assert.match(financeLoss,/A00_232_FINANCE_DISPOSAL_TRANSIT_ORIGINAL_PG18_PASS/);
+
+const orderCash=run('Original authenticated order/collection and Cash Shift',
+  ['scripts/a3-232-cash-order-qa.mjs'],
+  {NODE_ENV:'test'},180000);
+assert.match(orderCash,/A3_232_AUTHENTICATED_ORDER_AND_CASH_PASS/);
+
+const business=run('PG247/PG248 authenticated business compatibility',
+  ['scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'],
+  {
+    NODE_ENV:'test',
+    AGENT6_G16_232_FULL_RETURN_QA:'YES',
+    A00_COMBINED_DISPOSABLE_QA:'YES',
+    A00_PG247_SERIAL_COMPAT_QA:'YES',
+    A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES'
+  });
+assert.match(business,/A00_PG248_BODYHASH_AND_EXACT_CALLER_ALLOWLIST_PASS/);
+assert.match(business,/A00_PG248_VALID_WARRANTY_NESTED_WRAPPER_PASS/);
+assert.match(business,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
+assert.match(business,/AGENT6_G16_FULL_232_AUTHENTICATED_SEALED_LOOSE_RETURNS_PASS/);
+
+const successorModes=['serial-partial','paid-partial','nonstock-disposal','immediate-mixed','tracked-mixed','sealed-transfer'];
+for(const mode of successorModes){
+  const extra=mode==='tracked-mixed'?{
+    A00_FORGED_COMPLETE_APP_POSTER_QA:'YES',
+    A00_PACK_EVENT_LINK_QA:'YES',
+    A00_G16_232_HISTORICAL_COST_TRANSITION_QA:'YES',
+    A00_G16_COMMIT_ACK_KILL_QA:'YES',
+    A00_NONSTOCK_RESTART_REPLAY_QA:'YES'
+  }:mode==='sealed-transfer'?{A00_G16_BRANCH_WAREHOUSE_COUNT_QA:'YES'}:{};
+  const output=run('PG247/PG248 authenticated successor '+mode,
+    ['scripts/a3-232-g16-business-qa.mjs',mode],
+    {
+      NODE_ENV:'test',
+      A00_COMBINED_DISPOSABLE_QA:'YES',
+      AGENT6_G16_232_FULL_RETURN_QA:'YES',
+      A00_PG247_SERIAL_COMPAT_QA:'YES',
+      A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES',
+      ...extra
+    },mode==='sealed-transfer'?1200000:180000);
+  const marker='A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS';
+  assert.ok(output.includes(marker),'PG247/PG248 successor matrix receipt missing: '+marker);
+}
+console.log('A00_PG247_PG248_SIX_SUCCESSOR_BUSINESS_CASES_PASS');
+
+for(const mode of ['cash-role','cash-only']){
+  const output=run('PG247/PG248 Warranty/Cash boundary '+mode,
+    ['scripts/a00-232-warranty-boundary-qa.mjs',mode],
+    {
+      NODE_ENV:'test',
+      A00_232_WARRANTY_BOUNDARY_QA:'YES',
+      A00_COMBINED_DISPOSABLE_QA:'YES',
+      A00_PG247_FINANCE_COMPAT_QA:'YES',
+      A00_PG248_FINANCE_COMPAT_QA:'YES'
+    },180000);
+  const marker='A00_232_ORIGINAL_'+mode.replaceAll('-','_').toUpperCase()+'_AUTHENTICATED_FINANCE_BOUNDARY_PASS';
+  assert.ok(output.includes(marker),'PG247/PG248 Warranty/Cash receipt missing: '+marker);
+}
+console.log('A00_PG247_PG248_WARRANTY_CASH_BOUNDARIES_PASS');
+
+const replay=run('PG247/PG248 temporary 234 migration rollback/replay',
+  ['scripts/a00-234-pg18-forward-qa.mjs'],
+  {NODE_ENV:'test'},300000);
+assert.match(replay,/A00_PG234_FORWARD_ROLLBACK_REPLAY_QUALIFICATION_PASS/);
+
+const wal=run('PostgreSQL 18 server crash/WAL unknown-ack idempotency',
+  ['scripts/a00-pg18-wal-crash-qa.mjs'],
+  {NODE_ENV:'test',A00_PG18_WAL_CRASH_QA:'YES'},300000);
+assert.match(wal,/A00_PG18_UNKNOWN_COMMIT_SERVER_CRASH_IDEMPOTENT_RECONCILIATION_PASS/);
+assert.match(wal,/"status":"A00_LOCAL_PG18_CRASH_WAL_UNKNOWN_ACK_QA_PASS"/);
+assert.match(wal,/"pgContainerRemoved":true/);
+
+const a01=run('A01 full authenticated PostgreSQL 18 Fastify suite including Previous Bills historical receipt',
+  ['--import','tsx','scripts/verify-a01-refund-qa.ts'],
+  {NODE_ENV:'test',A01_FULL_SUITE:'1'},900000);
+assert.match(a01,/A01 FULL SERIAL DISPOSABLE QA PASS/);
+
+console.log('A00_PG247_PG248_AUTHENTICATED_BUSINESS_QA_PASS');

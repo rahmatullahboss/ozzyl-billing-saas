@@ -17,7 +17,7 @@ assert.ok(numbered232?process.env.A00_G11_INDEPENDENT_231_FOUR!=='YES':process.e
  'One and only one G11 independent original-suite review mode required');
 const schemaTotal=numbered232?232:231;
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[k],'Prohibited existing DB address: '+k);
 const root=resolve(new URL('..',import.meta.url).pathname);

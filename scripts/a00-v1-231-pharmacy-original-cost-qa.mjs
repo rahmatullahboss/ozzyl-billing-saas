@@ -14,7 +14,7 @@ const numbered232=process.env.A00_G16_232_PHARMACY_ORIGINAL_COST_QA==='YES';
 assert.ok(numbered232?process.env.A00_G16_231_PHARMACY_ORIGINAL_COST_QA!=='YES':process.env.A00_G16_231_PHARMACY_ORIGINAL_COST_QA==='YES','One original pharmacy QA mode required');
 const target=numbered232?232:231;
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[name],'External PostgreSQL target prohibited: '+name);
 const root=resolve(new URL('..',import.meta.url).pathname);

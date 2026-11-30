@@ -4,7 +4,7 @@ import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
-   process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL||process.env.GITHUB_ACTIONS)
+   process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL||process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS)
   throw Error('AGENT_D_EXISTING_DB_DENIED');
 const port=process.env.G16_QA_PORT;
 if(!port||!/^55\d{3}$/.test(port))throw Error('AGENT_D_EXPLICIT_QA_PORT_REQUIRED');

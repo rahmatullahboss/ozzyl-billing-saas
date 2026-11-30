@@ -16,7 +16,7 @@ assert.equal(process.env.AGENT5_G11_DISPOSABLE_QA,'YES','Explicit isolated QA op
 assert.notEqual(process.env.NODE_ENV,'production');
 // Some managed local development terminals set CI=1; explicit local-only opt-in,
 // a fresh labeled Docker container and loopback-only network remain mandatory.
-assert.ok(!process.env.GITHUB_ACTIONS,'Never run on GitHub Actions/hosted runners');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'Never run on GitHub Actions/hosted runners');
 const integrated='cbf4bb0a1f86c259b0f574e31e6f5ecf82fe5dae';
 const label='ozzyl.qa=agent5-g11-independent';
 const container='ozzyl-agent09l-pg18-a5-'+randomBytes(6).toString('hex');

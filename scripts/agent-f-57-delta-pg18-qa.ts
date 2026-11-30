@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-if(process.env.NODE_ENV==='production'||['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'].some(k=>process.env[k])||process.env.G16_QA_PORT!=='55948')throw Error('F_OWNED_QA_ONLY');
+if(process.env.NODE_ENV==='production'||['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'].some(k=>process.env[k])||process.env.G16_QA_PORT!=='55948')throw Error('F_OWNED_QA_ONLY');
 const root=new URL('../',import.meta.url);
 const m=JSON.parse(await readFile(new URL('docs/coordination/tasks/A00-G16-COMBINED-SCHEMA-MANIFEST-20261120.json',root),'utf8'));
 assert.equal(m.candidates.length,57);

@@ -6,7 +6,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 import {fileURLToPath} from 'node:url';
 import pg from 'pg';
 
-for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS']){
+for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS']){
   if(process.env[key])throw Error('EXISTING_TARGET_DENIED '+key);
 }
 if(process.env.NODE_ENV==='production'||process.env.A00_PHARMACY_MANUFACTURER_DISPOSABLE_QA!=='YES')

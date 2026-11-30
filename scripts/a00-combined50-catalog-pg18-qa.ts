@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import pg from 'pg';
 import {readFile} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
-if(process.env.NODE_ENV==='production'||['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'].some(k=>process.env[k]))throw Error('QA_ONLY');
+if(process.env.NODE_ENV==='production'||['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'].some(k=>process.env[k]))throw Error('QA_ONLY');
 const port=process.env.G16_QA_PORT;assert.match(port??'',/^55\d{3}$/);
 const db=new pg.Client({connectionString:`postgres://postgres@127.0.0.1:${port}/g16qa`});
 const P='ozzyl_g16_bill_poster',H='ozzyl_g16_shift_handover_writer',E='ozzyl_g16_executor',A='ozzyl_app',S='ozzyl_g16_authority_reader',C='ozzyl_g16_supplier_cash_writer',R='ozzyl_g16_refund_allocation_writer';

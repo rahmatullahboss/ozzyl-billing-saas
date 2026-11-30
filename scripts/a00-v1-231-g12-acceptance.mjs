@@ -10,7 +10,7 @@ import {randomBytes} from 'node:crypto';
 import {resolve,join} from 'node:path';
 assert.equal(process.env.A00_G12_231_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[k],'Existing database not permitted: '+k);
 const root=resolve(new URL('..',import.meta.url).pathname);

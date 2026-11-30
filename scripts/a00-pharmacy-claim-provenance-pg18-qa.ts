@@ -1,7 +1,7 @@
 /** A00 disposable PostgreSQL 18 ONLY: same-tenant VALID-FK evidence forgery regression. */
 import assert from 'node:assert/strict';
 import pg from 'pg';
-for (const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS']) {
+for (const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS']) {
   if (process.env[k]) throw Error('EXISTING_DATABASE_DENIED_'+k);
 }
 if (process.env.NODE_ENV==='production'||process.env.A00_PHARMACY_PROVENANCE_DISPOSABLE_QA!=='YES'||

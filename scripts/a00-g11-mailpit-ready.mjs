@@ -28,7 +28,7 @@ async function web(port){
 }
 export async function waitForLocalMailpit({smtpPort,httpPort,attempts=35}){
  assert.equal(process.env.NODE_ENV,'test','Mailpit readiness is local QA only');
- assert.equal(process.env.GITHUB_ACTIONS,undefined);
+ assert.ok(process.env.CI===undefined&&process.env.CODESPACES===undefined&&process.env.GITHUB_ACTIONS===undefined);
  portValue(smtpPort);portValue(httpPort);
  assert.ok(Number.isSafeInteger(attempts)&&attempts>=1&&attempts<=40);
  let lastSmtp=false,lastHttp=false;

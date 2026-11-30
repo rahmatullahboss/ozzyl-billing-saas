@@ -9,7 +9,7 @@ import {readFileSync} from 'node:fs';
 import pg from 'pg';
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL',
   'G10_EXCHANGE_DATABASE_URL','CASH_REFUND_DATABASE_URL','PGHOST','PGPORT',
-  'PGDATABASE','GITHUB_ACTIONS'])
+  'PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'])
   if(process.env[key])throw Error('UNSAFE_CONNECTION_ENV '+key);
 assert.equal(process.env.AGENT3_FUNDED_DISPOSABLE_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');

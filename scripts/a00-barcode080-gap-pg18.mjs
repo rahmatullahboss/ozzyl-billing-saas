@@ -22,7 +22,7 @@ import {assertMigrationCommandResults,verifyMigrationLedger}
 assert.equal(process.env.A00_BARCODE080_GAP_LOCAL_ONLY,'YES');
 assert.equal(process.env.NODE_ENV,'test');
 assert.equal(process.argv[2],'--isolated-only');
-assert.ok(!process.env.GITHUB_ACTIONS,'GitHub Actions cannot run local recovery QA');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'GitHub Actions cannot run local recovery QA');
 assert.match(process.env.A00_BARCODE080_EXPECTED_SHA??'',/^[a-f0-9]{40}$/);
 function command(bin,args,env=process.env,throwOnError=true){
   const r=spawnSync(bin,args,{cwd:process.cwd(),env,encoding:'utf8',timeout:110000,

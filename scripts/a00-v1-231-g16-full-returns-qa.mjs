@@ -10,7 +10,7 @@ const numbered232=process.env.A00_G16_232_FULL_RETURN_QA==='YES';
 assert.ok(numbered232?process.env.A00_G16_231_FULL_RETURN_QA!=='YES':process.env.A00_G16_231_FULL_RETURN_QA==='YES','Exactly one scoped G16 full-return QA mode required');
 const target=numbered232?232:231;
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 assert.ok(!process.env.AGENT6_G11_G16_RESTRICTED_FIX_QA,'Alternative sidecar prohibited');
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[name],'Existing DB denied: '+name);

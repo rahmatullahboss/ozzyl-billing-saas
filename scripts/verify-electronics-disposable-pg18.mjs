@@ -49,7 +49,7 @@ if(!Object.hasOwn(suites,suite)&&!nativeShard&&!r10Mode&&!catalogMode){
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
 // is required even there; production and GitHub Actions always remain blocked.
-if(process.env.NODE_ENV==='production'||process.env.GITHUB_ACTIONS||
+if(process.env.NODE_ENV==='production'||process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS||
    process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA!=='YES')
   throw Error('LOCAL_QA_EXPLICIT_OPT_IN_REQUIRED');
 // Android's Capacitor Gradle plugin bindings are generated locally, not present

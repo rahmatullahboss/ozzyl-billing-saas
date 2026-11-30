@@ -12,13 +12,13 @@ import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.NODE_ENV,'test');
 assert.equal(process.env.A00_232_DISPOSAL_TRANSIT_ORIGINAL_QA,'YES');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[key],'External PostgreSQL target prohibited: '+key);
 const root=resolve(new URL('..',import.meta.url).pathname);
 const tag=randomBytes(7).toString('hex');
 const temp=join(root,'scripts','.a00-232-finance-loss-wrapper-'+tag+'.mjs');
-let packageSource=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8').replaceAll('230','232');
+let packageSource=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
 function replaceOnce(from,to){
  assert.equal(packageSource.split(from).length,2,'Original local stage contract changed: '+from.slice(0,80));
  packageSource=packageSource.replace(from,to);

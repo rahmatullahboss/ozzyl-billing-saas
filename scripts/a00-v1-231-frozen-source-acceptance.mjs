@@ -12,7 +12,7 @@ import {resolve} from 'node:path';
 
 assert.equal(process.env.A00_FROZEN_231_QA,'YES','Explicit disposable-QA opt-in required');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS,'No hosted runner accepted');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'No hosted runner accepted');
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[name],'Existing SQL target prohibited: '+name);
 const root=resolve(new URL('..',import.meta.url).pathname);

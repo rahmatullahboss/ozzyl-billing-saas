@@ -10,7 +10,7 @@ const schema232=process.env.A00_G16_DEFERRED_ORIGINAL_232_QA==='YES';
 assert.ok(schema232?process.env.A00_G16_DEFERRED_ORIGINAL_231_QA!=='YES':process.env.A00_G16_DEFERRED_ORIGINAL_231_QA==='YES','Exactly one original deferred-finance QA mode required');
 const target=schema232?232:231;
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'Existing PG target is prohibited: '+key);
 const root=resolve(new URL('..',import.meta.url).pathname);

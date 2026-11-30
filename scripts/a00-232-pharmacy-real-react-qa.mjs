@@ -14,7 +14,7 @@ import {resolve,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 assert.equal(process.env.NODE_ENV,'test');
 assert.equal(process.env.A00_232_PHARMACY_REAL_REACT_QA,'YES');
-assert.ok(!process.env.GITHUB_ACTIONS,'CI/cloud test runner prohibited');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/cloud test runner prohibited');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[k],'External DB URL/target prohibited: '+k);
 const root=resolve(new URL('..',import.meta.url).pathname);
@@ -79,7 +79,7 @@ try{
   console.log(line.slice(0,2300));
  assert.equal(qa.status,0,'Original authenticated 232 real React Pharmacy failed: '+out.slice(-16000));
  assert.match(out,/A00_G16_232_PHARMACY_COGS_ORIGINAL_SOURCE_COMPLETE_PASS/);
- assert.match(out,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
+ assert.match(out,/AGENT6_G16_232_DISPOSABLE_CLEANUP PASS/);
  assert.ok(adapted.includes("assert.match(output,/AGENT4_REAL_REACT_CHECKOUT_FORM_PASS/"),
    'Original nested browser POST assertion absent');
   assert.ok(adapted.includes("assert.match(output,/real React Chromium"),

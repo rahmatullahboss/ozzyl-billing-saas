@@ -28,7 +28,7 @@ const configFile='/data/pos/ozzyl-billing-production/.env.production';
 const expected=process.env.CP88_EXPECTED_SHA??'';
 const shaPattern=/^[0-9a-f]{40}$/;
 if(process.env.CP88_R2_QA_READONLY!=='YES'||process.env.CI||
-    process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production'||
+    process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production'||
     !shaPattern.test(expected))
   throw Error('CP88 exact clean SHA + local-only R2 read opt-in required');
 function run(program,args,options={}){

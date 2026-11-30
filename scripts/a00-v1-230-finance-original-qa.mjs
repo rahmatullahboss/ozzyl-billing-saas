@@ -18,7 +18,7 @@ const targetLedger=numbered232?232:process.env.A00_V1_G11_NUMBERED_231_QA==='YES
 assert.ok(!(targetLedger>=231&&process.env.A00_V1_G11_READ_GRANT_QA==='YES'),
  '231 migration already contains the read boundary; no second ad-hoc GRANT');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'External database prohibited: '+key);
 const root=resolve(new URL('..',import.meta.url).pathname);

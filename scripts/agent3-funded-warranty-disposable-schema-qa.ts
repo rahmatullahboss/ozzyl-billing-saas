@@ -11,7 +11,7 @@ import {execFileSync} from 'node:child_process';
 const AGENT2_PIN='4484535f914b8ed10554c519fd92ddb894f8f06e';
 for(const env of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL',
  'CASH_REFUND_DATABASE_URL','G10_EXCHANGE_DATABASE_URL','PGHOST','PGPORT',
- 'PGDATABASE','GITHUB_ACTIONS'])
+ 'PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'])
  if(process.env[env])throw Error('EXISTING_CONNECTION_DENIED '+env);
 if(process.env.NODE_ENV==='production'||process.env.AGENT3_FUNDED_DISPOSABLE_QA!=='YES'||
  !/^55\d{3}$/.test(process.env.G16_QA_PORT??''))throw Error('DISPOSABLE_PG18_ONLY');

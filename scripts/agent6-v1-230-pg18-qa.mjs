@@ -13,7 +13,7 @@ import pg from 'pg';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_V1_DISPOSABLE_PG18,'YES','Explicit test opt-in required');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'External DB variable prohibited: '+key);
 const work=mkdtempSync(join(tmpdir(),'ozzyl-agent6-v1-'));

@@ -10,11 +10,11 @@ import {join,resolve} from 'node:path';
 import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[key],'Refusing external database target '+key);
 const root=resolve(new URL('..',import.meta.url).pathname);
-let original=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8').replaceAll('230','232');
+let original=readFileSync(join(root,'scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs'),'utf8');
 function once(source,from,to){
  assert.equal(source.split(from).length,2,'Original source fixture anchor drift '+from);
  return source.replace(from,to);

@@ -14,7 +14,7 @@ import {
 } from './cp88-restored-role-bootstrap.mjs';
 
 if(process.env.A00_CP88_ROLE_QA!=='YES'||process.env.CI||
-   process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production')
+   process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production')
   throw Error('A00_CP88_ROLE_DISPOSABLE_OPT_IN_REQUIRED');
 const tag=randomBytes(5).toString('hex');
 const name='ozzyl-a00-restore-roles-'+tag;

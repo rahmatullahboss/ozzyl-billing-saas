@@ -11,17 +11,19 @@ import {fingerprintHistoricalBilling,seedHistoricalBilling72} from './qa-fixture
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_MIGRATOR_DISPOSABLE_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'CI/Codespaces QA forbidden');
+assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES,'CI/Codespaces QA forbidden');
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'external database target denied');
 const mode=process.argv[2]||'clean';
-assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72','populated231','populated232'].includes(mode));
-const business=mode==='business72'||mode==='business222';
+assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','business232','populated72','populated231','populated232'].includes(mode));
+const business232=mode==='business232';
+const business=mode==='business72'||mode==='business222'||business232;
 const financeSuccessor=mode==='business222'||mode==='rollback222';
 const populated231=mode==='populated231',populated232=mode==='populated232';
 const fullReviewPacket=populated231||populated232;
-const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?222:221;
-const populated=mode==='populated72'||fullReviewPacket;
+const totalMigrationFiles=business232?232:populated232?232:populated231?231:financeSuccessor?222:221;
+const populated=mode==='populated72'||fullReviewPacket||business232;
 const dbName=business?'g16qa':'agent6qa';
 const stage=mkdtempSync(join(tmpdir(),'ozzyl-agent6-stage-'));
 const container='agent6-final-mig-'+randomBytes(5).toString('hex'),label='agent6-final-only';
@@ -63,9 +65,9 @@ async function dbQuery(q,db=dbName){
  await c.connect();try{return (await c.query(q)).rows;}finally{await c.end();}
 }
 try{
- run(process.execPath,[populated232?'scripts/a00-g11-owner-232-review-package.mjs':populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
+ run(process.execPath,[business232||populated232?'scripts/a00-g11-owner-232-review-package.mjs':populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});
  const m=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));
- if(fullReviewPacket){
+ if(fullReviewPacket||business232){
   assert.equal(m.registered.length,87);
   assert.equal(m.forward.length,totalMigrationFiles-87);
   assert.equal(m.productionSqlAuthorized,false);
@@ -199,7 +201,7 @@ try{
   assert.equal(upgrade.applied,totalMigrationFiles-prefix-(mode==='early080'?1:0));
   if(process.env.A00_PG247_FINANCE_COMPAT_QA==='YES'){
    assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
-   assert.equal(mode,'business222','Pharmacy post-236 Finance compatibility requires original authenticated business mode');
+   assert.equal(mode,'business232','Pharmacy post-236 Finance compatibility requires the exact 232-entry business mode');
    assert.equal(dbName,'g16qa');
    assert.equal(totalMigrationFiles,232,'Only the reviewed 232 proposed predecessor may receive this unadmitted local successor');
    const patch=readFileSync(join(root,'sql/review/a00_pg247_pharmacy_original_return_after_refund_236_UNNUMBERED.sql'),'utf8');
@@ -381,6 +383,12 @@ try{
    assert.match(funded,/AUTHENTICATED_CHROMIUM_REAL_PG18_FUNDED_EQUAL_COMMIT_PASS/);
    assert.deepEqual(await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename'),before);
    console.log('A00_NUMBERED_'+totalMigrationFiles+'_FULL_WARRANTY_6_OF_6_AND_LEDGER_PASS');
+   if(populated232&&process.env.A00_232_ONE_SIDED_SERIAL_QA==='YES'){
+    const oneSided=run(process.execPath,['scripts/a00-232-one-sided-serial-qa.mjs'],{
+     cwd:root,env:{...env,A00_232_ONE_SIDED_SERIAL_QA:'YES'},timeout:120000,maxBuffer:8*1024*1024});
+    assert.match(oneSided,/A00_232_ORIGINAL_ONE_SIDED_SERIAL_CUSTODY_9_OF_9_PASS/);
+    console.log('A00_NUMBERED_232_ONE_SIDED_SERIAL_CUSTODY_PASS');
+   }
    if(financeSuccessor){
     const fresh=run(process.execPath,['scripts/agent6-positive-salvage-222-qa.mjs'],
      {cwd:root,env:{...env,AGENT6_POSITIVE_SALVAGE_QA:'YES',AGENT_A_TRACKED_MIXED_PACK_QA:'YES',

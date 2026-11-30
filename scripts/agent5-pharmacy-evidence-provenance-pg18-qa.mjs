@@ -9,7 +9,7 @@ import {randomUUID} from 'node:crypto';
 import pg from 'pg';
 
 for (const name of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL',
-  'PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS']) {
+  'PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS']) {
   if (process.env[name]) throw Error('EXISTING_OR_NONDISPOSABLE_TARGET_DENIED '+name);
 }
 if (process.env.NODE_ENV==='production' ||

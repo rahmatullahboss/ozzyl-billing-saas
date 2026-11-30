@@ -10,7 +10,7 @@ import pg from 'pg';
 
 assert.equal(process.env.AUTH062_LOCAL_ONLY,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS,'Do not run on hosted CI');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'Do not run on hosted CI');
 const tag=randomBytes(5).toString('hex');
 const container='ozzyl-auth-acl-matrix-'+tag;
 const ownerSecret=randomBytes(24).toString('hex');

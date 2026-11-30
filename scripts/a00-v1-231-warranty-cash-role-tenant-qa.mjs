@@ -8,7 +8,7 @@ import {resolve,join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 assert.equal(process.env.A00_G16_231_CASH_ROLE_TENANT_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'External SQL target refused: '+key);
 const root=resolve(new URL('..',import.meta.url).pathname);

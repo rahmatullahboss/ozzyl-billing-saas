@@ -272,3 +272,30 @@ Reviewed the integrated source slices at code SHA `96dcfaa867b50332bc9202a9d005e
 - **No independent exact-SHA reviewer**, no PG18 authenticated execution, no physical Android/merchant acceptance, no CP88 byte restore, and no Owner SQL admission. Release remains **NO-GO / OPEN**.
 
 **Ruling: Do not promote the source-integrated branch to Main or Production** — the exact-SHA A2/A6, CP88, physical and owner-admission gates are still unmet. **Cost if wrong:** unqualified SQL, financial, stock or device behavior could reach live merchant data.
+
+## 12. A00 final acceptance integration — 2026-11-30
+
+### Candidate reconciliation and QA consolidation
+- Main remains `5e42f9ee353a39eb68c119e91d8b1381dfb44c38`. PR #146 is already merged at `e2117c424ed08e2ce26d4a071270ef9c266b4838`; GitHub confirms current Main is a descendant. No duplicate merge or new PR was created.
+- Source parent `e111d867b845840ec41cf0c17cfd9c19cc445627` remains the Android/OCR/receipt candidate (20 ahead / 0 behind Main). A new non-production integration branch `task/a00-pg248-final-acceptance-20261130` was created from that exact parent.
+- The checksum-preserved bdfd worktree's tracked patch was tested with `git apply --check` against the e111 worktree, excluding only the conflicting canonical ledger; it applied cleanly. The 150 tracked QA/script changes and 3 untracked QA scripts were then transferred without modifying or deleting the original dirty worktree. The ledger is updated separately on this branch.
+- The A00 exact-SHA runner is now pinned to `task/a00-pg248-final-acceptance-20261130` and requires the matching `origin/` ref after branch publication. It retains mandatory `CI`/Codespaces/GitHub Actions rejection, external DB denial, clean-worktree requirement and exact SHA pin.
+- The A00 runner now invokes the original PG247/PG248 business and migration suites, temporary 234 rehearsal, WAL crash/unknown-ack case, the 9-case one-sided serial custody QA, and the A01 full authenticated PostgreSQL 18 suite. The A01 full suite enumerates every `tests/*.test.ts`, including `tests/android-historical-receipt-pg18.test.ts`, then runs the existing retail restore verification. Its timeout is 15 minutes only in full-suite mode; the narrow A01 suite retains its 90-second timeout.
+- The one-sided serial test is invoked inside the same populated 232-entry disposable PG18 migrator process and uses its already allocated `G16_QA_PORT`; it does not create a separate external database or alter the canonical manifest.
+- These are QA harness integrations only; no new business feature, API, UI or production SQL was added. The candidate integration branch is not yet A2/A6-approved or runtime-qualified.
+
+### Exact candidate source/build evidence
+- Exact parent `e111d867` TypeScript/Vite/API/Capacitor build, Android package preflight, Gradle `assembleDebug` (156 tasks), Android unit/instrumentation source compilation (130 tasks; 62 executed), receipt/contract syntax checks and OCR redirect test syntax check passed. No JUnit, instrumentation, Fastify/PG18 or Chromium test was executed.
+- Debug APK SHA-256 `083676eb1d5c06076e488c42890c541aad4da599152bc35b4ca922f8a1a24cbf`; owner release signing remains `OZZYL_RELEASE_SIGNING_INCOMPLETE`, so no release-signed APK/AAB exists.
+- Android OCR policy is source-verified: native ordinary API requests 256 KiB; only exact POST `/api/shops/{uuid}/document-ai/jobs` has 1,500,000-byte request allowance; server WebP/base64 schema remains bounded. Native redirects are disabled and 3xx rejected; OCR upstream redirects are manual and source tests assert fail-closed 302/307 handling. These redirect tests remain unexecuted.
+- Cashier history correction remains source-reviewed only: own historical receipt is read-only/private-no-store; other cashier, foreign tenant and unauthenticated access are denied; generic bill detail remains Today-fenced; historical cashier refund remains denied; owner refund behavior unchanged.
+
+### Current host and release disposition
+- Host remains `CI=1`. The new integrated runner, A01 full suite, PG248 PG18 suite, eight security runtime areas and browser acceptance were deliberately not executed. No CI flag or QA guard was bypassed.
+- ADB exists at `/opt/android-sdk/platform-tools/adb`, but `adb devices -l` lists no device. The earlier `adb not found` note in section 11 is superseded. Both Remote Desktop accounts remain offline; no independent reviewer session is available (`codexSessions=off`).
+- The original bdfd worktree and its 150 modified + 3 untracked files remain intact; the checksum-verified recovery snapshot is recorded in section 12 above. The e111 qualification worktree was separate.
+- Seven excluded SQL originals and proposed successor mappings remain byte-preserved; all seven historical semantic-equivalence findings are **NOT PROVEN**. The 234 rehearsal remains temporary and cannot admit production SQL.
+- A2 remains HOLD/NOT ADMITTED; A6 remains NO-GO/HOLD; eight security areas lack final exact-SHA authenticated runtime acceptance; CP88 actual R2 GET/decrypt/PG18 restore/media parity/Fastify smoke/RPO/RTO/failback is not executed.
+- Production read-only backup freshness and 72-row canonical lineage remain PASS as recorded above. Production image `candidate-31d8e757` / `sha256:2a5e14a6d8f1d1b766ae900794d8147ad1eeec06ae978edccbdbcef1e7e413d1`, DB `ozzyl_billing`, 72 migrations, `/api/health` and `/api/ready` HTTP 200 remain unchanged. No Production SQL, deployment, authenticated financial mutation or synthetic transaction occurred.
+
+**Disposition: A00 remains OPEN / NO-GO.** The integration branch consolidates the existing QA harness and exact receipt/OCR work; its published exact SHA must still be independently accepted on an authorized non-CI host. A2, A6, CP88, physical Android/merchant acceptance, owner signing material and explicit owner Production SQL authorization remain mandatory.

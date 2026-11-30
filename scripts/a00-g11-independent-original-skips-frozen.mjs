@@ -11,7 +11,7 @@ import {readFileSync,writeFileSync,unlinkSync} from 'node:fs';
 import {join,resolve} from 'node:path';
 assert.equal(process.env.A00_G11_INDEPENDENT_ORIGINAL_SKIPS,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const name of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[name],'An external SQL target is prohibited: '+name);
 const root=resolve(new URL('..',import.meta.url).pathname);

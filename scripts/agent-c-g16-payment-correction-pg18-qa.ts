@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
-for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','GITHUB_ACTIONS','PGHOST','PGPORT','PGDATABASE']){
+for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL','CI','CODESPACES','GITHUB_ACTIONS','PGHOST','PGPORT','PGDATABASE']){
  if(process.env[k])throw Error('EXISTING_TARGET_DENIED '+k);
 }
 if(process.env.NODE_ENV==='production'||process.env.AGENT_C_CORRECTION_DISPOSABLE_QA!=='YES'||!/^55\d{3}$/.test(process.env.G16_QA_PORT??''))

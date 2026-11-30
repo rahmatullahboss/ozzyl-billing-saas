@@ -10,7 +10,7 @@ import pg,{type PoolClient} from 'pg';
 if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
    process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL||
    process.env.PGHOST||process.env.PGPORT||process.env.PGDATABASE||
-   process.env.GITHUB_ACTIONS) throw Error('SERIAL_LOOSE_QA_EXISTING_DATABASE_DENIED');
+   process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS) throw Error('SERIAL_LOOSE_QA_EXISTING_DATABASE_DENIED');
 const port=process.env.G16_QA_PORT;
 if(!port||!/^55\d{3}$/.test(port))throw Error('EXPLICIT_DISPOSABLE_PORT_REQUIRED');
 if(!/^[0-9]{4,5}$/.test(port)||Number(port)<1024||Number(port)>65535)

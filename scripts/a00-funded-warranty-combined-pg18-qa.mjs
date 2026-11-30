@@ -10,7 +10,7 @@ import {createRequire} from 'node:module';
 import {join} from 'node:path';
 assert.equal(process.env.A00_FUNDED_EXPLICIT_DISPOSABLE_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 const root=process.cwd();
 const a00=root;
 const require=createRequire(join(root,'package.json'));const {Client}=require('pg');

@@ -43,7 +43,9 @@ try{
  assert.equal(Math.floor(schema.ver/10000),18);
  // Only the dedicated canonical-migrator disposable rehearsal expects 221.
  // All historical runners retain their original 87-entry guard.
- assert.equal(schema.ledger,process.env.A00_FINAL_NUMBERED_BUSINESS_QA==='YES'?221:87);
+ const expectedLedger=process.env.A00_PG248_FINANCE_COMPAT_QA==='YES'?232:
+  process.env.A00_FINAL_NUMBERED_BUSINESS_QA==='YES'?221:87;
+ assert.equal(schema.ledger,expectedLedger);
  assert.equal(schema.g10,true);
  assert.equal(schema.g16,true);
  const seed=await ownerDb.connect();
@@ -621,6 +623,7 @@ try{
         '../src/commerce/exchange-g16-warranty-preflight.js');
     const {writeOriginalApprovedWarrantyNonstockTx}=await import(
         '../src/commerce/exchange-g16-warranty-original-return.js');
+    let warrantyWrapperReturned=false;
     await assert.rejects(scopedTx(shop,async tx=>{
       const preflight=await lockWarrantyEvidence(tx,actor as any,sessionHash,{
         claimId:partialClaimId,replacementSerialNumber:partialNew,
@@ -634,6 +637,7 @@ try{
       assert.equal(wrote.postingAllowed,false);
       assert.equal(wrote.commitCertified,false);
       assert.equal(wrote.physicalStepExecutedInOpenTransaction,true);
+      warrantyWrapperReturned=true;
       // Real canonical replacement: same PoolClient, existing saleable GRN,
       // actual original reserve/handover/serial events and warranty.
       const {writeG16WarrantyReplacementDeliveredTx}=await import(
@@ -727,6 +731,10 @@ try{
       });
       throw new Error('AGENT2_TEST_PHYSICAL_ONLY_MUST_ROLLBACK');
     }),/AGENT2_TEST_PHYSICAL_ONLY_MUST_ROLLBACK/);
+    assert.equal(warrantyWrapperReturned,true,
+      'Approved Warranty Nonstock nested wrapper must return successfully before the intentional transaction rollback');
+    if(process.env.A00_PG248_FINANCE_COMPAT_QA==='YES')
+      console.log('A00_PG248_VALID_WARRANTY_NESTED_WRAPPER_PASS');
     await assert.rejects(scopedTx(shop,tx=>tx.query(physicalSql,physicalArgs)),
       (e:any)=>e.code==='23514'&&e.message.includes(
         'G16_WARRANTY_EXCHANGE_FULL_COMMIT_EVIDENCE_REQUIRED'));

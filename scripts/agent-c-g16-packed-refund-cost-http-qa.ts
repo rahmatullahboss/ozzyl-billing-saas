@@ -4,7 +4,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
 import pg,{type PoolClient} from 'pg';
 if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||process.env.DATABASE_OWNER_URL||
-   process.env.G16_DATABASE_URL||process.env.PGHOST||process.env.PGPORT||process.env.PGDATABASE||process.env.GITHUB_ACTIONS)
+   process.env.G16_DATABASE_URL||process.env.PGHOST||process.env.PGPORT||process.env.PGDATABASE||process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS)
  throw Error('DISPOSABLE_ONLY');
 if(process.env.A00_COMBINED_DISPOSABLE_QA!=='YES')throw Error('DISPOSABLE_ONLY');
 const port=process.env.G16_QA_PORT;

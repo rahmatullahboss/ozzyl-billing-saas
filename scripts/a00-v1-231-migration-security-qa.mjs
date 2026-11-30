@@ -11,7 +11,7 @@ import {spawnSync} from 'node:child_process';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.A00_G11_G16_231_SCHEMA_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL'])
  assert.ok(!process.env[key],'Existing DB target denied '+key);
 const source=readFileSync(join(root,'scripts/agent6-v1-230-pg18-qa.mjs'),'utf8');

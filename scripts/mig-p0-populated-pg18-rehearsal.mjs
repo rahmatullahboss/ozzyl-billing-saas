@@ -22,7 +22,7 @@ import {unified64} from './mig-p0-unified64-inventory.mjs';
 import {legacyBridgeProposal} from './mig-p0-legacy-bridge-proposal.mjs';
 import {fingerprintHistoricalBilling,seedHistoricalBilling72} from './qa-fixtures/historical-billing-72.mjs';
 
-if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.GITHUB_ACTIONS)
+if(process.env.MIG_P0_DISPOSABLE_QA!=='YES' || process.env.NODE_ENV==='production' || process.env.CI || process.env.CODESPACES || process.env.GITHUB_ACTIONS)
   throw Error('DISPOSABLE_PG18_EXPLICIT_OPT_IN_REQUIRED');
 assert.equal(MIGRATION_FILES.length,87);
 assert.equal(MIGRATION_FILES[71],'086_auth_session_delete_lockdown.sql');

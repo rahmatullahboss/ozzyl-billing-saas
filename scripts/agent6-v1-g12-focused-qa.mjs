@@ -10,7 +10,7 @@ import {spawnSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 assert.equal(process.env.AGENT6_G12_FOCUSED_QA,'YES');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE'])
  assert.ok(!process.env[k],'External target prohibited '+k);

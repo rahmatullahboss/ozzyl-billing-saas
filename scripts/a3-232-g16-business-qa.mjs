@@ -52,8 +52,14 @@ const modes=Object.freeze({
  }
 });
 const mode=process.argv[2];
-assert.ok(Object.hasOwn(modes,mode),'A3 mode must be serial-partial, paid-partial, or sealed-transfer');
+assert.ok(Object.hasOwn(modes,mode),'A3 mode must be one of the six authenticated G16 successor cases');
 const task=modes[mode];
+const pg247=process.env.A00_PG247_SERIAL_COMPAT_QA==='YES';
+const pg248=process.env.A00_PG248_SERIAL_TRUSTED_WRITER_QA==='YES';
+assert.ok(!pg248||pg247,'PG248 trusted-writer acceptance requires the exact PG247 predecessor');
+const review232=pg247||pg248||process.env.AGENT6_G16_232_FULL_RETURN_QA==='YES'||process.env.A00_G16_232_PHARMACY_ORIGINAL_COST_QA==='YES';
+assert.ok(review232,'A3 232 adapter requires explicit 232 package opt-in');
+const expectedCleanup='AGENT6_G16_232_DISPOSABLE_CLEANUP PASS';
 const root=resolve(new URL('..',import.meta.url).pathname);
 const base=readFileSync(join(root,'scripts',task.source),'utf8');
 const once=(text,needle,replacement)=>{
@@ -68,8 +74,8 @@ try{
  writeFileSync(temp,adapted,{flag:'wx'});
  const run=spawnSync(process.execPath,[temp],{
   cwd:root,
-  env:{...process.env,NODE_ENV:'test',[task.env]:'YES'},
-  encoding:'utf8',timeout:110000,maxBuffer:18*1024*1024
+  env:{...process.env,NODE_ENV:'test',[task.env]:'YES',AGENT6_G16_232_FULL_RETURN_QA:'YES'},
+  encoding:'utf8',timeout:process.env.A00_G16_BRANCH_WAREHOUSE_COUNT_QA==='YES'?1200000:110000,maxBuffer:24*1024*1024
  });
  const output=(run.stdout||'')+'\n'+(run.stderr||'');
  for(const line of output.split('\n').filter(x=>/PASS|FAIL|Error|AssertionError/.test(x)).slice(-50)){
@@ -83,23 +89,35 @@ try{
  assert.ok(output.includes('"originalAuthenticatedCases":'+task.count)||
            (mode==='paid-partial'&&output.includes('"actualG16Cases":3')),
            'Source-owned original case count absent');
- assert.match(output,/AGENT6_G16_230_DISPOSABLE_CLEANUP PASS/);
+ assert.ok(output.includes(expectedCleanup),'A3 cleanup receipt missing: '+expectedCleanup);
   if(process.env.A00_PACK_EVENT_LINK_QA==='YES')
    assert.match(output,/A00_PACK_EVENT_LINK_ORIGINAL_AUTHENTICATED_PASS/);
   if(mode==='tracked-mixed'){
    assert.match(output,/A00_APPROVED_ROLE_DEFERRED_MIXED_COMMIT_DENIED_PASS/);
    if(process.env.A00_FORGED_COMPLETE_APP_POSTER_QA==='YES'){
-    assert.match(output,/A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS/);
+    if(pg248) assert.match(output,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
+    else assert.match(output,/A00_REAL_APP_POSTER_SAME_XID_FORGED_SERIAL_EVENTS_REJECTED_PASS/);
     console.log('A00_APP_POSTER_SAME_XID_MIXED_GRAPH_RECEIPT_VERIFIED_PASS');
    }
   }
+ if(process.env.A00_G16_COMMIT_ACK_KILL_QA==='YES'){
+  assert.match(output,/A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS/);
+  assert.match(output,/A00_G16_REAL_PROCESS_SIGKILL_AFTER_COMMIT_ACK_PASS/);
+ }
+ if(process.env.A00_NONSTOCK_RESTART_REPLAY_QA==='YES')
+  assert.match(output,/A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS/);
  if(process.env.A00_PG247_SERIAL_COMPAT_QA==='YES')
    assert.match(output,/A00_PG247_SERIAL_COMPAT_QA_PATCH_APPLIED_PASS/,
     'Exact original Serial/Nonstock test did not stage reviewed post-236 Pharmacy forward candidate');
-  if(process.env.A00_PG248_SERIAL_TRUSTED_WRITER_QA==='YES')
+  if(pg248){
    assert.match(output,/A00_PG248_SERIAL_TRUSTED_WRITER_QA_PATCH_APPLIED_PASS/,
      'Exact original Serial/Nonstock test did not stage the review-only trusted-writer correction');
-  assert.doesNotMatch(output,/GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED/);
+   assert.match(output,/A00_PG248_VALID_WARRANTY_NESTED_WRAPPER_PASS/,
+     'Approved Warranty Nonstock nested wrapper must succeed under PG248');
+  }
+  if(process.env.A00_G16_BRANCH_WAREHOUSE_COUNT_QA==='YES')
+    assert.match(output,/A00_G16_BRANCH_WAREHOUSE_CYCLE_COUNT_QA_PASS/);
+   assert.doesNotMatch(output,/GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED/);
  console.log('A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS');
 }catch(error){
  process.exitCode=1;

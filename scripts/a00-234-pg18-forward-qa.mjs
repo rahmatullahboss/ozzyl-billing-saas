@@ -27,8 +27,8 @@ runner=replaceOnce(runner,
   "import {createHash,randomBytes} from 'node:crypto';",
   'crypto import');
 runner=replaceOnce(runner,
-  "assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72','populated231','populated232'].includes(mode));",
-  "assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','populated72','populated231','populated232','populated234'].includes(mode));",
+  "assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','business232','populated72','populated231','populated232'].includes(mode));",
+  "assert.ok(['clean','upgrade87','upgrade72','rollback','rollback222','early080','business72','business222','business232','populated72','populated231','populated232','populated234'].includes(mode));",
   'mode list');
 runner=replaceOnce(runner,
   "const populated231=mode==='populated231',populated232=mode==='populated232';",
@@ -39,12 +39,12 @@ runner=replaceOnce(runner,
   "const fullReviewPacket=populated231||populated232||populated234;",
   'full review flag');
 runner=replaceOnce(runner,
-  "const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?222:221;",
-  "const totalMigrationFiles=populated234?234:populated232?232:populated231?231:financeSuccessor?222:221;",
+  "const totalMigrationFiles=business232?232:populated232?232:populated231?231:financeSuccessor?222:221;",
+  "const totalMigrationFiles=populated234?234:business232?232:populated232?232:populated231?231:financeSuccessor?222:221;",
   'migration count');
 runner=replaceOnce(runner,
-  "run(process.execPath,[populated232?'scripts/a00-g11-owner-232-review-package.mjs':populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});",
-  "run(process.execPath,[populated234||populated232?'scripts/a00-g11-owner-232-review-package.mjs':populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});",
+  "run(process.execPath,[business232||populated232?'scripts/a00-g11-owner-232-review-package.mjs':populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});",
+  "run(process.execPath,[populated234||business232||populated232?'scripts/a00-g11-owner-232-review-package.mjs':populated231?'scripts/a00-g11-g16-231-review-package.mjs':financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs':'scripts/agent6-final-migration-package.mjs','--stage='+stage],{cwd:root});",
   'stage package');
 
 const manifestAnchor="const m=JSON.parse(readFileSync(join(stage,'ordered-manifest.json'),'utf8'));";

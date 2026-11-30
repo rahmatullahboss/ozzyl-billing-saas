@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {createHash,randomUUID} from 'node:crypto';
 import pg from 'pg';
 const forbidden=['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','CASH_REFUND_DATABASE_URL',
- 'PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'];
+ 'PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'];
 for(const k of forbidden)if(process.env[k])throw Error('EXISTING_TARGET_DENIED '+k);
 if(process.env.NODE_ENV==='production'||process.env.AGENT3_REFUND_SOURCE_PARITY_QA!=='YES'||
  !/^55\d{3}$/.test(process.env.G16_QA_PORT??''))throw Error('DISPOSABLE_PG18_ONLY');

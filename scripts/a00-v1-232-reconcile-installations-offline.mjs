@@ -76,7 +76,7 @@ export function reconcile232(packet,prefix,roster,load,readSource=file,now=Date.
  return {
   ...prior,registeredExpected:87,proposedForward:145,proposedTotal:232,
   technicalReconciliationPassed:prior.technicalReconciliationPassed&&currentIssues.length===0,
-  issues,admission:'A00_G11_246_OWNER_AND_INDEPENDENT_REVIEW_HOLD',
+  issues,admission:'A00_V1_232_OWNER_AND_INDEPENDENT_REVIEW_HOLD',
   productionSqlAuthorized:false,ownerAuthorizationEstablished:false
  };
 }

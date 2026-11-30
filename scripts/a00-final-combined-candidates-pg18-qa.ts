@@ -13,7 +13,7 @@ import pg from 'pg';
 
 if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
    process.env.DATABASE_OWNER_URL||process.env.G16_DATABASE_URL||
-   process.env.GITHUB_ACTIONS)
+   process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS)
   throw Error('A00_COMBINED_EXISTING_DATABASE_OR_REMOTE_DENIED');
 const qaPort=process.env.G16_QA_PORT??'55718';
 if(!/^55\d{3}$/.test(qaPort))

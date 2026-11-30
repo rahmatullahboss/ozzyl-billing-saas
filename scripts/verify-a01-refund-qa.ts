@@ -33,7 +33,7 @@ try{
     ...(fullSuite?[['npx','tsx','scripts/verify-retail-restore.ts']]:[])
   ]){
     const r=spawnSync(command[0],command.slice(1),{
-      env,cwd:process.cwd(),stdio:'inherit',timeout:90000});
+      env,cwd:process.cwd(),stdio:'inherit',timeout:fullSuite?900000:90000});
     if(r.error)throw r.error;
     if(r.status!==0)throw Error('A01 disposable QA failed: '+command.join(' '));
   }

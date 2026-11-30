@@ -11,7 +11,7 @@ import pg from 'pg';
 assert.equal(process.argv[2],'--isolated-only');
 assert.match(process.argv[3]??'',/^[a-f0-9]{40}$/);
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS,'GitHub Actions may not start this local Docker QA');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'GitHub Actions may not start this local Docker QA');
 // This supervised connector workspace may have CI=1; explicit SHA+--isolated-only
 // and localhost-only disposable Docker guards remain mandatory.
 const cmd=(bin,args,env=process.env,timeout=120000)=>

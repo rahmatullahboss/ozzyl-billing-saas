@@ -20,7 +20,7 @@ import {join,resolve} from 'node:path';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT6_G12_230_DISPOSABLE_QA,'YES','Explicit QA opt-in required');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.GITHUB_ACTIONS,'Remote QA is prohibited');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'Remote QA is prohibited');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL',
   'AUTH_CONTROL_DATABASE_URL','AUTH_SESSION_DATABASE_URL']){
  assert.ok(!process.env[k],'Existing DB target refused: '+k);

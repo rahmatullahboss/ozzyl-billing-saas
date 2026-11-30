@@ -18,7 +18,7 @@ import {tmpdir} from 'node:os';
 
 assert.equal(process.env.A00_G12_NUMBERED_230_QA,'YES','Explicit QA opt-in required');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS,'No hosted QA');
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,'No hosted QA');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL']){
   assert.ok(!process.env[k],'Existing database prohibited: '+k);
 }

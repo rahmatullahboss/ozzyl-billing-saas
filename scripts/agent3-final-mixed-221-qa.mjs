@@ -5,7 +5,7 @@ import {spawnSync} from 'node:child_process';
 import {resolve,join} from 'node:path';
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.AGENT3_FINAL_221_QA,'YES');
-for(const v of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','GITHUB_ACTIONS'])
+for(const v of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','CI','CODESPACES','GITHUB_ACTIONS'])
  assert.ok(!process.env[v],v+' must not point to an external target');
 assert.notEqual(process.env.NODE_ENV,'production');
 const harness=readFileSync(join(root,'scripts/agent6-final-migrator-pg18-qa.mjs'),'utf8');

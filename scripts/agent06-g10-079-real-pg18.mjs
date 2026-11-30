@@ -12,7 +12,7 @@ import pg from 'pg';
 assert.equal(process.argv[2],'--isolated-only');
 assert.match(process.argv[3]??'',/^[a-f0-9]{40}$/);
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.GITHUB_ACTIONS);
+assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 const command=(bin,args,env=process.env)=>
   spawnSync(bin,args,{encoding:'utf8',env,timeout:120000,maxBuffer:8*1024*1024});
 const must=(bin,args,env=process.env)=>{
