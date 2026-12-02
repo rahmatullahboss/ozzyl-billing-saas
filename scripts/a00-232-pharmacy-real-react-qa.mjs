@@ -79,6 +79,8 @@ try{
   console.log(line.slice(0,2300));
  assert.equal(qa.status,0,'Original authenticated 232 real React Pharmacy failed: '+out.slice(-16000));
  assert.match(out,/A00_G16_232_PHARMACY_COGS_ORIGINAL_SOURCE_COMPLETE_PASS/);
+ assert.equal(out.split('\n').filter(line=>line.trim()==='A00_PG247_PHARMACY_SINGLE_APPLICATION_PASS').length,1,'Exactly one original PG247 child application must be verified');
+ assert.ok(!out.includes('A00_PG247_SERIAL_COMPAT_QA_PATCH_APPLIED_PASS'),'Pharmacy fixture must not apply the serial-parent PG247 sidecar');
  assert.match(out,/AGENT6_G16_232_DISPOSABLE_CLEANUP PASS/);
  assert.ok(adapted.includes("assert.match(output,/AGENT4_REAL_REACT_CHECKOUT_FORM_PASS/"),
    'Original nested browser POST assertion absent');

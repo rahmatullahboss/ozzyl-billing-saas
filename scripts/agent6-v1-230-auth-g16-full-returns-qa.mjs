@@ -9,7 +9,8 @@ import {tmpdir} from 'node:os';
 import pg from 'pg';
 const root=resolve(new URL('..',import.meta.url).pathname);
 const pg247SerialCompat=process.env.A00_PG247_SERIAL_COMPAT_QA==='YES';
-const pg247PharmacyRepair=process.env.A00_PG247_PHARMACY_RETURN_REPAIR_QA==='YES';
+// Pharmacy applies PG247 in the original authenticated child, not in this parent.
+assert.ok(!(pg247SerialCompat&&process.env.A00_PG247_PHARMACY_RETURN_REPAIR_QA==='YES'),'PG247 serial-parent and Pharmacy-child application modes are mutually exclusive');
 const pg248SerialTrusted=process.env.A00_PG248_SERIAL_TRUSTED_WRITER_QA==='YES';
 const explicit232=process.env.AGENT6_G16_232_FULL_RETURN_QA==='YES'||
  process.env.A00_G16_232_PHARMACY_ORIGINAL_COST_QA==='YES'||pg247SerialCompat||pg248SerialTrusted;
@@ -141,7 +142,7 @@ try{
    assert.deepEqual(result,{definer:true,login:false,bypass:false});
    console.log('AGENT6_G11_G16_GUARD_LEAST_PRIVILEGE_QA_SIDECAR_APPLIED');
   }
-   if(pg247SerialCompat||pg247PharmacyRepair){
+   if(pg247SerialCompat){
     assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
     assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,232,
       'Post-236 Pharmacy compatibility QA only after exact proposed 232 SQL');
@@ -149,8 +150,7 @@ try{
     await c.query('BEGIN');
     try{await c.query(proposal);await c.query('COMMIT');}
     catch(e){await c.query('ROLLBACK').catch(()=>undefined);throw e;}
-    if(pg247SerialCompat) console.log('A00_PG247_SERIAL_COMPAT_QA_PATCH_APPLIED_PASS');
-    if(pg247PharmacyRepair) console.log('A00_PG247_DISPOSABLE_PHARMACY_RETURN_AFTER_236_SOURCE_PATCH_APPLIED');
+    console.log('A00_PG247_SERIAL_COMPAT_QA_PATCH_APPLIED_PASS');
      if(process.env.A00_PG248_SERIAL_TRUSTED_WRITER_QA==='YES'){
       assert.equal(process.env.A00_COMBINED_DISPOSABLE_QA,'YES');
       assert.equal((await c.query('SELECT count(*)::int n FROM schema_migrations')).rows[0].n,232,

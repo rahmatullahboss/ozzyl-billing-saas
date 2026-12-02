@@ -242,7 +242,7 @@ function parseBrowserBatches(value) {
 }
 
 function startRun(profile = 'full', browserRange) {
-  if (!['full','migration-review','browser-review','specialized-review','r10-review','g11-review','g13-review'].includes(profile)) throw new Error('Invalid Local CI profile');
+  if (!['full','migration-review','browser-review','specialized-review','r10-review','g11-review','g13-review','pg247-pg248-review'].includes(profile)) throw new Error('Invalid Local CI profile');
   if (profile === 'browser-review') parseBrowserBatches(browserRange);
   const attestation = attestLocalHost();
   mkdirSync(RUNS_ROOT, {recursive: true});
@@ -390,6 +390,13 @@ function runA00IfExactAndPublished(state, runDir) {
   const ahead = Number(counts[1]);
   if (behind !== 0 || ahead <= 0) return addSkip(state, runDir, 'A00 PG247/PG248 exact-SHA integrated PostgreSQL 18 acceptance',
     'Candidate must include origin/main and remain a non-main review branch');
+  if (state.profile === 'pg247-pg248-review') {
+    runStep(state,runDir,'PG247 targeted original Pharmacy React/Fastify/PG18',process.execPath,
+      ['scripts/a00-232-pharmacy-real-react-qa.mjs'],300000,{NODE_ENV:'test',A00_232_PHARMACY_REAL_REACT_QA:'YES'},out=>{
+        if(!out.includes('A00_PG247_PHARMACY_SINGLE_APPLICATION_PASS')||!out.includes('A00_232_ORIGINAL_REAL_REACT_CHROMIUM_PHARMACY_FASTIFY_PG18_PASS')||!out.includes('AGENT6_G16_232_DISPOSABLE_CLEANUP PASS'))throw Error('Targeted PG247 evidence missing');
+        return {originalAuthenticatedCases:16,pg247Applications:1,cleanup:true};
+      });
+  }
   runStep(state, runDir, 'A00 PG247/PG248 exact-SHA integrated PostgreSQL 18 acceptance',
     process.execPath, ['scripts/a00-pg247-pg248-authenticated-business-qa.mjs'], 7200000, {
       NODE_ENV: 'test',
@@ -431,6 +438,12 @@ async function runAll(runId) {
   let qaDatabaseCreated = false;
   writeState(runDir, state);
   try {
+    if (state.profile === 'pg247-pg248-review') {
+      runStep(state,runDir,'Install exact locked dependencies','npm',['ci'],1200000);
+      runA00IfExactAndPublished(state,runDir);
+      addSkip(state,runDir,'Unchanged full Local CI suites','Reuse prior clean a9d603b1 PASS only where changed-path and test assumptions match; this profile does not certify a full release');
+      state.status='PASS_WITH_SKIPS';return;
+    }
     if (state.profile === 'browser-review') {
       // Individual batches isolate failures and avoid connector-side termination.
       // This scoped review never certifies a release or silently skips failures.
@@ -717,11 +730,12 @@ try {
   else if (mode === 'r10-review') startRun('r10-review');
   else if (mode === 'g11-review') startRun('g11-review');
   else if (mode === 'g13-review') startRun('g13-review');
+  else if (mode === 'pg247-pg248-review') startRun('pg247-pg248-review');
   else if (mode === 'browser-review') startRun('browser-review',arg);
   else if (mode === 'preflight') console.log(JSON.stringify(attestLocalHost(), null, 2));
   else if (mode === 'run') await runAll(arg);
   else if (mode === 'status') showStatus(arg);
-  else throw new Error('Usage: node scripts/local-ci.mjs [start|migration-review|specialized-review|r10-review|g11-review|g13-review|browser-review START:END or BATCH,BATCH|preflight|status [runId]]');
+  else throw new Error('Usage: node scripts/local-ci.mjs [start|migration-review|specialized-review|r10-review|g11-review|g13-review|pg247-pg248-review|browser-review START:END or BATCH,BATCH|preflight|status [runId]]');
 } catch (error) {
   console.error('LOCAL_CI_BLOCKED ' + String(error.message ?? error));
   process.exitCode = 2;
