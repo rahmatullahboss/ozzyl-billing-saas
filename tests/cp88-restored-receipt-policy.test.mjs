@@ -3,10 +3,13 @@ import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {expectedManifestFiles} from '../scripts/cp87-backup-evidence.mjs';
 import {assertJoinedRestoredDbReceipt} from '../scripts/cp88-restored-receipt-policy.mjs';
+import {cp88ReviewCount,loadCP88ReviewPlan} from '../scripts/cp88-review232-plan.mjs';
 
 async function fixture(){
  const source=await readFile(new URL('../src/migration-manifest.ts',import.meta.url),'utf8');
- const manifest=expectedManifestFiles(source);
+ const registered=expectedManifestFiles(source);
+  assert.equal(registered.length,87);
+  const manifest=registered.slice(0,72); // historic legacy-recovery contract only
  const backup={archiveSnapshotUtc:'2026-11-14T03:25:00.000Z',logReferences:1};
  const db={status:'PASS',productionDatabaseMutated:false,
    mediaObjectBytesCertified:false,archiveSnapshotUtc:backup.archiveSnapshotUtc,
@@ -105,4 +108,43 @@ test('CP88 joined receipt works on complete post-086 archive without assumed mis
  const actual=assertJoinedRestoredDbReceipt(alreadyUpdated,backup,manifest);
  assert.equal(actual.forwardMigrationsApplied,0);
  assert.equal(actual.replaySkipped,72);
+});
+
+test('CP88 234 plan pins original 232 unchanged plus both exact forward SQL checksums',()=>{
+ const a=loadCP88ReviewPlan(232),b=loadCP88ReviewPlan(234);
+ assert.equal(a.files.length,232);assert.equal(b.files.length,234);
+ assert.deepEqual(b.files.slice(0,232),a.files);
+ assert.deepEqual(b.checksums.slice(0,232),a.checksums);
+ assert.deepEqual(b.files.slice(-2),[
+   '247_a00_pg247_pharmacy_original_return_after_refund_236.sql',
+   '248_a00_pg248_serial_partial_return_trusted_writer.sql']);
+ assert.deepEqual(b.checksums.slice(-2),[
+   'efc33db06db5629bd97b5275d1d5e6316a0c303c5fe0254b4384047f7dcea58f',
+   'd1483898ccb843c07482ade8a86c2f5372d480cf42578093db6ae663fa3ade15']);
+ assert.equal(b.packet.productionSqlAuthorized,false);
+ assert.equal(cp88ReviewCount({CP88_REVIEW_234_QA:'YES'}),234);
+ assert.throws(()=>cp88ReviewCount({CP88_REVIEW_232_QA:'YES',CP88_REVIEW_234_QA:'YES'}));
+});
+
+test('CP88 234 demands exact 162 forward and 234 replay, authenticated media and failback',async()=>{
+ const {backup,db}=await fixture(), plan=loadCP88ReviewPlan(234);
+ const valid={...db,verifiedMigrationLedgerEntries:234,preUpgradeArchiveLedgerEntries:72,
+   firstRunApplied:162,secondRunSkipped:234,reviewOnly232:false,reviewOnly234:true,reviewMigrationCount:234,
+   authenticatedRestoredFastify:true,isolatedArchiveFailback:true,
+   candidateRecoverySeconds:40,isolatedFailbackSeconds:20,productMediaReferenceSha256:'a'.repeat(64),
+   restoredMedia:{independentWebpDiskRestore:true,productMediaReferenceSha256:'a'.repeat(64)}};
+ const receipt=assertJoinedRestoredDbReceipt(valid,backup,plan.files,{review234:true});
+ assert.equal(receipt.forwardMigrationsApplied,162);
+ assert.equal(receipt.replaySkipped,234);
+ assert.equal(receipt.productionApproved,false);
+ for(const patch of [
+   {reviewOnly234:false},{reviewOnly232:true},{reviewMigrationCount:232},
+   {firstRunApplied:160},{secondRunSkipped:232},{preUpgradeArchiveLedgerEntries:71},
+   {isolatedArchiveFailback:false},{authenticatedRestoredFastify:false},
+   {restoredMedia:{independentWebpDiskRestore:false,productMediaReferenceSha256:'a'.repeat(64)}}
+ ])assert.throws(()=>assertJoinedRestoredDbReceipt({...valid,...patch},backup,plan.files,{review234:true}));
+ const swapped=[...plan.files];[swapped[232],swapped[233]]=[swapped[233],swapped[232]];
+ assert.throws(()=>assertJoinedRestoredDbReceipt(valid,backup,swapped,{review234:true}),/SOURCE_MANIFEST_INVALID/);
+ assert.throws(()=>assertJoinedRestoredDbReceipt(valid,backup,loadCP88ReviewPlan(232).files,{review234:true}),/SOURCE_MANIFEST_INVALID/);
+ assert.throws(()=>assertJoinedRestoredDbReceipt(valid,backup,plan.files,{review232:true,review234:true}),/SOURCE_MANIFEST_INVALID/);
 });

@@ -226,13 +226,24 @@ function processAlive(pid) {
   try { process.kill(pid, 0); return true; } catch { return false; }
 }
 
+function parseBrowserBatches(value) {
+  const input=String(value??'');
+  let batches;
+  if(/^\d{1,2}:\d{1,2}$/.test(input)){
+    const [start,end]=input.split(':').map(Number);
+    if(start<1||end<start||end>72)throw Error('Browser review range must be inside batches 1–72');
+    batches=Array.from({length:end-start+1},(_,i)=>start+i);
+  }else if(/^\d{1,2}(?:,\d{1,2})*$/.test(input)){
+    batches=input.split(',').map(Number);
+    if(batches.some(n=>n<1||n>72)||new Set(batches).size!==batches.length)
+      throw Error('Browser batch list must contain distinct values in 1–72');
+  }else throw Error('Browser review requires START:END or comma-separated batches');
+  return batches;
+}
+
 function startRun(profile = 'full', browserRange) {
-  if (!['full','migration-review','browser-review','specialized-review','r10-review','g11-review'].includes(profile)) throw new Error('Invalid Local CI profile');
-  if (profile === 'browser-review') {
-    if (!/^\d{1,2}:\d{1,2}$/.test(browserRange??'')) throw new Error('Browser review range must be START:END');
-    const [start,end] = browserRange.split(':').map(Number);
-    if (start<1 || end<start || end>72) throw new Error('Browser review range must be inside batches 1–72');
-  }
+  if (!['full','migration-review','browser-review','specialized-review','r10-review','g11-review','g13-review'].includes(profile)) throw new Error('Invalid Local CI profile');
+  if (profile === 'browser-review') parseBrowserBatches(browserRange);
   const attestation = attestLocalHost();
   mkdirSync(RUNS_ROOT, {recursive: true});
   for (const name of readdirSync(RUNS_ROOT)) {
@@ -386,6 +397,18 @@ function runA00IfExactAndPublished(state, runDir) {
       A00_PG247_PG248_EXPECTED_BRANCH: branch,
       A00_PG247_PG248_REMOTE_REF: remoteRef
     });
+  runStep(state,runDir,'G11 original four suites on exact published PG234 candidate',process.execPath,
+    ['scripts/a00-g11-independent-231-four-original.mjs',head],900000,{
+      NODE_ENV:'test',A00_G11_INDEPENDENT_234_FOUR:'YES',POS_SMS_LIVE_ENABLED:'false'
+    },out=>{
+      const prefix='A00_G11_FROZEN_234_ALL_FOUR_ORIGINAL_SKIPS_PASS ';
+      const line=out.split('\n').find(x=>x.startsWith(prefix));
+      if(!line||!out.includes('A00_G11_ORIGINAL_231_DISPOSABLE_CLEANUP_PASS'))throw Error('Exact G11 evidence missing');
+      const e=JSON.parse(line.slice(prefix.length));
+      if(e.sourceSha!==head||e.schemaLedger!==234||e.originalSuites!==4||e.actualOriginalTests<32||e.skipped!==0||e.releaseApproved!==false)
+        throw Error('Unexpected exact G11 receipt');
+      return e;
+    });
 }
 
 async function runAll(runId) {
@@ -411,10 +434,9 @@ async function runAll(runId) {
     if (state.profile === 'browser-review') {
       // Individual batches isolate failures and avoid connector-side termination.
       // This scoped review never certifies a release or silently skips failures.
-      const [start,end] = String(state.browserRange).split(':').map(Number);
-      if (!Number.isInteger(start)||!Number.isInteger(end)||start<1||end<start||end>72) throw new Error('Invalid saved browser review range');
+      const batches=parseBrowserBatches(state.browserRange);
       let failed=false;
-      for(let batch=start;batch<=end;batch++){
+      for(const batch of batches){
         try {
           runStep(state,runDir,'Browser batch '+batch,'npm',['run','test:e2e'],1800000,{
             OZZYL_E2E_START_BATCH:String(batch),OZZYL_E2E_END_BATCH:String(batch)
@@ -425,6 +447,24 @@ async function runAll(runId) {
       state.status=failed?'FAIL':'PASS_WITH_SKIPS';
       if(failed)process.exitCode=1;
       return;
+    }
+    if (state.profile === 'g13-review') {
+      const base=localQaConfig();
+      runStep(state,runDir,'G13 original real PostgreSQL reconciliation',process.execPath,
+        ['--import','tsx','scripts/verify-g13-isolated-qa.ts'],240000,{
+          NODE_ENV:'test',DATABASE_OWNER_URL:base.ownerUrl,DATABASE_URL:base.appUrl,
+          DATABASE_APP_PASSWORD:decodeURIComponent(new URL(base.appUrl).password),
+          POS_SMS_LIVE_ENABLED:'false'
+        },out=>{
+          if(!/^ok \d+ - G13 PG18 API: owner\/two-shop RLS, manual import, exact match\/reversal, forged event, dates and no ledger writes$/m.test(out)||
+             !/^# fail 0$/m.test(out)||!/^# skipped 0$/m.test(out)||
+             !out.includes('G13 PG18 ISOLATED QA PASS'))throw Error('G13 original non-skipped acceptance missing');
+          const count=Number(/^# pass (\d+)$/m.exec(out)?.[1]??0);
+          if(count<1)throw Error('No executed G13 tests');
+          return {pass:count,fail:0,skipped:0,provisionalSchema:true};
+        });
+      addSkip(state,runDir,'Independent immutable acceptance','Scoped engineering review only');
+      state.status='PASS_WITH_SKIPS';return;
     }
     if (state.profile === 'g11-review') {
       runStep(state,runDir,'G11 four original suites on PG234 review schema (engineering only)',process.execPath,
@@ -676,11 +716,12 @@ try {
   else if (mode === 'specialized-review') startRun('specialized-review');
   else if (mode === 'r10-review') startRun('r10-review');
   else if (mode === 'g11-review') startRun('g11-review');
+  else if (mode === 'g13-review') startRun('g13-review');
   else if (mode === 'browser-review') startRun('browser-review',arg);
   else if (mode === 'preflight') console.log(JSON.stringify(attestLocalHost(), null, 2));
   else if (mode === 'run') await runAll(arg);
   else if (mode === 'status') showStatus(arg);
-  else throw new Error('Usage: node scripts/local-ci.mjs [start|migration-review|specialized-review|r10-review|g11-review|browser-review START:END|preflight|status [runId]]');
+  else throw new Error('Usage: node scripts/local-ci.mjs [start|migration-review|specialized-review|r10-review|g11-review|g13-review|browser-review START:END or BATCH,BATCH|preflight|status [runId]]');
 } catch (error) {
   console.error('LOCAL_CI_BLOCKED ' + String(error.message ?? error));
   process.exitCode = 2;

@@ -6,9 +6,9 @@ import {extractDocumentCandidates,type DocumentDraftFields} from './document-ai-
  * response writes a business record. The operator must review and Apply.
  */
 export type DocumentField={key:string;label:string};
-export function DocumentScanAssist({shopId,fields,onApply,disabled=false}:{
+export function DocumentScanAssist({shopId,fields,onApply,disabled=false,compact=false}:{
   shopId:string;fields:readonly DocumentField[];
-  onApply:(draft:DocumentDraftFields)=>void;disabled?:boolean;
+  onApply:(draft:DocumentDraftFields)=>void;disabled?:boolean;compact?:boolean;
 }){
  const [selected,setSelected]=useState<File|null>(null);
  const [expanded,setExpanded]=useState(false);
@@ -94,9 +94,9 @@ export function DocumentScanAssist({shopId,fields,onApply,disabled=false}:{
    onApply(reviewed);
    setStatus('তথ্য ফর্মে বসানো হয়েছে। মূল ফর্ম সেভের আগে আবার যাচাই করুন।');
  }
- return <div className="document-scan-assist" style={{margin:'12px 0',border:'1px solid var(--color-border,#d7dbe3)',borderRadius:10,padding:12}}>
+ return <div className={'document-scan-assist'+(compact?' document-scan-assist-compact':'')} style={compact ? {margin:'4px 0 0',border:0,borderTop:'1px solid var(--color-border,#d7dbe3)',borderRadius:0,padding:'6px 0 0'} : {margin:'12px 0',border:'1px solid var(--color-border,#d7dbe3)',borderRadius:10,padding:12}}>
    <button type="button" aria-expanded={expanded} onClick={()=>setExpanded(value=>!value)}
-     disabled={disabled} className="btn-secondary" style={{minHeight:44}}>
+     disabled={disabled} className="btn-secondary" style={compact?{minHeight:32,padding:"4px 8px",fontSize:11,maxWidth:"100%",whiteSpace:"normal",textAlign:"left"}:{minHeight:44}}>
       ছবি স্ক্যান করে ফর্ম পূরণ (PaddleOCR)
    </button>
    {expanded&&<div style={{display:'grid',gap:10,marginTop:12}}>

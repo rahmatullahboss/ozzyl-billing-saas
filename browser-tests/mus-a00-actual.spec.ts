@@ -4,15 +4,23 @@ import {randomBytes,createHash} from 'node:crypto';
 
 test('A00 real React Billing Counter: Box selection -> locked quote -> immutable PostgreSQL bill',async({page,context})=>{
   test.setTimeout(90000);
-  const database='postgres://ozzyl_owner@127.0.0.1:55499/postgres';
+  const database=process.env.DATABASE_OWNER_URL??'postgres://ozzyl_owner@127.0.0.1:55499/postgres';
   if(process.env.MUS_A00_PG18!=='1'||process.env.NODE_ENV==='production')
     throw Error('MUS_A00_UI_QA_DISPOSABLE_ONLY');
   const url=new URL(database);
-  if(url.hostname!=='127.0.0.1'||url.port!=='55499'||url.pathname!=='/postgres')
+  const localCiDatabase=process.env.OZZYL_LOCAL_CI==='1'&&process.env.OZZYL_LOCAL_CI_HOST==='pcare'&&
+    /^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(url.pathname)&&Boolean(process.env.DATABASE_URL)&&(()=>{
+      const appUrl=new URL(process.env.DATABASE_URL);
+      return appUrl.hostname===url.hostname&&appUrl.port===url.port&&appUrl.pathname===url.pathname&&appUrl.username==='ozzyl_app';
+    })();
+  const dedicatedDisposable=url.hostname==='127.0.0.1'&&url.port==='55499'&&url.pathname==='/postgres';
+  if(url.hostname!=='127.0.0.1'||url.username!=='ozzyl_owner'||(!dedicatedDisposable&&!localCiDatabase))
     throw Error('MUS_A00_UI_QA_DISPOSABLE_ONLY');
   const pgOwner=new pg.Client({connectionString:database});
   await pgOwner.connect();
   try{
+    const serverVersion=Number((await pgOwner.query('SHOW server_version_num')).rows[0].server_version_num);
+    if(serverVersion<180000||serverVersion>=190000)throw Error('MUS_A00_UI_QA_REQUIRES_POSTGRESQL_18');
     const tag=randomBytes(7).toString('hex');
     const user=(await pgOwner.query(
       "INSERT INTO users(email,display_name,password_hash,email_verified_at) VALUES($1,'A00 Browser Owner','!QA_ONLY!',now()) RETURNING id",

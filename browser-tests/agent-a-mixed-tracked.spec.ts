@@ -7,6 +7,7 @@ test('mobile mixed tracked return rejects split damaged packs, accepts exact quo
  await page.route('**/api/shops/shop/**',async route=>{
   const u=new URL(route.request().url()),path=u.pathname;
   if(path.endsWith('/cash-shifts/current'))return route.fulfill({json:{g16Active:true,shift:null}});
+  if(path.endsWith('/return-emi'))return route.fulfill({json:{schemaReady:true,active:false}});
   if(path.endsWith('/branches'))return route.fulfill({json:{branches:[{id:'branch',name:'Branch',code:'B',active:true}]}});
   if(path.endsWith('/return-sources'))return route.fulfill({json:{invoiceId:'invoice',pharmacyLineIds:[],sources:[]}});
   if(path.endsWith('/sale-options'))return route.fulfill({json:{tracked:true,units:(u.searchParams.get('state')==='DELIVERED'?ids.slice(0,2):ids.slice(2)).map(id=>({id,serialNumber:id}))}});
@@ -35,12 +36,12 @@ test('mobile mixed tracked return rejects split damaged packs, accepts exact quo
  await damaged.fill('SERIAL-1\nSERIAL-3');
  const preview=page.getByRole('button',{name:'Verify return quote with server'});
  await preview.click();
- await expect(page.getByRole('alert')).toContainText('Scan complete damaged groups only');expect(quotes).toBe(0);
+ await expect(page.locator('.retail-refund-error')).toContainText('Scan complete damaged groups only');expect(quotes).toBe(0);
  await damaged.fill('SERIAL-3\nSERIAL-4');
- await preview.click();await expect(page.getByRole('alert')).toContainText('সার্ভারের যাচাইকৃত রিটার্ন quote');
+ await preview.click();await expect(page.locator('.retail-refund-error')).toContainText('সার্ভারের যাচাইকৃত রিটার্ন quote');expect(quotes).toBe(1);
  await expect(page.getByRole('button',{name:'Record selected item return'})).toBeDisabled();
  await preview.click();
- await expect(page.getByText('2 / 2', {exact:false})).toBeVisible();
+ await expect(page.getByLabel(/I have checked server credit/)).toBeEnabled();expect(quotes).toBe(2);await expect(page.getByText('2 / 2', {exact:false})).toBeVisible();
  await page.getByLabel(/I have checked server credit/).check();
  await page.getByRole('button',{name:'Record selected item return'}).click();
  await expect(page.getByRole('button',{name:'Retry same return'})).toBeVisible();

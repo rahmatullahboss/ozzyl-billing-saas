@@ -7,6 +7,7 @@ import {test,before,after} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFile} from 'node:fs/promises';
 import {randomUUID} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
 import pg, {type PoolClient} from 'pg';
 import {config} from '../src/config.js';
 import {
@@ -28,9 +29,30 @@ let appPool:pg.Pool|null=null;
 let planId='';
 function localPg18Only(){
   const ownerUrl=new URL(config.ownerUrl),appUrl=new URL(config.databaseUrl);
-  for(const url of [ownerUrl,appUrl]){
+  if(process.env.NODE_ENV==='production'||config.production)throw Error('EMI QA refuses production');
+  const dynamic=process.env.EMI_QA_CONTAINER;
+  let expectedPort='55492';
+  if(dynamic){
+    assert.equal(process.env.NODE_ENV,'test');
+    assert.equal(process.env.OZZYL_LOCAL_CI,'1');
+    assert.equal(process.env.OZZYL_LOCAL_CI_HOST,'pcare');
+    assert.ok(process.env.OZZYL_LOCAL_CI_RUN_ID);
+    assert.match(dynamic,/^ozzyl-elec-pg18-[a-f0-9]{10}$/);
+    const info=JSON.parse(execFileSync('docker',['inspect',dynamic],{encoding:'utf8',timeout:10000}))[0];
+    assert.equal(info.Config.Labels['ozzyl.qa'],'electronics-disposable');
+    assert.equal(info.Config.Image,'postgres:18-alpine');
+    assert.equal(info.State.Running,true);
+    const ports=info.NetworkSettings.Ports;
+    assert.deepEqual(Object.keys(ports),['5432/tcp']);
+    assert.equal(ports['5432/tcp'].length,1);
+    assert.equal(ports['5432/tcp'][0].HostIp,'127.0.0.1');
+    expectedPort=ports['5432/tcp'][0].HostPort;
+    assert.equal(expectedPort,process.env.EMI_QA_PORT);
+    assert.notEqual(expectedPort,'55492');
+  }
+  for(const [url,role] of [[ownerUrl,'ozzyl_owner'],[appUrl,'ozzyl_app']] as const){
     if(!['localhost','127.0.0.1'].includes(url.hostname)||
-      url.port!=='55492'||url.pathname!=='/ozzyl_billing')
+      url.username!==role||url.port!==expectedPort||url.pathname!=='/ozzyl_billing')
       throw new Error('EMI PG tests require explicitly isolated local QA connection');
   }
 }

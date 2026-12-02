@@ -73,7 +73,7 @@ test('create expense: only integer poisha and retry reuses same idempotency key'
   await dialog.getByLabel('খরচের ক্যাটাগরি').selectOption('cat-rent');
   await dialog.getByLabel('খরচের নাম').fill('দোকানের ভাড়া');
   await dialog.getByLabel('মোট খরচ').fill('1000');
-  await dialog.getByRole('radio',{name:/Partial Payment/}).check();
+  await dialog.locator('input[name="expense-payment-choice"][value="partial"]').check();
   await dialog.getByLabel('এখন কত টাকা দেওয়া হলো').fill('300');
   for(const width of [390,320]){
     await page.setViewportSize({width,height:844});
@@ -111,7 +111,7 @@ test('detail: pay due, voucher A4/A5 print and category management',async({page}
   await drawer.getByRole('button',{name:'ভাউচার'}).click();
   const voucher=page.getByRole('dialog',{name:'খরচের ভাউচার'});
   await expect(voucher).toBeVisible();
-  await voucher.getByLabel('ভাউচার কাগজের মাপ').selectOption('A5');
+  await voucher.getByLabel('কাগজের মাপ',{exact:true}).selectOption('A5');
   await page.emulateMedia({media:'print'});
   const print=page.locator('#expense-voucher-print');
   await expect(print).toBeVisible();

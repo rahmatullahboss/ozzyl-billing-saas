@@ -16,10 +16,10 @@ test('order independent QA: 320px deferred delivery, exact payment replay, overp
   await page.getByLabel('পণ্যের নাম').fill('QA Credit Item');
   await page.getByLabel('দাম').fill('200');
   await page.locator('.pos-mobile-checkout').getByRole('button',{name:'বাকি / পরে ডেলিভারি'}).click();
-  const dialog=page.getByRole('dialog',{name:'বাকি বা পরবর্তী ডেলিভারির বিল'});
+  const dialog=page.getByRole('dialog',{name:'বাকি / পরে ডেলিভারির বিল'});
   await dialog.getByLabel('গ্রাহকের নাম').fill('QA Debtor');
   await dialog.getByLabel('মোবাইল নম্বর').fill('01712345678');
-  await dialog.getByRole('radio',{name:'এখন টাকা নয়'}).check();
+  await dialog.getByRole('radio',{name:'বাকি বিক্রি',exact:true}).check();
   await dialog.getByRole('radio',{name:'পরে নেবে'}).check();
   const pickup=new Date(Date.now()+6*3600_000+4*86400_000).toISOString().slice(0,10);
   await dialog.getByLabel('পণ্য দেওয়ার তারিখ').fill(pickup);

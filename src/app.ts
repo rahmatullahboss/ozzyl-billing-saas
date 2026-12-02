@@ -384,6 +384,8 @@ async function loadBill(member: ShopActor, billId: string, historicalReceipt=fal
     const preferences=resolvedPreferences(profile?.paper_template_preferences,profile?.default_template);
     return {
       ...formatInvoice(invoice.rows[0]),
+      trackedOrder:invoice.rows[0].tracked_order===true,
+      deliveryStage:invoice.rows[0].delivery_stage??null,
       storeName: profile?.name??member.shopName,
       storeAddress:profile?.receipt_address??'',storePhone:profile?.receipt_phone??'',
       storeLogoDataUrl:profile?.receipt_logo_data_url??null,footer:profile?.receipt_footer??'ধন্যবাদ, আবার আসবেন।',

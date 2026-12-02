@@ -29,12 +29,12 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await page.getByLabel('পণ্যের নাম').fill('বিশেষ বাংলা চা ৫০০ গ্রাম');
   await page.getByLabel('দাম').fill('250');
   await page.setViewportSize({width:1440,height:900});
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-pos-billing-desktop.png',fullPage:true});
+  await page.screenshot({path:test.info().outputPath('ozzyl-pos-billing-desktop.png'),fullPage:true});
   await page.getByLabel('গ্রাহকের নাম').fill('Invoice Studio Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','43692785'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
-  await page.locator('.invoice-studio-modal').screenshot({path:'docs/visual-evidence/ozzyl-invoice-preview-desktop.png'});
+  await page.locator('.invoice-studio-modal').screenshot({path:test.info().outputPath('ozzyl-invoice-preview-desktop.png')});
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
 
   await exitBillingForNavigation(page);
@@ -42,26 +42,26 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   await expect(page.getByRole('heading',{name:'ড্যাশবোর্ড'})).toBeVisible();
   await expect(page.locator('.saas-kpi-grid')).toContainText('৳250.00');
   await page.setViewportSize({width:1440,height:900});
-  await page.locator('.saas-dashboard').screenshot({path:'docs/visual-evidence/ozzyl-dashboard-desktop.png'});
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-dashboard-full-desktop.png',fullPage:true});
+  await page.locator('.saas-dashboard').screenshot({path:test.info().outputPath('ozzyl-dashboard-desktop.png')});
+  await page.screenshot({path:test.info().outputPath('ozzyl-dashboard-full-desktop.png'),fullPage:true});
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'সম্পূর্ণ রিপোর্ট'}).click();
   await expect(page.getByRole('heading',{name:'দোকানের সম্পূর্ণ হিসাব'})).toBeVisible();
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-reports-desktop.png',fullPage:true});
+  await page.screenshot({path:test.info().outputPath('ozzyl-reports-desktop.png'),fullPage:true});
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'কর্মচারী',exact:true}).click();
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-staff-desktop.png',fullPage:true});
+  await page.screenshot({path:test.info().outputPath('ozzyl-staff-desktop.png'),fullPage:true});
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-products-desktop.png',fullPage:true});
+  await page.screenshot({path:test.info().outputPath('ozzyl-products-desktop.png'),fullPage:true});
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'ড্যাশবোর্ড'}).click();
   await page.setViewportSize({width:820,height:1000});
-  await page.locator('.saas-dashboard').screenshot({path:'docs/visual-evidence/ozzyl-dashboard-tablet.png'});
+  await page.locator('.saas-dashboard').screenshot({path:test.info().outputPath('ozzyl-dashboard-tablet.png')});
   await page.setViewportSize({width:390,height:844});
   const view=await page.locator('.saas-dashboard').evaluate(node=>({right:node.getBoundingClientRect().right,window:window.innerWidth}));
   expect(view.right).toBeLessThanOrEqual(view.window+1);
-  await page.locator('.saas-dashboard').screenshot({path:'docs/visual-evidence/ozzyl-dashboard-mobile.png'});
+  await page.locator('.saas-dashboard').screenshot({path:test.info().outputPath('ozzyl-dashboard-mobile.png')});
   await page.setViewportSize({width:1440,height:900});
 
   await exitBillingForNavigation(page);
@@ -114,9 +114,9 @@ test('owner dashboard, invoice gallery and responsive visual evidence',async({pa
   expect(savedProfiles.defaultTemplate).toBe('pos80_brand');
   expect(savedProfiles.templatePreferences.A4).toBe('a4_emerald');
   expect(savedProfiles.templatePreferences.POS80).toBe('pos80_brand');
-  await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-desktop.png'});
+  await page.locator('.invoice-studio-settings').screenshot({path:test.info().outputPath('ozzyl-template-studio-desktop.png')});
   await page.setViewportSize({width:390,height:844});
-  await page.locator('.invoice-studio-settings').screenshot({path:'docs/visual-evidence/ozzyl-template-studio-mobile.png'});
+  await page.locator('.invoice-studio-settings').screenshot({path:test.info().outputPath('ozzyl-template-studio-mobile.png')});
   await page.reload();
   await page.getByRole('button',{name:'আরও মোবাইল মেনু'}).click();
   await exitBillingForNavigation(page);
@@ -161,7 +161,7 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   await expect(page.locator('.print-only .r-line')).toHaveCount(50);
   const pageSize=await page.locator('.print-only').evaluate(node=>getComputedStyle(node).page);
   expect(pageSize).toBe('receipt-a4');
-  const pdf=await page.pdf({path:'docs/visual-evidence/ozzyl-50-lines-ledger-a4.pdf',preferCSSPageSize:true,printBackground:true});
+  const pdf=await page.pdf({path:test.info().outputPath('ozzyl-50-lines-ledger-a4.pdf'),preferCSSPageSize:true,printBackground:true});
   const count=(pdf.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length;
   expect(count).toBeGreaterThan(1);
   await page.emulateMedia({media:'screen'});
@@ -174,8 +174,10 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
   await page.emulateMedia({media:'print'});
+  await expect(page.locator('.print-only .r-line')).toHaveCount(50);
   expect(await page.locator('.print-only').evaluate(node=>getComputedStyle(node).page)).toBe('receipt-a5');
-  const pdfA5=await page.pdf({preferCSSPageSize:true,printBackground:true});
+  await page.evaluate(async()=>{await document.fonts.ready;});
+  const pdfA5=await page.pdf({path:test.info().outputPath('50-lines-a5.pdf'),preferCSSPageSize:true,printBackground:true});
   expect((pdfA5.toString('latin1').match(/\/Type\s*\/Page\b/g)||[]).length).toBeGreaterThan(1);
   await page.emulateMedia({media:'screen'});
   await dialog.getByRole('button',{name:'বন্ধ'}).click();
@@ -186,10 +188,45 @@ test('50-line Bengali invoice prints with Settings-saved A4, A5 and POS58 profil
   await page.getByRole('button',{name:'ডিফল্ট হিসেবে সেভ করুন'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'আমার আজকের হিসাব'}).click();
+  // Observe the actual final receipt canvas, not a legacy HTML thermal template.
+  await page.evaluate(()=>{
+    const draws=new WeakMap<HTMLCanvasElement,{text:string;y:number}[]>();
+    const fill=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,x,y,maxWidth){
+      const entries=draws.get(this.canvas)??[];
+      entries.push({text:String(text),y});
+      draws.set(this.canvas,entries);
+      if(maxWidth===undefined)fill.call(this,text,x,y);
+      else fill.call(this,text,x,y,maxWidth);
+    };
+    const encode=HTMLCanvasElement.prototype.toDataURL;
+    const receipts:{src:string;width:number;height:number;draws:{text:string;y:number}[]}[]=[];
+    HTMLCanvasElement.prototype.toDataURL=function(type?,quality?){
+      const src=encode.call(this,type,quality);
+      if(this.width===384&&draws.has(this))receipts.push({src,width:this.width,height:this.height,draws:draws.get(this)!});
+      return src;
+    };
+    Object.assign(window,{__longReceiptQA:receipts});
+  });
   await page.locator('.tablepanel').getByRole('button',{name:'রসিদ'}).first().click();
+  const preview=dialog.locator('img.thermal-raster-preview');
+  await expect(preview).toBeVisible();
+  await expect.poll(()=>preview.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(384);
+  const bitmap=await preview.getAttribute('src');
+  const drawn=await page.evaluate(src=>{
+    const records=(window as unknown as {__longReceiptQA:{src:string;width:number;height:number;draws:{text:string;y:number}[]}[]}).__longReceiptQA;
+    const receipt=records.find(r=>r.src===src);
+    return receipt?{width:receipt.width,height:receipt.height,draws:receipt.draws}:null;
+  },bitmap);
+  expect(drawn).not.toBeNull();
+  const text=drawn!.draws.map(op=>op.text).join(' ');
+  expect(Array.from(text.matchAll(/invoice item\s+(\d+)\s*\//g),m=>Number(m[1]))).toEqual(Array.from({length:50},(_,i)=>i+1));
+  expect(drawn!.draws.every(op=>op.y>=0&&op.y<drawn!.height)).toBe(true);
   await page.emulateMedia({media:'print'});
-  await expect(page.locator('.print-only .invoice-thermal')).toBeVisible();
-  await expect(page.locator('.print-only .r-line')).toHaveCount(50);
+  const paper=page.locator('.print-only img.thermal-raster-paper');
+  await expect(paper).toBeVisible();
+  await expect(paper).toHaveAttribute('src',bitmap!);
+  expect(await paper.evaluate((img:HTMLImageElement)=>img.naturalHeight)).toBe(drawn!.height);
   expect(await page.locator('.print-only').evaluate(node=>getComputedStyle(node).width)).toMatch(/219/);
   await page.emulateMedia({media:'screen'});
   const me=await page.evaluate(async()=>{const x=await fetch('/api/me').then(r=>r.json());return (await fetch('/api/shops/'+x.shops[0].id+'/receipt-settings')).json();});

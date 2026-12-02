@@ -1,6 +1,8 @@
 import {defineConfig} from '@playwright/test';
-const db={DATABASE_OWNER_URL:'postgres://ozzyl_owner@127.0.0.1:55499/postgres',
-  DATABASE_URL:'postgres://ozzyl_app@127.0.0.1:55499/postgres',
+process.env.MUS_A00_PG18??='1';
+const db={...process.env,
+  DATABASE_OWNER_URL:process.env.DATABASE_OWNER_URL??'postgres://ozzyl_owner@127.0.0.1:55499/postgres',
+  DATABASE_URL:process.env.DATABASE_URL??'postgres://ozzyl_app@127.0.0.1:55499/postgres',
   NODE_ENV:'test',MUS_A00_PG18:'1',APP_ORIGIN:'http://127.0.0.1:5178'};
 export default defineConfig({
   testDir:'.',testMatch:'mus-a00-actual.spec.ts',

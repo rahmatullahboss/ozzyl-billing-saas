@@ -1,5 +1,6 @@
 import {exitBillingForNavigation} from './helpers/billing-navigation.js';
 import {test,expect,devices,type Page} from '@playwright/test';
+import {observeThermalRaster,expectThermalRaster} from './helpers/thermal-raster-evidence.js';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 
@@ -54,7 +55,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await expect(page.locator('.catalog-item')).toHaveCount(0);
   await status.getByRole('button',{name:/সব/}).click();
   await expect(page.locator('.catalog-item')).toHaveCount(2);
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-catalog-refresh-desktop.png',fullPage:true});
+  await page.screenshot({path:test.info().outputPath('ozzyl-catalog-refresh-desktop.png'),fullPage:true});
   const productA=page.locator('.catalog-item').filter({hasText:'টেস্ট পানি ১ লিটার'});
   const code=(await productA.locator('.stock-product-meta').innerText()).match(/O\d{6,12}/)?.[0];
   expect(code).toMatch(/^O\d{6,12}$/);
@@ -127,8 +128,9 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
   await expect(page.getByLabel('পরিমাণ').first()).toHaveValue('2');
   await page.getByLabel('গ্রাহকের নাম').fill('Stock Buyer');
   await page.getByLabel(/গ্রাহকের মোবাইল/).fill(['017','39284657'].join(''));
+  await observeThermalRaster(page);
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
-  await expect(page.getByRole('dialog',{name:'রসিদ'})).toContainText('৳91.00');
+  await expectThermalRaster(page,['টেস্ট পানি ১ লিটার','৳91.00']);
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ',exact:true}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
@@ -159,7 +161,7 @@ test('Desktop owner: 6-piece 38×25 labels, custom 50×30, batch, scanner and ex
     await expect(mobilePage.getByRole('button',{name:'নতুন পণ্য যোগ করুন'})).toBeVisible();
     const mobileSize=await mobilePage.evaluate(()=>({viewport:document.documentElement.clientWidth,content:document.documentElement.scrollWidth}));
     expect(mobileSize.content).toBeLessThanOrEqual(mobileSize.viewport+1);
-    await mobilePage.screenshot({path:'docs/visual-evidence/ozzyl-catalog-refresh-mobile.png'});
+    await mobilePage.screenshot({path:test.info().outputPath('ozzyl-catalog-refresh-mobile.png')});
     await mobilePage.getByRole('button',{name:'নতুন পণ্য যোগ করুন'}).click();
     await expect(mobilePage.locator('.catalog-form-panel form')).toBeVisible();
     await mobilePage.locator('.catalog-form-toggle').click();

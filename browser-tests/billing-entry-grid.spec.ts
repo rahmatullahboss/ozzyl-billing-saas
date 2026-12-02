@@ -31,6 +31,8 @@ test('customer and product search share top row, quick-add strip leaves maximum 
   await expect(page.locator('.pos-product-card')).toHaveCount(8);
   await expect(page.locator('.pos-entry-row .pos-customer-panel')).toBeVisible();
   await expect(page.locator('.pos-entry-row .pos-catalog-panel')).toBeVisible();
+  await expect(page.locator('.pos-entry-row > *')).toHaveCount(2);
+  await expect(page.locator('.pos-catalog-panel .document-scan-assist-compact')).toBeVisible();
   await expect(page.locator('.pos-quick-panel .pos-products-section')).toBeVisible();
   await expect(page.locator('.pos-catalog-panel .pos-products-section')).toHaveCount(0);
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill('01712345678');

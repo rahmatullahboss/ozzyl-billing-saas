@@ -1,15 +1,20 @@
 /**
  * PG247/PG248 authenticated business regression on the exact 232-entry review package.
- * Disposable PostgreSQL 18 only; never run on CI or against an external database.
+ * Attested local Linux host only; hosted CI and external databases are always denied.
  */
 import assert from 'node:assert/strict';
 import {execFileSync,spawnSync} from 'node:child_process';
+import {hostname} from 'node:os';
 import {resolve} from 'node:path';
 
 const root=resolve(new URL('..',import.meta.url).pathname);
 assert.equal(process.env.NODE_ENV,'test','Explicit NODE_ENV=test is required');
+assert.equal(process.platform,'linux','PG247/PG248 acceptance is restricted to the approved Linux server');
+assert.equal(hostname(),'pcare','PG247/PG248 acceptance is restricted to host pcare');
+assert.equal(process.env.OZZYL_LOCAL_CI,'1','Run only through the owner-approved local CI launcher');
+assert.equal(process.env.OZZYL_LOCAL_CI_HOST,'pcare','Local CI host attestation is required');
 assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS,
-  'Independent non-CI host required; CI/Codespaces/GitHub Actions are not acceptance');
+  'Hosted CI/Codespaces/GitHub Actions are not acceptance');
 for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','DATABASE_MIGRATION_URL','PGHOST','PGPORT','PGUSER','PGPASSWORD','PGDATABASE','G16_DATABASE_URL'])
   assert.ok(!process.env[key],'External database target denied: '+key);
 const expectedSha=process.env.A00_PG247_PG248_EXPECTED_SHA;
@@ -17,10 +22,12 @@ assert.match(String(expectedSha||''),/^[0-9a-f]{40}$/,'A00_PG247_PG248_EXPECTED_
 const head=execFileSync('git',['rev-parse','HEAD'],{cwd:root,encoding:'utf8'}).trim();
 const branch=execFileSync('git',['branch','--show-current'],{cwd:root,encoding:'utf8'}).trim();
 const dirty=execFileSync('git',['status','--porcelain'],{cwd:root,encoding:'utf8'}).trim();
+const expectedBranch=process.env.A00_PG247_PG248_EXPECTED_BRANCH??'task/a00-pg248-final-acceptance-20261130';
+const expectedRemoteRef=process.env.A00_PG247_PG248_REMOTE_REF??'origin/task/a00-pg248-final-acceptance-20261130';
 assert.equal(head,expectedSha,'QA source HEAD differs from the explicitly approved candidate SHA');
-assert.equal(branch,'task/a00-pg248-final-acceptance-20261130','QA must run on the final integrated candidate branch');
+assert.equal(branch,expectedBranch,'QA must run on the explicitly approved final integrated candidate branch');
 assert.equal(dirty,'','Exact-SHA acceptance requires a clean, immutable worktree');
-const remoteHead=execFileSync('git',['rev-parse','origin/task/a00-pg248-final-acceptance-20261130'],{cwd:root,encoding:'utf8'}).trim();
+const remoteHead=execFileSync('git',['rev-parse',expectedRemoteRef],{cwd:root,encoding:'utf8'}).trim();
 const mainHead=execFileSync('git',['rev-parse','origin/main'],{cwd:root,encoding:'utf8'}).trim();
 const ahead=Number(execFileSync('git',['rev-list','--count','origin/main..HEAD'],{cwd:root,encoding:'utf8'}).trim());
 const behind=Number(execFileSync('git',['rev-list','--count','HEAD..origin/main'],{cwd:root,encoding:'utf8'}).trim());

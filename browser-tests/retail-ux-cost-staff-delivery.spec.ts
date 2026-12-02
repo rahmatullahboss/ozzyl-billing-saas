@@ -28,17 +28,18 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await page.getByLabel('পণ্যের ক্যাটাগরি').selectOption({label:'Personal Care'});
   await page.getByLabel('পণ্যের নাম',{exact:true}).fill('Retail Cost QA');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('SKU-U01');
-  await page.getByLabel('ক্রয় মূল্য (৳)',{exact:true}).fill('80.25');
-  await page.getByLabel('বিক্রয় মূল্য (৳) / পিস',{exact:true}).fill('100.50');
+  await page.getByLabel('ক্রয় মূল্য (৳) — ঐচ্ছিক',{exact:true}).fill('80.25');
+  await page.getByLabel('বিক্রয় মূল্য (৳) / পিস',{exact:true}).fill('100.50');
   await expect(page.locator('.catalog-margin-hint')).toContainText('20.1%');
   await page.locator('.catalog-form-panel').screenshot({path:'test-results/retail-ux-product-form.png'});
   await page.getByLabel('পিস হিসেবে স্টক ট্র্যাক করুন').check();
   await page.getByLabel('প্রাথমিক স্টক').fill('24');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
-  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
   await expect(page.locator('.pi-panel')).toBeVisible();
   await expect(page.locator('.pi-panel')).toContainText('Retail Cost QA');
-  await expect(page.locator('.pi-panel')).toContainText('Reorder preview');
+  await expect(page.locator('.pi-panel')).toContainText('পুনরায় অর্ডারের পূর্বানুমান');
+  await expect(page.locator('.pi-panel')).toContainText('অনুমানভিত্তিক অর্ডার সাজেস্ট করা হয়নি');
   const cogs=page.locator('.cogs-coverage');
   await expect(cogs).toBeVisible();
   await expect(cogs).toContainText('Retail Cost QA');
@@ -53,7 +54,7 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await expect(margin).toBeVisible();
   await expect(margin).toContainText('গ্রস মার্জিন যাচাই');
   await expect(margin).toContainText('এটি নিট লাভ নয়');
-  await margin.getByLabel('সময়সীমা').selectOption('90');
+  await margin.getByRole('combobox',{name:'সময়সীমা',exact:true}).selectOption('90');
   await expect(margin).toContainText('শেষ ৯০');
   const product=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json());
@@ -72,8 +73,8 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
 
   await page.getByRole('button',{name:'Retail Cost QA সম্পাদনা'}).click();
   await expect(page.getByLabel('পণ্যের ক্যাটাগরি')).toHaveValue(product.categoryId);
-  await expect(page.getByLabel('ক্রয় মূল্য (৳)',{exact:true})).toHaveValue('80.25');
-  await page.getByLabel('ক্রয় মূল্য (৳)',{exact:true}).fill('65.00');
+  await expect(page.getByLabel('ক্রয় মূল্য (৳) — ঐচ্ছিক',{exact:true})).toHaveValue('80.25');
+  await page.getByLabel('ক্রয় মূল্য (৳) — ঐচ্ছিক',{exact:true}).fill('65.00');
   await page.getByRole('button',{name:'পরিবর্তন সেভ করুন'}).click();
   const changed=await page.evaluate(async(id)=>{
     const me=await fetch('/api/me').then(r=>r.json());
@@ -82,7 +83,7 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   },product.id);
   expect(changed).toBe(6500);
   await page.getByRole('button',{name:'ক্যাটাগরি ও কস্ট প্রাইস'}).click();
-  await expect(page.getByLabel('পণ্য ক্যাটাগরি ও কস্ট প্রাইস')).toBeVisible();
+  await expect(page.getByRole('region',{name:'ক্যাটাগরি ও কস্ট প্রাইস',exact:true})).toBeVisible();
 
   await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'কর্মচারী',exact:true}).click();
@@ -90,11 +91,11 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await expect(page.locator('.retail-staff-stats')).toHaveCount(0);
   await expect(page.getByRole('group',{name:'কর্মীর অবস্থা অনুযায়ী ফিল্টার'})).toBeVisible();
   await page.locator('.retail-staff').screenshot({path:'test-results/retail-ux-staff-panel.png'});
-  await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toHaveCount(0);
+  await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toHaveCount(0);
   await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'সেটিংস',exact:true}).click();
   await page.locator('.account-permission-details summary').click();
-  await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'ক্যাশিয়ার রিফান্ড অনুমতি'})).toBeVisible();
 
   await exitBillingForNavigation(page);
   await page.locator('.sidebar nav').getByRole('button',{name:'গ্রাহক ব্যবস্থাপনা'}).click();
@@ -122,11 +123,11 @@ test('delivery: quick filters use server pagination, progress indicators and mob
   await page.getByLabel('দাম').fill('100');
   await page.getByLabel('পরিমাণ').fill('2');
   await page.getByRole('button',{name:'বাকি / পরে ডেলিভারি (ঐচ্ছিক)'}).click();
-  const dialog=page.getByRole('dialog',{name:'বাকি বা পরবর্তী ডেলিভারির বিল'});
+  const dialog=page.getByRole('dialog',{name:'বাকি / পরে ডেলিভারির বিল'});
   await dialog.getByLabel('গ্রাহকের নাম').fill('Delivery UX Buyer');
   await dialog.getByLabel('মোবাইল নম্বর').fill('01712341234');
-  await dialog.getByRole('radio',{name:'কিছু টাকা'}).check();
-  await dialog.getByLabel('এখন গ্রহণ করা টাকা (৳)').fill('50');
+  await dialog.getByRole('radio',{name:'বাকি বিক্রি',exact:true}).check();
+  await dialog.getByLabel('অগ্রিম (ঐচ্ছিক)').fill('50');
   await dialog.getByRole('radio',{name:'পরে নেবে'}).check();
   await dialog.getByLabel('পণ্য দেওয়ার তারিখ').fill(new Date(Date.now()+6*3600_000+86400_000*2).toISOString().slice(0,10));
   await dialog.getByRole('button',{name:'মেমো তৈরি করুন'}).click();

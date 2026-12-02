@@ -502,6 +502,9 @@ test('Order credit V1: isolated PostgreSQL 18 migration, payment/stock/delivery/
     const prepaidReceipt=await live('GET',root(shopA)+'/bills/'+prepaidId+'/receipt',A);
     assert.equal(prepaidReceipt.statusCode,200,prepaidReceipt.body);
     assert.equal(prepaidReceipt.json().refundAllowed,false,'tracked-order receipt cannot advertise Retail refund');
+    assert.equal(prepaidReceipt.json().trackedOrder,true);
+    assert.equal(prepaidReceipt.json().deliveryStage,'PENDING');
+    assert.equal(prepaidReceipt.json().dueMinor,0);
     const forbiddenRefund=await live('POST',root(shopA)+'/bills/'+prepaidId+'/refund',A,{
       confirmed:true,reason:'Reserved goods must not be refunded through sale-only reversal',
       method:'CASH',expectedAmountMinor:200000

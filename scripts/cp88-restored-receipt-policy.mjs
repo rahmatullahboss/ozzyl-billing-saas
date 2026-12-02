@@ -1,4 +1,5 @@
 import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs';
+import {loadCP88ReviewPlan} from './cp88-review232-plan.mjs';
 
 /**
  * CP88 independent joined-restore policy for a verified disposable database
@@ -6,12 +7,17 @@ import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs
  * This is a structural acceptance policy only: never evidence of R2 access.
  */
 const isInt=(x)=>Number.isSafeInteger(x)&&x>=0;
-export function assertJoinedRestoredDbReceipt(db,backup,manifest,{review232=false}={}){
+export function assertJoinedRestoredDbReceipt(db,backup,manifest,{review232=false,review234=false}={}){
+  if(review232&&review234)throw Error('CP88_JOINED_SOURCE_MANIFEST_INVALID');
+  const reviewCount=review234?234:review232?232:0;
   // The outer R2 acceptance boundary must independently reject a swapped or
   // appended 066–069/080 migration, even when a forged receipt claims checksums.
   try{
-    if(review232&&(manifest.length!==232||new Set(manifest).size!==232))throw Error('REVIEW232_COUNT');
-    assertDealerRecoveryLineage(review232?manifest.slice(0,72):manifest);
+    if(reviewCount){
+      const pinned=loadCP88ReviewPlan(reviewCount).files;
+      if(manifest.length!==reviewCount||manifest.some((name,i)=>name!==pinned[i]))throw Error('REVIEW_MANIFEST_IDENTITY');
+    }
+    assertDealerRecoveryLineage(reviewCount?manifest.slice(0,72):manifest);
   }
   catch{throw Error('CP88_JOINED_SOURCE_MANIFEST_INVALID');}
   const count=manifest.length;
@@ -44,7 +50,9 @@ export function assertJoinedRestoredDbReceipt(db,backup,manifest,{review232=fals
      db.twoTenantRlsProbe!==true){
     throw Error('CP88_RESTORED_DB_RECEIPT_INVALID');
   }
-  if(review232&&(db.reviewOnly232!==true||db.preUpgradeArchiveLedgerEntries!==72||
+  if(reviewCount&&((review232?db.reviewOnly232!==true:db.reviewOnly234!==true)||
+      (review234&&db.reviewMigrationCount!==234)||(review232&&db.reviewOnly234===true)||
+      (review234&&db.reviewOnly232===true)||db.preUpgradeArchiveLedgerEntries!==72||
       db.authenticatedRestoredFastify!==true||db.isolatedArchiveFailback!==true||
       db.restoredMedia?.independentWebpDiskRestore!==true||
       db.restoredMedia?.productMediaReferenceSha256!==db.productMediaReferenceSha256||

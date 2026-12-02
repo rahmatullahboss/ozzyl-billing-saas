@@ -13,7 +13,7 @@ async function sources(){
 test('A00 source-derived CP88 counts have no 51/54 literals yet remain R2 HOLD',async()=>{
   const report=auditRecoverySourceCompatibility(...await sources());
   assert.equal(report.status,'A00_RECOVERY_RELEASE_HOLD');
-  assert.equal(report.canonicalCandidateMigrations,72);
+  assert.equal(report.canonicalCandidateMigrations,87);
   assert.equal(report.historicalCoupon065Index,60);
   assert.deepEqual(report.candidateSuffix,[
     '066_storefront_requests.sql',
@@ -25,7 +25,15 @@ test('A00 source-derived CP88 counts have no 51/54 literals yet remain R2 HOLD',
      '082_storefront_courier.sql',
      '083_storefront_custom_domains.sql',
      '084_merchant_pathao_courier.sql',
-     '085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql'
+     '085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql',
+     '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
+     '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
+     '091_scale_plu_weight_checkout.sql','092_pharmacy_batch_custody.sql',
+     '093_pharmacy_supplier_grn_custody.sql','094_pharmacy_partial_original_return.sql',
+     '095_showroom_emi.sql','096_customer_invoice_shares.sql',
+     '097_electronics_serial.sql','098_customer_invoice_nonrevoking_links.sql',
+     '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql',
+     '101_commerce_shop_capability_authority.sql'
   ]);
   assert.equal(report.cp88HardcodedLedger,null);
   assert.equal(report.cp88HardcodedReplay,null);
@@ -49,7 +57,7 @@ test('A00 missing executable role-bootstrap readback fails closed',async()=>{
 test('A00 missing exact Dealer lineage guard fails closed',async()=>{
   const [manifest,cp88,copy]=await sources();
   const r=auditRecoverySourceCompatibility(manifest,cp88,
-    copy.replace('assertDealerRecoveryLineage(candidateFiles)',
+    copy.replaceAll('assertDealerRecoveryLineage(historicalFiles)',
       'removedDealerLineageGuard'));
   assert.ok(r.blockingChecks.includes('RESTORED_COPY_LINEAGE_GUARD_MISSING'));
   assert.equal(r.productionGo,false);

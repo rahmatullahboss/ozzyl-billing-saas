@@ -23,6 +23,8 @@ const {cookieName}=await import('../src/auth.js');
 const admin=new pg.Client({connectionString:config.ownerUrl});
 await admin.connect();
 const api=await buildApp();
+const providerHold=process.env.POS_SMS_HTTP_EXPECT_PROVIDER_HOLD==='YES';
+assert.equal(process.env.POS_SMS_LIVE_ENABLED,'false','Never allow outbound SMS in this harness');
 try{
   await api.ready();
   const id=randomUUID(),shopId=randomUUID(),customerId=randomUUID();
@@ -49,6 +51,16 @@ try{
     "consent_evidence_ref,consent_recorded_at,reason) "+
     "VALUES($1,$2,false,true,'DISPOSABLE_HTTP_QA_OPTIN',now(),'HTTP QA sandbox')",
     [shopId,customerId]);
+  // Synthetic enrollment fixture only on this disposable database. The
+  // restricted installment enrollment writer is independently tested.
+  await admin.query('BEGIN');
+  try{
+    await admin.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+    const reason='Synthetic installment QA enrollment';
+    await admin.query("INSERT INTO commerce_shop_capabilities(shop_id,capability,enabled,version,changed_by,change_reason) VALUES($1,'INSTALLMENTS',true,1,$2,$3)",[shopId,id,reason]);
+    await admin.query("INSERT INTO commerce_capability_events(shop_id,capability,version,enabled,actor_id,reason) VALUES($1,'INSTALLMENTS',1,true,$2,$3)",[shopId,id,reason]);
+    await admin.query('COMMIT');
+  }catch(error){await admin.query('ROLLBACK');throw error;}
   const headers={'x-ozzyl-client':'1',cookie:cookieName+'='+token};
   const date=new Date(Date.now()+6*3_600_000).toISOString().slice(0,10);
   const future=new Date(Date.now()+3*86_400_000).toISOString().slice(0,10);
@@ -69,7 +81,8 @@ try{
     'SELECT event_type,count(*)::int AS n FROM pos_sms_outbox '+
     'WHERE shop_id=$1 AND invoice_id=$2 GROUP BY event_type',
     [shopId,invoiceId]);
-  assert.equal(counts.rows.find(x=>x.event_type==='SALE_CONFIRMED')?.n,1);
+  if(providerHold)assert.equal(counts.rowCount,0,'Uncommissioned provider must not enqueue at canonical sale');
+  else assert.equal(counts.rows.find(x=>x.event_type==='SALE_CONFIRMED')?.n,1);
   const paymentKey=key();
   const paid=await req('POST',base+'/orders/'+invoiceId+'/payments',
     {amountMinor:5000,method:'CASH',receivedOn:date},paymentKey);
@@ -90,6 +103,27 @@ try{
     'WHERE shop_id=$1 AND invoice_id=$2 GROUP BY event_type',
     [shopId,invoiceId]);
   const find=(type:string)=>counts.rows.find(x=>x.event_type===type)?.n??0;
+  if(providerHold){
+    assert.equal(counts.rowCount,0,'No canonical sale/payment/EMI outbox enqueue before provider commissioning');
+    // Exercise the real repository outbox engine independently, using
+    // canonical persisted payment IDs. This is NOT enabled-route evidence.
+    const sms=await import('../src/pos-transactional-sms.js');
+    const {scopedTx}=await import('../src/db.js');
+    const payments=await admin.query("SELECT id,amount_minor::text FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2 AND amount_minor IN(5000,35000)",[shopId,invoiceId]);
+    assert.equal(payments.rowCount,2);
+    await scopedTx(shopId,async tx=>{
+      assert.equal(await sms.enqueueSaleConfirmation(tx,shopId,invoiceId),true);
+      assert.equal(await sms.enqueueSaleConfirmation(tx,shopId,invoiceId),false);
+      for(const payment of payments.rows){
+        assert.equal(await sms.enqueuePaymentReceipt(tx,shopId,invoiceId,payment.id),true);
+        assert.equal(await sms.enqueuePaymentReceipt(tx,shopId,invoiceId,payment.id),false);
+      }
+      const completion=await sms.enqueuePostCollectionNotifications(tx,shopId,invoiceId,payments.rows[0].id);
+      assert.deepEqual(completion,{paymentQueued:false,completionQueued:true});
+      assert.deepEqual(await sms.enqueuePostCollectionNotifications(tx,shopId,invoiceId,payments.rows[0].id),{paymentQueued:false,completionQueued:false});
+    });
+    counts=await admin.query('SELECT event_type,count(*)::int AS n FROM pos_sms_outbox WHERE shop_id=$1 AND invoice_id=$2 GROUP BY event_type',[shopId,invoiceId]);
+  }
   assert.equal(find('SALE_CONFIRMED'),1);
   assert.equal(find('PAYMENT_RECEIVED'),2);
   assert.equal(find('EMI_COMPLETED'),1);
@@ -99,7 +133,7 @@ try{
   assert.equal(await scopedTx(shopId,tx=>
     schedulePosEmiReminders(tx,shopId,readEmiPlan,new Date())),0,
   'Settled EMI must not receive a new reminder');
-  console.log('POS_SMS_REAL_FASTIFY_CANONICAL_SALE_PAYMENT_EMI_COMPLETION_PASS');
+  console.log(providerHold?'POS_SMS_HTTP_PROVIDER_HOLD_AND_REPOSITORY_ENGINE_PASS':'POS_SMS_REAL_FASTIFY_CANONICAL_SALE_PAYMENT_EMI_COMPLETION_PASS');
 }finally{
   await api.close();
   await admin.end();

@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {observeThermalRaster,expectThermalRaster} from './helpers/thermal-raster-evidence.js';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 import {exitBillingForNavigation} from './helpers/billing-navigation.js';
@@ -22,12 +23,12 @@ test('shop owner creates 5 kg loose dates, sells 100 g and sees 4.9 kg stock',as
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByLabel('পণ্যের নাম').fill('মরিয়ম খেজুর QA');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('DATES-WEIGHT-QA');
-  await page.getByLabel('বিক্রয়ের ইউনিট').selectOption('KG');
-  await page.getByLabel('বিক্রয় মূল্য (৳)').fill('800');
-  await page.getByLabel('ইউনিট অনুযায়ী স্টক ট্র্যাক করুন').check();
+  await page.getByLabel('বিক্রয়ের ইউনিট').selectOption('KG');
+  await page.getByLabel('বিক্রয় মূল্য (৳) / কেজি').fill('800');
+  await page.getByLabel('ইউনিট অনুযায়ী স্টক ট্র্যাক করুন').check();
   await page.getByLabel('প্রাথমিক স্টক').fill('5');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
-  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
   const product=page.locator('.catalog-item').filter({hasText:'মরিয়ম খেজুর QA'});
   await expect(product).toContainText('স্টক 5 কেজি');
   await exitBillingForNavigation(page);
@@ -40,10 +41,10 @@ test('shop owner creates 5 kg loose dates, sells 100 g and sees 4.9 kg stock',as
   await expect(page.getByLabel('পরিমাণ').first()).toHaveValue('0.100');
   await page.getByLabel('গ্রাহকের নাম').fill('Weight Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill('01712345678');
+  await observeThermalRaster(page);
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const receipt=page.getByRole('dialog',{name:'রসিদ'});
-  await expect(receipt).toContainText('100 গ্রাম');
-  await expect(receipt).toContainText('৳80.00');
+  await expectThermalRaster(page,['100 গ্রাম','৳80.00']);
   await receipt.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();

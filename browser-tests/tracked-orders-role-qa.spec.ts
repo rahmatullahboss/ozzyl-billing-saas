@@ -35,10 +35,10 @@ test('credit checkout cashier may issue own memo but may not read full ledger, c
   await page.getByLabel('পণ্যের নাম').fill('Cashier Credit Item');
   await page.getByLabel('দাম').fill('150');
   await page.getByRole('button',{name:'বাকি / পরে ডেলিভারি (ঐচ্ছিক)'}).click();
-  const dialog=page.getByRole('dialog',{name:'বাকি বা পরবর্তী ডেলিভারির বিল'});
+  const dialog=page.getByRole('dialog',{name:'বাকি / পরে ডেলিভারির বিল'});
   await dialog.getByLabel('গ্রাহকের নাম').fill('Cashier Debtor');
   await dialog.getByLabel('মোবাইল নম্বর').fill('01722334455');
-  await dialog.getByRole('radio',{name:'এখন টাকা নয়'}).check();
+  await dialog.getByRole('radio',{name:'বাকি বিক্রি',exact:true}).check();
   await dialog.getByRole('button',{name:'মেমো তৈরি করুন'}).click();
   await expect(dialog.getByText('বিল সফলভাবে তৈরি হয়েছে')).toBeVisible();
   await expect(dialog.getByRole('button',{name:'বাকি / ডেলিভারি দেখুন'})).toHaveCount(0);
@@ -59,7 +59,7 @@ test('credit checkout cashier may issue own memo but may not read full ledger, c
   expect(roleStatus.list).toBe(403);
   expect(roleStatus.pay).toBe(403);
   expect(roleStatus.hand).toBe(403);
-  await dialog.getByRole('button',{name:'পরের বিল'}).click();
+  await dialog.getByRole('button',{name:'পরের',exact:true}).click();
   await page.getByRole('button',{name:'লগআউট'}).click();
   await page.getByLabel('ইমেইল').fill(owner);
   await page.getByLabel('পাসওয়ার্ড').fill(passwd);

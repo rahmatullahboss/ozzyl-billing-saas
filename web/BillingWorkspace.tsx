@@ -318,19 +318,7 @@ export function BillingWorkspace({
               বাকিতে বিক্রি বা পরে ডেলিভারি দিতে হলে গ্রাহকের তথ্য দিন।</p>
           </div>:<CustomerPicker shopId={shopId} value={customer} onChange={onChangeCustomer} disabled={locked}/>}
         </div>
-        <DocumentScanAssist shopId={shopId} disabled={locked}
-          fields={[
-            {key:'productName',label:'ফাঁকা আইটেম লাইনে পণ্যের নাম'},
-            {key:'quantity',label:'পরিমাণ'},
-            {key:'price',label:'প্রতি ইউনিট মূল্য (BDT)'}
-          ]}
-          onApply={draft=>{
-            const target=rows.find(row=>!row.description.trim()&&!row.productId);
-            if(!target)return;
-            if(draft.productName)onChangeRow(target.id,'description',draft.productName);
-            if(draft.quantity)onChangeRow(target.id,'quantity',draft.quantity);
-            if(draft.price)onChangeRow(target.id,'price',draft.price);
-          }}/>
+
         <section className="panel pos-catalog-panel" aria-label={t('bill.searchAndBarcode')}>
           <div className="pos-section-heading">
             <div className="pos-icon-tile"><ShoppingBag size={20}/></div>
@@ -357,6 +345,19 @@ export function BillingWorkspace({
                 openSignal={nativeScanOpenSignal} onBatchScanned={onScanBatch}/>}
             </div>
           </div>
+          <DocumentScanAssist compact shopId={shopId} disabled={locked}
+            fields={[
+              {key:'productName',label:'ফাঁকা আইটেম লাইনে পণ্যের নাম'},
+              {key:'quantity',label:'পরিমাণ'},
+              {key:'price',label:'প্রতি ইউনিট মূল্য (BDT)'}
+            ]}
+            onApply={draft=>{
+              const target=rows.find(row=>!row.description.trim()&&!row.productId);
+              if(!target)return;
+              if(draft.productName)onChangeRow(target.id,'description',draft.productName);
+              if(draft.quantity)onChangeRow(target.id,'quantity',draft.quantity);
+              if(draft.price)onChangeRow(target.id,'price',draft.price);
+            }}/>
           <details className="pos-disclosure pos-shortcut-disclosure"><summary>{t('bill.shortcuts')}</summary><PosShortcutHints disabled={locked}/></details>
         </section>
         </div>

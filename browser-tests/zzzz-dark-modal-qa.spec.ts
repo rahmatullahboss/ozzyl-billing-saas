@@ -17,14 +17,14 @@ test('dark-theme stock label modal and printer preview stay readable on desktop/
   await page.goto('/app/catalog');
   await page.getByLabel('পণ্যের নাম').fill('Sample QA Label Item');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('MDL-QA-001');
-  await page.getByLabel('বিক্রয় মূল্য (৳)').fill('24.50');
+  await page.getByLabel('বিক্রয় মূল্য (৳) / পিস').fill('24.50');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
   const item=page.locator('.catalog-item').filter({hasText:'Sample QA Label Item'});
   await expect(item).toBeVisible();
   for(const width of [1366,390]){
     await page.setViewportSize({width,height:width===390?844:840});
     await item.getByRole('button',{name:'বারকোড / লেবেল প্রিন্ট'}).click();
-    const dialog=page.getByRole('dialog',{name:'বারকোড ও লেবেল প্রিন্ট'});
+    const dialog=page.getByRole('dialog',{name:'বারকোড / লেবেল প্রিন্ট'});
     await expect(dialog).toBeVisible();
     await expect(page.locator('html')).toHaveAttribute('data-ozzyl-theme','dark');
     const colors=await dialog.evaluate(node=>{

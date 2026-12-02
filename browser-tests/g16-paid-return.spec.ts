@@ -6,6 +6,7 @@ async function open(page:Page,active=true,shift=false,delivered=false,physical=f
  if(path.endsWith('/cash-shifts/current'))return route.fulfill({json:{g16Active:active,shift:shift?{id:'drawer-b',branchId:'branch-b',status:'OPEN'}:null}});
  if(path.endsWith('/branches'))return route.fulfill({json:{branches:[{id:'branch-a',name:'Branch A',active:true},{id:'branch-b',name:'Branch B',active:true}]}});
  if(path.endsWith('/serial-options'))return route.fulfill({json:{tracked:false,units:[]}});
+ if(path.endsWith('/return-emi'))return route.fulfill({json:{schemaReady:true,active:false}});
  if(path.endsWith('/returns')){
  const body=route.request().postDataJSON();calls.push({key:route.request().headers()['idempotency-key'],body});
  if(active&&calls.length===1)return route.fulfill({status:503,json:{message:'Synthetic uncertain'}});

@@ -111,7 +111,7 @@ test('POS 58/80: professional two-line item hierarchy and 14 visually distinct r
       signatures.push(metrics.signature);
     }
     expect(new Set(signatures).size).toBe(4);
-    await preview.screenshot({path:'docs/visual-evidence/'+size.toLowerCase()+'-polished-thermal-receipt.png'});
+    await preview.screenshot({path:test.info().outputPath(''+size.toLowerCase()+'-polished-thermal-receipt.png')});
   }
   await page.setViewportSize({width:390,height:844});
   await expect(page.locator('.invoice-studio-settings .invoice-template-choice.selected')).toBeVisible();

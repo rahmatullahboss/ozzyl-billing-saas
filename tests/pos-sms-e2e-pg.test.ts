@@ -11,7 +11,7 @@ import {readFileSync} from 'node:fs';
 import {spawnSync} from 'node:child_process';
 import pg,{type PoolClient} from 'pg';
 
-test('POS-SMS-04: PG18 outbox, EMI due, dedupe, RLS and non-revoking links',
+test('POS-SMS-04 engineering: PG18 outbox, EMI due, dedupe, RLS, links and HTTP provider HOLD',
  {timeout:120_000},async t=>{
   if(process.env.POS_SMS_PG_TEST!=='YES'){
     t.skip('Explicit disposable PG18 opt-in required');return;
@@ -205,7 +205,7 @@ test('POS-SMS-04: PG18 outbox, EMI due, dedupe, RLS and non-revoking links',
     const http=spawnSync(process.execPath,
       ['--import','tsx','tests/pos-sms-e2e-http-pg-smoke.ts'],{
         cwd:process.cwd(),encoding:'utf8',timeout:45_000,maxBuffer:2*1024*1024,
-        env:{...env,POS_SMS_HTTP_TEST:'YES',
+        env:{...env,POS_SMS_HTTP_TEST:'YES',POS_SMS_HTTP_EXPECT_PROVIDER_HOLD:'YES',POS_SMS_LIVE_ENABLED:'false',
           OZZYL_POS_SMS_OUTBOX_ENABLED:'true',
           OZZYL_SHOWROOM_EMI_ENABLED:'true',
           OZZYL_CUSTOMER_INVOICE_ENABLED:'true',
@@ -213,7 +213,8 @@ test('POS-SMS-04: PG18 outbox, EMI due, dedupe, RLS and non-revoking links',
       });
     assert.equal(http.status,0,'Real Fastify SMS E2E: '+
       String(http.stderr||http.error||http.stdout).slice(-2200));
-    assert.match(http.stdout,/POS_SMS_REAL_FASTIFY_CANONICAL_SALE_PAYMENT_EMI_COMPLETION_PASS/);
+    assert.match(http.stdout,/POS_SMS_HTTP_PROVIDER_HOLD_AND_REPOSITORY_ENGINE_PASS/);
+    console.log('POS_SMS_ENABLED_HTTP_PROVIDER_ACCEPTANCE_HOLD: uncommissioned provider; no positive enabled-route certification');
     console.log('POS_SMS_PG18_REAL_OUTBOX_RLS_REISSUE_EMI_DEDUPE_PASS');
   }finally{
     if(pool)await pool.end();

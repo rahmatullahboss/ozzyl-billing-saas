@@ -23,9 +23,9 @@ test('product photo dialog is correctly positioned; all uploaded bytes are brows
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();
   await page.getByLabel('পণ্যের নাম').fill('Media QA Product');
   await page.getByLabel('SKU / কোড (ঐচ্ছিক)').fill('MEDIA-QA-'+id);
-  await page.getByLabel('বিক্রয় মূল্য (৳)').fill('100');
+  await page.getByLabel('বিক্রয় মূল্য (৳) / পিস',{exact:true}).fill('100');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
-  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
   console.log('PHOTO_E2E: product-created');
   await page.setViewportSize({width:390,height:844});
 

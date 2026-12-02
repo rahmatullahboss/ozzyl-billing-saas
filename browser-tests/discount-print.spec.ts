@@ -35,13 +35,18 @@ test('cashier can apply optional fixed or percent bill discount, receipt is read
 
   const receipt=page.getByRole('dialog',{name:'রসিদ'});
   await expect(receipt).toBeVisible();
-  await expect(receipt.locator('.r-total')).toContainText('৳89.50');
-  await expect(receipt.locator('.receipt-discount').first()).toContainText('৳10.50');
+  const preview=receipt.getByRole('img',{name:/প্রিন্টারে যা যাবে/});
+  await expect(preview).toBeVisible();
+  await expect(preview).toHaveAttribute('alt',/ডিসকাউন্ট: ৳10\.50/);
+  await expect(preview).toHaveAttribute('alt',/সর্বমোট ৳89\.50/);
+  await expect.poll(()=>preview.evaluate(image=>(image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
   await expect(receipt.locator('.invoice-modal-gallery')).toHaveCount(0);
   await expect(receipt.getByLabel('প্রিন্টের কাগজ')).toHaveCount(0);
   await expect(receipt.getByLabel('প্রিন্টারের ধরন')).toHaveCount(0);
   await expect(receipt.getByRole('button',{name:'প্রিন্ট / PDF'})).toBeVisible();
-  await expect(page.locator('.print-only .receipt-discount')).toContainText('৳10.50');
+  const printRaster=page.locator('.print-only .thermal-raster-paper');
+  await expect(printRaster).toHaveCount(1);
+  await expect(printRaster).toHaveAttribute('src',await preview.getAttribute('src')??'');
 
   const shopData=await page.evaluate(async()=>{
     const me=await fetch('/api/me').then(r=>r.json()) as {shops:Array<{id:string}>};
@@ -71,6 +76,9 @@ test('cashier can apply optional fixed or percent bill discount, receipt is read
   await page.getByLabel('গ্রাহকের নাম').fill('Percent Discount Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','45386297'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
-  await expect(receipt.locator('.r-total')).toContainText('৳87.50');
-  await expect(receipt.locator('.receipt-discount').first()).toContainText('12.50%');
+  await expect(receipt).toBeVisible();
+  const percentPreview=receipt.getByRole('img',{name:/প্রিন্টারে যা যাবে/});
+  await expect(percentPreview).toHaveAttribute('alt',/ডিসকাউন্ট: ৳12\.50 \(12\.50%\)/);
+  await expect(percentPreview).toHaveAttribute('alt',/সর্বমোট ৳87\.50/);
+  await expect.poll(()=>percentPreview.evaluate(image=>(image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
 });

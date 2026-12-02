@@ -5,7 +5,10 @@ import {execFileSync} from 'node:child_process';
 import pg from 'pg';
 
 assert.equal(process.env.NODE_ENV,'test');
-assert.equal(process.env.CP88_REVIEW_232_QA,'YES');
+const review232=process.env.CP88_REVIEW_232_QA==='YES';
+const review234=process.env.CP88_REVIEW_234_QA==='YES';
+assert.notEqual(review232,review234,'Choose exactly one CP88 review mode');
+const reviewCount=review234?234:232;
 assert.equal(process.env.CP88_R2_QA_READONLY,'YES');
 assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 const name=process.env.CP88_DISPOSABLE_CONTAINER??'';
@@ -32,7 +35,7 @@ let pool:typeof import('../src/db.js')['pool']|undefined;
 try{
  await admin.connect();
  const proof=(await admin.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS version,(SELECT count(*)::int FROM schema_migrations) AS ledger")).rows[0];
- assert.deepEqual([proof.db,Math.floor(proof.version/10000),proof.ledger],['ozzyl_billing',18,232]);
+ assert.deepEqual([proof.db,Math.floor(proof.version/10000),proof.ledger],['ozzyl_billing',18,reviewCount]);
  const original=(await admin.query(`SELECT i.id,i.shop_id,i.total_minor::text,i.paid_minor::text,m.user_id
   FROM invoices i JOIN memberships m ON m.shop_id=i.shop_id AND m.role='OWNER' AND m.active AND m.invite_revoked_at IS NULL
   JOIN users u ON u.id=m.user_id AND u.email_verified_at IS NOT NULL ORDER BY i.id LIMIT 1`)).rows[0];

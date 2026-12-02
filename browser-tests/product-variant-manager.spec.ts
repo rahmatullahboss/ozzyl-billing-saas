@@ -43,9 +43,40 @@ test('G08 variant manager creates independent sellable SKU/barcode and checkout 
   await selector.selectOption(id!);
   await page.getByLabel('গ্রাহকের নাম').fill('Variant Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill('01712345678');
+  // Verify the authorized receipt snapshot and the actual thermal bitmap.
+  await page.evaluate(()=>{
+    const draws=new WeakMap<HTMLCanvasElement,string[]>();
+    const fill=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,x,y,maxWidth){
+      const entries=draws.get(this.canvas)??[];
+      entries.push(String(text));draws.set(this.canvas,entries);
+      if(maxWidth===undefined)fill.call(this,text,x,y);else fill.call(this,text,x,y,maxWidth);
+    };
+    const encode=HTMLCanvasElement.prototype.toDataURL;
+    const rasters:Record<string,string>={};
+    HTMLCanvasElement.prototype.toDataURL=function(type?,quality?){
+      const src=encode.call(this,type,quality);
+      if(this.width===576&&draws.has(this))rasters[src]=draws.get(this)!.join(' ');
+      return src;
+    };
+    Object.assign(window,{__variantReceiptQA:rasters});
+  });
+  const snapshot=page.waitForResponse(r=>r.request().method()==='GET'&&/\/api\/shops\/[^/]+\/bills\/[^/]+\/receipt$/.test(new URL(r.url()).pathname));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
+  const response=await snapshot;
+  expect(response.status()).toBe(200);
+  const data=await response.json();
+  expect(data.lines).toHaveLength(1);
+  expect(data.lines[0].description).toBe(family+' · M / Blue');
+  expect(data.totalMinor).toBe(15000);
   const receipt=page.getByRole('dialog',{name:'রসিদ'});
-  await expect(receipt).toContainText(family+' · M / Blue');
+  const image=receipt.locator('img.thermal-raster-preview');
+  await expect(image).toBeVisible();
+  await expect.poll(()=>image.evaluate((img:HTMLImageElement)=>img.naturalWidth)).toBe(576);
+  const src=await image.getAttribute('src');
+  const drawn=await page.evaluate(key=>(window as unknown as {__variantReceiptQA:Record<string,string>}).__variantReceiptQA[key!],src);
+  expect(drawn).toContain(family+' · M / Blue');
+  await expect(page.locator('.print-only img.thermal-raster-paper')).toHaveAttribute('src',src!);
   await receipt.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();

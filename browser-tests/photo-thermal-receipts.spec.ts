@@ -143,7 +143,7 @@ test('all six photo receipt DOM layouts show customer, preserve real total and h
       });
       expect(sizes.minLeft).toBeGreaterThanOrEqual(0);
       expect(sizes.maxRight).toBeLessThanOrEqual(sizes.paperWidth+1);
-      await page.screenshot({path:'docs/visual-evidence/photo-'+paper.toLowerCase()+'-'+kind+'-coded.png'});
+      await page.screenshot({path:test.info().outputPath('photo-'+paper.toLowerCase()+'-'+kind+'-coded.png')});
     }
   }
   await page.goto('/qa-photo-thermal-receipt.html?paper=POS80&template=pos80_photo_premium&due=yes');

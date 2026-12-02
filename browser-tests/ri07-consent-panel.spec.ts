@@ -33,6 +33,7 @@ test('RI07 390px consent UI defaults unchecked, responsive, no external send', a
   });
   await page.goto(base + '/browser-tests/ri07-harness.html');
   await expect(page.getByRole('heading', {name: 'বিপণন বার্তার সম্মতি'})).toBeVisible();
+  await expect(page.getByRole('heading', {name: 'WhatsApp Business'})).toHaveCount(0);
   const toggles = page.getByRole('checkbox');
   await expect(toggles).toHaveCount(2);
   await expect(toggles.nth(0)).not.toBeChecked();
@@ -70,6 +71,7 @@ test('RI07 English interface preserves the approved Bangla notice and explicit o
   await page.reload();
   await expect(page.getByRole('heading',{name:'Marketing message consent'})).toBeVisible();
   await expect(page.getByRole('region',{name:'Customer marketing consent'})).toBeVisible();
+  await expect(page.getByRole('heading',{name:'WhatsApp Business'})).toHaveCount(0);
   await expect(page.getByText('Approved Bangla consent notice (legal text is not translated)')).toHaveCount(2);
   await expect(page.getByText(/আমি এই দোকান থেকে/).first()).toBeVisible();
   const toggles=page.getByRole('checkbox');
@@ -87,4 +89,14 @@ test('RI07 English interface preserves the approved Bangla notice and explicit o
   await expect(toggles.first()).not.toBeChecked();
   expect(external).toEqual([]);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+
+test('RI07 renders WhatsApp only when the consent API returns it', async ({page}) => {
+  test.skip(test.info().project.name!=='ri07-isolated',
+    'Standalone component harness uses ri07-consent-panel.config.ts');
+  await page.setViewportSize({width:390,height:844});
+  await page.goto(base+'/browser-tests/ri07-harness.html?includeWhatsApp=1');
+  await expect(page.getByRole('heading',{name:'WhatsApp Business'})).toBeVisible();
+  await expect(page.getByRole('checkbox')).toHaveCount(3);
+  await expect(page.getByText('অনুমোদিত বাংলা সম্মতি নোটিশ')).toHaveCount(3);
 });

@@ -43,10 +43,14 @@ test('Owner end-to-end: partial-paid Supplier return, AP offset, credit note and
   await expect(payable).toContainText(/সরবরাহকারীর বাকি পাওনা:|Supplier AP due:/);
   await payable.getByLabel(/Supplier Payment Amount/).fill('600');
   await payable.getByRole('button',{name:'পেমেন্ট রেকর্ড করুন'}).click();
-  await expect(payable).toContainText('পরিশোধ:');
-  await payable.locator('.purchase-supplier-return').first().locator('summary').click();
-  await payable.getByLabel(/Supplier Return Quantity/).fill('5');
-  await payable.getByLabel(/Supplier Return Reason/).fill('Five products returned as defective');
+  await expect(payable).toContainText('পরিশোধ: ৳600.00');
+  await expect(payable).toContainText('৳400.00');
+  const returnPanel=payable.locator('details.purchase-supplier-return').filter({has:page.locator('input[aria-label^="Supplier Return Quantity "]')});
+  await expect(returnPanel).toHaveCount(1);
+  await returnPanel.locator('summary').click();
+  await expect(returnPanel).toHaveAttribute('open','');
+  await returnPanel.getByLabel(/Supplier Return Quantity/).fill('5');
+  await returnPanel.getByLabel(/Supplier Return Reason/).fill('Five products returned as defective');
   await payable.getByRole('button',{name:/^(সরবরাহকারী রিটার্ন রেকর্ড করুন|Record supplier return)$/}).click();
   await expect(page.locator('.alert.success').filter({hasText:'রিটার্ন সংরক্ষিত'})).toBeVisible();
   await expect(payable).toContainText(/সরবরাহকারীর কাছে ফেরত পাওনা:|Supplier refund receivable:/);

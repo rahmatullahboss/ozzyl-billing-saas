@@ -42,7 +42,7 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   await page.getByRole('button',{name:'খুঁজুন'}).click();
   const row=page.locator('.platform-table tbody tr').filter({hasText:shopName});
   await expect(row).toBeVisible();
-  await expect(row.getByText('ফ্রি ট্রায়াল')).toBeVisible();
+  await expect(row.locator('.platform-status').getByText('ফ্রি ট্রায়াল',{exact:true})).toBeVisible();
   const adminResponse=await page.evaluate(async()=>{
     const [r,o]=await Promise.all([fetch('/api/platform/shops?limit=20'),fetch('/api/platform/overview')]);
     return {status:r.status,body:await r.json(),overviewStatus:o.status,overview:await o.json()};
@@ -51,17 +51,17 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   expect(adminResponse.overviewStatus).toBe(200);
   expect(adminResponse.overview.total).toBeGreaterThanOrEqual(1);
   expect(JSON.stringify(adminResponse.body)).not.toContain('totalMinor');
-  await row.getByRole('button',{name:shopName+' মেয়াদ বাড়ান'}).click();
-  const dialog=page.getByRole('dialog',{name:'সাবস্ক্রিপশন মেয়াদ বাড়ান'});
+  await row.getByRole('button',{name:shopName+' মেয়াদ বাড়ান'}).click();
+  const dialog=page.getByRole('dialog',{name:'সাবস্ক্রিপশনের মেয়াদ বাড়ান'});
   await expect(dialog).toBeVisible();
-  await dialog.getByLabel('Renewal দিন').fill('10');
-  await dialog.getByLabel('Renewal কারণ').fill('QA manual approval for ten days');
-  await expect(dialog.getByText('নতুন সম্ভাব্য মেয়াদ')).toBeVisible();
+  await dialog.getByLabel('কত দিন বাড়াবেন?').fill('10');
+  await dialog.getByLabel('অনুমোদনের কারণ / পেমেন্ট রেফারেন্স').fill('QA manual approval for ten days');
+  await expect(dialog.getByText('নতুন সম্ভাব্য মেয়াদ')).toBeVisible();
   await dialog.getByRole('checkbox').check();
-  await dialog.getByRole('button',{name:'মেয়াদ নিশ্চিত করুন'}).click();
-  await expect(page.getByText(/মেয়াদ বাড়ানো হয়েছে। নতুন মেয়াদ:/)).toBeVisible();
+  await dialog.getByRole('button',{name:'মেয়াদ নিশ্চিত করুন'}).click();
+  await expect(page.getByText(/মেয়াদ বাড়ানো হয়েছে। নতুন মেয়াদ:/)).toBeVisible();
   await row.getByRole('button',{name:shopName+' হিস্টরি'}).click();
-  const historyModal=page.getByRole('dialog',{name:'সাবস্ক্রিপশন হিস্টরি'});
+  const historyModal=page.getByRole('dialog',{name:'মেয়াদ পরিবর্তনের ইতিহাস'});
   await expect(historyModal).toBeVisible();
   await expect(historyModal.getByText('QA manual approval for ten days')).toBeVisible();
   await historyModal.getByRole('button',{name:'বন্ধ'}).click();
@@ -76,22 +76,22 @@ test('Platform Super Admin is explicit and can extend subscription with audit',a
   expect(new Date(history.body.events[0].new_until).getTime()).toBeGreaterThan(new Date(history.body.events[0].old_until).getTime());
   // Simple settings are live configuration, not hardcoded marketing text.
   await page.getByRole('button',{name:'সেটিংস বদলান'}).click();
-  await page.getByLabel('ডিফল্ট ট্রায়াল দিন').fill('11');
+  await page.getByLabel('ডিফল্ট ট্রায়াল দিন').fill('11');
   await page.getByLabel('সেটিংস পরিবর্তনের কারণ').fill('QA verified onboarding campaign duration');
   await page.getByRole('checkbox',{name:/আমি এই পরিবর্তন অনুমোদন করছি/}).check();
   await page.getByRole('button',{name:'সেটিংস সেভ করুন'}).click();
-  await expect(page.getByText(/সেটিংস সেভ হয়েছে/)).toBeVisible();
+  await expect(page.getByText(/সেটিংস সেভ হয়েছে/)).toBeVisible();
   const changedTrial=await page.evaluate(async()=>(await fetch('/api/public-config')).json());
   expect(changedTrial.trialDays).toBe(11);
   await page.getByRole('button',{name:'সেটিংস বদলান'}).click();
-  await page.getByLabel('ডিফল্ট ট্রায়াল দিন').fill('15');
+  await page.getByLabel('ডিফল্ট ট্রায়াল দিন').fill('15');
   await page.getByLabel('সেটিংস পরিবর্তনের কারণ').fill('Restore QA trial setting to fifteen days');
   await page.getByRole('checkbox',{name:/আমি এই পরিবর্তন অনুমোদন করছি/}).check();
   await page.getByRole('button',{name:'সেটিংস সেভ করুন'}).click();
-  await expect(page.getByText(/সেটিংস সেভ হয়েছে/)).toBeVisible();
+  await expect(page.getByText(/সেটিংস সেভ হয়েছে/)).toBeVisible();
   // Grant ongoing access with confirmation and an auditable reason.
   await row.getByRole('button',{name:shopName+' অ্যাক্সেস সেটিংস'}).click();
-  const access=page.getByRole('dialog',{name:'দোকানের অ্যাক্সেস নিয়ন্ত্রণ'});
+  const access=page.getByRole('dialog',{name:'দোকানের অ্যাক্সেস নিয়ন্ত্রণ'});
   await expect(access).toBeVisible();
   await access.getByRole('radio',{name:/চলমান/}).check();
   await access.getByLabel('অ্যাক্সেস পরিবর্তনের কারণ').fill('QA manual payment reviewed for ongoing membership');

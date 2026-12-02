@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {observeThermalRaster,expectThermalRaster} from './helpers/thermal-raster-evidence.js';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 import {exitBillingForNavigation} from './helpers/billing-navigation.js';
@@ -21,11 +22,11 @@ test('owner imports fractional-KG CSV, sells 100 grams and stock decreases exact
   await page.locator('.catalog-csv-file input[type=file]').setInputFiles({
     name:'measured.csv',mimeType:'text/csv',buffer:Buffer.from(csv)
   });
-  await expect(page.getByRole('heading',{name:/প্রিভিউ: 1 সারি/})).toBeVisible();
+  await expect(page.getByRole('heading',{name:/প্রিভিউ: [1১] সারি/})).toBeVisible();
   await expect(page.locator('.catalog-csv-preview')).toContainText('5.5 কেজি');
   await expect(page.locator('.catalog-csv-preview')).toContainText('৳800.00 / কেজি');
-  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (1)'}).click();
-  await expect(page.getByText(/পণ্য আমদানি সফল: 1টি পণ্য/)).toBeVisible();
+  await page.getByRole('button',{name:'আমদানি নিশ্চিত করুন (১)'}).click();
+  await expect(page.getByText(/পণ্য আমদানি সফল: ১ টি পণ্য/)).toBeVisible();
   await expect(page.locator('.catalog-item').filter({hasText:'খেজুর '+tag})).toContainText('স্টক 5.5 কেজি');
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'নতুন বিল'}).click();
@@ -36,10 +37,10 @@ test('owner imports fractional-KG CSV, sells 100 grams and stock decreases exact
   await page.getByLabel('দ্রুত পরিমাণ').first().selectOption('0.100');
   await page.getByLabel('গ্রাহকের নাম').fill('Weight CSV Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill('01712345678');
+  await observeThermalRaster(page);
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
   const receipt=page.getByRole('dialog',{name:'রসিদ'});
-  await expect(receipt).toContainText('100 গ্রাম');
-  await expect(receipt).toContainText('৳80.00');
+  await expectThermalRaster(page,['100 গ্রাম','৳80.00']);
   await receipt.getByRole('button',{name:'বন্ধ'}).click();
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'পণ্য তালিকা'}).click();

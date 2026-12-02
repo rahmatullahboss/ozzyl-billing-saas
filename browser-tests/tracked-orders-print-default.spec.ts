@@ -15,7 +15,7 @@ test('special order memo and dues page inherit the shop A5 print preference',asy
   await page.goto(await mailLink(email,'verify'));
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');
   await page.getByLabel('কাগজের মাপ').selectOption('A5');
   await page.getByRole('button',{name:'দোকানের তথ্য সেভ করুন'}).click();
   await expect(page.getByText('দোকানের তথ্য ও প্রিন্ট সেটিংস সেভ হয়েছে।')).toBeVisible();
@@ -24,7 +24,7 @@ test('special order memo and dues page inherit the shop A5 print preference',asy
   await page.getByLabel('পণ্যের নাম').fill('A5 order');
   await page.getByLabel('দাম').fill('100');
   await page.getByRole('button',{name:'বাকি / পরে ডেলিভারি (ঐচ্ছিক)'}).click();
-  const modal=page.getByRole('dialog',{name:'বাকি বা পরবর্তী ডেলিভারির বিল'});
+  const modal=page.getByRole('dialog',{name:'বাকি / পরে ডেলিভারির বিল'});
   await modal.getByLabel('গ্রাহকের নাম').fill('Paper Customer');
   await modal.getByLabel('মোবাইল নম্বর').fill('01712345678');
   await modal.getByRole('button',{name:'মেমো তৈরি করুন'}).click();

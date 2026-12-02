@@ -48,10 +48,41 @@ test('Retail integrated browser: posted + refunded sale, receipt evidence, Owner
   await expect(dialog).toBeVisible();
   await dialog.getByLabel(/রিফান্ডের কারণ/).fill('Confirmed customer return in browser QA');
   await dialog.getByRole('checkbox',{name:/আমি নিশ্চিত করছি/}).check();
+  await page.evaluate(()=>{
+    const draws=new WeakMap<HTMLCanvasElement,string[]>();
+    const original=CanvasRenderingContext2D.prototype.fillText;
+    CanvasRenderingContext2D.prototype.fillText=function(text,x,y,maxWidth){
+      const entries=draws.get(this.canvas)??[];
+      entries.push(String(text));draws.set(this.canvas,entries);
+      if(maxWidth===undefined)original.call(this,text,x,y);else original.call(this,text,x,y,maxWidth);
+    };
+    const encode=HTMLCanvasElement.prototype.toDataURL;
+    const rasters:Record<string,string>={};
+    HTMLCanvasElement.prototype.toDataURL=function(type?,quality?){
+      const src=encode.call(this,type,quality);
+      if(draws.has(this))rasters[src]=draws.get(this)!.join(' ');
+      return src;
+    };
+    Object.assign(window,{__refundRasterQA:rasters});
+  });
+  const snapshot=page.waitForResponse(r=>r.request().method()==='GET'&&new URL(r.url()).pathname.endsWith('/bills/'+billId+'/receipt'));
   await dialog.getByRole('button',{name:'রিফান্ড রেকর্ড করুন'}).click();
+  const receiptResponse=await snapshot;
+  expect(receiptResponse.status()).toBe(200);
+  const data=await receiptResponse.json();
+  expect(data.refundRecordedMinor).toBe(10000);
+  expect(data.refunds??[data.refund]).toEqual(expect.arrayContaining([expect.objectContaining({
+    amountMinor:10000,reason:'Confirmed customer return in browser QA',recordedOnly:true
+  })]));
   await expect(dialog).toHaveCount(0);
-  await expect(receipt.locator('.receipt-refund-evidence').first()).toContainText('৳100.00');
-  await expect(receipt.locator('.receipt-refund-evidence').first()).toContainText('স্বয়ংক্রিয়ভাবে ফেরত যায়নি');
+  const image=receipt.locator('img.thermal-raster-preview');
+  await expect(image).toBeVisible();
+  const rasterText=()=>image.evaluate(img=>(window as unknown as {__refundRasterQA:Record<string,string>}).__refundRasterQA[img.getAttribute('src')!]??'');
+  await expect.poll(rasterText).toContain('রিফান্ডের মোট রেকর্ড');
+  expect(await rasterText()).toContain('৳100.00');
+  expect(await rasterText()).toContain('স্বয়ংক্রিয়ভাবে ফেরত যায়নি');
+  expect(await rasterText()).toContain('Confirmed customer return in browser QA');
+  await expect(page.locator('.print-only img.thermal-raster-paper')).toHaveAttribute('src',(await image.getAttribute('src'))!);
   await expect(receipt.getByRole('button',{name:'রিফান্ড রেকর্ড'})).toHaveCount(0);
   await receipt.getByRole('button',{name:'বন্ধ',exact:true}).click();
   await exitBillingForNavigation(page);

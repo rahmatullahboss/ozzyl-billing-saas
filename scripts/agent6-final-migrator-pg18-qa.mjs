@@ -430,9 +430,21 @@ try{
   if(started){
    const own=spawnSync('docker',['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',container],{encoding:'utf8',timeout:5000});
    if(own.status===0&&own.stdout.trim()===label){
-    const stopped=spawnSync('docker',['stop','--time','1',container],{encoding:'utf8',timeout:20000});
+    // --rm may remove the owned container asynchronously as soon as it stops.
+    // Verify absence with a bounded poll instead of racing a single `ps -a`.
+    spawnSync('docker',['stop','--time','1',container],{encoding:'utf8',timeout:20000});
+    for(let i=0;i<40;i++){
+     const remaining=spawnSync('docker',['ps','-a','--filter','name='+container,'--format','{{.Names}}'],{encoding:'utf8',timeout:5000});
+     if(remaining.status===0&&!remaining.stdout.trim().split('\n').includes(container)){
+      cleanupOk=true;break;
+     }
+     await new Promise(ok=>setTimeout(ok,250));
+    }
+   }else if(own.status!==0){
+    // The --rm container can already be gone before finally runs. Treat that
+    // as success only when Docker itself confirms no matching container remains.
     const remaining=spawnSync('docker',['ps','-a','--filter','name='+container,'--format','{{.Names}}'],{encoding:'utf8',timeout:5000});
-    cleanupOk=stopped.status===0&&remaining.status===0&&!remaining.stdout.trim().split('\n').includes(container);
+    cleanupOk=remaining.status===0&&!remaining.stdout.trim().split('\n').includes(container);
    }
   }
  }finally{rmSync(stage,{recursive:true,force:true});}

@@ -141,6 +141,11 @@ async function tracked(page:Page,detail=structuredClone(refundDetail),query=''){
   await page.route('**/api/shops/fixture-shop/**',route=>{
     const path=new URL(route.request().url()).pathname;
     if(path.endsWith('/receipt-settings'))return route.fulfill({json:{defaultPaper:'POS80'}});
+    // Full-return UI now reads the original signed EMI context and exact serial options.
+    // These fixtures represent a non-EMI invoice and an untracked product; do not
+    // turn missing fixture routes into false production-style 404 failures.
+    if(path.endsWith('/return-emi'))return route.fulfill({json:{schemaReady:true,active:false}});
+    if(path.endsWith('/warranty/serial-options'))return route.fulfill({json:{tracked:false,units:[]}});
     if(path.endsWith('/summary'))return route.fulfill({json:{from:'2026-11-07',to:'2026-11-07',generatedAt:'2026-11-07T01:00:00Z',
       invoicedMinor:10000,receivedMinor:10000,outstandingMinor:0,overdueOutstandingMinor:0,awaitingDeliveryCount:1,overdueDeliveryCount:0,partiallyDeliveredCount:0,deliveredWithDueCount:0}});
     if(path.endsWith('/orders'))return route.fulfill({json:{items:[detail.order],page:1,limit:25,total:1,hasNext:false}});

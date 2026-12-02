@@ -49,13 +49,25 @@ test('historical cashier receipt is own-only, read-only and cannot authorize ref
   }
   const post=await send('POST','/bills',cashier.cookie,{customer:{name:'Receipt QA Buyer',phone:'01712345678'},lines:[{description:'Receipt QA service',quantity:'1',unitPriceMinor:5000}],payments:[{method:'CASH',amountMinor:5000}]},randomUUID());
   assert.equal(post.statusCode,201,post.body);
-  const id=post.json().id as string,receiptPath='/bills/'+id+'/receipt';
-  const current=await send('GET',receiptPath,cashier.cookie);
+  const currentId=post.json().id as string,currentPath='/bills/'+currentId+'/receipt';
+  const current=await send('GET',currentPath,cashier.cookie);
   assert.equal(current.statusCode,200,current.body);
   assert.equal(current.json().refundAllowed,true);
-  // Date arrangement only in this disposable fixture. Never disable triggers or edit production rows.
+  // Build the historical fixture with its immutable issue time at INSERT.
+  // Never disable triggers or backdate a posted invoice with UPDATE.
   const oldDay=new Date(Date.now()+6*3600000-86400000).toISOString().slice(0,10);
-  await owner.query("UPDATE invoices SET created_at=($3::date + time '12:00') AT TIME ZONE 'Asia/Dhaka' WHERE shop_id=$1 AND id=$2",[shop,id,oldDay]);
+  const sequence=await owner.query("UPDATE invoice_sequences SET last_number=last_number+1 WHERE shop_id=$1 RETURNING last_number",[shop]);
+  assert.equal(sequence.rowCount,1,'invoice sequence exists after current bill');
+  const historical=await owner.query(
+    "INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,created_at,customer_name,customer_phone) VALUES($1,$2,$3,5000,5000,($4::date + time '12:00') AT TIME ZONE 'Asia/Dhaka',$5,$6) RETURNING id",
+    [shop,sequence.rows[0].last_number,cashier.id,oldDay,'Receipt QA Buyer','01712345678']
+  );
+  const id=historical.rows[0].id as string,receiptPath='/bills/'+id+'/receipt';
+  await owner.query(
+    "INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,unit_code) VALUES($1,$2,1,'Receipt QA service',1,5000,5000,'PCS')",
+    [shop,id]
+  );
+  await owner.query("INSERT INTO invoice_payments(shop_id,invoice_id,method,amount_minor) VALUES($1,$2,'CASH',5000)",[shop,id]);
   const fingerprint=async()=> (await owner.query(
     "SELECT (SELECT row_to_json(i) FROM invoices i WHERE shop_id=$1 AND id=$2) invoice,(SELECT jsonb_agg(to_jsonb(p) ORDER BY p.id) FROM invoice_payments p WHERE shop_id=$1 AND invoice_id=$2) payments,(SELECT count(*)::int FROM refund_records WHERE shop_id=$1 AND invoice_id=$2) refunds,(SELECT count(*)::int FROM idempotency_keys WHERE shop_id=$1 AND action='BILL_REFUND') refund_keys",[shop,id])).rows[0];
   const before=await fingerprint();

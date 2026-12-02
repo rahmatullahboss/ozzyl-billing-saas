@@ -25,11 +25,15 @@ test('owner hardware setup self-test runs entirely in browser without an invoice
   await expect(selfTest).toBeVisible();
   await selfTest.getByLabel('স্ক্যানারের ইনপুট').fill('O12345678');
   await selfTest.getByLabel('স্ক্যানারের ইনপুট').press('Enter');
-  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত Enter-সহ ইনপুট: ১');
+  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত স্ক্যান (Enter/Tab): ১');
   await expect(selfTest).toContainText('সর্বশেষ ইনপুটের দৈর্ঘ্য: ৯ অক্ষর');
   await expect(selfTest.getByLabel('স্ক্যানারের ইনপুট')).toHaveValue('');
+  await selfTest.getByLabel('স্ক্যানারের ইনপুট').fill('O12345678');
+  await selfTest.getByLabel('স্ক্যানারের ইনপুট').press('Tab');
+  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত স্ক্যান (Enter/Tab): ২');
+  await expect(selfTest.getByLabel('স্ক্যানারের ইনপুট')).toHaveValue('');
   await selfTest.getByRole('button',{name:'পরিষ্কার করুন'}).click();
-  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত Enter-সহ ইনপুট: ০');
+  await expect(selfTest.getByRole('status').first()).toContainText('প্রাপ্ত স্ক্যান (Enter/Tab): ০');
 
   for (const [paper,cssSize] of [['POS80','80mm 150mm'],['POS58','58mm 150mm'],['A5','A5']] as const){
     if(paper==='A5')await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');

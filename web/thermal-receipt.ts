@@ -103,6 +103,34 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     y+=h;
   }
 
+  // The authorized receipt snapshot is the sole authority for adjustments.
+  // Preserve the original sale and distinguish recorded refunds from transfers.
+  const refunds=bill.refunds??(bill.refund?[bill.refund]:[]);
+  const refundAmount=bill.refundRecordedMinor??Number(refunds.reduce((sum,r)=>sum+BigInt(r.amountMinor),0n));
+  const discountRate=bill.discountMode==='PERCENT'&&typeof bill.discountRateBps==='number'
+    ?' ('+(bill.discountRateBps/100).toFixed(2)+'%)':'';
+  function adjustmentEvidence(size:number){
+    const credit=bill.creditAdjustedMinor??0;
+    if(credit>0){
+      pair(t('receipt.nonCash'),formatBDT(credit),size,700);
+      for(const event of bill.creditEvents??[]){
+        put(formatBDT(event.amountMinor)+(event.reason?' · '+event.reason:''),size,500);
+      }
+    }
+    if(refundAmount>0){
+      pair(t('receipt.refundEvidence'),formatBDT(refundAmount),size,750);
+      for(const event of refunds){
+        const date=new Date(event.recordedAt);
+        put((Number.isNaN(date.getTime())?event.recordedAt:date.toLocaleDateString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'}))+' · '+paymentName(event.method,language)+' · '+formatBDT(event.amountMinor),size,600);
+        if(event.reason)put(event.reason,size,500);
+      }
+      put(t('receipt.refundNotice'),size,650);
+    }
+    if((credit>0||refundAmount>0)&&typeof bill.netReceivedMinor==='number')
+      pair(t('receipt.netReceived'),formatBDT(bill.netReceivedMinor),size,750);
+    if(bill.status==='REFUNDED')put(t('receipt.statusRefunded'),size+2,850,'center');
+  }
+
   if(photo){
     // These three photo-derived layouts share the authorised financial snapshot.
     // Never rasterize the mockup: it contains fictitious example amounts and people.
@@ -166,7 +194,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     rule();
     if(bill.discountMinor&&bill.discountMinor>0){
       pair(labels.subtotal,formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+bill.discountMinor),sz.meta,700);
-      pair(labels.discount,'−'+formatBDT(bill.discountMinor),sz.meta,700);
+      pair(labels.discount+discountRate,'−'+formatBDT(bill.discountMinor),sz.meta,700);
     }
     if(bill.coupon?.appliedMinor)pair((photoClean?'Coupon':'কুপন')+': '+bill.coupon.code,'−'+formatBDT(bill.coupon.appliedMinor),sz.meta,700);
     if(bill.taxMinor&&bill.taxMinor>0)pair(t('receipt.tax'),formatBDT(bill.taxMinor),sz.meta,700);
@@ -180,8 +208,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     const outstanding=bill.dueMinor??Math.max(0,bill.totalMinor-Number(paid));
     if(outstanding>0)pair(labels.due,formatBDT(outstanding),sz.paid+1,850);
     if(bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put(t('thermal.deliveryPending'),sz.meta,750);
-    if(bill.creditAdjustedMinor&&bill.creditAdjustedMinor>0)pair(t('receipt.nonCash'),formatBDT(bill.creditAdjustedMinor),sz.meta,700);
-    if(bill.refundRecordedMinor&&bill.refundRecordedMinor>0)pair(t('receipt.refunds'),formatBDT(bill.refundRecordedMinor),sz.meta,700);
+    adjustmentEvidence(sz.meta);
     rule();
     put(bill.footer||labels.thanks,sz.footer,800,'center');
     y+=4;
@@ -228,7 +255,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     if(bill.discountMinor&&bill.discountMinor>0){
       rule();
       pair(t('receipt.subtotal'),formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+bill.discountMinor),body,650);
-      pair(t('bill.discount'),'−'+formatBDT(bill.discountMinor),body,700);
+      pair(t('bill.discount')+discountRate,'−'+formatBDT(bill.discountMinor),body,700);
     }
     if(bill.coupon?.appliedMinor)pair('কুপন: '+bill.coupon.code,'−'+formatBDT(bill.coupon.appliedMinor),body,700);
     if(bill.taxMinor&&bill.taxMinor>0)pair(t('receipt.tax'),formatBDT(bill.taxMinor),body,650);
@@ -244,8 +271,7 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
     pair(t('receipt.originalPaid'),formatBDT(Number(paid)),22,700);
     const due=bill.dueMinor??Math.max(0,bill.totalMinor-Number(paid));
     if(due>0)pair(t('receipt.balance'),formatBDT(due),23,800);
-    if(bill.creditAdjustedMinor&&bill.creditAdjustedMinor>0)pair(t('receipt.nonCash'),formatBDT(bill.creditAdjustedMinor),21,700);
-    if(bill.refundRecordedMinor&&bill.refundRecordedMinor>0)pair(t('receipt.refunds'),formatBDT(bill.refundRecordedMinor),21,700);
+    adjustmentEvidence(21);
     if(bill.trackedOrder&&bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put(t('thermal.deliveryPending'),21,750);
     if(bill.status==='VOIDED')put(t('thermal.voided'),24,850,'center');
     y+=12;
@@ -265,6 +291,13 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
   pair(t('receipt.billNo'),'#'+bill.number,18,750);
   const date=new Date(bill.issuedAt);
   put(t('thermal.date')+': '+(Number.isNaN(date.getTime())?bill.issuedAt:date.toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka',day:'numeric',month:'short',year:'numeric',hour:'numeric',minute:'2-digit'})),16);
+  // Customer identity belongs on the receipt whenever it was supplied, not only on tracked-order or photo templates.
+  if(bill.customerName||bill.customerPhone||bill.customerAddress){
+    y+=compact?2:4;
+    if(bill.customerName)put(t('receipt.customer')+': '+bill.customerName,compact?14:16,650);
+    if(bill.customerPhone)put(t('common.phone')+': '+bill.customerPhone,compact?14:16,600);
+    if(bill.customerAddress)put(t('receipt.address')+': '+bill.customerAddress,compact?13:15,550);
+  }
   if(bill.status==='VOIDED')put(t('thermal.voided'),19,800,'center');
   if(itemized)rule();
   put(t('bill.productService'),compact?16:18,750);
@@ -276,18 +309,25 @@ export async function renderThermalReceipt(bill:PrintableInvoice,paper:Paper,tem
       for(const s of originalBatchPrintLines(line.originalBatches,language))put(s,compact?15:17,550);
     y+=compact?3:8;
   }
+  if(bill.discountMinor&&bill.discountMinor>0){
+    pair(t('receipt.subtotal'),formatBDT((bill.subtotalMinor??bill.totalMinor-(bill.taxMinor??0))+bill.discountMinor),compact?15:17,650);
+    const discountLabel=t('bill.discount')+discountRate;
+    pair(discountLabel,'−'+formatBDT(bill.discountMinor),compact?15:17,700);
+  }
+  if(bill.coupon?.appliedMinor)pair((language==='bn'?'কুপন':'Coupon')+': '+bill.coupon.code,'−'+formatBDT(bill.coupon.appliedMinor),compact?15:17,700);
+  if(bill.taxMinor&&bill.taxMinor>0)pair(t('receipt.tax'),formatBDT(bill.taxMinor),compact?15:17,650);
   rule();
   pair(t('receipt.total'),formatBDT(bill.totalMinor),paper==='POS58'?(bold?24:21):(bold?29:26),850);
   y+=bold?12:7;
   for(const payment of bill.payments)pair(paymentName(payment.method,language),formatBDT(payment.amountMinor),17,600);
   const paid=bill.payments.reduce((sum,p)=>sum+BigInt(p.amountMinor),0n);
-  const due=BigInt(bill.totalMinor)-paid;
+  const due=bill.dueMinor===undefined?BigInt(bill.totalMinor)-paid:BigInt(bill.dueMinor);
   if(bill.trackedOrder){
-    if(bill.customerName)put(t('receipt.customer')+': '+bill.customerName,16);
     pair(t('thermal.paid'),formatBDT(Number(paid)),17,700);
     if(due>0n)pair(t('receipt.balance'),formatBDT(Number(due)),18,800);
     if(bill.status==='POSTED'&&bill.deliveryStage!=='FULFILLED')put(t('thermal.deliveryPending'),17,750);
   }else if(due>0n)pair(t('thermal.remaining'),formatBDT(Number(due)),18,800);
+  adjustmentEvidence(compact?15:17);
   rule();
   put(bill.footer||t('receipt.thanks'),17,600,'center');
   put('Powered by Ozzyl Billing',12,500,'center');

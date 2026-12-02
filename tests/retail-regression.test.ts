@@ -11,25 +11,39 @@ import pg from 'pg';
 async function requireR10NativeQaSource(){
   const {config}=await import('../src/config.js');
   const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
-  const container=process.env.OZZYL_QA_PG_SOURCE_CONTAINER??'';
+  const {hostname}=await import('node:os');
+  const localHost=process.env.OZZYL_LOCAL_CI==='1'&&process.env.OZZYL_LOCAL_CI_HOST==='pcare'&&
+    process.env.OZZYL_LOCAL_R10_FOCUS==='YES'&&process.platform==='linux'&&hostname()==='pcare'&&
+    /^\d{4}-\d{2}-\d{2}T[0-9-]+Z-\d+$/.test(process.env.OZZYL_LOCAL_CI_RUN_ID??'');
+  const container=localHost?'ozzyl-billing-local-postgres-1':process.env.OZZYL_QA_PG_SOURCE_CONTAINER??'';
   const source=/^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(owner.pathname)&&
     owner.pathname===app.pathname&&
     owner.hostname==='127.0.0.1'&&app.hostname==='127.0.0.1'&&
     owner.port==='55492'&&app.port==='55492'&&
     owner.username==='ozzyl_owner'&&app.username==='ozzyl_app'&&
-    /^ozzyl-elec-pg18-[a-f0-9]{10}$/.test(container)&&
-    process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA==='YES'&&
+    (localHost||(/^ozzyl-elec-pg18-[a-f0-9]{10}$/.test(container)&&
+    process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA==='YES'))&&
     process.env.OZZYL_RETAIL_NATIVE_QA_SHARD==='6/6'&&
     process.env.OZZYL_INTEGRATION_QA==='1'&&
     process.env.NODE_ENV!=='production'&&!process.env.GITHUB_ACTIONS&&
     !config.production;
   if(!source)throw Error('R10_REQUIRES_LABELED_NATIVE_SHARD_DISPOSABLE_DB');
   const {spawnSync}=await import('node:child_process');
-  const result=spawnSync('docker',
-    ['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',container],
-    {encoding:'utf8',timeout:5000});
-  if(result.status!==0||result.stdout.trim()!=='electronics-disposable')
-    throw Error('R10_QA_SOURCE_CONTAINER_NOT_LABELED');
+  const result=spawnSync('docker',['inspect',container],{encoding:'utf8',timeout:5000});
+  if(result.status!==0)throw Error('R10_QA_SOURCE_CONTAINER_NOT_LABELED');
+  const info=JSON.parse(result.stdout)[0];
+  const labels=info.Config.Labels??{};
+  const binding=info.NetworkSettings.Ports['5432/tcp'];
+  assert.equal(info.State.Running,true);
+  assert.deepEqual(binding,[{HostIp:'127.0.0.1',HostPort:'55492'}]);
+  if(localHost){
+    assert.equal(info.Config.Image,'postgres:18');
+    assert.equal(labels['com.docker.compose.project'],'ozzyl-billing-local');
+    assert.equal(process.env.NODE_ENV,'test');
+  }else{
+    assert.equal(info.Config.Image,'postgres:18-alpine');
+    assert.equal(labels['ozzyl.qa'],'electronics-disposable');
+  }
   return {config,owner,app};
 }
 
@@ -130,7 +144,7 @@ test('R10 independent: concurrent stock, retries, recorded refund, tax default O
   });
 
 
-test('R10 Chrome matrix on independently disposable PostgreSQL', {timeout:120_000},async t=>{
+test('R10 Chrome matrix on independently disposable PostgreSQL', {timeout:480_000},async t=>{
   if(process.env.R10_BROWSER_QA!=='1'){
     t.skip('Enable only with R10_BROWSER_QA=1 from localhost QA base');return;
   }
@@ -188,9 +202,12 @@ test('R10 Chrome matrix on independently disposable PostgreSQL', {timeout:120_00
     };
     execute('npm',['run','db:migrate'],45_000);
     execute('npm',['run','db:migrate'],45_000);
-    execute('npx',['playwright','test','browser-tests/retail-integrated.spec.ts'],100_000);
-    execute('npx',['playwright','test','browser-tests/bluetooth-printer.spec.ts','--grep','Android-style'],100_000);
-    execute('npx',['playwright','test','browser-tests/bluetooth-printer.spec.ts','--grep','mock Bluetooth packet failure'],100_000);
+    // Each invocation owns only its own output directory. Do not let a nested
+    // Playwright process delete sibling test evidence or CI receipts.
+    const output='test-results/'+name;
+    execute('npx',['playwright','test','browser-tests/retail-integrated.spec.ts','--output',output+'/retail'],100_000);
+    execute('npx',['playwright','test','browser-tests/bluetooth-printer.spec.ts','--grep','Android-style','--output',output+'/android-style'],100_000);
+    execute('npx',['playwright','test','browser-tests/bluetooth-printer.spec.ts','--grep','mock Bluetooth packet failure','--output',output+'/bluetooth-failure'],100_000);
   } finally{
     if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
     await admin.end();

@@ -17,7 +17,7 @@ test('five A4 premium invoice layouts preview independently from the saved therm
   await page.getByRole('button',{name:'দোকান ও বিল ডিজাইন'}).click();
   const paper=page.getByLabel('কাগজের মাপ');
   await expect(paper).toHaveValue('POS80');
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('PAGE');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('PAGE');
   await paper.selectOption('A4');
   const variants=[
     {id:'a4_corporate',label:'A4 Corporate'},
@@ -50,7 +50,7 @@ test('five A4 premium invoice layouts preview independently from the saved therm
   await paper.selectOption('A5');
   await expect(content).toHaveClass(/template-a5_smart/);
   await expect(content.locator('.r-total strong')).toContainText('795.00');
-  await page.getByLabel('প্রিন্টারের ধরন').selectOption('THERMAL');
+  await page.getByLabel('প্রিন্টারের ধরন',{exact:true}).selectOption('THERMAL');
   await paper.selectOption('POS80');
   await expect(page.locator('.invoice-settings-preview .invoice-thermal')).toBeVisible();
   await expect(page.locator('.invoice-settings-preview .invoice-thermal .r-total strong')).toContainText('795.00');

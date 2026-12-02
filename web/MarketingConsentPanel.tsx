@@ -9,7 +9,8 @@ import {useLanguage,type TranslationKey} from './i18n.js';
 
 export type MarketingConsentPanelResponse = Readonly<{
   purpose: MarketingPurpose;
-  consents: Readonly<Record<MarketingChannel, MarketingConsentView>>;
+  consents: Readonly<Partial<Record<MarketingChannel, MarketingConsentView>> &
+    Pick<Record<MarketingChannel, MarketingConsentView>, 'SMS' | 'EMAIL'>>;
 }>;
 export type MarketingConsentPanelCommand =
   | Readonly<{decision: 'OPT_IN'; channel: MarketingChannel; purpose: MarketingPurpose;
@@ -81,7 +82,12 @@ export function MarketingConsentPanel({
               response.consents.SMS.channel !== 'SMS' ||
               response.consents.EMAIL.channel !== 'EMAIL' ||
               response.consents.SMS.purpose !== purpose ||
-              response.consents.EMAIL.purpose !== purpose)
+              response.consents.EMAIL.purpose !== purpose ||
+              MARKETING_CHANNELS.some(channel => {
+                const consent = response.consents[channel];
+                return consent !== undefined &&
+                  (consent.channel !== channel || consent.purpose !== purpose);
+              }))
             throw new Error(t('consent.mismatch'));
           setData(response);
         }
@@ -114,6 +120,9 @@ export function MarketingConsentPanel({
       setError((err as Error).message || t('consent.saveFailed'));
     } finally { setBusy(false); }
   }
+  const availableChannels = data
+    ? MARKETING_CHANNELS.filter(channel => data.consents[channel] !== undefined)
+    : [];
   if (!owner) return null;
   return <section className="mc-panel" aria-label={t('consent.panel')}>
     <div className="mc-header">
@@ -134,7 +143,7 @@ export function MarketingConsentPanel({
     {error && <p role="alert" className="mc-error">{error}</p>}
     {message && <p role="status" className="mc-success">{message}</p>}
     <div className="mc-grid">
-      {MARKETING_CHANNELS.map(channel => {
+      {availableChannels.map(channel => {
         const view = data?.consents[channel];
         const notice = marketingNotice(channel, purpose);
         const blocked = !view || view.status === 'INTEGRITY_BLOCKED' || view.status === 'ARCHIVED';

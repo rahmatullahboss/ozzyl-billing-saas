@@ -4,9 +4,9 @@ import {pool} from '../src/db.js';
 import {config} from '../src/config.js';
 
 const endpoint=new URL(config.databaseUrl);
-if(process.env.OZZYL_OCR_AUTH_QA!=='isolated-pg18' || config.production
+if(process.env.NODE_ENV!=='test'||process.env.OZZYL_OCR_AUTH_QA!=='isolated-pg18' || config.production
   ||endpoint.hostname!=='127.0.0.1'||endpoint.port!=='55492'
-  ||endpoint.pathname!=='/ozzyl_billing'
+  ||endpoint.username!=='ozzyl_app'||!/^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(endpoint.pathname)
   ||config.host!=='127.0.0.1'
   ||config.port!==18868
   ||process.env.POS_DOCUMENT_AI_URL!=='http://127.0.0.1:8798'

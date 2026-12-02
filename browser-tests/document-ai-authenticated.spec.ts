@@ -19,10 +19,12 @@ function syntheticPhoto(){
 
 test.beforeAll(async()=>{
  const appDB=new URL(config.databaseUrl),ownerDB=new URL(config.ownerUrl);
- if(process.env.OZZYL_OCR_AUTH_QA!=='isolated-pg18'||config.production
+ const disposableDb=/^\/ozzyl_r08_qa_[a-f0-9]{16}$/;
+ if(process.env.NODE_ENV!=='test'||process.env.OZZYL_OCR_AUTH_QA!=='isolated-pg18'||config.production
    ||appDB.hostname!=='127.0.0.1'||ownerDB.hostname!=='127.0.0.1'
    ||appDB.port!=='55492'||ownerDB.port!=='55492'
-   ||appDB.pathname!=='/ozzyl_billing'||ownerDB.pathname!==appDB.pathname)
+   ||appDB.username!=='ozzyl_app'||ownerDB.username!=='ozzyl_owner'
+   ||!disposableDb.test(appDB.pathname)||ownerDB.pathname!==appDB.pathname)
    throw Error('REFUSE_AUTH_BROWSER_OUTSIDE_DISPOSABLE_PG18');
  client=new pg.Client({connectionString:config.ownerUrl});
  await client.connect();
@@ -75,7 +77,7 @@ test('original Fastify + PostgreSQL18 session, actual billing page and OCR revie
  await expect(page.getByLabel('দাম').first()).toHaveValue('49.00');
  await expect(page.getByLabel('পরিমাণ',{exact:true}).first()).toHaveValue('2');
  const counts=await client.query(
-  'SELECT (SELECT count(*)::int FROM invoices) AS invoices, (SELECT count(*)::int FROM expenses) AS expenses');
+  'SELECT (SELECT count(*)::int FROM invoices WHERE shop_id=$1) AS invoices, (SELECT count(*)::int FROM expenses WHERE shop_id=$1) AS expenses',[SHOP_A]);
  expect(counts.rows[0]).toEqual({invoices:0,expenses:0});
  expect(errors).toEqual([]);
 });
@@ -123,6 +125,6 @@ test('original authenticated Catalog, Supplier, Expense and Customer forms expos
  await page.goto('/app/expenses');
  await page.locator('button.expense-primary').click();
  await expect(page.getByRole('dialog').getByRole('button',{name:/ছবি স্ক্যান করে ফর্ম পূরণ/})).toBeVisible({timeout:30000});
- const counts=await client.query('SELECT (SELECT count(*)::int FROM invoices) invoices,(SELECT count(*)::int FROM expenses) expenses');
+ const counts=await client.query('SELECT (SELECT count(*)::int FROM invoices WHERE shop_id=$1) invoices,(SELECT count(*)::int FROM expenses WHERE shop_id=$1) expenses',[SHOP_A]);
  expect(counts.rows[0]).toEqual({invoices:0,expenses:0});
 });

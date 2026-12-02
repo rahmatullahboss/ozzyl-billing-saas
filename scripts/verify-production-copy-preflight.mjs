@@ -15,7 +15,7 @@ import {verifyRestoredFinanceIntegrity} from './verify-finance-integrity.mjs';
 import {restrictedRestoreRoleBootstrapSql,verifyRestrictedRestoreRoleEvidence} from './cp88-restored-role-bootstrap.mjs';
 import {assertDealerRecoveryLineage} from './cp88-candidate-recovery-lineage.mjs';
 import {verifyRestoredArchiveMigrationPrefix} from './cp88-archive-migration-prefix.mjs';
-import {loadCP88Review232Plan,stageCP88Review232} from './cp88-review232-plan.mjs';
+import {cp88ReviewCount,loadCP88ReviewPlan,stageCP88Review232} from './cp88-review232-plan.mjs';
 import {restoreMediaArchive} from './cp88-media-restore-evidence.mjs';
 import {
   archiveSnapshotInfo,expectedManifestFiles,expectedMigrationChecksum,
@@ -24,7 +24,8 @@ import {
 
 if(process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS||process.env.NODE_ENV==='production')throw Error('Local non-CI restore exercise only');
 if(process.env.BILLING_COMPOSE_PROJECT!=='ozzyl-billing')throw Error('Production backup project guard failed');
-const review232=process.env.CP88_REVIEW_232_QA==='YES';
+const reviewCount=cp88ReviewCount();
+const reviewMode=reviewCount!==0;
 const recoveryStarted=Date.now();
 const base=resolve(process.env.BILLING_BACKUP_DIR||'backups/production');
 const fileArg=process.argv[2];
@@ -45,15 +46,15 @@ if(dump.length<700)throw Error('Too-small decrypted PostgreSQL dump');
 rawKey.fill(0);
 const candidateRoot=resolve(dirname(fileURLToPath(import.meta.url)),'..');
 const archiveInfo=archiveSnapshotInfo(filename);
-const plan=review232?loadCP88Review232Plan():null;
+const plan=reviewMode?loadCP88ReviewPlan(reviewCount):null;
 const candidateFiles=plan?plan.files:expectedManifestFiles(
   await readFile(resolve(candidateRoot,'src/migration-manifest.ts'),'utf8'));
 const candidateChecksums=plan?plan.checksums:await Promise.all(candidateFiles.map(async name=>
   expectedMigrationChecksum(await readFile(resolve(candidateRoot,'sql',name),'utf8'))));
-const historicalFiles=review232?candidateFiles.slice(0,72):candidateFiles;
-const historicalChecksums=review232?candidateChecksums.slice(0,72):candidateChecksums;
+const historicalFiles=reviewMode?candidateFiles.slice(0,72):candidateFiles;
+const historicalChecksums=reviewMode?candidateChecksums.slice(0,72):candidateChecksums;
 assertDealerRecoveryLineage(historicalFiles);
-if(review232){
+if(reviewMode){
  assert.equal(process.env.CP88_R2_QA_READONLY,'YES');
  assert.equal(process.env.NODE_ENV,'test');
  assert.match(process.env.CP88_EXPECTED_SHA??'',/^[a-f0-9]{40}$/);
@@ -185,13 +186,13 @@ try{
     'SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
   const preUpgradeArchive=verifyRestoredArchiveMigrationPrefix(
     archiveLedger,historicalFiles,historicalChecksums);
-  if(review232)assert.equal(preUpgradeArchive.preUpgradeArchiveLedgerEntries,72,'Exact original production archive required');
+  if(reviewMode)assert.equal(preUpgradeArchive.preUpgradeArchiveLedgerEntries,72,'Exact original production archive required');
   const mediaBefore=await mediaReferenceDigest();
   const before=await fingerprint();
   const migrationRuns=[];
-  if(review232)staged=stageCP88Review232(plan);
+  if(reviewMode)staged=stageCP88Review232(plan);
   for(let n=0;n<2;n++){
-    const raw=review232?execute(process.execPath,['--import','tsx',resolve(staged.runtime,'src/migrate.ts')],undefined,qaEnv,420000):
+    const raw=reviewMode?execute(process.execPath,['--import','tsx',resolve(staged.runtime,'src/migrate.ts')],undefined,qaEnv,420000):
       execute('npx',['tsx','src/migrate.ts'],undefined,qaEnv,90000);
     const last=raw.split(/\r?\n/).filter(Boolean).at(-1);
     try{migrationRuns.push(JSON.parse(last));}
@@ -338,7 +339,7 @@ try{
   // Validate full money/stock handover invariants on a single read-only
   // snapshot of the actual restored dataset, before synthetic RLS probes.
   const financeIntegrity=await verifyRestoredFinanceIntegrity(client);
-  if(review232){
+  if(reviewMode){
     // Media bytes are restored once into the same private exercise root, then
     // resolved via the genuine authenticated Fastify image and receipt routes.
     const mediaKey=Buffer.from(process.env.BILLING_BACKUP_KEY_B64??'','base64');
@@ -349,7 +350,7 @@ try{
         expectedCount:mediaBefore.count,expectedDigest:mediaBefore.hash});
     }finally{mediaKey.fill(0);}
     const smokeRaw=execute(process.execPath,['--import','tsx','scripts/cp88-restored-fastify-smoke.ts'],undefined,{
-      ...qaEnv,CP88_REVIEW_232_QA:'YES',CP88_R2_QA_READONLY:'YES',CP88_DISPOSABLE_CONTAINER:container,
+      ...qaEnv,CP88_REVIEW_232_QA:reviewCount===232?'YES':'NO',CP88_REVIEW_234_QA:reviewCount===234?'YES':'NO',CP88_R2_QA_READONLY:'YES',CP88_DISPOSABLE_CONTAINER:container,
       OZZYL_MEDIA_STORAGE:'local',OZZYL_MEDIA_DIR:resolve(base,'verified-restored-media')
     },180000);
     const smoke=JSON.parse(smokeRaw.split(/\r?\n/).filter(Boolean).at(-1));
@@ -373,7 +374,7 @@ try{
       assert.deepEqual(await mediaReferenceDigest(failback),mediaBefore,'Original failback media metadata changed');
       assert.equal((await failback.query("SELECT current_setting('server_version_num')::int AS n")).rows[0].n>=180000,true);
     }finally{await failback.end();}
-    reviewReceipt={reviewOnly232:true,authenticatedRestoredFastify:true,restoredMedia,
+    reviewReceipt={reviewOnly232:reviewCount===232,reviewOnly234:reviewCount===234,reviewMigrationCount:reviewCount,authenticatedRestoredFastify:true,restoredMedia,
       isolatedArchiveFailback:true,candidateRecoverySeconds,isolatedFailbackSeconds:Math.ceil((Date.now()-failbackStarted)/1000),
       productionFailbackCertified:false};
   }

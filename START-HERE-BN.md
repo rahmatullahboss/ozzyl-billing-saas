@@ -28,7 +28,7 @@ Money exact integer poisha; historical posted evidence বদলাবেন ন
 
 ## কাজ ও যাচাই
 
-- নতুন কাজ: verified latest GitHub `main` থেকে isolated task branch; reuse map + এক module-এর এক owner; local-only QA; independent review; non-force integration। [GitHub-first policy](docs/GITHUB-FIRST-LOCAL-QA-AGENTS-20261108.md) প্রাধান্য পাবে। কোনো Actions/CI/routine PR workflow নয়।
+- নতুন কাজ: verified latest GitHub `main` থেকে isolated task branch; reuse map + এক module-এর এক owner; Linux server-এর approved Local CI; independent review; non-force integration। [GitHub-first policy](docs/GITHUB-FIRST-LOCAL-QA-AGENTS-20261108.md) প্রাধান্য পাবে। GitHub Actions/hosted CI বন্ধ থাকবে; `npm run ci:local` এক run-scoped PostgreSQL 18 database তৈরি করে schema/backend/browser QA শেষে cleanup করে। [Local CI runbook](docs/LOCAL-CI-LINUX-SERVER-20261201-BN.md) অনুসরণ করুন।
 - Documentation-only কাজ: changed Markdown links, whitespace/diff, source consistency ও independent review। Runtime/SQL বদল না হলে production restart বা migration নয়।
 - Backend/schema change: উপযুক্ত unit + real disposable PostgreSQL, tenant/role, exact money, concurrency/idempotency ও সংশ্লিষ্ট browser tests। Schema upgrade-এ restored-copy rehearsal ও recovery gate প্রয়োজন।
 - Runtime release-এ `AGENTS.md`-এর standing authorization ও existing encrypted backup/restore/post-deploy gates মানুন। PASS/FAIL/SKIP এবং merge/push/deploy আলাদা রিপোর্ট করুন।

@@ -27,7 +27,10 @@
     const transport={
       async load(_shop,_customer,purpose,signal){
         if(signal?.aborted)throw new Error('aborted');
-        return {purpose,consents:{SMS:view('SMS',purpose),EMAIL:view('EMAIL',purpose)}};
+        const consents={SMS:view('SMS',purpose),EMAIL:view('EMAIL',purpose)};
+        if(new URL(window.location.href).searchParams.get('includeWhatsApp')==='1')
+          consents.WHATSAPP=view('WHATSAPP',purpose);
+        return {purpose,consents};
       },
       async command(_shop,_customer,body){
         window.__ri07Commands.push(body);

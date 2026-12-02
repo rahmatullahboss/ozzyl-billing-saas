@@ -5,6 +5,8 @@ import {config} from '../src/config.js';
 import {cookieName,sessionTokenHash} from '../src/auth.js';
 
 test('G13 Chrome: owner imported statement is not provider verified; cashier denied, fake verified denied',async({page,context})=>{
+  test.skip(process.env.OZZYL_G13_EVIDENCE_ENABLED!=='1'||process.env.VITE_G13_RECONCILIATION_ENABLED!=='1',
+    'G13 is default-OFF; run only through scripts/verify-g13-isolated-qa.ts with its disposable PG18 schema');
   const ownerUrl=new URL(config.ownerUrl);
   test.skip(config.production||ownerUrl.hostname!=='127.0.0.1'||
     ownerUrl.port!=='55492'||!/^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(ownerUrl.pathname),

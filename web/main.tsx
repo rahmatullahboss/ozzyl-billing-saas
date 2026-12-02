@@ -122,7 +122,21 @@ const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billi
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string;catalogSavedCount?:number};
-type ReceiptData=Bill&{customerId?:string|null;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode;originalBatches?:import('../shared/pharmacy-invoice-print.js').OriginalInvoiceBatch[]}[];payments:{method:string;amountMinor:number}[]};
+function receiptPreviewAlt(receipt:{customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;totalMinor:number},language:'bn'|'en'){
+  const details=[
+    receipt.customerName?`${language==='bn'?'গ্রাহক':'Customer'}: ${receipt.customerName}`:null,
+    receipt.customerPhone?`${language==='bn'?'মোবাইল':'Mobile'}: ${receipt.customerPhone}`:null,
+    receipt.customerAddress?`${language==='bn'?'ঠিকানা':'Address'}: ${receipt.customerAddress}`:null
+  ].filter((value):value is string=>Boolean(value)).join('. ');
+  const discount=receipt.discountMinor&&receipt.discountMinor>0
+    ?`${language==='bn'?'ডিসকাউন্ট':'Discount'}: ${formatBDT(receipt.discountMinor)}${receipt.discountMode==='PERCENT'&&typeof receipt.discountRateBps==='number'?' ('+(receipt.discountRateBps/100).toFixed(2)+'%)':''}`
+    :null;
+  const total=`${language==='bn'?'সর্বমোট':'Total'} ${formatBDT(receipt.totalMinor)}`;
+  return language==='bn'
+    ?`প্রিন্টারে যা যাবে তার হুবহু প্রিভিউ${details?'. '+details:''}${discount?'. '+discount:''}. ${total}`
+    :`Exact Bluetooth receipt bitmap preview${details?'. '+details:''}${discount?'. '+discount:''}. ${total}`;
+}
+type ReceiptData=Bill&{trackedOrder?:boolean;deliveryStage?:string|null;customerId?:string|null;customerName?:string|null;customerPhone?:string|null;customerAddress?:string|null;discountMinor?:number;discountMode?:'NONE'|'FIXED'|'PERCENT';discountRateBps?:number;coupon?:{code:string;appliedMinor:number;creditedMinor:number;remainingMinor:number;recordedAt:string}|null;subtotalMinor?:number;taxMinor?:number;taxRateBps?:number;refundAllowed?:boolean;refund?:{amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}|null;refunds?:Array<{id:string;amountMinor:number;method:string;reason:string;reference:string|null;recordedAt:string;recordedOnly:true}>;creditEvents?:Array<{amountMinor:number;recordedAt:string;reason:string|null;nonCash:true}>;refundRecordedMinor?:number;creditAdjustedMinor?:number;adjustedTotalMinor?:number;netReceivedMinor?:number;dueMinor?:number;storeName:string;storeAddress:string;storePhone:string;storeLogoDataUrl:string|null;footer:string;defaultPaper:PrintPaper;defaultTemplate?:ReceiptTemplate;printerType?:PrinterType;templatePreferences?:TemplatePreferences;lines:{description:string;quantity:string;unitPriceMinor:number;lineTotalMinor:number;unitCode?:UnitCode;originalBatches?:import('../shared/pharmacy-invoice-print.js').OriginalInvoiceBatch[]}[];payments:{method:string;amountMinor:number}[]};
 type Today={date:string;count:number;totalMinor:number;bills:Bill[]};
 type MyBillHistory={from:string;to:string;truncated:boolean;bills:Bill[]};
 type Report=ReportVisualData&{bills:Bill[];truncated:boolean};
@@ -1600,7 +1614,7 @@ function App(){
       </select></label>}
     <div className="invoice-preview-info"><span>{t('app.paperConfigured')}: <strong>{(language==='en'?({'POS80':'POS / Thermal 80 mm','POS58':'POS / Thermal 58 mm','A5':'A5 (148 × 210 mm)','A4':'A4 (210 × 297 mm)','LETTER':'Letter (8.5 × 11 in)'} as Record<PrintPaper,string>)[printPaper]:paperLabels[printPaper])??printPaper}</strong></span><span>{t('app.designChanged')}: {t('nav.settings')} → {t('nav.branding')}</span></div>
     <div className="invoice-preview-layout"><div className={'receipt-preview format-'+printPaper}>{thermalReceipt.thermal
-      ?thermalReceipt.src?<img className="thermal-raster-preview" src={thermalReceipt.src} alt={language==='bn'?'প্রিন্টারে যা যাবে তার হুবহু প্রিভিউ':'Exact Bluetooth receipt bitmap preview'}/>
+      ?thermalReceipt.src?<img className="thermal-raster-preview" src={thermalReceipt.src} alt={receiptPreviewAlt(receipt,language)}/>
       :<p role={thermalReceipt.error?'alert':'status'} className="thermal-preview-status">{thermalReceipt.error??(language==='bn'?'রসিদের প্রিন্ট ডিজাইন তৈরি হচ্ছে…':'Rendering the receipt preview…')}</p>
       :<ReceiptView bill={receipt} template={printTemplate} paper={printPaper}/>}</div></div>
     {owner&&<PharmacyInvoiceHistory key={receipt.id} shopId={shop.id} invoiceId={receipt.id} revision={receipt.status}/>}

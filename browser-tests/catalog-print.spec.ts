@@ -59,7 +59,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(page.locator('.grand-total')).toContainText('৳91.00');
   await page.getByRole('button',{name:'আইটেম 1 কমান'}).click();
   await expect(page.locator('.grand-total')).toContainText('৳45.50');
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-billing-redesign-desktop.png',fullPage:true});
+  await page.screenshot({path:test.info().outputPath('ozzyl-billing-redesign-desktop.png'),fullPage:true});
   await page.getByRole('button',{name:'নতুন করে শুরু'}).click();
   await page.getByLabel('সেভ করা পণ্য').selectOption({index:1});
   await expect(page.getByLabel('পণ্যের নাম')).toHaveValue('প্রিমিয়াম চা');
@@ -77,7 +77,7 @@ test('owner catalog, branded invoice, print formats and sticky sidebar',async({p
   await expect(dialog.locator('.r-total')).toContainText('৳91.00');
   await expect(dialog.locator('.r-footer')).toContainText('আবার আসবেন, ধন্যবাদ!');
   await expect(dialog).not.toContainText('NBR অনুমোদিত');
-  await dialog.locator('.receipt-paper').screenshot({path:'docs/visual-evidence/receipt-branded-preview.png'});
+  await dialog.locator('.receipt-paper').screenshot({path:test.info().outputPath('receipt-branded-preview.png')});
   // Final invoice design and paper come from Settings, never the receipt modal.
   await expect(dialog.locator('.invoice-modal-gallery')).toHaveCount(0);
   await expect(dialog.getByLabel('প্রিন্টের কাগজ')).toHaveCount(0);

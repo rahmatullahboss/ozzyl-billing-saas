@@ -1,4 +1,5 @@
 import {test,expect} from '@playwright/test';
+import {observeThermalRaster,expectThermalRaster} from './helpers/thermal-raster-evidence.js';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 
@@ -19,12 +20,12 @@ test('optional advanced memo: advance -> later partial handovers -> installments
   await page.getByLabel('পরিমাণ').fill('2');
   await page.getByLabel('দাম').fill('100');
   await page.getByRole('button',{name:'বাকি / পরে ডেলিভারি (ঐচ্ছিক)'}).click();
-  const dialog=page.getByRole('dialog',{name:'বাকি বা পরবর্তী ডেলিভারির বিল'});
+  const dialog=page.getByRole('dialog',{name:'বাকি / পরে ডেলিভারির বিল'});
   await expect(dialog).toBeVisible();
   await dialog.getByLabel('গ্রাহকের নাম').fill('QA Customer');
   await dialog.getByLabel('মোবাইল নম্বর').fill('01712345678');
-  await dialog.getByRole('radio',{name:'কিছু টাকা'}).check();
-  await dialog.getByLabel('এখন গ্রহণ করা টাকা (৳)').fill('50');
+  await dialog.getByRole('radio',{name:'বাকি বিক্রি',exact:true}).check();
+  await dialog.getByLabel('অগ্রিম (ঐচ্ছিক)').fill('50');
   await dialog.getByRole('radio',{name:'পরে নেবে'}).check();
   const expected=new Date(Date.now()+6*60*60*1000+10*86400000).toISOString().slice(0,10);
   await dialog.getByLabel('পণ্য দেওয়ার তারিখ').fill(expected);
@@ -93,7 +94,7 @@ test('mobile 390px: normal sale stays primary, optional zero-paid handover and r
   await page.getByLabel('পণ্যের নাম').fill('বাকি বিক্রয়');
   await page.getByLabel('দাম').fill('100');
   await page.locator('.pos-mobile-checkout').getByRole('button',{name:'বাকি / পরে ডেলিভারি'}).click();
-  const dialog=page.getByRole('dialog',{name:'বাকি বা পরবর্তী ডেলিভারির বিল'});
+  const dialog=page.getByRole('dialog',{name:'বাকি / পরে ডেলিভারির বিল'});
   await expect(dialog).toBeVisible();
   const box=await page.locator('.tracked-checkout-modal').boundingBox();
   expect(box).not.toBeNull();
@@ -101,7 +102,7 @@ test('mobile 390px: normal sale stays primary, optional zero-paid handover and r
   expect(box!.x+box!.width).toBeLessThanOrEqual(391);
   await dialog.getByLabel('গ্রাহকের নাম').fill('Mobile QA Customer');
   await dialog.getByLabel('মোবাইল নম্বর').fill('01723456789');
-  await dialog.getByRole('radio',{name:'এখন টাকা নয়'}).check();
+  await dialog.getByRole('radio',{name:'বাকি বিক্রি',exact:true}).check();
   await dialog.getByRole('button',{name:'মেমো তৈরি করুন'}).click();
   await expect(dialog.getByText('বিল সফলভাবে তৈরি হয়েছে')).toBeVisible();
   await expect(dialog.locator('.tracked-summary-grid')).toContainText('৳100.00');
@@ -113,9 +114,13 @@ test('mobile 390px: normal sale stays primary, optional zero-paid handover and r
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.tracked-print-only')).toBeVisible();
   await page.emulateMedia({media:'screen'});
-  await dialog.getByRole('button',{name:'পরের বিল'}).click();
+  await dialog.getByRole('button',{name:'পরের',exact:true}).click();
   await page.getByRole('button',{name:'বিল হিসাব'}).click();
+  await observeThermalRaster(page);
+  const receiptResponse=page.waitForResponse(r=>r.request().method()==='GET'&&/\/bills\/[^/]+\/receipt$/.test(new URL(r.url()).pathname));
   await page.getByRole('button',{name:'রসিদ'}).first().click();
-  await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.receipt-summary')).toContainText('বাকি টাকা');
-  await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.receipt-summary')).toContainText('৳100.00');
+  const response=await receiptResponse;
+  expect(response.status()).toBe(200);
+  expect(await response.json()).toMatchObject({trackedOrder:true,deliveryStage:'FULFILLED',paidMinor:0,dueMinor:10000,totalMinor:10000});
+  await expectThermalRaster(page,['বাকি টাকা ৳100.00']);
 });

@@ -35,7 +35,7 @@ test('photo-derived receipt templates render customer details, hide zero due, an
       expect(checks.lines.every(x=>x.display==='block'&&x.right<=checks.right+1)).toBe(true);
       expect(checks.lines[1].y).toBeGreaterThan(checks.lines[0].y);
       await el.evaluate(node=>{const parent=node.closest<HTMLElement>('.receipt-preview');if(parent){parent.style.maxHeight='none';parent.style.overflow='visible';}});
-      await el.screenshot({path:'docs/visual-evidence/verified-'+template+'.png'});
+      await el.screenshot({path:test.info().outputPath('verified-'+template+'.png')});
       await page.evaluate(([p,t])=>(window as any).__receiptMount(p,t,1200),[paper,template]);
       await expect(el.locator('.thermal-due')).toHaveCount(1);
       await expect(el.locator('.thermal-due')).toContainText('12.00');

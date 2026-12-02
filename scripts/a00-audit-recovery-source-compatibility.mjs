@@ -24,12 +24,15 @@ export function auditRecoverySourceCompatibility(
     pending.push('CP88_STATIC_REPLAY_SKIP_MISMATCH');
   if(copyCount!==null&&copyCount!==files.length)
     pending.push('RESTORED_COPY_LEGACY_MANIFEST_GUARD');
-  if(!cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)')||
-     !cp88.includes('candidateFiles=expectedManifestFiles('))
+  const hasLegacyJoined=cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)');
+  const hasReviewJoined=cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles,{review232:reviewCount===232,review234:reviewCount===234})');
+  const hasReviewSource=cp88.includes('candidateFiles=reviewMode?loadCP88ReviewPlan(reviewCount).files:expectedManifestFiles(');
+  if(!hasLegacyJoined||!hasReviewJoined||!hasReviewSource)
     pending.push('RESTORED_JOINED_RECEIPT_POLICY_MISSING');
-  if(!restoredCopy.includes('assertDealerRecoveryLineage(candidateFiles)'))
+  if(!restoredCopy.includes('assertDealerRecoveryLineage(historicalFiles)')||
+     !restoredCopy.includes('historicalFiles=reviewMode?candidateFiles.slice(0,72):candidateFiles'))
     pending.push('RESTORED_COPY_LINEAGE_GUARD_MISSING');
-  if(!cp88.includes('assertJoinedRestoredDbReceipt(db,backup,candidateFiles)')||
+  if(!hasLegacyJoined||!hasReviewJoined||
      !restoredCopy.includes('verifyRestoredArchiveMigrationPrefix(')||
      !restoredCopy.includes('verifyMigrationLedger(')||
      !restoredCopy.includes('assertMigrationCommandResults('))

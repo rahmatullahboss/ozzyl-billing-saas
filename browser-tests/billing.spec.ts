@@ -3,6 +3,15 @@ import {test,expect} from '@playwright/test';
 import {randomUUID} from 'node:crypto';
 import {mailLink} from '../tests/mailpit.js';
 
+async function expectThermalReceiptPreview(page:import('@playwright/test').Page,total:string){
+  const dialog=page.getByRole('dialog',{name:'রসিদ'});
+  await expect(dialog).toBeVisible();
+  const preview=dialog.getByRole('img',{name:/প্রিন্টারে যা যাবে/});
+  await expect(preview).toBeVisible();
+  expect(await preview.getAttribute('alt')).toContain(total);
+  await expect.poll(()=>preview.evaluate(image=>(image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+}
+
 test('real browser: owner creates cashier, cashier bills, owner reports and CSV',async({page})=>{
   const tag=randomUUID().replaceAll('-','').slice(0,9);
   const ownerEmail='owner-'+tag+'@example.invalid';
@@ -46,8 +55,7 @@ test('real browser: owner creates cashier, cashier bills, owner reports and CSV'
   await page.getByLabel('গ্রাহকের নাম').fill('QA Billing Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','62539478'].join(''));
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
-  await expect(page.getByRole('dialog',{name:'রসিদ'})).toBeVisible();
-  await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.r-total')).toContainText('৳50.00');
+  await expectThermalReceiptPreview(page,'৳50.00');
   await page.emulateMedia({media:'print'});
   await expect(page.locator('.print-only')).toBeVisible();
   await page.emulateMedia({media:'screen'});
@@ -141,24 +149,24 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
   await page.getByLabel('গ্রাহকের নাম').fill('QA Mobile Buyer');
   await page.getByLabel('গ্রাহকের মোবাইল নম্বর').fill(['017','83457962'].join(''));
   await page.evaluate(()=>window.scrollTo(0,0));
-  await page.screenshot({path:'docs/visual-evidence/ozzyl-billing-redesign-mobile.png'});
+  await page.screenshot({path:test.info().outputPath('ozzyl-billing-redesign-mobile.png')});
   await page.getByRole('button',{name:'বিল কনফার্ম করুন'}).click();
-  await expect(page.getByRole('dialog',{name:'রসিদ'}).locator('.r-total')).toContainText('৳42.50');
+  await expectThermalReceiptPreview(page,'৳42.50');
   await page.getByRole('dialog',{name:'রসিদ'}).getByRole('button',{name:'বন্ধ'}).click();
 
   await exitBillingForNavigation(page);
   await page.getByRole('button',{name:'ড্যাশবোর্ড'}).click();
   await expect(page.getByRole('heading',{name:'ড্যাশবোর্ড'})).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
-  await page.screenshot({path:'docs/visual-evidence/mobile-dashboard-390.png'});
+  await page.screenshot({path:test.info().outputPath('mobile-dashboard-390.png')});
   await page.getByRole('navigation',{name:'মোবাইল নেভিগেশন'}).getByRole('button',{name:'সম্পূর্ণ রিপোর্ট',exact:true}).click();
   await expect(page.getByRole('heading',{name:'দোকানের সম্পূর্ণ হিসাব'})).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
-  await page.screenshot({path:'docs/visual-evidence/mobile-reports-390.png'});
+  await page.screenshot({path:test.info().outputPath('mobile-reports-390.png')});
   await page.getByRole('button',{name:'বিল হিসাব'}).click();
   await expect(page.getByRole('heading',{name:'আমার আজকের হিসাব'})).toBeVisible();
   await page.evaluate(()=>window.scrollTo(0,0));
-  await page.screenshot({path:'docs/visual-evidence/mobile-history-390.png'});
+  await page.screenshot({path:test.info().outputPath('mobile-history-390.png')});
   for(const [name,heading,file] of [
     ['পণ্য তালিকা','পণ্য তালিকা','mobile-products-390.png'],
     ['কর্মচারী','কর্মচারী','mobile-staff-390.png'],
@@ -169,7 +177,7 @@ test('mobile viewport keeps cashier billing usable',async({page})=>{
     await expect(page.getByRole('heading',{level:1,name:heading})).toBeVisible();
     viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);
     await page.evaluate(()=>window.scrollTo(0,0));
-    await page.screenshot({path:'docs/visual-evidence/'+file});
+    await page.screenshot({path:test.info().outputPath(''+file)});
   }
   await page.setViewportSize({width:320,height:700});
   viewport=await withinScreen();expect(viewport.content).toBeLessThanOrEqual(viewport.screen+1);

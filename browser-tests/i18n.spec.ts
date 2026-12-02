@@ -73,7 +73,12 @@ test('authenticated mobile owner bills and views receipt in English after switch
   await page.getByLabel('Customer mobile number').fill('01783457962');
   await expect(page.locator('.pos-mobile-grand')).toContainText('৳19.75');
   await page.getByRole('button',{name:'Confirm bill'}).click();
-  await expect(page.getByRole('dialog',{name:'Receipt'}).locator('.r-total')).toContainText('৳19.75');
+  const receipt=page.getByRole('dialog',{name:'Receipt'});
+  const raster=receipt.getByRole('img',{name:/Exact Bluetooth receipt bitmap preview/});
+  await expect(raster).toBeVisible();
+  await expect(raster).toHaveAttribute('alt',/Total ৳19\.75/);
+  await expect.poll(()=>raster.evaluate(image=>(image as HTMLImageElement).naturalWidth)).toBeGreaterThan(0);
+  await expect(page.locator('.print-only .thermal-raster-paper')).toHaveAttribute('src',await raster.getAttribute('src')??'');
   await page.getByRole('dialog',{name:'Receipt'}).getByRole('button',{name:'Close'}).click();
 
   await expect(page.getByRole('navigation',{name:'Mobile navigation'}).getByRole('button',{name:'Reports',exact:true})).toBeVisible();
