@@ -11,8 +11,9 @@ export async function runOriginalPharmacyBrowserQa(x:{
   if(process.env.NODE_ENV==='production'||process.env.SERVE_WEB!=='true'||
     process.env.AGENT4_PHARMACY_REAL_BROWSER_QA!=='YES'||!/^55[0-9]{3}$/.test(process.env.G16_QA_PORT??''))
     throw Error('AGENT4_REAL_BROWSER_DISPOSABLE_ONLY');
-  const port=Number(process.env.G16_QA_PORT)+1;
-  await x.app.listen({host:'127.0.0.1',port});
+  await x.app.listen({host:'127.0.0.1',port:0});
+  const addr=x.app.server.address();
+  const port=typeof addr==='object'&&addr?addr.port:Number(process.env.G16_QA_PORT)+1;
   const browser=await chromium.launch({channel:'chrome',headless:true});
   const scoped=async<T>(f:(tx:PoolClient)=>Promise<T>):Promise<T>=>{
     const tx=await x.pool.connect();
