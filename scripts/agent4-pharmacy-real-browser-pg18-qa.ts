@@ -14,6 +14,9 @@ export async function runOriginalPharmacyBrowserQa(x:{
   await x.app.listen({host:'127.0.0.1',port:0});
   const addr=x.app.server.address();
   const port=typeof addr==='object'&&addr?addr.port:Number(process.env.G16_QA_PORT)+1;
+  const {config}=await import('../src/config.js');
+  process.env.APP_ORIGIN='http://127.0.0.1:'+port;
+  config.appOrigin=process.env.APP_ORIGIN;
   const browser=await chromium.launch({channel:'chrome',headless:true});
   const scoped=async<T>(f:(tx:PoolClient)=>Promise<T>):Promise<T>=>{
     const tx=await x.pool.connect();
