@@ -111,7 +111,9 @@ try{
   const proof=await admin.query('SELECT current_database() AS db,inet_server_port() AS port');
   assert.equal(proof.rows[0].db,'g16qa');
   assert.equal(proof.rows[0].port,5432);
-  await admin.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
+  await admin.query(`DO $$ BEGIN
+    CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS;
+  EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
   await migrate();
   const sql=await readFile(new URL('../sql/candidates/g16_location_runtime_UNNUMBERED.sql',
     import.meta.url),'utf8');
@@ -123,7 +125,9 @@ try{
       '../sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query(await readFile(new URL('../sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql',import.meta.url),'utf8'));
     await tx.query(await readFile(new URL('../sql/candidates/g16_original_shift_authority_UNNUMBERED.sql',import.meta.url),'utf8'));
-    await tx.query('CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE');
+    await tx.query(`DO $$ BEGIN
+      CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+    EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
     await tx.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
     await tx.query('GRANT USAGE ON SCHEMA public TO g16_writer');
   });
@@ -1149,7 +1153,9 @@ try{
   await pass('restricted original CASH refund payout binds its actual shift branch before guard; duplicate denied',async()=>{
     // Exactly the original 038 financial authority; no surrogate drawer ledger.
     const payoutRole='g16_fin_refund_qa';
-    await admin.query(`CREATE ROLE ${payoutRole} LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE`);
+    await admin.query(`DO $$ BEGIN
+      CREATE ROLE ${payoutRole} LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
+    EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
     await admin.query(`GRANT ozzyl_cash_refund_executor TO ${payoutRole} WITH INHERIT TRUE`);
     const sourceEvent=await scopedAdmin(shopId,async tx=>{
       const invoice=await tx.query<{id:string}>(`INSERT INTO invoices(
