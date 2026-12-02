@@ -31,8 +31,8 @@ const {scopedG16Tx,endG16Pool}=await import('../src/branch/g16-db.js');
 const authority=await import('../src/branch/g16-authority.js');
 const transfers=await import('../src/branch/g16-transfers.js');
 const reports=await import('../src/branch/g16-reports.js');
-const admin=new pg.Pool({connectionString:ownerUrl,max:5});
-const app=new pg.Pool({connectionString:appUrl,max:4});
+let admin=new pg.Pool({connectionString:ownerUrl,max:5});
+let app=new pg.Pool({connectionString:appUrl,max:4});
 const [shopId,shopB]=[randomUUID(),randomUUID()];
 const [ownerId,cashierId,ownerB,sourceOnlyId,destOnlyId]=
   [randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
@@ -108,23 +108,58 @@ async function postActiveTestInvoice(
 }
 async function main(){
 try{
+  // Shared-cluster disposable QA: recreate g16qa to avoid stale ledger/role state.
+  await endG16Pool().catch(()=>undefined);
+  await admin.end().catch(()=>undefined);
+  await app.end().catch(()=>undefined);
+  {
+    const boot=new pg.Pool({connectionString:'postgres://postgres@127.0.0.1:'+qaPort+'/postgres',max:1});
+    try{
+      await boot.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='g16qa' AND pid<>pg_backend_pid()");
+      await boot.query('DROP DATABASE IF EXISTS g16qa');
+      await boot.query('CREATE DATABASE g16qa');
+    } finally { await boot.end(); }
+  }
+  admin=new pg.Pool({connectionString:ownerUrl,max:5});
+  app=new pg.Pool({connectionString:appUrl,max:4});
   const proof=await admin.query('SELECT current_database() AS db,inet_server_port() AS port');
   assert.equal(proof.rows[0].db,'g16qa');
-  assert.equal(proof.rows[0].port,5432);
+  assert.equal(Number(proof.rows[0].port),5432);
   await admin.query(`DO $$ BEGIN
     CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS;
   EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
   await migrate();
+  // Disposable 232 review schema so current src reports/queries are compatible.
+  {
+    const manifest=JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G11-OWNER-232-REVIEW-MANIFEST-20261129.json',import.meta.url),'utf8'));
+    const c=await admin.connect();
+    try{
+      for(const entry of manifest.forward){
+        const file=String(entry.sourcePath||'').replace(/^\/+/, '');
+        if(!file) continue;
+        const fsql=await readFile(new URL('../'+file, import.meta.url),'utf8');
+        try{ await c.query(fsql); }catch(e:any){
+          const msg=String(e?.message||e);
+          await c.query('ROLLBACK').catch(()=>undefined);
+          if(!/already exists|duplicate|does not exist|ALREADY_EXISTS/i.test(msg)) throw e;
+        }
+      }
+    } finally { c.release(); }
+  }
   const sql=await readFile(new URL('../sql/candidates/g16_location_runtime_UNNUMBERED.sql',
     import.meta.url),'utf8');
   await scopedAdmin(shopId,async tx=>{
-    await tx.query(sql);
-    await tx.query(await readFile(new URL(
-      '../sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql',import.meta.url),'utf8'));
-    await tx.query(await readFile(new URL(
-      '../sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql',import.meta.url),'utf8'));
-    await tx.query(await readFile(new URL('../sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql',import.meta.url),'utf8'));
-    await tx.query(await readFile(new URL('../sql/candidates/g16_original_shift_authority_UNNUMBERED.sql',import.meta.url),'utf8'));
+    for(const f of [
+      '../sql/candidates/g16_location_runtime_UNNUMBERED.sql',
+      '../sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql',
+      '../sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql',
+      '../sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql',
+      '../sql/candidates/g16_original_shift_authority_UNNUMBERED.sql'
+    ]){ const q=await readFile(new URL(f,import.meta.url),'utf8');
+      await tx.query('SAVEPOINT qa_cand');
+      try{ await tx.query(q); await tx.query('RELEASE SAVEPOINT qa_cand'); }
+      catch(e:any){ await tx.query('ROLLBACK TO SAVEPOINT qa_cand'); const m=String(e?.message||e); if(!/already exists|duplicate|ALREADY_EXISTS/i.test(m)) throw e; }
+    }
     await tx.query(`DO $$ BEGIN
       CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
     EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);

@@ -43,7 +43,8 @@ try{
  const result=spawnSync(process.execPath,[temp],{
   cwd:root,encoding:'utf8',timeout:process.env.A00_G16_BRANCH_WAREHOUSE_COUNT_QA==='YES'?1800000:900000,maxBuffer:18*1024*1024,
   env:{...process.env,AGENT6_G16_230_FULL_RETURN_QA:'YES',
-   A00_SEALED_TRANSFER_QA:'YES',A00_SEALED_TRANSFER_ONLY_QA:'YES'}
+   A00_SEALED_TRANSFER_QA:'YES',A00_SEALED_TRANSFER_ONLY_QA:'YES',
+   ...(process.env.A00_G16_BRANCH_WAREHOUSE_COUNT_QA==='YES'?{A00_G16_BRANCH_WAREHOUSE_COUNT_QA:'YES'}:{})}
  });
  const output=String(result.stdout??'')+'\n'+String(result.stderr??'');
  for(const line of output.split('\n').filter(x=>/PASS|FAIL|Error|AssertionError/.test(x)).slice(-45))
