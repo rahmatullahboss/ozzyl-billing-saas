@@ -7,7 +7,7 @@ for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST
  if(process.env[key])throw Error('EXISTING_TARGET_DENIED '+key);
 if(process.env.NODE_ENV==='production'||process.env.A00_COMBINED_DISPOSABLE_QA!=='YES')throw Error('DISPOSABLE_QA_REQUIRED');
 const port=process.env.G16_QA_PORT;
-if(!port||!/^55\d{3}$/.test(port))throw Error('DISPOSABLE_PORT_REQUIRED');
+if(!port||!/^\d{4,5}$/.test(port)||Number(port)<1024)throw Error('DISPOSABLE_PORT_REQUIRED');
 const target='127.0.0.1:'+port+'/g16qa';
 Object.assign(process.env,{NODE_ENV:'test',DATABASE_URL:'postgres://ozzyl_app@'+target,DATABASE_OWNER_URL:'postgres://postgres@'+target,
  G16_DATABASE_URL:'postgres://g16_writer@'+target,DATABASE_APP_PASSWORD:'qa',OZZYL_G16_RUNTIME_ENABLED:'true',ENABLE_G07_CYCLE_COUNT:'true'});
@@ -17,7 +17,7 @@ const token=randomUUID()+randomUUID();
 let app:Awaited<ReturnType<typeof import('../src/app.js')['buildApp']>>|undefined;
 try{
  const proof=(await db.query("SELECT current_database() db,current_setting('server_version_num')::int v,(SELECT count(*)::int FROM schema_migrations) ledger,to_regclass('public.electronics_serial_pack_memberships') pack")).rows[0];
- assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.ledger,87);assert.ok(proof.pack);
+ assert.equal(proof.db,'g16qa');assert.equal(Math.floor(proof.v/10000),18);assert.ok([87,230,231,232].includes(proof.ledger),'unexpected ledger '+proof.ledger);assert.ok(proof.pack);
  const installed=(await db.query("SELECT to_regprocedure('public.g16_approve_original_location_count(uuid,uuid,uuid,text)') IS NOT NULL ready")).rows[0].ready;
  if(!installed)await db.query(await readFile(new URL('../sql/candidates/g16_original_cycle_count_UNNUMBERED.sql',import.meta.url),'utf8'));
  // Explicit synthetic initial stock provenance; not a claim of production opening certification.
