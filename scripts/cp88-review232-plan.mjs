@@ -27,8 +27,43 @@ export function loadCP88Review232Plan(){
  assert.equal(new Set(files).size,232);
  return {packet,files,checksums,sourceManifest};
 }
+// Separate review-only modes: a 232 receipt can never qualify PG247/PG248.
+export function cp88ReviewCount(env=process.env){
+ const v232=env.CP88_REVIEW_232_QA==='YES',v234=env.CP88_REVIEW_234_QA==='YES';
+ assert.ok(!(v232&&v234),'Select exactly one CP88 review mode');
+ return v234?234:v232?232:0;
+}
+const PG234_SUFFIX=Object.freeze([
+ {source:'sql/review/a00_pg247_pharmacy_original_return_after_refund_236_UNNUMBERED.sql',
+  filename:'247_a00_pg247_pharmacy_original_return_after_refund_236.sql',
+  checksum:'efc33db06db5629bd97b5275d1d5e6316a0c303c5fe0254b4384047f7dcea58f'},
+ {source:'sql/review/a00_pg248_serial_partial_return_trusted_writer_UNNUMBERED.sql',
+  filename:'248_a00_pg248_serial_partial_return_trusted_writer.sql',
+  checksum:'d1483898ccb843c07482ade8a86c2f5372d480cf42578093db6ae663fa3ade15'}
+]);
+export function loadCP88ReviewPlan(count){
+ assert.ok(count===232||count===234,'Unsupported CP88 review plan');
+ const original=loadCP88Review232Plan();
+ if(count===232)return {...original,reviewCount:232,additions:[]};
+ for(const item of PG234_SUFFIX){
+   const bytes=readFileSync(join(root,item.source));
+   assert.equal(sha(bytes),item.checksum,'CP88 PG234 source checksum drift: '+item.filename);
+   assert.doesNotMatch(bytes.toString('utf8'),/(?:^|\r?\n)\s*(?:BEGIN|COMMIT)\s*;/i);
+ }
+ const files=[...original.files,...PG234_SUFFIX.map(x=>x.filename)];
+ const checksums=[...original.checksums,...PG234_SUFFIX.map(x=>x.checksum)];
+ assert.equal(files.length,234);assert.equal(new Set(files).size,234);
+ return {...original,files,checksums,reviewCount:234,additions:PG234_SUFFIX};
+}
 export function stageCP88Review232(plan){
- assert.equal(process.env.CP88_REVIEW_232_QA,'YES');
+ const count=cp88ReviewCount();
+ assert.ok(count===232||count===234,'Explicit CP88 review opt-in required');
+ const pinned=loadCP88ReviewPlan(count);
+ assert.deepEqual(plan.files,pinned.files);
+ assert.deepEqual(plan.checksums,pinned.checksums);
+ assert.deepEqual(plan.packet,pinned.packet);
+ assert.equal(plan.sourceManifest,pinned.sourceManifest);
+ assert.equal(plan.reviewCount??232,count);
  assert.equal(process.env.CP88_R2_QA_READONLY,'YES');
  assert.equal(process.env.NODE_ENV,'test');
  assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
@@ -46,7 +81,8 @@ export function stageCP88Review232(plan){
   symlinkSync(realpathSync(join(root,'node_modules')),join(runtime,'node_modules'),'dir');
   for(const name of ['migrate.ts','config.ts'])copyFileSync(join(root,'src',name),join(src,name));
   for(const [i,name] of plan.files.entries()){
-   const from=join(stage,'sql',name);
+   const addition=pinned.additions.find(x=>x.filename===name);
+   const from=addition?join(root,addition.source):join(stage,'sql',name);
    assert.equal(sha(readFileSync(from)),plan.checksums[i],'CP88 staged SQL checksum drift: '+name);
    copyFileSync(from,join(sql,name));
   }
