@@ -49,8 +49,8 @@ let started=false;
 function docker(args){return run('docker',args,{timeout:30000})}
 function owned(){return docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',container]);}
 async function connect(url){
- for(let i=0;i<80;i++){
-  const c=new pg.Client({connectionString:url,connectionTimeoutMillis:900});
+ for(let i=0;i<240;i++){
+  const c=new pg.Client({connectionString:url,connectionTimeoutMillis:1500});
   try{
    await c.connect();
    const ver=Number((await c.query('SHOW server_version_num')).rows[0].server_version_num);
@@ -58,8 +58,8 @@ async function connect(url){
    return c;
   }catch(e){
    await c.end().catch(()=>{});
-   if(i===79)throw e;
-   await new Promise(ok=>setTimeout(ok,125));
+   if(i===239)throw e;
+   await new Promise(ok=>setTimeout(ok,250));
   }
  }
  throw Error('Disposable PG18 unavailable');
