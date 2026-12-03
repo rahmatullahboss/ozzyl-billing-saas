@@ -655,14 +655,25 @@ try{
   await pass('concurrent dispatches cannot double-sell stock or go negative',async()=>{
     const productConcurrent=randomUUID();
     await scopedAdmin(shopId,async tx=>{
-      await tx.query(`INSERT INTO catalog_products(
-        shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
-        VALUES($1,$2,'Concurrent QA SKU',100,true,true,60,0)`,
-        [shopId,productConcurrent]);
-      await tx.query(`INSERT INTO location_stock(
-        shop_id,location_id,product_id,physical_base,reserved_base)
-        VALUES($1,$2,$4,60,0),($1,$3,$4,0,0)`,
-        [shopId,source,destination,productConcurrent]);
+      const active=await tx.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE' FOR UPDATE",[shopId]);
+      if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
+      try{
+        await tx.query(`INSERT INTO catalog_products(
+          shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
+          VALUES($1,$2,'Concurrent QA SKU',100,true,true,60,0)`,
+          [shopId,productConcurrent]);
+        await tx.query(`INSERT INTO location_stock(
+          shop_id,location_id,product_id,physical_base,reserved_base)
+          VALUES($1,$2,$4,60,0),($1,$3,$4,0,0)`,
+          [shopId,source,destination,productConcurrent]);
+        await tx.query(`INSERT INTO location_stock_events(
+          shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,
+          after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+          VALUES($1,$2,$3,'CUTOVER',$4,0,60,60,0,0,0,$5)`,
+          [shopId,source,productConcurrent,randomUUID(),ownerId]);
+      }finally{
+        if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+      }
     });
     await scopedG16Tx(shopId,tx=>authority.g16GrantTx(tx,owner,testKey(),
       {branchId:destBranch,userId:cashierId,active:true,expectedRevision:4}));
@@ -706,12 +717,22 @@ try{
     const {applyReservationAwareImmediateSale}=await import('../src/order-stock-engine.js');
     const product=randomUUID(),invoiceLineId=randomUUID();
     await scopedAdmin(shopId,async tx=>{
-      await tx.query(`INSERT INTO catalog_products(
-        shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
-        VALUES($1,$2,'Checkout Transfer Race SKU',100,true,true,50,0)`,[shopId,product]);
-      await tx.query(`INSERT INTO location_stock(
-        shop_id,location_id,product_id,physical_base,reserved_base)
-        VALUES($1,$2,$4,50,0),($1,$3,$4,0,0)`,[shopId,source,destination,product]);
+      const active=await tx.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE' FOR UPDATE",[shopId]);
+      if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
+      try{
+        await tx.query(`INSERT INTO catalog_products(
+          shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
+          VALUES($1,$2,'Checkout Transfer Race SKU',100,true,true,50,0)`,[shopId,product]);
+        await tx.query(`INSERT INTO location_stock(
+          shop_id,location_id,product_id,physical_base,reserved_base)
+          VALUES($1,$2,$4,50,0),($1,$3,$4,0,0)`,[shopId,source,destination,product]);
+        await tx.query(`INSERT INTO location_stock_events(
+          shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,
+          after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+          VALUES($1,$2,$3,'CUTOVER',$4,0,50,50,0,0,0,$5)`,[shopId,source,product,randomUUID(),ownerId]);
+      }finally{
+        if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+      }
     });
     const transfer=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
       tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
@@ -753,14 +774,24 @@ try{
       await import('../src/branch/g16-immediate-sale.js');
     const product=randomUUID();
     await scopedAdmin(shopId,async tx=>{
-      await tx.query(`INSERT INTO catalog_products(
-        shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
-        VALUES($1,$2,'G16 Authenticated PCS SKU',100,true,true,50,0)`,
-        [shopId,product]);
-      await tx.query(`INSERT INTO location_stock(
-        shop_id,location_id,product_id,physical_base,reserved_base)
-        VALUES($1,$2,$3,50,0),($1,$4,$3,0,0)`,
-        [shopId,source,product,destination]);
+      const active=await tx.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE' FOR UPDATE",[shopId]);
+      if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
+      try{
+        await tx.query(`INSERT INTO catalog_products(
+          shop_id,id,name,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces)
+          VALUES($1,$2,'G16 Authenticated PCS SKU',100,true,true,50,0)`,
+          [shopId,product]);
+        await tx.query(`INSERT INTO location_stock(
+          shop_id,location_id,product_id,physical_base,reserved_base)
+          VALUES($1,$2,$3,50,0),($1,$4,$3,0,0)`,
+          [shopId,source,product,destination]);
+        await tx.query(`INSERT INTO location_stock_events(
+          shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,
+          after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+          VALUES($1,$2,$3,'CUTOVER',$4,0,50,50,0,0,0,$5)`,[shopId,source,product,randomUUID(),ownerId]);
+      }finally{
+        if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+      }
     });
     const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
     process.env.OZZYL_G16_RUNTIME_ENABLED='true';
@@ -851,12 +882,20 @@ try{
   await pass('real concurrent SUCCESSFUL ACTIVE bill vs warehouse dispatch conserves source, in-transit and original money',async()=>{
     const product=randomUUID(),name='G16 Successful Race PCS SKU';
     await scopedAdmin(shopId,async tx=>{
-      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
-        active,track_stock,stock_on_hand,reserved_pieces)
-        VALUES($1,$2,$3,100,true,true,60,0)`,[shopId,product,name]);
-      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
-        physical_base,reserved_base) VALUES($1,$2,$3,60,0),($1,$4,$3,0,0)`,
-        [shopId,source,product,destination]);
+      const active=await tx.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE' FOR UPDATE",[shopId]);
+      if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
+      try{
+        await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+          active,track_stock,stock_on_hand,reserved_pieces)
+          VALUES($1,$2,$3,100,true,true,60,0)`,[shopId,product,name]);
+        await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+          physical_base,reserved_base) VALUES($1,$2,$3,60,0),($1,$4,$3,0,0)`,
+          [shopId,source,product,destination]);
+        await tx.query(`INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+          VALUES($1,$2,$3,'CUTOVER',$4,0,60,60,0,0,0,$5)`,[shopId,source,product,randomUUID(),ownerId]);
+      }finally{
+        if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+      }
     });
     const requested=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
       tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
@@ -912,12 +951,20 @@ try{
   await pass('real concurrent overdraw allows exactly one ACTIVE sale or transfer; never duplicates money or stock',async()=>{
     const product=randomUUID(),name='G16 Exclusive Race PCS SKU';
     await scopedAdmin(shopId,async tx=>{
-      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
-        active,track_stock,stock_on_hand,reserved_pieces)
-        VALUES($1,$2,$3,100,true,true,50,0)`,[shopId,product,name]);
-      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
-        physical_base,reserved_base) VALUES($1,$2,$3,50,0),($1,$4,$3,0,0)`,
-        [shopId,source,product,destination]);
+      const active=await tx.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE' FOR UPDATE",[shopId]);
+      if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
+      try{
+        await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+          active,track_stock,stock_on_hand,reserved_pieces)
+          VALUES($1,$2,$3,100,true,true,50,0)`,[shopId,product,name]);
+        await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+          physical_base,reserved_base) VALUES($1,$2,$3,50,0),($1,$4,$3,0,0)`,
+          [shopId,source,product,destination]);
+        await tx.query(`INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+          VALUES($1,$2,$3,'CUTOVER',$4,0,50,50,0,0,0,$5)`,[shopId,source,product,randomUUID(),ownerId]);
+      }finally{
+        if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+      }
     });
     const req=await scopedG16Tx(shopId,tx=>transfers.g16RequestTransferTx(
       tx,cashier,testKey(),{sourceLocationId:source,destinationLocationId:destination,
@@ -970,12 +1017,19 @@ try{
   await pass('ACTIVE sale rejects unproven reservations, invalid sessions, omitted location and quarantine; all original money rolls back',async()=>{
     const product=randomUUID(),name='G16 Unproven Existing Reservation';
     await scopedAdmin(shopId,async tx=>{
-      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
-        active,track_stock,stock_on_hand,reserved_pieces)
-        VALUES($1,$2,$3,100,true,true,40,5)`,[shopId,product,name]);
-      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
-        physical_base,reserved_base) VALUES($1,$2,$3,40,5),($1,$4,$3,0,0),($1,$5,$3,0,0)`,
-        [shopId,source,product,destination,quarantine]);
+      const active=await tx.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE' FOR UPDATE",[shopId]);
+      if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
+      try{
+        await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+          active,track_stock,stock_on_hand,reserved_pieces)
+          VALUES($1,$2,$3,100,true,true,40,5)`,[shopId,product,name]);
+        await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+          physical_base,reserved_base) VALUES($1,$2,$3,40,5),($1,$4,$3,0,0),($1,$5,$3,0,0)`,
+          [shopId,source,product,destination,quarantine]);
+        // Intentionally no CUTOVER provenance: test asserts unproven reservation rejection.
+      }finally{
+        if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+      }
     });
     const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
     process.env.OZZYL_G16_RUNTIME_ENABLED='true';
@@ -1015,12 +1069,20 @@ try{
       await tx.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
         VALUES($1,$2,now()+interval '1 day')`,
         [createHash('sha256').update(token).digest('hex'),cashierId]);
-      await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
-        active,track_stock,stock_on_hand,reserved_pieces)
-        VALUES($1,$2,$3,100,true,true,30,0)`,[shopId,product,name]);
-      await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
-        physical_base,reserved_base) VALUES($1,$2,$3,30,0),($1,$4,$3,0,0)`,
-        [shopId,source,product,destination]);
+      const active=await tx.query("SELECT mode FROM g16_shop_authority WHERE shop_id=$1 AND mode='ACTIVE' FOR UPDATE",[shopId]);
+      if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
+      try{
+        await tx.query(`INSERT INTO catalog_products(shop_id,id,name,unit_price_minor,
+          active,track_stock,stock_on_hand,reserved_pieces)
+          VALUES($1,$2,$3,100,true,true,30,0)`,[shopId,product,name]);
+        await tx.query(`INSERT INTO location_stock(shop_id,location_id,product_id,
+          physical_base,reserved_base) VALUES($1,$2,$3,30,0),($1,$4,$3,0,0)`,
+          [shopId,source,product,destination]);
+        await tx.query(`INSERT INTO location_stock_events(shop_id,location_id,product_id,source_kind,source_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base,actor_user_id)
+          VALUES($1,$2,$3,'CUTOVER',$4,0,30,30,0,0,0,$5)`,[shopId,source,product,randomUUID(),ownerId]);
+      }finally{
+        if(active.rowCount)await tx.query("UPDATE g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+      }
     });
     const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
     process.env.OZZYL_G16_RUNTIME_ENABLED='true';
