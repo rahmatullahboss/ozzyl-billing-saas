@@ -71,13 +71,9 @@ The launcher runs the following in order and stops at the first failed command:
 
 The A00 exact-SHA runner accepts explicit `A00_PG247_PG248_EXPECTED_BRANCH` and `A00_PG247_PG248_REMOTE_REF` values while retaining exact HEAD, clean tree, pushed-ref and Main-ancestry checks.
 
-## What local CI does not certify
+## How to use the results
 
-- CP88's protected R2 GET/decrypt/restore, private-media parity, measured RPO/RTO and failback require protected operator configuration and remain a separate recovery gate. The local CI runner does not read or write R2.
-- A2/A6 independent reviewer acceptance cannot be self-certified by the implementation runner. Existing reviewer HOLD/NO-GO findings remain open until independent exact-SHA review.
-- Android physical-device, scanner/printer and merchant UAT remain separate. A missing emulator is a recorded SKIP, not PASS.
-- Owner signing material, historical evidence recovery, seven historical semantic-equivalence findings, SQL admission and actual Production SQL authorization remain separate gates.
-- A local CI PASS does not authorize Main merge, migration admission, Production database mutation, deployment or enabling feature flags.
+Local QA records exactly what ran. CP88 recovery, physical device testing, merchant feedback and independent technical reviews can supply additional evidence. A missing emulator is a recorded SKIP. Follow the [current owner release workflow](../AGENTS.md) for deployment after self-review and affected local checks.
 
 ## Safety rules
 

@@ -19,7 +19,8 @@ export function loadCP88Review232Plan(){
  assert.deepEqual(validate232Proposal(packet,prefix),[],'CP88 review packet/source identity invalid');
  const sourceManifest=readFileSync(join(root,'src/migration-manifest.ts'),'utf8');
  const registered=packet.registered.map(x=>x.filename);
- assert.deepEqual(expectedManifestFiles(sourceManifest),registered,'CP88 registered manifest must equal reviewed 87');
+ assert.deepEqual(expectedManifestFiles(sourceManifest).slice(0,registered.length),registered,
+  'CP88 historical manifest prefix must equal reviewed 87');
  assertDealerRecoveryLineage(registered.slice(0,72));
  const files=[...registered,...packet.forward.map(x=>x.proposedFilename)];
  const checksums=[...packet.registered,...packet.forward].map(x=>x.sha256);

@@ -6,7 +6,6 @@
  */
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
-import {readFile} from 'node:fs/promises';
 import pg,{type PoolClient} from 'pg';
 
 if(process.env.NODE_ENV==='production'||process.env.DATABASE_URL||
@@ -135,44 +134,13 @@ try{
     CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS;
   EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
   await migrate();
-  // Disposable 232 review schema so current src reports/queries are compatible.
-  {
-    const manifest=JSON.parse(await readFile(new URL('../docs/coordination/tasks/A00-G11-OWNER-232-REVIEW-MANIFEST-20261129.json',import.meta.url),'utf8'));
-    const c=await admin.connect();
-    try{
-      for(const entry of manifest.forward){
-        const file=String(entry.sourcePath||'').replace(/^\/+/, '');
-        if(!file) continue;
-        const fsql=await readFile(new URL('../'+file, import.meta.url),'utf8');
-        try{ await c.query(fsql); }catch(e:any){
-          const msg=String(e?.message||e);
-          await c.query('ROLLBACK').catch(()=>undefined);
-          if(!/already exists|duplicate|does not exist|ALREADY_EXISTS/i.test(msg)) throw e;
-        }
-      }
-    } finally { c.release(); }
-  }
-  const sql=await readFile(new URL('../sql/candidates/g16_location_runtime_UNNUMBERED.sql',
-    import.meta.url),'utf8');
   await scopedAdmin(shopId,async tx=>{
-    for(const f of [
-      '../sql/candidates/g16_location_runtime_UNNUMBERED.sql',
-      '../sql/candidates/g16_active_immediate_sale_UNNUMBERED.sql',
-      '../sql/candidates/g16_finance_origin_guard_UNNUMBERED.sql',
-      '../sql/candidates/g16_cash_shift_handover_UNNUMBERED.sql',
-      '../sql/candidates/g16_original_shift_authority_UNNUMBERED.sql'
-    ]){ const q=await readFile(new URL(f,import.meta.url),'utf8');
-      await tx.query('SAVEPOINT qa_cand');
-      try{ await tx.query(q); await tx.query('RELEASE SAVEPOINT qa_cand'); }
-      catch(e:any){ await tx.query('ROLLBACK TO SAVEPOINT qa_cand'); const m=String(e?.message||e); if(!/already exists|duplicate|ALREADY_EXISTS/i.test(m)) throw e; }
-    }
     await tx.query(`DO $$ BEGIN
       CREATE ROLE g16_writer LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE;
     EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
     await tx.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
     await tx.query('GRANT USAGE ON SCHEMA public TO g16_writer');
   });
-  await admin.query(await readFile(new URL('../sql/review/a00_g16_location_custody_readability_UNNUMBERED.sql',import.meta.url),'utf8'));
   await pass('RLS and dedicated executor privileges',async()=>{
     const q=await admin.query(`SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class
       WHERE relname=ANY($1::text[])`,[['branches','branch_memberships','inventory_locations',
