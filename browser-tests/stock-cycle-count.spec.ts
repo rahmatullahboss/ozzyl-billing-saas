@@ -60,7 +60,10 @@ test('G07 owner counted variance is pending then approved; stock and barcode cat
       if(response.status!==201)throw Error('G07 paging fixture failed '+response.status);
     }
   },{shopId,productId});
-  await row.getByRole('button',{name:/Cycle Count|স্টক গণনা/}).click();
+  const cycleCountBtn = row.getByRole('button',{name:/Cycle Count|স্টক গণনা/});
+  await cycleCountBtn.scrollIntoViewIfNeeded();
+  await expect(cycleCountBtn).toBeVisible();
+  await cycleCountBtn.click();
   const history=page.getByRole('dialog',{name:'Cycle Count'});
   await expect(history.locator('article.panel')).toHaveCount(20);
   await history.getByRole('button',{name:'আরও গণনা দেখুন'}).click();
@@ -69,7 +72,10 @@ test('G07 owner counted variance is pending then approved; stock and barcode cat
   await history.getByRole('button',{name:'বন্ধ'}).click();
   // One shared React layout must remain usable inside the Capacitor-sized width.
   await page.setViewportSize({width:390,height:844});
-  await row.getByRole('button',{name:/Cycle Count|স্টক গণনা/}).click();
+  const mobileCycleBtn = row.getByRole('button',{name:/Cycle Count|স্টক গণনা/});
+  await mobileCycleBtn.scrollIntoViewIfNeeded();
+  await expect(mobileCycleBtn).toBeVisible();
+  await mobileCycleBtn.click();
   await expect(page.getByRole('dialog',{name:'Cycle Count'})).toContainText('5 পিস');
   const geometry=await page.getByRole('dialog',{name:'Cycle Count'}).boundingBox();
   expect(geometry).toBeTruthy();
@@ -81,7 +87,10 @@ test('G07 owner counted variance is pending then approved; stock and barcode cat
   await page.getByRole('dialog',{name:'Cycle Count'}).getByRole('button',{name:'বন্ধ'}).click();
   await page.setViewportSize({width:1366,height:768});
   await page.getByRole('combobox',{name:'ভাষা'}).selectOption('en');
-  await row.getByRole('button',{name:/Cycle Count|স্টক গণনা/}).click();
+  const enCycleBtn = row.getByRole('button',{name:/Cycle Count|স্টক গণনা/});
+  await enCycleBtn.scrollIntoViewIfNeeded();
+  await expect(enCycleBtn).toBeVisible();
+  await enCycleBtn.click();
   const english=page.getByRole('dialog',{name:'Cycle Count'});
   await expect(english).toContainText('Physical stock in system');
   await expect(english).toContainText('5 pcs');
