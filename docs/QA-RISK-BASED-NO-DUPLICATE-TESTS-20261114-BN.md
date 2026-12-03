@@ -8,7 +8,7 @@
 - **সাধারণ development বা docs merge-এর আগে** যে agent কাজ করেছে, সে নিজেই diff, প্রযোজ্য checks ও merge-এর scope রিভিউ করবে। সব ঠিক থাকলে non-force merge করবে। আলাদা reviewer নেওয়া ঐচ্ছিক।
 - **বড় regression দরকার হলে** A00 বাংলাদেশ সময় রাতে উপযুক্ত সময়ে একটি clean candidate-এ প্রয়োজনীয় পরীক্ষাগুলো একসঙ্গে লোকালি চালাতে পারে। চালুর আগে SHA ও scope লিখে রাখো। শেষে PASS/FAIL/SKIP ও প্রমাণ দেখে শুধু ব্যর্থ বা পরিবর্তিত অংশ ধরে কাজ চালাও। রান চলাকালে স্বাধীন কাজ এগিয়ে নাও। একই shared QA resource-এর রান সিরিয়াল রাখো।
 - GitHub-এ source ও review থাকবে। GitHub Actions, hosted CI/CD ও automated deploy বন্ধ থাকবে। রাতের রান ম্যানুয়ালি শুরু করা যাবে। প্রতি রাতে চালানো বাধ্যতামূলক নয়।
-- **চূড়ান্ত V1 release-এর আগে** frozen candidate-এ পূর্ণ প্রাসঙ্গিক acceptance ও বিদ্যমান independent review, migration, recovery, hardware এবং owner gate পূরণ করো।
+- **Release workflow** কাজ শেষ করে নিজের diff ও প্রভাবিত test review করো, main-এ merge করে deploy করো। মালিক deployed software ব্যবহার করে ফল জানাবেন। আলাদা সাইন-অফ প্রয়োজন নেই। [বর্তমান নির্দেশনা](../AGENTS.md)
 
 ## ১. এক কাজ একবার যাচাই—অপ্রয়োজনীয় repeat নয়
 
@@ -46,8 +46,8 @@
 - Baseline SHA → candidate/integration SHA, touched files, user-visible change।
 - Risk: `docs | UI | API | financial | auth | schema | backup | deployment`।
 - Tests **run now** (targeted PASS/FAIL/SKIP) ও tests **reused** (source SHA, unchanged contract)। Full suite না চালানোর কারণ।
-- Release gate: actual protected DB/media backup proof, applicable independent restore, deployment smoke **শুধু যখন live change হচ্ছে**।
+- Live deployment-এ সংশ্লিষ্ট migration, readiness এবং rollback evidence লিখো।
 - GitHub push/merge ও live deploy আলাদা status; migration ledger/flags change হওয়ার প্রমাণ ছাড়া deploy দাবি করবে না।
-- কোনো safety gate ব্যর্থ হলে সেই নির্দিষ্ট release HOLD; একই ৯০০+ tests বারবার চালানো সমাধান নয়।
+- সমস্যা হলে কারণ ঠিক করো বা rollback করো এবং actual ফল লিখো।
 
-**Rule precedence:** 15-Nov owner override অনুযায়ী development/integration-এ কোনো manual backup বা restore gate নেই; পুরোনো “প্রতিটি commit/deploy-এ নতুন backup” নির্দেশনা বাতিল। Production-এ বিদ্যমান **automatic** backup ও independently verified recovery evidence প্রযোজ্য থাকলে তা reuse করবে; integrity/finance/tenancy ও real deployment safety guard অক্ষত। প্রত্যেক agent প্রথমে `AGENTS.md` ও এই rule পড়বে।
+Production-এ বিদ্যমান scheduled backups ও rollback tooling ব্যবহার করো। বর্তমান release workflow [AGENTS.md](../AGENTS.md)-এ আছে।

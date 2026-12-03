@@ -10,7 +10,7 @@ Verified owner email -> new shop (14-day trial) -> invite cashier -> bill + rece
 ## Production
 Canonical Docker Compose file: compose.yml, dedicated PostgreSQL 18 volume, app available locally at 127.0.0.1:18788, named Cloudflare tunnel ozzyl-billing-public to internal app:8788; no public PostgreSQL or direct app host port. Credentials are outside Git in private .env.production with chmod 600.
 
-Deploy on the authorized host (after fresh encrypted R2 backup + restored-production-copy migration rehearsal):
+Deploy the self-reviewed main source on the existing host. Use the existing scheduled backup evidence, rehearse affected migrations, and verify readiness after cutover:
 0. Run read-only `npm run storage:preflight` from reviewed source; **stop the release** if `/data` is below 20 GiB or 5% free. This must not stop regularly scheduled backups; no automatic disk cleanup.
 1. docker compose --env-file .env.production -f compose.yml build app
 2. docker compose --env-file .env.production -f compose.yml up -d postgres
@@ -34,5 +34,5 @@ KEEP the encryption key separately and securely off host. Without that key, R2 e
 R2 CLI authentication uses the host's existing authenticated Wrangler. Ensure the credential stays valid for unattended daily work. Restore script currently supports backup files up to 256 MiB; extend safely when production grows.
 
 ## Release and scope
-**Standing owner release authorization (2026-11-05):** For every qualified update, run the full local verification (TypeScript, PostgreSQL/API/unit, Chrome E2E, local restore, dependency audit), non-force merge the verified source to `main`, push `origin/main`, and deploy to the existing dedicated Docker/Cloudflare server without re-asking. **Before the live migration/runtime change**, run encrypted offsite R2 production backup and independent restore. After deploy verify app/DB health, forced tenant RLS, HTTPS homepage, public signup and backup/restore. If any gate fails, stop and report instead of shipping blindly. GitHub private main is source backup only; Actions and auto-deploy hooks remain disabled.
+**Current owner workflow (2026-12-03).** Complete the work, self-review and run affected checks, merge to main and deploy. The owner tests the deployed product. A2/A6 reviews, external sign-offs, hardware UAT and a full regression repeat are optional evidence. See [AGENTS.md](../AGENTS.md).
 Limited optional per-product piece-stock ON/OFF, internal Code 128/QR labels, scanner billing, **Customer Management, optional credit/advance, due collection, and partial/later delivery** are included (see releases 52 and 59). No full general ledger, suppliers/AP, subscription payment gateway, silent printer driver, or advanced MFA. Cash/mobile/bank transfers are manually recorded, not automatically verified. Physical printers/scanners still need shop UAT. System is a general receipt app, not NBR-certified fiscal e-invoicing.
