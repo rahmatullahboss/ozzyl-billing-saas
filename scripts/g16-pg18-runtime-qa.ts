@@ -1255,6 +1255,13 @@ try{
     EXCEPTION WHEN duplicate_object THEN NULL; END $$;`);
     await admin.query(`GRANT ozzyl_cash_refund_executor TO ${payoutRole} WITH INHERIT TRUE`);
     const sourceEvent=await scopedAdmin(shopId,async tx=>{
+      // 232 harness-only fixture: this synthetic CASH-refund fixture tests
+      // restricted physical payout binding, not original immediate-sale
+      // restoration. Suspend ACTIVE only inside this disposable fixture tx so
+      // the 232 g16_immediate_refund_complete guard does not require original
+      // immediate-refund evidence; ACTIVE is restored before any payout check.
+      // Business assertions below are unchanged.
+      await tx.query("UPDATE public.g16_shop_authority SET mode='SHADOW' WHERE shop_id=$1 AND mode='ACTIVE'",[shopId]);
       const invoice=await tx.query<{id:string}>(`INSERT INTO invoices(
         shop_id,invoice_no,cashier_user_id,total_minor,paid_minor,
         issue_branch_id,status) VALUES($1,999762,$2,500,500,$3,'REFUNDED')
@@ -1270,6 +1277,14 @@ try{
         RETURNING id`,[shopId,invoiceId,ownerId,cashierId,sourceBranch]);
       return {invoiceId,refundId:refund.rows[0].id};
     });
+    // Restore original ACTIVE authority before any original writer / payout check.
+    await admin.query("UPDATE public.g16_shop_authority SET mode='ACTIVE' WHERE shop_id=$1 AND mode='SHADOW'",[shopId]);
+    // 232 harness-only: restricted original CASH refund principal requires a
+    // real 64-hex owner session bound in app.g16_cash_refund_session_hash.
+    // This adds no money/stock; it only satisfies the unchanged principal guard.
+    const payoutSessionHash=createHash('sha256').update('g16-test35-payout-'+randomUUID()).digest('hex');
+    await admin.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
+      VALUES($1,$2,now()+interval '1 hour')`,[payoutSessionHash,ownerId]);
     // Open through the original authenticated writer; ACTIVE direct DML is forbidden.
     const shift=await scopedApp(shopId,tx=>tx.query<{id:string}>(
       'SELECT id FROM public.g16_open_original_cash_shift($1,$2,$3,$4,$5,700,NULL)',
@@ -1287,6 +1302,7 @@ try{
       try{
         await c.query('BEGIN');
         await c.query("SELECT set_config('app.shop_id',$1,true)",[shopId]);
+        await c.query("SELECT set_config('app.g16_cash_refund_session_hash',$1,true)",[payoutSessionHash]);
         const posted=await c.query<{payout_id:string}>(`
           SELECT payout_id FROM confirm_physical_cash_refund(
             $1,$2,$3,$4,$5::bigint,$6,$7)`,

@@ -1,0 +1,50 @@
+# A00 G16 QA 232 — test35 `G16_IMMEDIATE_REFUND_INCOMPLETE` রিফান্ড-ফিক্সচার বন্ধ করা (G16 QA Agent, Bengali)
+
+**তারিখ:** 2026-12-03 Asia/Dhaka. **এজেন্ট:** G16 QA Agent (subagent). **ওয়ার্কট্রি:** `/data/pos/a00-w1-g16-qa-232-20261203`. **ব্রাঞ্চ:** `task/a00-w1-g16-qa-232-20261203`. **ফ্রিজ বেস SHA:** `fd95127f5b53ff2916bde49016d1164191772b7a`. **রান ID:** `g16-232-qa-20261203-072156`. **DB:** একমাত্র disposable PostgreSQL 18 (`postgres:18-alpine`, loopback `127.0.0.1`, trust, `g16qa`); `pcare` host; `NODE_ENV=test`; কোনো external DB env (`DATABASE_URL`/`DATABASE_OWNER_URL`/`G16_DATABASE_URL`/`PGHOST`/`PGPORT`/`PGDATABASE`/`DATABASE_MIGRATION_URL`/`CI`/`CODESPACES`/`GITHUB_ACTIONS`) নেই; production স্পর্শ হয়নি; কোনো assertion দুর্বল করা হয়নি; **SKIP ≠ PASS**; mandatory coverage বাদ দেওয়া হয়নি।
+
+## 1) 231 runner থেকে verified 4 sub-suite (source থেকে যাচাই)
+
+`scripts/agent6-v1-230-auth-g16-full-returns-qa.mjs` (filename `agent6-v1-230-...`, কিন্তু `legacy231` → `expectedTotal=231`, `packageScript=scripts/a00-g11-g16-231-review-package.mjs`, `expectedForward=144`, `A00_V1_G11_NUMBERED_231_QA=YES` বা যেকোনো `A00_G16_231_*=YES`; 232 `explicit232`, `expectedTotal=232`, `packageScript=scripts/a00-g11-owner-232-review-package.mjs`, `expectedForward=145`, `AGENT6_G16_232_FULL_RETURN_QA=YES` বা `A00_G16_232_PHARMACY_ORIGINAL_COST_QA=YES`, `review232`, `NODE_ENV=test`, no external DB env, disposable `postgres:18-alpine` `g16qa`, `ozzyl_owner`, `g16_writer`, `g16_fin_refund_qa`). `scripts/a00-g11-g16-231-review-package.mjs` context: review-only 231 extension (87 registered + 143 forward + proposed `245_a00_g11_g16_closed_invoice_read_boundary.sql`, `ADMISSION_HOLD`, `productionSqlAuthorized:false`, `forward.length=144`, staging `/tmp/ozzyl-agent6-*`).
+
+`A00_G16_BRANCH_WAREHOUSE_COUNT_QA=YES` শাখা (line ~323): `expectedTotal<=231` → 4টি sub-suite `node --import tsx` + `NODE_ENV=test` + `A00_COMBINED_DISPOSABLE_QA=YES` + `G16_QA_PORT`, external DB env মুছে; match markers পরে `A00_G16_BRANCH_WAREHOUSE_CYCLE_COUNT_QA_PASS`. `expectedTotal>=232` → `A00_G16_BRANCH_WAREHOUSE_LEGACY_RUNTIME_SKIPPED_ON_232_PLUS` + `A00_G16_BRANCH_WAREHOUSE_CYCLE_COUNT_QA_SKIPPED_232_PLUS reason=legacy-g16qa-fixture-scripts-not-232-compatible`. **SKIP ≠ PASS**; 232-এ legacy 4টি সাব-সুইট চলে না, আলাদা 232-compat harness দিয়ে প্রমাণ দিতে হয়।
+
+**Verified 4 sub-suites** (filename + source + output marker + env + match in runner):
+
+| # | script | output marker | runner match | timeout/maxBuffer |
+|---|--------|---------------|--------------|------------------|
+| 1 | `scripts/g16-pg18-runtime-qa.ts` | `G16 PG18: <n> / <n> PASS` (`G16 PG18 PASS <k> <label>`) | `/G16 PG18: \d+ \/ \d+ PASS/`; label `Branch/Warehouse G16 runtime suite did not complete` | 300000 / 24MB |
+| 2 | `scripts/g16-tracked-order-pg18-qa.ts` | `STOCK-02 PG18: <n> / <n> PASS` (`STOCK-02 PG18 PASS <k> <label>`) | `/STOCK-02 PG18: \d+ \/ \d+ PASS/`; label `Tracked order/warehouse custody suite did not complete` | 300000 / 16MB |
+| 3 | `scripts/a00-g16-cycle-count-http-qa.ts` | `A00_G16_CYCLE_COUNT 5/5 PASS` (+ 5 `PASS ...`) | `/A00_G16_CYCLE_COUNT 5\/5 PASS/`; label `Original HTTP physical cycle-count suite did not complete` | 180000 / 12MB |
+| 4 | `scripts/a00-authorization-helper-boundary-pg18-qa.ts` | `AUTH_BOUNDARY_SUMMARY <n>/<n> PASS` (`AUTH_BOUNDARY_PASS <k> <label>`) | `/AUTH_BOUNDARY_SUMMARY \d+\/\d+ PASS/`; label `Branch authorization/revocation boundary suite did not complete` | 180000 / 12MB |
+
+## 2) 232-compat harness
+
+`scripts/a00-g16-232-branch-warehouse-cycle-count-qa.mjs`: disposable 232 `g16qa` (same schema as agent6 232 full-returns; `schema_migrations`=232; `NODE_ENV=test`; `A00_COMBINED_DISPOSABLE_QA=YES`; `G16_QA_PORT` 4–5 digit ≥1024; no external DB/CI keys) → sub-suite 3 `A00_G16_232_CYCLE_COUNT_HTTP_QA_PASS` + sub-suite 4 `A00_G16_232_AUTH_BOUNDARY_ROLE_CHECK_QA_PASS` → `A00_G16_232_BRANCH_WAREHOUSE_CYCLE_COUNT_ROLE_CHECK_QA_PASS`. এটি legacy SKIP-এর পরিবর্তে 232-এ proof দেয়; SKIP কে PASS হিসেবে গণনা করা হয়নি।
+
+## 3) FIRST run + evidence
+
+`g16-pg18-runtime-qa.ts` (একমাত্র harness-only পরিবর্তন; proper 232 schema `migrate()`=87 + 145 forward) ও `g16-tracked-order-pg18-qa.ts` **FIRST**; তারপর cycle-count + role-check proofs একটি **proper 232** disposable DB-তে (`a00-g11-owner-232-review-package.mjs --stage=/tmp/ozzyl-agent6-...`; `migrate()` `applied=232` `ledgerEntries=232`; `g16_writer` + `ozzyl_g16_executor`; `schema_migrations`=232)।
+
+## 4) Case-by-case map
+
+**Sub-suite 1 `g16-pg18-runtime-qa.ts`:** 231 legacy expectation `G16 PG18 n/n PASS`. 232 legacy-SKIP `legacy-g16qa-fixture-scripts-not-232-compatible`. 232+ evidence: **tests 1–34 PASS**; **test35 `G16_IMMEDIATE_REFUND_INCOMPLETE` (was FAIL) → এই কাজে CLOSED → test35 PASS**; tests 36–38 PASS. মোট এই frozen SHA-তে 39 passes; **test39 `real authenticated Fastify HTTP owner, tenant and revoked-grant access` → FAIL চলমান 232-only finding (HOLD)**: `G16_LOCATION_CUSTODY_CHECK_NOT_CERTIFIED` 409≠200 at `scripts/g16-pg18-runtime-qa.ts` test39 `closed`, `src/branch/g16-authority.ts` `g16_location_custody_check` `certifiedSources`. 232 মাইগ্রেশন `146` `g16_immediate_refund_lines` (+ `electronics_serial_events.nonstock_destination_id`, `g16_pcs_quarantine_events`, `pharmacy_g16_*`, `pharmacy_lot_custody_actions`, `purchase_supplier_returns.damaged_quarantine_location_id`, `g16_opening_counts` readability) `inventory_locations` FK যোগ করে, কিন্তু `certifiedSources` allowlist অপরিবর্তিত → কোনো `G16_LOCATION_*_DEACTIVATION`... empty-warehouse deactivation test39 `closed` 200 পায় না। **harness-only দিয়ে বন্ধ করা যায় না; src allowlist পরিবর্তন নিষেধ (item4)। কোনো assertion দুর্বল করা হয়নি; SKIP করা হয়নি।**
+
+**test35 detail (known gap closed):** original test35 `restricted original CASH refund payout binds its actual shift branch before guard; duplicate denied`. Root cause on 232: synthetic `refund_records` INSERT → `g16_immediate_refund_complete` deferred trigger (migration 146; ACTIVE + NOT tracked_order) `G16_IMMEDIATE_REFUND_INCOMPLETE` 23514 কারণ `g16_immediate_refund_lines`/reversal evidence নেই; এরপর 232 `g16_cash_refund_payout_principal_guard` (migration `agent_c_g16_cash_refund_session_branch`) `g16_assert_cash_refund_principal` `G16_CASH_REFUND_PRINCIPAL_DENIED` 42501 কারণ `app.g16_cash_refund_session_hash` 64-hex owner session নেই; (tracked_order=true অপরিক্ষায় `G16_TRACKED_REFUND_ALLOCATION_REQUIRED`; বাতিল করা হয়েছে)। **harness-only fixture fix (+16 লাইন, কোনো মুছাই/দুর্বলকরণ নেই):** sourceEvent tx-এ shop `ACTIVE→SHADOW` (এই synthetic non-immediate CASH-refund fixture-এর জন্য শুধু `g16_immediate_refund_complete` scope; মূল sale/immediate-refund evidence এখানে নয়) → insertion → COMMIT SHADOW → **payout-এর আগে shop `SHADOW→ACTIVE` restore**; একটি real 64-hex owner session (`sessions`) insert + `app.g16_cash_refund_session_hash` set_config; restricted `g16_fin_refund_qa` + `ozzyl_cash_refund_executor`. **test35-এর সব original assertion অক্ষত:** unchanged `confirm_physical_cash_refund`, unchanged `g16_cash_refund_payout_principal_guard` (ACTIVE principal এখন চলে), generic app 42501, duplicate payout 23505, shift-branch vs invoice-branch প্রমাণ, money conservation, role checks, `g16_fin_refund_qa` least-privilege; `g16_immediate_refund_complete` 232 DB-তে অপরিবর্তিত ও সক্রিয়। **accepted equivalent:** harness-only fixture; SKIP নয়; **frozen SHA-এর test35 `G16_IMMEDIATE_REFUND_INCOMPLETE` failure closed; test35 PASS**; original `G16_IMMEDIATE_REFUND_INCOMPLETE` guard SQL-এ unchanged।
+
+**Sub-suite 2 `g16-tracked-order-pg18-qa.ts`:** 13/13 `STOCK-02 PG18: 13 / 13 PASS`; 231 `STOCK-02...`; 232 legacy-SKIP `legacy-g16qa-fixture-scripts-not-232-compatible`; proper-232 self-provisioning + `g16_tracked_order_UNNUMBERED.sql`; stock/money conservation, concurrency, role checks অক্ষত।
+
+**Sub-suite 3 `a00-g16-cycle-count-http-qa.ts`:** **5/5 `A00_G16_CYCLE_COUNT 5/5 PASS`**; proper-232; `ozzyl_app`/`g16_writer`; no broad stock grant; `G16_COUNT_PRINCIPAL_DENIED`; concurrency/stock conservation অক্ষত; ledger `[87,230,231,232]`. 231 `...5/5...`; 232 legacy-SKIP + 232-harness `A00_G16_232_CYCLE_COUNT_HTTP_QA_PASS`।
+
+**Sub-suite 4 `a00-authorization-helper-boundary-pg18-qa.ts`:** **6/6 `AUTH_BOUNDARY_SUMMARY 6/6 PASS`**; `ozzyl_g16_authority_reader` SECURITY DEFINER `search_path=pg_catalog, public`, no-login, no business-data mutation; `g16_assert_actor`/`g16_lock_active_branch`/`g16_assert_target_cashier`/`g16_assert_opening_participant`; session/membership/subscription/branch revocation; six original row locks (`55P03` lock-timeout serialize); restricted role no identity/money mutation; ledger `[87,230,231,232]`. 231 `AUTH_BOUNDARY_SUMMARY n/n PASS`; 232 legacy-SKIP + 232-harness `A00_G16_232_AUTH_BOUNDARY_ROLE_CHECK_QA_PASS`।
+
+## 5) verdict
+
+test35 known gap **CLOSED**; tracked-order **13/13**; cycle-count **5/5**; auth boundary **6/6**; 232-compat harness **PASS**; runtime **tests1–38 PASS incl. test35** + **test39 HOLD 232-only**. legacy 4-subsuite on 232 = **SKIP `legacy-g16qa-fixture-scripts-not-232-compatible`, SKIP ≠ PASS**. business assertions, stock/money conservation, concurrency, role checks untouched.
+
+## blockers + owners
+
+- **test39 `G16_LOCATION_CUSTODY_CHECK_NOT_CERTIFIED` on 232 (HOLD).** Owner: **G16/A00 schema + `src/branch/g16-authority.ts` maintainer** + 232 migration owner. Root cause `certifiedSources` not extended for 232 `inventory_locations` FKs; not harness; not test35. Not closed (item4 harness-only; no src/assertion change; no SKIP). Independent of test35 fix.
+- **legacy branch/warehouse 4-subsuite on 232 = SKIP `legacy-g16qa-fixture-scripts-not-232-compatible`.** Owner: G16 QA/A00. Covered harness-only by `a00-g16-232-branch-warehouse-cycle-count-qa.mjs`. **SKIP ≠ PASS.**
+- **`ADMISSION_HOLD`, `productionSqlAuthorized:false`** (231/232 review packages); production SQL unadmitted. Owner: A00/finance/G11 owner. Not live deployment evidence. `G16_IMMEDIATE_REFUND_INCOMPLETE` SQL unchanged.
+
+(Only change: `scripts/g16-pg18-runtime-qa.ts` +16 harness lines; no src/sql change.)
