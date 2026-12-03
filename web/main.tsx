@@ -113,6 +113,7 @@ import './retail/spacing-detail-polish.css';
 import './retail/dark-catalog-cash-spacing.css';
 import './photo-thermal-receipts.css';
 import './receipt-raster-parity.css';
+import './admin-experience-v2.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders','branch-pickup':'nav.branchPickup',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
@@ -187,7 +188,7 @@ function App(){
     setViewState(next);
   }
   const [shopId,setShopId]=useState('');
-  const [catalogTab,setCatalogTab]=useState<'products'|'categories'|'medicines'>('products');
+  const [catalogTab,setCatalogTab]=useState<'products'|'categories'|'medicines'|'insights'>('products');
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
@@ -1334,7 +1335,7 @@ function App(){
   if(session.isPlatformAdmin&&(!shop||pathname==='/platform'||pathname==='/platform/dealers'))return <PlatformOnlyApp name={session.user.name} sessionScope={platformScope} hasShops={session.shops.length>0} onLogout={()=>{void post("/auth/logout",{}).then(()=>{setPlatformScope(crypto.randomUUID());window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">{language==='bn'?'দোকান পাওয়া যায়নি':'Shop not found'}</div>;
   return <>
-  <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':'')}>
+  <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':' oz-admin-v2')}>
     <aside className="sidebar">
       <div className="brand"><img className="ozzyl-wordmark" src="/branding/ozzyl-wordmark.svg" width="180" height="45" alt="Ozzyl Billing" /></div>
       <div className="store-label">{t('common.yourShop')}</div>
@@ -1364,7 +1365,7 @@ function App(){
         {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>window.location.assign('/platform')}><Shield size={18}/>{t('nav.platform')}</button>}
         {session.isPlatformAdmin&&<button type="button" onClick={()=>window.location.assign('/platform/dealers')}><Users size={18}/>{t('nav.dealerManagement')}</button>}
       </nav>
-      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>{t('common.logout')}</button></div>
+      <div className="sidebar-bottom"><span><Shield size={15}/>{t(owner?'common.owner':'common.cashier')}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>{t('common.logout')}</button></div>
     </aside>
     <main className="content">
       <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin}
@@ -1582,12 +1583,13 @@ function App(){
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
         </>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>{t('nav.catalog')}</h1><p>{t('app.catalogHelp')}</p></div></div>
-          <div role="group" aria-label={t('app.catalogTabs')} style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:16}}>
+          <div role="group" aria-label={t('app.catalogTabs')} className="catalog-workspace-tabs">
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>{t('app.productStock')}</button>
             <button type="button" className={catalogTab==='categories'?'primary':'secondary'} aria-pressed={catalogTab==='categories'} onClick={()=>setCatalogTab('categories')}>{t('app.categoryCost')}</button>
             <button type="button" className={catalogTab==='medicines'?'primary':'secondary'} aria-pressed={catalogTab==='medicines'} onClick={()=>setCatalogTab('medicines')}>{language==='bn'?'ওষুধের ডাটাবেজ':'Medicine Master'}</button>
+            <button type="button" className={catalogTab==='insights'?'primary':'secondary'} aria-pressed={catalogTab==='insights'} onClick={()=>setCatalogTab('insights')}>{language==='bn'?'পণ্য ও লাভের বিশ্লেষণ':'Product & margin insights'}</button>
           </div>
-          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:catalogTab==='categories'?<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>:<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><MedicineMasterLookup key={shop.id} shopId={shop.id}/></React.Suspense>}</>}
+          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense></>:catalogTab==='insights'?<><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:catalogTab==='categories'?<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>:<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><MedicineMasterLookup key={shop.id} shopId={shop.id}/></React.Suspense>}</>}
         {view==='online-store'&&owner&&<React.Suspense fallback={<p role="status">লোড হচ্ছে...</p>}><OnlineStoreSettings key={shop.id} shopId={shop.id}/></React.Suspense>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='warranty'&&owner&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><WarrantyManagement key={shop.id} shopId={shop.id}/></React.Suspense>}
