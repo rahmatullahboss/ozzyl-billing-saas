@@ -126,9 +126,12 @@ for(const mode of successorModes){
   const extra=mode==='tracked-mixed'?{
     A00_FORGED_COMPLETE_APP_POSTER_QA:'YES',
     A00_PACK_EVENT_LINK_QA:'YES',
+    // The legacy historical-cost transition branch intentionally returns
+    // before positive Nonstock salvage. The real pre/post-COMMIT SIGKILL and
+    // restart-replay path runs separately below on its own disposable fixture.
     A00_G16_232_HISTORICAL_COST_TRANSITION_QA:'YES',
-    A00_G16_COMMIT_ACK_KILL_QA:'YES',
-    A00_NONSTOCK_RESTART_REPLAY_QA:'YES'
+    A00_G16_COMMIT_ACK_KILL_QA:'NO',
+    A00_NONSTOCK_RESTART_REPLAY_QA:'NO'
   }:mode==='sealed-transfer'?{A00_G16_BRANCH_WAREHOUSE_COUNT_QA:'YES'}:{};
   const output=run('PG247/PG248 authenticated successor '+mode,
     ['scripts/a3-232-g16-business-qa.mjs',mode],
@@ -143,11 +146,41 @@ for(const mode of successorModes){
   const marker='A3_232_'+mode.replaceAll('-','_').toUpperCase()+'_ORIGINAL_AUTHENTICATED_PASS';
   assert.ok(output.includes(marker),'PG247/PG248 successor matrix receipt missing: '+marker);
   if(mode==='tracked-mixed'){
+    assert.match(output,/A00_G16_232_HISTORICAL_TRANSITION_ROLLBACK_PASS/);
     assert.match(output,/A00_APP_POSTER_SAME_XID_MIXED_GRAPH_RECEIPT_VERIFIED_PASS/);
     assert.match(output,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
   }
 }
 console.log('A00_PG247_PG248_SIX_SUCCESSOR_BUSINESS_CASES_PASS');
+
+// The original tracked-mixed paid return must also prove the positive Nonstock
+// salvage commit boundary: PRECOMMIT SIGKILL rolls back every Finance/Stock/
+// Serial/COGS/custody/idempotency/audit effect, POSTACK SIGKILL leaves exactly
+// one durable commit, and restart/replay is exactly-once. The historical-cost
+// negative branch above cannot reach this path, so it runs separately here.
+const trackedMixedCrash=run('PG247/PG248 original tracked-mixed pre/post-COMMIT SIGKILL and restart replay',
+  ['scripts/a3-232-g16-business-qa.mjs','tracked-mixed'],
+  {
+    NODE_ENV:'test',
+    A00_COMBINED_DISPOSABLE_QA:'YES',
+    AGENT6_G16_232_FULL_RETURN_QA:'YES',
+    A00_PG247_SERIAL_COMPAT_QA:'YES',
+    A00_PG248_SERIAL_TRUSTED_WRITER_QA:'YES',
+    A00_FORGED_COMPLETE_APP_POSTER_QA:'YES',
+    A00_PACK_EVENT_LINK_QA:'YES',
+    A00_G16_232_HISTORICAL_COST_TRANSITION_QA:'NO',
+    A00_G16_COMMIT_ACK_KILL_QA:'YES',
+    A00_NONSTOCK_RESTART_REPLAY_QA:'YES'
+  },1100000);
+assert.ok(trackedMixedCrash.includes('A3_232_TRACKED_MIXED_ORIGINAL_AUTHENTICATED_PASS'));
+assert.match(trackedMixedCrash,/A00_G16_REAL_PROCESS_SIGKILL_PRECOMMIT_ROLLBACK_PASS/);
+assert.match(trackedMixedCrash,/A00_G16_REAL_PROCESS_SIGKILL_AFTER_COMMIT_ACK_PASS/);
+assert.match(trackedMixedCrash,/A00_NONSTOCK_RESTART_POSTCOMMIT_REPLAY_PASS/);
+assert.match(trackedMixedCrash,/A00_G16_232_TRACKED_MIXED_NONSTOCK_SOURCE_RECEIPT_PASS/,
+  'Original fixture must consume AGENT_A_TRACKED_NONSTOCK_RESTORE_PASS and pack-open receipts');
+assert.match(trackedMixedCrash,/A00_APP_POSTER_SAME_XID_MIXED_GRAPH_RECEIPT_VERIFIED_PASS/);
+assert.match(trackedMixedCrash,/A00_PG248_REAL_APP_POSTER_FULL_SAME_XID_FORGED_GRAPH_REJECTED_PASS/);
+console.log('A00_PG247_PG248_TRACKED_MIXED_SIGKILL_RESTART_EXACTLY_ONCE_PASS');
 
 for(const mode of ['cash-role','cash-only']){
   const output=run('PG247/PG248 Warranty/Cash boundary '+mode,

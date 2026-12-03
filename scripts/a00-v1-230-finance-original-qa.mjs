@@ -43,8 +43,14 @@ try{
   "assert.equal(proof.rows[0].ledger,"+targetLedger+");");
  const salvagePath=create('salvage',salvage);
  let runner=original('scripts/agent6-final-migrator-pg18-qa.mjs');
- runner=substitute(runner,"const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?222:221;",
- "const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?"+targetLedger+":221;");
+ runner=substitute(runner,"const financeSuccessor=mode==='business222'||mode==='rollback222';",
+  "const financeSuccessor=mode==='business222'||mode==='rollback222'||mode==='business232';");
+ const needle="const totalMigrationFiles=business232?232:populated232?232:populated231?231:financeSuccessor?222:221;";
+ const alt="const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?222:221;";
+ if(runner.includes(needle))
+  runner=substitute(runner,needle,"const totalMigrationFiles=business232?232:populated232?232:populated231?231:financeSuccessor?"+targetLedger+":221;");
+ else
+  runner=substitute(runner,alt,"const totalMigrationFiles=populated232?232:populated231?231:financeSuccessor?"+targetLedger+":221;");
  runner=substitute(runner,
  "financeSuccessor?'scripts/agent6-finance-successor-222-package.mjs'",
  "financeSuccessor?'scripts/"+(targetLedger===232?'a00-g11-owner-232-review-package.mjs':targetLedger===231?'a00-g11-g16-231-review-package.mjs':'agent6-entire-v1-migration-package.mjs')+"'");
@@ -79,7 +85,7 @@ try{
    const before=await dbQuery('SELECT filename,checksum FROM schema_migrations ORDER BY filename');`);
  }
  const runnerPath=create('finance-runner',runner);
- const test=spawnSync(process.execPath,[runnerPath,'business222'],{
+ const test=spawnSync(process.execPath,[runnerPath,numbered232?'business232':'business222'],{
   cwd:root,env:{...process.env,NODE_ENV:'test',AGENT6_MIGRATOR_DISPOSABLE_QA:'YES'},
   encoding:'utf8',timeout:110000,maxBuffer:15*1024*1024
  });
