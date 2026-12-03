@@ -33,6 +33,12 @@ const transfers=await import('../src/branch/g16-transfers.js');
 const reports=await import('../src/branch/g16-reports.js');
 let admin=new pg.Pool({connectionString:ownerUrl,max:5});
 let app=new pg.Pool({connectionString:appUrl,max:4});
+const endedPools=new WeakSet<pg.Pool>();
+async function endPoolOnce(pool:pg.Pool|undefined|null){
+  if(!pool||endedPools.has(pool)) return;
+  endedPools.add(pool);
+  try{ await pool.end(); }catch{ /* preserve original bootstrap/migration error; do not double-end */ }
+}
 const [shopId,shopB]=[randomUUID(),randomUUID()];
 const [ownerId,cashierId,ownerB,sourceOnlyId,destOnlyId]=
   [randomUUID(),randomUUID(),randomUUID(),randomUUID(),randomUUID()];
@@ -110,15 +116,15 @@ async function main(){
 try{
   // Shared-cluster disposable QA: recreate g16qa to avoid stale ledger/role state.
   await endG16Pool().catch(()=>undefined);
-  await admin.end().catch(()=>undefined);
-  await app.end().catch(()=>undefined);
+  await endPoolOnce(admin);
+  await endPoolOnce(app);
   {
     const boot=new pg.Pool({connectionString:'postgres://postgres@127.0.0.1:'+qaPort+'/postgres',max:1});
     try{
       await boot.query("SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE datname='g16qa' AND pid<>pg_backend_pid()");
       await boot.query('DROP DATABASE IF EXISTS g16qa');
       await boot.query('CREATE DATABASE g16qa');
-    } finally { await boot.end(); }
+    } finally { await endPoolOnce(boot); }
   }
   admin=new pg.Pool({connectionString:ownerUrl,max:5});
   app=new pg.Pool({connectionString:appUrl,max:4});
@@ -166,6 +172,7 @@ try{
     await tx.query('GRANT ozzyl_g16_executor TO g16_writer WITH INHERIT TRUE');
     await tx.query('GRANT USAGE ON SCHEMA public TO g16_writer');
   });
+  await admin.query(await readFile(new URL('../sql/review/a00_g16_location_custody_readability_UNNUMBERED.sql',import.meta.url),'utf8'));
   await pass('RLS and dedicated executor privileges',async()=>{
     const q=await admin.query(`SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class
       WHERE relname=ANY($1::text[])`,[['branches','branch_memberships','inventory_locations',
@@ -1347,7 +1354,7 @@ try{
       assert.equal(afterRefund.cashRefundPayableMinor,'0');
       assert.equal(afterRefund.cashRefundDisbursedMinor,'0');
       assert.equal(afterDrawer.cashRefundDisbursedMinor,'500');
-    }finally{await executor.end();}
+    }finally{await endPoolOnce(executor);}
   });
   await pass('original ACTIVE service issue, cross-branch cash collection and unpaid void carry actual event source',async()=>{
     const former=process.env.OZZYL_G16_RUNTIME_ENABLED;
@@ -1719,6 +1726,6 @@ try{
   console.log('G16 PG18:',count,'/',count,'PASS');
 }finally{
   await endG16Pool().catch(()=>undefined);
-  await admin.end();await app.end();
+  await endPoolOnce(admin);await endPoolOnce(app);
 }}
 await main();

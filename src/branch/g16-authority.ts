@@ -272,9 +272,14 @@ export async function g16SetLocationActiveTx(tx:G16Tx,principal:G16Principal,key
         'g16_pcs_quarantine_events:source_location_id','g16_pcs_quarantine_events:destination_location_id',
         'electronics_serial_units:custody_location_id','electronics_serial_events:inspection_source_id',
         'electronics_serial_events:inspection_destination_id','electronics_serial_events:nonstock_location_id',
+        'electronics_serial_events:nonstock_destination_id',
         'electronics_serial_pack_containers:location_id','electronics_serial_pack_containers:origin_location_id',
         'electronics_serial_pack_memberships:location_id','electronics_serial_pack_memberships:origin_location_id',
-        'electronics_serial_pack_invoice_groups:location_id','warranty_claim_events:service_location_id'
+        'electronics_serial_pack_invoice_groups:location_id','warranty_claim_events:service_location_id',
+        'g16_immediate_refund_lines:location_id','g16_pharmacy_transfer_lot_receipts:location_id',
+        'pharmacy_g16_held_relocations:source_location_id','pharmacy_g16_held_relocations:destination_location_id',
+        'pharmacy_g16_reservation_evidence:location_id','pharmacy_lot_custody_actions:location_id',
+        'purchase_supplier_returns:damaged_quarantine_location_id'
       ]);
       const quote=(s:string)=>'"'+s.replaceAll('"','""')+'"';
       for(const ref of references.rows){
