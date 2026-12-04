@@ -216,7 +216,8 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 
 ## ৪.১৭ V11-10 Owner Accounting Period Calendar — ২০২৬-১২-০৪
 - Shop Owner fiscal-year start month (1–12), fixed Dhaka timezone and Monthly cadence; **configuration only**. Saved state requires canonical revision proof. Strict date-window/leap-year preview, no actual account period opened/closed, no financial report date filter changed. New **forward-only 253** with owner session-proven SQL functions and forced RLS, generic App table grants denied; no journal/amounts.
-- **VERIFIED_LOCAL:** exact new 253 SQL on isolated PG18 fixture, 15/15 combined tests, 2/2 Chromium mobile 390px, TypeScript PASS. [Scope, exact QA, admission and remaining blockers](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md). Status `VERIFIED_LOCAL` until separate live release evidence.
+- **VERIFIED_LOCAL:** exact new 253 SQL on isolated PG18 fixture, 15/15 combined tests, 2/2 Chromium mobile 390px, TypeScript PASS. [Scope, exact QA, admission and remaining blockers](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md). Local acceptance is distinct from the live release receipt below.
+- **WEB LIVE VERIFIED:** source `614c287` deployed as healthy `ozzyl-billing:v11-10-fiscal-614c287-20261204`. Guarded GL253 migration **`GL253_ADMISSION_PASS`** advances exact 238→239 receipts with empty default policy/forced RLS/no app SQL table grants; guarded **`V11_FISCAL_IMAGE_RELEASE_PASS`** and no-op **`V11_FISCAL_IMAGE_ALREADY_LIVE_PASS`** preserve 19 Compose overlays and PG container. Anonymous calendar GET 401, Storefront 2/2, source ledger 239/239. [Exact evidence and rollback instructions](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md).
 - **OPEN:** actual accounting periods, journal effective date, opening balances, double-entry/GL reconciliation, period close and Trial Balance.
 
 ## ৫. Acceptance and evidence tracking
