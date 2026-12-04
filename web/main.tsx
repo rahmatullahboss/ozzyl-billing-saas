@@ -1607,7 +1607,15 @@ function App(){
         {view==='settings'&&<AccountSettings shop={shop} user={session.user} owner={!!owner}
           walkInAllowed={walkInAllowed} walkInPolicyBusy={walkInPolicyLoading||walkInPolicySaving||busy||!!inFlight.current}
           onChangeWalkInAllowed={enabled=>{void updateWalkInAllowed(enabled);}}
-          onIdentityChanged={async()=>{setSession(await api<Session>('/me'));}} onOpenInvoiceDesign={()=>setView('branding')}/>}
+          onIdentityChanged={async()=>{setSession(await api<Session>('/me'));}} onOpenInvoiceDesign={()=>setView('branding')}
+          onOpenSetupTarget={target=>{
+            if(!owner)return;
+            if(target==='invoiceDesign'){setView('branding');return;}
+            if(target==='medicines'){setCatalogTab('medicines');setView('catalog');return;}
+            if(target==='products'){setCatalogTab('products');setView('catalog');return;}
+            const destinations={stock:'stock',purchases:'purchases',warranty:'warranty',onlineStore:'online-store'} as const;
+            setView(destinations[target]);
+          }}/>}
         {view==='platform'&&session.isPlatformAdmin&&<PlatformSubscriptionDashboard/>}
       </div>
     </main>

@@ -128,6 +128,13 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - V11-03 (non-billing UI V2): independent Main integration `8569e17` contains responsive management/admin workspace upgrades; source MERGED, not independently production-verified by this audit. See [UI V2 release record](UI-V2-NON-BILLING-RELEASE-20261204-BN.md). Do not duplicate the screen changes or touch Billing Workspace styling.
 - Other V11 tasks remain OPEN unless independently verified and tracked. No duplicate implementation.
 
+## ৪.২ V11 P0 work update — ২০২৬-১২-০৪
+- V11-01 DISCOVERY: existing sector-neutral five-capability registry, server-side shop activation authority, owner audit settings, deploy/provider guards verified; source & 18 relevant scanner/Android/policy tests PASS. Per-merchant authenticated enable/deny and provider acceptance still OPEN.
+- V11-03 MERGED + PRODUCTION OBSERVED: Production Docker image `ozzyl-billing:ui-v2-8569e170` healthy and `/api/ready` 200; isolated Dashboard/Reports/Settings browser regression 1/1 PASS after an earlier interrupted/contended run. No source changes to Billing or report logic in this task. Full authenticated production admin UI still not asserted.
+- V11-04 VERIFIED_LOCAL FIRST SLICE: existing Owner Settings now includes mobile-friendly Retail/Grocery/Wholesale/Pharmacy/Electronics/Online **advisory setup guide**, shop-scoped on-device preference, navigation to existing modules and clear non-activation notice; cashier hidden; no backend/schema/writer changes. Unit 1/1, mobile mock browser 1/1, TypeScript, Vite build all PASS. **Server-synced business preset and setting-driven module activation remain OPEN.**
+- V11-06 SOFTWARE-LAYER QA: barcode/camera/Capacitor/policy 18/18 PASS plus simulated receipt/BLE 6/6 PASS. Device-specific printer, scanner and signed Android distribution **NOT** verified.
+- Canonical source details and tests: [V11 P0 activation/onboarding evidence](POS-V11-P0-ACTIVATION-ONBOARDING-20261204-BN.md). Avoid duplicate systems or claiming 17-task completion.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

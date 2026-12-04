@@ -1,0 +1,15 @@
+.account-business-guide{display:grid;gap:12px;min-width:0}
+.account-business-guide h2{margin:0;font-size:17px}
+.account-business-guide>p{margin:0;line-height:1.55;overflow-wrap:anywhere}
+.business-focus-options{display:flex;gap:8px;flex-wrap:wrap}
+.business-focus-options button{border:1px solid var(--border,#cbd8df);background:transparent;border-radius:9px;padding:9px 12px;min-height:40px;color:inherit}
+.business-focus-options button[aria-pressed=true]{border-color:#147f73;background:#dff4ef;color:#125447;font-weight:700}
+.business-focus-options button:focus-visible{outline:3px solid #81d7c5;outline-offset:2px}
+.business-focus-actions{display:grid;gap:9px}
+.business-focus-action{display:flex;align-items:center;justify-content:space-between;gap:14px;flex-wrap:wrap;border:1px solid var(--border,#dde6e8);border-radius:10px;padding:11px 13px;min-width:0}
+.business-focus-action>div{display:grid;gap:4px;flex:1 1 180px;min-width:0}
+.business-focus-action small{opacity:.75;line-height:1.45}
+.account-business-guide .business-focus-note{font-size:12px;opacity:.83;line-height:1.6}
+@media(max-width:520px){.account-business-guide{padding:12px}.business-focus-options button{flex:1 1 44%}.business-focus-action button{min-width:90px}}
+@media print{.account-business-guide{display:none!important}}
+html[data-ozzyl-theme=dark] .business-focus-options button[aria-pressed=true]{background:#19493f;color:#d9fff4;border-color:#62b9a8}
