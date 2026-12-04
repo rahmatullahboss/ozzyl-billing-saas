@@ -107,7 +107,43 @@ const reviewInput=z.strictObject({
   note:z.string().min(1).max(300).refine(v=>v.trim()===v&&Array.from(v).every(c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)!==127))
 });
 const reviewBoundary={mode:'OPENING_REFERENCE_REVIEW_ONLY' as const,evidenceVerified:false as const,canImportOpeningBalances:false as const,canPostJournal:false as const};
+const mappingAccount=z.strictObject({accountId:uuid,accountRevision:reviewRevision});
+const mappingSlots=z.strictObject({
+  RECEIVABLE:mappingAccount.optional(),CASH_RECORDED_CLEARING:mappingAccount.optional(),
+  MANUAL_BANK_CLEARING:mappingAccount.optional(),MANUAL_MOBILE_CLEARING:mappingAccount.optional()
+});
+const mappingInput=z.strictObject({requestId:uuid,expectedRevision:z.number().int().safe().min(0).max(9007199254740990),slots:mappingSlots});
+type MappingRow={requestId:string;revision:string;slots:z.infer<typeof mappingSlots>;configuredAt:string};
+const mappingSelected='request_id AS "requestId",revision::text AS revision,slots,configured_at AS "configuredAt"';
+async function mappingReply(tx:PoolClient,shopId:string,mapping:MappingRow|null){
+  const rows=await tx.query<OpeningAccount>(`SELECT ${selected} FROM public.g17_chart_accounts_list($1::uuid)`,[shopId]);
+  const staleSlots=Object.entries(mapping?.slots??{}).filter(([,slot])=>!slot||
+    !rows.rows.some(a=>a.id===slot.accountId&&a.active&&a.kind==='ASSET'&&a.revision===slot.accountRevision)).map(([key])=>key);
+  return {mode:'PAYMENT_MAPPING_CONFIG_ONLY' as const,mapping,staleSlots,
+    canPostJournal:false as const,settlementVerified:false as const};
+}
 export function registerGlChartRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/accounting/payment-mapping',
+    {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const r=await tx.query<MappingRow>(`SELECT ${mappingSelected} FROM public.g17_payment_mapping_get($1::uuid)`,[shopId]);
+      return mappingReply(tx,shopId,r.rows[0]??null);
+    },true);}catch(error){return errorMapping(error);}
+  });
+  app.put('/api/shops/:shopId/accounting/payment-mapping',
+    {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const input=mappingInput.parse(request.body);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const r=await tx.query<MappingRow>(`SELECT ${mappingSelected} FROM public.g17_payment_mapping_put($1::uuid,$2::uuid,$3::bigint,$4::jsonb)`,
+        [shopId,input.requestId,input.expectedRevision,JSON.stringify(input.slots)]);
+      if(r.rowCount!==1)throw Error('G17_PAYMENT_MAPPING_INCONSISTENT');
+      return mappingReply(tx,shopId,r.rows[0]);
+    });}catch(error){return errorMapping(error);}
+  });
   app.get('/api/shops/:shopId/accounting/opening-draft/reviews',
     {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
     reply.header('Cache-Control','private, no-store');

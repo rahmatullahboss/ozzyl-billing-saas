@@ -93,13 +93,14 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-4),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-5),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/254_gl_opening_draft_persistence_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/255_gl_opening_reference_review_only.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/256_gl_payment_mapping_config_only.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -571,6 +572,63 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
     await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",['forged']);
     await assert.rejects(sqlApp.query('SELECT * FROM public.g17_opening_draft_get($1::uuid)',[shopA]),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+  // GL256: independent, revisioned payment mapping configuration; no posting.
+  const mapping=(shop:string,key:string,method:'GET'|'PUT'='GET',payload?:unknown)=>
+    server!.inject({method,url:'/api/shops/'+shop+'/accounting/payment-mapping',
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},payload:payload===undefined?undefined:payload});
+  assert.equal((await mapping(shopA,'anonymous')).statusCode,401);
+  assert.equal((await mapping(shopA,'cashierA')).statusCode,403);
+  assert.equal((await mapping(shopB,'ownerA')).statusCode,403);
+  assert.equal((await mapping(shopA,'ownerA')).json().mapping,null);
+  const arId=randomUUID(),clearId=randomUUID(),incomeId=randomUUID();
+  for(const [aid,code,kind] of [[arId,'MAP-AR','ASSET'],[clearId,'MAP-CLEAR','ASSET'],[incomeId,'MAP-INCOME','REVENUE']]){
+    const res=await request(shopA,'ownerA','POST',{id:aid,code,name:code,kind,active:true,expectedRevision:0});
+    assert.equal(res.statusCode,201,res.body);
+  }
+  const mapSlots={RECEIVABLE:{accountId:arId,accountRevision:'1'},CASH_RECORDED_CLEARING:{accountId:clearId,accountRevision:'1'}};
+  const mp={requestId:randomUUID(),expectedRevision:0,slots:mapSlots};
+  assert.equal((await mapping(shopA,'ownerA','PUT',{...mp,canPostJournal:true})).statusCode,422);
+  assert.equal((await mapping(shopA,'ownerA','PUT',{...mp,slots:{...mapSlots,OTHER:mapSlots.RECEIVABLE}})).statusCode,422);
+  assert.equal((await mapping(shopA,'ownerA','PUT',{...mp,slots:{...mapSlots,MANUAL_BANK_CLEARING:mapSlots.RECEIVABLE}})).statusCode,422);
+  assert.equal((await mapping(shopA,'ownerA','PUT',{...mp,slots:{RECEIVABLE:{accountId:ownB.json().account.id,accountRevision:'1'}}})).statusCode,409);
+  assert.equal((await mapping(shopA,'ownerA','PUT',{...mp,slots:{RECEIVABLE:{accountId:incomeId,accountRevision:'1'}}})).statusCode,409);
+  assert.equal((await mapping(shopA,'ownerA','PUT',{...mp,slots:{RECEIVABLE:{accountId:arId,accountRevision:'2'}}})).statusCode,409);
+  const repeatedMappings=await Promise.all([mapping(shopA,'ownerA','PUT',mp),mapping(shopA,'ownerA','PUT',mp)]);
+  for(const result of repeatedMappings){
+    assert.equal(result.statusCode,200,result.body);assert.equal(result.json().mapping.revision,'1');
+    assert.deepEqual(result.json().mapping.slots,mapSlots);assert.equal(result.json().canPostJournal,false);
+    assert.equal(result.json().settlementVerified,false);
+  }
+  assert.equal((await mapping(shopB,'ownerB')).json().mapping,null);
+  assert.equal((await mapping(shopA,'ownerA','PUT',{...mp,slots:{}})).statusCode,409);
+  const changedMappingAccount=await request(shopA,'ownerA','POST',{id:arId,code:'MAP-AR',name:'Renamed AR',kind:'ASSET',active:true,expectedRevision:1});
+  assert.equal(changedMappingAccount.statusCode,200,changedMappingAccount.body);
+  assert.deepEqual((await mapping(shopA,'ownerA')).json().staleSlots,['RECEIVABLE']);
+  const cleared={requestId:randomUUID(),expectedRevision:1,slots:{}};
+  const clearedResult=await mapping(shopA,'ownerA','PUT',cleared);
+  assert.equal(clearedResult.statusCode,200,clearedResult.body);
+  assert.equal(clearedResult.json().mapping.revision,'2');
+  assert.deepEqual(clearedResult.json().mapping.slots,{});
+  assert.equal((await mapping(shopA,'ownerA','PUT',mp)).statusCode,409);
+  const mapAcl=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','SELECT') sel,
+    has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','INSERT') ins,
+    has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','UPDATE') upd,
+    has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','DELETE') del
+    FROM pg_class WHERE oid='public.gl_payment_mapping_revisions'::regclass`);
+  assert.deepEqual(mapAcl.rows[0],{relrowsecurity:true,relforcerowsecurity:true,sel:false,ins:false,upd:false,del:false});
+  await isolated.query('BEGIN');
+  try{
+    await isolated.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(isolated.query('UPDATE gl_payment_mapping_revisions SET slots=$1 WHERE shop_id=$2',[{},shopA]),{code:'23514'});
+  }finally{await isolated.query('ROLLBACK');}
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",['forged']);
+    await assert.rejects(sqlApp.query('SELECT * FROM public.g17_payment_mapping_get($1::uuid)',[shopA]),{code:'42501'});
   }finally{await sqlApp.query('ROLLBACK');}
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
     WHERE shop_id=$1 AND user_id=$2`,[shopA,ownerA]);

@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import './gl-chart-accounts.css';
 import {GLOpeningDraft} from './GLOpeningDraft.js';
+import {GLPaymentMapping} from './GLPaymentMapping.js';
 
 /** G17 Owner-only chart configuration; never a financial ledger. */
 type Kind='ASSET'|'LIABILITY'|'EQUITY'|'REVENUE'|'EXPENSE';
@@ -143,6 +144,7 @@ function GLChartAccountsForShop({shopId}:{shopId:string}){
           <p className="g17-note">একই Code পুনরায় ব্যবহার করা যাবে না। Code ও Category সেভের পর পরিবর্তন হয় না;
             পুরোনো edit থেকে নতুন revision হলে সেভ বন্ধ থাকবে।</p>
         </div>
+        {chartValid&&<GLPaymentMapping key={'mapping-'+revision} accounts={accounts} shopId={shopId}/>}
         {chartValid&&<GLOpeningDraft key={revision} accounts={accounts} shopId={shopId}/>}
       </>}
     </details>

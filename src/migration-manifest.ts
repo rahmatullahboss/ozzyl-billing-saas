@@ -244,6 +244,7 @@ export const MIGRATION_FILES=[
   '253_gl_fiscal_calendar_config_only.sql',
   '254_gl_opening_draft_persistence_only.sql',
   '255_gl_opening_reference_review_only.sql',
+  '256_gl_payment_mapping_config_only.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

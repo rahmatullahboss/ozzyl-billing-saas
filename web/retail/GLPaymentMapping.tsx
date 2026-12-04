@@ -1,0 +1,87 @@
+import React,{useEffect,useRef,useState} from 'react';
+import type {OpeningAccount} from '../../shared/gl-opening-draft.js';
+import type {PaymentSlot} from '../../src/retail/gl-payment-source.js';
+
+const labels:Record<PaymentSlot,string>={
+ RECEIVABLE:'গ্রাহক বকেয়া (Receivable)',CASH_RECORDED_CLEARING:'রেকর্ডকৃত নগদ Clearing',
+ MANUAL_BANK_CLEARING:'ম্যানুয়াল ব্যাংক Clearing',MANUAL_MOBILE_CLEARING:'মোবাইল ব্যাংকিং Clearing'
+};
+const keys=Object.keys(labels) as PaymentSlot[];
+type Slots=Partial<Record<PaymentSlot,{accountId:string;accountRevision:string}>>;
+type Mapping={requestId:string;revision:string;slots:Slots};
+type Reply={mode:'PAYMENT_MAPPING_CONFIG_ONLY';mapping:Mapping|null;staleSlots:PaymentSlot[];
+ canPostJournal:false;settlementVerified:false};
+const stable=(slots:Slots)=>JSON.stringify(keys.map(k=>[k,slots[k]?.accountId??null,slots[k]?.accountRevision??null]));
+function proof(r:Reply){
+ if(r.mode!=='PAYMENT_MAPPING_CONFIG_ONLY'||r.canPostJournal!==false||r.settlementVerified!==false||
+   !Array.isArray(r.staleSlots)||r.mapping!==null&&(!/^[1-9][0-9]{0,15}$/.test(r.mapping?.revision)||!r.mapping?.slots))
+   throw Error('সার্ভারের Mapping প্রমাণ পাওয়া যায়নি। আবার লোড করুন।');
+ return r;
+}
+export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:OpeningAccount[]}){
+ const [opened,setOpened]=useState(false),[loaded,setLoaded]=useState(false),[busy,setBusy]=useState(false);
+ const [revision,setRevision]=useState('0'),[slots,setSlots]=useState<Slots>({}),[saved,setSaved]=useState<Slots>({});
+ const [error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0);
+ const retry=useRef<{requestId:string;key:string}|null>(null);
+ const candidates=accounts.filter(a=>a.kind==='ASSET'&&a.active);
+ const stale=keys.filter(k=>slots[k]&&!candidates.some(a=>a.id===slots[k]!.accountId&&a.revision===slots[k]!.accountRevision));
+ const ids=Object.values(slots).map(s=>s!.accountId);
+ const dirty=stable(slots)!==stable(saved);
+ async function call(method:'GET'|'PUT',body?:unknown,signal?:AbortSignal){
+  const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/payment-mapping',{
+    method,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},
+    body:body===undefined?undefined:JSON.stringify(body),signal});
+  if(!r.ok)throw Error(r.status===409?'Mapping বা Account revision পরিবর্তিত হয়েছে। আবার লোড করুন।':'Mapping লোড বা সেভ করা যায়নি (HTTP '+r.status+')');
+  return proof(await r.json() as Reply);
+ }
+ useEffect(()=>{
+  if(!opened)return;
+  const ac=new AbortController();
+  setLoaded(false);setError('');setNotice('');retry.current=null;
+  void call('GET',undefined,ac.signal).then(r=>{
+   if(ac.signal.aborted)return;
+   setRevision(r.mapping?.revision??'0');setSlots(r.mapping?.slots??{});setSaved(r.mapping?.slots??{});setLoaded(true);
+  }).catch(e=>{if(!ac.signal.aborted)setError(String(e.message??e));});
+  return()=>ac.abort();
+ },[opened,refresh,shopId]);
+ async function save(){
+  if(!loaded||busy||!dirty||stale.length||new Set(ids).size!==ids.length)return;
+  const key=revision+':'+stable(slots);
+  if(retry.current?.key!==key)retry.current={key,requestId:crypto.randomUUID()};
+  const requestId=retry.current.requestId;
+  setBusy(true);setError('');setNotice('');
+  try{
+   const r=await call('PUT',{requestId,expectedRevision:Number(revision),slots});
+   if(!r.mapping||r.mapping.requestId!==requestId||r.mapping.revision!==String(BigInt(revision)+1n)||stable(r.mapping.slots)!==stable(slots))
+     throw Error('সেভের নির্ভরযোগ্য প্রমাণ পাওয়া যায়নি। একই অনুরোধ পুনরায় চেষ্টা করুন বা লোড করুন।');
+   setRevision(r.mapping.revision);setSaved(r.mapping.slots);setSlots(r.mapping.slots);retry.current=null;
+   setNotice('Account Mapping সেভ হয়েছে। কোনো Journal বা Balance তৈরি হয়নি।');
+  }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+ }
+ return <section className="g17-opening-draft" aria-label="Payment Account Mapping settings">
+  <details onToggle={e=>{if(e.currentTarget.open)setOpened(true);}}>
+   <summary>Payment Account Mapping — Settings</summary>
+   <p className="g17-note">প্রতিটি পেমেন্টের জন্য আলাদা সক্রিয় Asset Account বেছে নিন। খালি রাখলে সেটি অনির্ধারিত থাকবে। Clearing মানে রেকর্ডকৃত পেমেন্ট, ব্যাংক বা হাতে নগদ যাচাই নয়।</p>
+   {error&&<p role="alert">{error}</p>}
+   {notice&&<p role="status">{notice}</p>}
+   {opened&&!loaded&&!error&&<p>Mapping লোড হচ্ছে…</p>}
+   {loaded&&<div className="g17-form">
+    {keys.map(k=><label key={k}>{labels[k]}
+     <select aria-label={'Payment mapping '+k} value={slots[k]?.accountId??''} disabled={busy}
+      onChange={e=>{const a=candidates.find(a=>a.id===e.target.value);setSlots(old=>{
+       const next={...old};if(a)next[k]={accountId:a.id,accountRevision:a.revision};else delete next[k];return next;});
+       setNotice('');}}>
+      <option value="">অনির্ধারিত</option>
+      {slots[k]&&!candidates.some(a=>a.id===slots[k]!.accountId)&&<option value={slots[k]!.accountId}>নিষ্ক্রিয় বা অনুপস্থিত Account</option>}
+      {candidates.map(a=><option key={a.id} value={a.id} disabled={keys.some(other=>other!==k&&slots[other]?.accountId===a.id)}>{a.code} — {a.name}</option>)}
+     </select>
+     {stale.includes(k)&&<button type="button" className="secondary" disabled={busy} onClick={()=>{const a=candidates.find(a=>a.id===slots[k]?.accountId);setSlots(old=>{const next={...old};if(a)next[k]={accountId:a.id,accountRevision:a.revision};else delete next[k];return next;});}}>Account revision পুনরায় নির্বাচন</button>}
+    </label>)}
+    <p className="g17-note">নির্ধারিত: {ids.length}/4 · Revision: {revision} · Journal Posting: OFF</p>
+    <div className="g17-actions"><button type="button" disabled={!dirty||busy||stale.length>0||new Set(ids).size!==ids.length} onClick={()=>void save()}>Mapping Save</button>
+    <button type="button" className="secondary" disabled={busy} onClick={()=>{setSlots({});setNotice('');}}>Clear mapping</button></div>
+   </div>}
+   {opened&&<button type="button" className="secondary" disabled={busy} onClick={()=>setRefresh(n=>n+1)}>Reload Mapping</button>}
+  </details>
+ </section>;
+}
