@@ -521,7 +521,7 @@ export function BrandingSettings({shopId,onSaved}:{shopId:string;onSaved:(value:
         <button type="button" className="primary" disabled={busy} onClick={()=>void saveSettings()}><Save size={16}/>{t(busy?'bill.saving':'branding.saveDefault')}</button></div>
     </section>
     <React.Suspense fallback={<p role="status">{t('branding.hardwareLoading')}</p>}>
-      <HardwareSelfTest paper={value.defaultPaper}/>
+      <HardwareSelfTest key={value.defaultPaper} paper={value.defaultPaper}/>
     </React.Suspense>
   </div>;
 }

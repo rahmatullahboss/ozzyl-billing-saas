@@ -192,6 +192,10 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - **Web LIVE VERIFIED:** Source `139ffd1` deployed as healthy `ozzyl-billing:v11-15-po-handoff-139ffd1-20261204` with 14-overlay app-image-only guarded cutover `V11_PO_HANDOFF_IMAGE_RELEASE_PASS` and no-op `V11_PO_HANDOFF_IMAGE_ALREADY_LIVE_PASS`, 237/237 migration ledger, PG container unchanged and Storefront public products 2/2. [Exact source, rollback and verification](POS-V11-15-REORDER-PURCHASE-MANUAL-HANDOFF-20261204-BN.md).
 - Real supplier lead-time performance and validated quote/cost remain OPEN; manual reviewed PO functionality only. No authenticated merchant live purchase performed in release QA, Android is only debug QA, and V1.1 remains incomplete.
 
+## ৪.১৩ V11-06 Physical Hardware Operator Checklist — ২০২৬-১২-০৪
+- Reused existing `HardwareSelfTest` in Print Settings; added bilingual operator-reported real-device checks (scanner, paper size, Bengali font, margins, feed, cutter, reconnect), copyable **local-only** evidence, Android-only read-only attached USB printer discovery via existing native adapter, and vendor-neutral NOT A SALE sample print. No scanner/barcode/PII or device ID stored/uploaded; no auto-print or fake hardware certification. Paper-profile switch resets old checks.
+- **VERIFIED_LOCAL:** 7/7 safety+USB unit tests, 3/3 Chrome scanner/checklist/sample browser tests at 390px, TypeScript/Web/Capacitor build and Android v16 debug APK signing/config PASS. [Exact scope and release evidence](POS-V11-06-HARDWARE-OPERATOR-QA-20261204-BN.md). Actual physical scanner/printer, real-device restart, native QA, signed public Android and merchant installation remain OPEN.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

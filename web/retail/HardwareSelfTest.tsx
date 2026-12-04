@@ -2,8 +2,11 @@ import {useRef,useState,type KeyboardEvent} from 'react';
 import type {PrintPaper} from '../../shared/print-profile-contract.js';
 import './hardware-self-test.css';
 import {useLanguage} from '../i18n.js';
+import {hasNativeUsbPrinter,listAttachedUsbPrinters} from '../native-usb-printer.js';
+import {EMPTY_HARDWARE_CHECKS,HARDWARE_CHECKS,hardwareOperatorReport,
+  type HardwareCheck,type HardwareCheckState} from './hardware-operator-check.js';
 
-/** This is intentionally a nonfinancial, browser-only hardware setup aid. */
+/** Nonfinancial, on-device self-test; Android USB enumeration is read-only. */
 export function HardwareSelfTest({paper}:{paper:PrintPaper}){
   const {t,number}=useLanguage();
   const [input,setInput]=useState('');
@@ -15,6 +18,47 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
   const previousCode=useRef('');
   const [message,setMessage]=useState('');
   const [printerMessage,setPrinterMessage]=useState('');
+  const [checks,setChecks]=useState<HardwareCheckState>({...EMPTY_HARDWARE_CHECKS});
+  const [usbPrinters,setUsbPrinters]=useState<number|null>(null);
+  const [usbMessage,setUsbMessage]=useState('');
+  const [usbBusy,setUsbBusy]=useState(false);
+  const [operatorReport,setOperatorReport]=useState('');
+  const [copyMessage,setCopyMessage]=useState('');
+  const reportRef=useRef<HTMLTextAreaElement|null>(null);
+  function mark(key:HardwareCheck,checked:boolean){
+    setChecks(previous=>({...previous,[key]:checked}));
+    setOperatorReport('');setCopyMessage('');
+  }
+  async function discoverUsb(){
+    if(usbBusy||!hasNativeUsbPrinter())return;
+    setUsbBusy(true);setUsbMessage('');setOperatorReport('');setUsbPrinters(null);
+    try{
+      // This existing native API enumerates attachments only; it never prints,
+      // connects, requests user credentials, or alters any financial data.
+      const printers=await listAttachedUsbPrinters();
+      setUsbPrinters(printers.length);
+      setOperatorReport('');setCopyMessage('');
+      setUsbMessage(t('device.usbNotCertified'));
+    }catch{
+      setUsbMessage(t('device.usbDiscoveryFailed'));
+    }finally{setUsbBusy(false);}
+  }
+  function prepareReport(){
+    setOperatorReport(hardwareOperatorReport({
+      paper,checks,scanCount,repeatCount,usbPrinters
+    }));
+    setCopyMessage('');
+  }
+  async function copyReport(){
+    if(!operatorReport)return;
+    try{
+      await navigator.clipboard.writeText(operatorReport);
+      setCopyMessage(t('device.reportCopied'));
+    }catch{
+      reportRef.current?.focus();reportRef.current?.select();
+      setCopyMessage(t('device.copyManually'));
+    }
+  }
 
   function scan(event:KeyboardEvent<HTMLInputElement>){
     if(event.key!=='Enter'&&event.key!=='Tab')return;
@@ -28,6 +72,7 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
     setLastLength(code.length);
     if(previousCode.current===code)setRepeatCount(prev=>prev+1);
     previousCode.current=code;
+    setOperatorReport('');setCopyMessage('');
     setInput('');
     setMessage(t('device.received'));
   }
@@ -67,7 +112,7 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
         main.append(node);
         return node;
       };
-      add('h1','OZZYL BILLING');
+      add('h1','DEVICE PRINT TEST');
       add('p',t('device.sampleNotSale'),'center bold');
       add('p',t('device.fontSample'));
       // An intentional fixed Bengali font specimen is printed in either locale.
@@ -107,7 +152,7 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
           onChange={event=>setInput(event.target.value)} onKeyDown={scan}/>
         <div className="pos-device-qa-actions">
           <span role="status">{t('device.scanned')}: {number(scanCount)}</span>
-          <button type="button" className="secondary" onClick={()=>{setScanCount(0);setLastLength(null);setRepeatCount(0);previousCode.current='';setInput('');setMessage('');}}>{t('device.clear')}</button>
+          <button type="button" className="secondary" onClick={()=>{setScanCount(0);setLastLength(null);setRepeatCount(0);previousCode.current='';setInput('');setMessage('');setOperatorReport('');setCopyMessage('');}}>{t('device.clear')}</button>
         </div>
         {lastLength!==null&&<small>{t('device.latest')}: {number(lastLength)} {t('device.characters')}</small>}
         <small role="status">{t('device.repeated')}: {number(repeatCount)}</small>
@@ -120,6 +165,35 @@ export function HardwareSelfTest({paper}:{paper:PrintPaper}){
         {printerMessage&&<p className="pos-device-qa-status" role="status">{printerMessage}</p>}
         <small>{t('device.check')}</small>
       </div>
+    </div>
+    <div className="pos-device-qa-checklist">
+      <h3>{t('device.checklistTitle')}</h3>
+      <p>{t('device.checklistHelp')}</p>
+      {hasNativeUsbPrinter()?<div className="pos-device-qa-usb">
+        <button type="button" className="secondary" disabled={usbBusy}
+          onClick={()=>void discoverUsb()}>{t('device.discoverUsb')}</button>
+        {usbPrinters!==null&&<span role="status">{t('device.usbFound')}: {number(usbPrinters)}</span>}
+        {usbMessage&&<span role="status">{usbMessage}</span>}
+      </div>:<p>{t('device.usbAndroidOnly')}</p>}
+      <div className="pos-device-qa-checks">
+        {HARDWARE_CHECKS.map(key=><label key={key}>
+          <input type="checkbox" checked={checks[key]} onChange={event=>mark(key,event.target.checked)}/>
+          <span>{t(('device.check_'+key) as 'device.check_scanner')}</span>
+        </label>)}
+      </div>
+      <div className="pos-device-qa-actions">
+        <button type="button" className="secondary" onClick={prepareReport}>{t('device.generateReport')}</button>
+        <button type="button" className="secondary" onClick={()=>{setChecks({...EMPTY_HARDWARE_CHECKS});
+          setOperatorReport('');setCopyMessage('');setUsbPrinters(null);setUsbMessage('');}}>
+          {t('device.resetChecks')}</button>
+      </div>
+      {operatorReport&&<>
+        <label htmlFor="pos-device-report">{t('device.reportLabel')}</label>
+        <textarea id="pos-device-report" ref={reportRef} readOnly rows={13} value={operatorReport}/>
+        <button type="button" className="secondary" onClick={()=>void copyReport()}>{t('device.copyReport')}</button>
+        {copyMessage&&<p role="status">{copyMessage}</p>}
+      </>}
+      <small>{t('device.operatorOnly')}</small>
     </div>
   </section>;
 }

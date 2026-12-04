@@ -8,5 +8,14 @@
 .pos-device-qa-part small{color:#4c6873;line-height:1.6}
 .pos-device-qa-actions{display:flex;gap:8px;align-items:center;flex-wrap:wrap;font-size:12px}
 .pos-device-qa-status{padding:9px;background:#eef8f5;border-radius:6px}
+.pos-device-qa-checklist{min-width:0;border:1px solid var(--line,#d8e5e8);border-radius:10px;padding:14px;display:grid;gap:10px}
+.pos-device-qa-checklist h3,.pos-device-qa-checklist p{margin:0}
+.pos-device-qa-checklist p,.pos-device-qa-checklist small{font-size:.82rem;line-height:1.6;color:var(--text-muted,#576e75)}
+.pos-device-qa-checks{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:9px}
+.pos-device-qa-checks label{min-width:0;display:flex;align-items:flex-start;gap:9px;padding:9px;border:1px solid var(--line,#d8e5e8);border-radius:8px;font-size:.83rem;line-height:1.5}
+.pos-device-qa-checks input{flex:0 0 auto;width:18px;height:18px;margin:1px 0 0}
+.pos-device-qa-usb{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.pos-device-qa-checklist textarea{width:100%;min-width:0;box-sizing:border-box;resize:vertical;font:12px/1.5 ui-monospace,monospace;border:1px solid var(--line,#bfc6d4);padding:9px;border-radius:8px}
+@media(max-width:700px){.pos-device-qa-checks{grid-template-columns:1fr}}
 @media(max-width:700px){.pos-device-qa{padding:12px}.pos-device-qa-grid{grid-template-columns:1fr}}
 @media print{.pos-device-qa{display:none!important}}
