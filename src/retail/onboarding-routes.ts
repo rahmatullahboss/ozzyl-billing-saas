@@ -1,4 +1,5 @@
 import type {FastifyInstance} from 'fastify';
+import {businessFocusUpdateSchema} from '../../shared/business-focus-contract.js';
 import {actorFromRequest,shopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
@@ -31,5 +32,61 @@ export function registerShopOnboardingRoutes(app:FastifyInstance):void{
         cashierReady:Boolean(r.cashier_ready),firstInvoiceReady:Boolean(r.first_invoice_ready),
         printerVerified:false,printerVerificationManual:true};
     },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+  // Extends the canonical Owner Onboarding API; the chosen category is
+  // advisory only and never changes a commerce/shop capability or receipt.
+  app.get('/api/shops/:shopId/onboarding/business-focus',async request=>{
+    const id=retailId.safeParse((request.params as {shopId?:unknown}).shopId);
+    if(!id.success)throw new HttpError(422,'INVALID_SHOP','দোকানের তথ্য সঠিক নয়');
+    const actor=await actorFromRequest(request);
+    if(!actor)throw new HttpError(401,'NOT_AUTHENTICATED','লগইন করুন');
+    const member=await shopActor(request,id.data);
+    if(!member||member.role!=='OWNER')
+      throw new HttpError(403,'FORBIDDEN','শুধু মালিক ব্যবসার ধরন দেখতে পারবেন');
+    return scopedTx(id.data,async tx=>{
+      const row=await tx.query<{focus:string;version:number}>(
+        'SELECT business_focus AS focus,business_focus_version AS version FROM shops WHERE id=$1',
+        [id.data]);
+      if(!row.rowCount)throw new HttpError(404,'SHOP_NOT_FOUND','দোকান পাওয়া যায়নি');
+      return {...row.rows[0],advisoryOnly:true};
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+  app.put('/api/shops/:shopId/onboarding/business-focus',async request=>{
+    const id=retailId.safeParse((request.params as {shopId?:unknown}).shopId);
+    if(!id.success)throw new HttpError(422,'INVALID_SHOP','দোকানের তথ্য সঠিক নয়');
+    const actor=await actorFromRequest(request);
+    if(!actor)throw new HttpError(401,'NOT_AUTHENTICATED','লগইন করুন');
+    const member=await shopActor(request,id.data);
+    if(!member||member.role!=='OWNER')
+      throw new HttpError(403,'FORBIDDEN','শুধু মালিক ব্যবসার ধরন বদলাতে পারবেন');
+    const parsed=businessFocusUpdateSchema.safeParse(request.body);
+    if(!parsed.success)
+      throw new HttpError(422,'INVALID_BUSINESS_FOCUS','ব্যবসার ধরন বা ভার্সন সঠিক নয়');
+    const {focus,expectedVersion}=parsed.data;
+    return scopedTx(id.data,async tx=>{
+      // Lock shop before reading version, recheck mutable role inside same tx
+      // so a revoked cashier cannot race between session lookup and write.
+      const current=await tx.query<{
+        focus:string;version:number;role:string;active:boolean;invite_revoked_at:Date|null
+      }>(`SELECT s.business_focus AS focus,s.business_focus_version AS version,
+          m.role,m.active,m.invite_revoked_at
+        FROM shops s JOIN memberships m ON m.shop_id=s.id AND m.user_id=$2
+        WHERE s.id=$1 FOR UPDATE OF s FOR SHARE OF m`,[id.data,actor.id]);
+      const old=current.rows[0];
+      if(!old||!old.active||old.role!=='OWNER'||old.invite_revoked_at)
+        throw new HttpError(403,'FORBIDDEN','মালিকের অনুমতি আর সক্রিয় নেই');
+      if(old.version!==expectedVersion)
+        throw new HttpError(409,'STALE_BUSINESS_FOCUS','সেটিংস অন্য ডিভাইসে পরিবর্তিত হয়েছে; আবার লোড করুন');
+      if(old.focus===focus)return {focus,version:old.version,changed:false,advisoryOnly:true};
+      const saved=await tx.query<{focus:string;version:number}>(
+        `UPDATE shops SET business_focus=$2,business_focus_version=business_focus_version+1
+        WHERE id=$1 RETURNING business_focus AS focus,business_focus_version AS version`,[id.data,focus]);
+      const result=saved.rows[0];
+      await tx.query(
+        "INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'SHOP_BUSINESS_FOCUS_CHANGED',$3::jsonb)",
+        [id.data,actor.id,JSON.stringify({previousFocus:old.focus,focus,version:result.version})]
+      );
+      return {...result,changed:true,advisoryOnly:true};
+    });
   });
 }

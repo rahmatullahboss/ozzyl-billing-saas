@@ -135,6 +135,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - V11-06 SOFTWARE-LAYER QA: barcode/camera/Capacitor/policy 18/18 PASS plus simulated receipt/BLE 6/6 PASS. Device-specific printer, scanner and signed Android distribution **NOT** verified.
 - Canonical source details and tests: [V11 P0 activation/onboarding evidence](POS-V11-P0-ACTIVATION-ONBOARDING-20261204-BN.md). Avoid duplicate systems or claiming 17-task completion.
 
+## ৪.৩ V11-04 server-sync second slice — ২০২৬-১২-০৪
+- **VERIFIED_LOCAL, not yet production**: replaces device-only guide preference with audited Owner-only shop-persisted choice on existing `shops`; **251_shop_business_focus.sql** appended to canonical 236-script lineage, no new service or feature activation. PUT requires versioned save and rechecks membership under lock; stale conflicts 409, valid business-category values only, no duplicate audit for unchanged value.
+- Real fresh PostgreSQL 18: 237 applied / 237 no-op replay, integration 7/7 PASS including invalid input, cross-shop/cashier deny, owner revocation, concurrent CAS and audit. Mobile browser 1/1, unit 1/1, TypeScript PASS.
+- See [Business Focus server-sync acceptance](POS-V11-04-BUSINESS-FOCUS-SYNC-20261204-BN.md). Before calling LIVE: production snapshot/ledger, guarded migration, exact image deploy, /ready and public read-path revalidation.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

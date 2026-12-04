@@ -1,6 +1,6 @@
 /** Advisory-only business setup suggestions. These do not activate licensed modules. */
-export const businessFocuses=['GENERAL','GROCERY','WHOLESALE','PHARMACY','ELECTRONICS','ONLINE'] as const;
-export type BusinessFocus=typeof businessFocuses[number];
+import {businessFocuses,type BusinessFocus} from '../../shared/business-focus-contract.js';
+export {businessFocuses,type BusinessFocus} from '../../shared/business-focus-contract.js';
 export type BusinessSetupTarget='products'|'stock'|'purchases'|'medicines'|'warranty'|'onlineStore'|'invoiceDesign';
 export type BusinessSetupStep={target:BusinessSetupTarget;titleBn:string;titleEn:string;detailBn:string;detailEn:string};
 const steps:Record<BusinessFocus,readonly BusinessSetupStep[]>={

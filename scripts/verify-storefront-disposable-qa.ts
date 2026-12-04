@@ -56,7 +56,7 @@ try{
   isolatedControl.username=controlLogin;
   isolatedControl.password=controlSecret;
   const result=spawnSync(process.execPath,
-    ['--import','tsx','--test','tests/storefront-policy.test.ts',...(!fresh?['tests/storefront.integration.test.ts']:[]),'tests/storefront-publication-controls.integration.test.ts'],
+    ['--import','tsx','--test','tests/storefront-policy.test.ts',...(!fresh?['tests/storefront.integration.test.ts']:[]),'tests/storefront-publication-controls.integration.test.ts',...(process.env.OZZYL_BUSINESS_FOCUS_QA==='YES'?['tests/business-focus-pg.integration.test.ts']:[])],
     {cwd:process.cwd(),env:{...process.env,
       DATABASE_URL:isolatedApp.toString(),DATABASE_OWNER_URL:isolatedOwner.toString(),
       DOMAIN_CONTROL_DATABASE_URL:isolatedControl.toString(),DOMAIN_CONTROL_LOCAL_QA:'YES',

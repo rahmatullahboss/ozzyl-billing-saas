@@ -239,6 +239,7 @@ export const MIGRATION_FILES=[
   '248_a00_pg248_serial_partial_return_trusted_writer.sql',
   '249_a00_g16_location_custody_readability.sql',
   '250_storefront_auto_publish.sql',
+  '251_shop_business_focus.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
