@@ -289,8 +289,11 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
             {(['RECEIVABLE_POS','INVENTORY','SUPPLIER_PAYABLE'] as string[]).includes(row.source)&&<p>খসড়া: {formatVerifiedMinorBangla(row.proposedMinor)??'অজানা'} · রেকর্ড: {formatVerifiedMinorBangla(row.recordedMinor)??'অজানা'}
               {row.differenceMinor!==null&&' · পার্থক্য (পয়সা): '+row.differenceMinor}</p>}
             {row.source==='INVENTORY'&&comparison.inventoryEvidence&&<small>
-              শুধু historical tracked cohort (সর্বোচ্চ ৫০ পণ্য) · জানা পণ্য {comparison.inventoryEvidence.knownCount??'অজানা'} · অজানা {comparison.inventoryEvidence.unknownCount??'অজানা'}
+              শুধু historical tracked cohort · জানা পণ্য {comparison.inventoryEvidence.knownCount??'অজানা'} · অজানা {comparison.inventoryEvidence.unknownCount??'অজানা'}
+              {comparison.inventoryEvidence.totalCount!==undefined&&' · স্ক্যান '+(comparison.inventoryEvidence.scannedCount??'0')+'/'+comparison.inventoryEvidence.totalCount}
               {!comparison.inventoryEvidence.complete&&' · সম্পূর্ণ scan পাওয়া যায়নি'}
+              {comparison.inventoryEvidence.scanState==='TOO_LARGE'&&' · নিরাপদ সীমা '+comparison.inventoryEvidence.scanLimit+' পণ্য'}
+              {comparison.inventoryEvidence.scanState==='SCAN_BUDGET_EXCEEDED'&&' · সময়সীমা শেষ, নির্ভুল মোট পাওয়া যায়নি'}
             </small>}
             {row.source==='SUPPLIER_PAYABLE'&&comparison.payablesEvidence&&<small>
               শুধু রেকর্ডকৃত receipt-এর AP · জানা receipt {comparison.payablesEvidence.knownCount??'অজানা'} · অজানা {comparison.payablesEvidence.unknownCount??'অজানা'}

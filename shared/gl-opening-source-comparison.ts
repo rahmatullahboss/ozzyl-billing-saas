@@ -7,6 +7,8 @@ export type HistoricalAssetEvidence={
   basis:'SHOP_GLOBAL_TRACKED_COHORT'|'RECORDED_RECEIPTS_LESS_PAYMENTS_AND_AP_OFFSETS';
   cutoffAt:string;complete:boolean;exactMinor:string|null;
   knownCount:string|null;unknownCount:string|null;
+  totalCount?:string;scannedCount?:string;scanLimit?:number;
+  scanState?:'COMPLETE_SCAN'|'TOO_LARGE'|'SCAN_BUDGET_EXCEEDED';
 };
 const validMinor=(v:string)=>/^(0|[1-9][0-9]{0,18})$/.test(v)&&BigInt(v)<=9223372036854775807n;
 const expectedCutoff=(date:string)=>{
@@ -16,6 +18,8 @@ const expectedCutoff=(date:string)=>{
 function verifiedTotal(e:HistoricalAssetEvidence|null|undefined,basis:HistoricalAssetEvidence['basis'],cutoff:string|null){
   if(!e||!cutoff||e.basis!==basis||e.cutoffAt!==cutoff||!e.complete||e.unknownCount!=='0'||
     e.knownCount===null||!/^\d+$/.test(e.knownCount)||e.exactMinor===null||!validMinor(e.exactMinor))return null;
+  if(basis==='SHOP_GLOBAL_TRACKED_COHORT'&&e.scanState!==undefined&&
+    (e.scanState!=='COMPLETE_SCAN'||e.totalCount!==e.scannedCount||e.knownCount!==e.totalCount))return null;
   return e.exactMinor;
 }
 /** Amount equality is not proof of individual sources or approval to post. */

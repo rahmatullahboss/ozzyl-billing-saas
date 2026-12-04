@@ -42,7 +42,9 @@ test('historical WAC cohort and supplier AP compare only exact complete same-cut
   const result=compareOpeningSources({...base,accounts:[account,ap],lines,inventory,payables});
   assert.equal(result.rows.find(x=>x.source==='INVENTORY')?.status,'MATCHED_RECORDED_TOTAL');
   assert.equal(result.rows.find(x=>x.source==='SUPPLIER_PAYABLE')?.differenceMinor,'-1');
-  for(const bad of [{...inventory,complete:false},{...inventory,unknownCount:'1'},
+  const full={...inventory,scanState:'COMPLETE_SCAN' as const,totalCount:'1',scannedCount:'1',scanLimit:5000};
+  assert.equal(compareOpeningSources({...base,accounts:[account,ap],lines,inventory:full,payables}).rows.find(x=>x.source==='INVENTORY')?.status,'MATCHED_RECORDED_TOTAL');
+  for(const bad of [{...full,scannedCount:'0'},{...full,scanState:'SCAN_BUDGET_EXCEEDED' as const},{...full,knownCount:'0'},{...inventory,complete:false},{...inventory,unknownCount:'1'},
     {...inventory,cutoffAt:'2026-03-31T18:00:01.000Z'},{...inventory,exactMinor:null}]){
     const row=compareOpeningSources({...base,accounts:[account,ap],lines,inventory:bad,payables}).rows.find(x=>x.source==='INVENTORY');
     assert.equal(row?.status,'SOURCE_UNKNOWN');assert.equal(row?.recordedMinor,null);

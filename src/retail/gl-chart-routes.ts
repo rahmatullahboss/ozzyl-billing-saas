@@ -7,7 +7,7 @@ import {HttpError} from '../http-error.js';
 import {checkOpeningDraft,openingSourceKinds, type OpeningDraftLine, type OpeningAccount} from '../../shared/gl-opening-draft.js';
 import {compareOpeningSources} from '../../shared/gl-opening-source-comparison.js';
 import {g16HistoricalDueTx} from '../branch/g16-finance-period.js';
-import {loadHistoricalShopValuation} from './cogs-historical-valuation.js';
+import {loadHistoricalOpeningInventory} from './cogs-historical-valuation.js';
 import {loadOpeningSupplierPayables} from './gl-opening-supplier-payables.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
@@ -78,6 +78,7 @@ function errorMapping(error:unknown):never{
   if(code==='42501')throw new HttpError(403,'G17_OWNER_REVOKED','মালিকের সেশন/অনুমতি পরিবর্তিত হয়েছে');
   if(code==='23505')throw new HttpError(409,'G17_DUPLICATE_ACCOUNT','অন্য account-এর code/identity আগে থেকেই আছে');
   if(code==='40001')throw new HttpError(409,'G17_STALE_REVISION','অন্য পরিবর্তন আগে হয়েছে; তালিকা refresh করুন');
+  if(code==='57014')throw new HttpError(503,'G17_REPORT_SCAN_TIMEOUT','যাচাইয়ের সময়সীমা শেষ; কোনো আংশিক মোট নিশ্চিত হয়নি।');
   if(code==='23514'||code==='22001'||code==='22003'||code==='22007'||code==='22008')
     throw new HttpError(422,'G17_INVALID_ACCOUNT','Account-এর তথ্য অনুমোদিত সীমার বাইরে');
   throw error;
@@ -169,12 +170,13 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
         const eligible=!fiscalStale&&openingDate>'2000-01-01'&&openingDate<='9998-12-31';
         const previous=eligible?new Date(Date.parse(openingDate+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
         const stock=previous&&draft.lines.some(l=>l.source==='INVENTORY')
-          ?await loadHistoricalShopValuation(tx,shopId,previous):null;
+          ?await loadHistoricalOpeningInventory(tx,shopId,previous):null;
         const inventory=stock?{
           basis:stock.scope,cutoffAt:new Date(stock.cutoff).toISOString(),
           complete:stock.completeDay&&stock.state==='COMPLETE_SCAN',
           exactMinor:stock.exactAssetMinor,knownCount:stock.knownProducts===null?null:String(stock.knownProducts),
-          unknownCount:stock.unknownProducts===null?null:String(stock.unknownProducts)
+          unknownCount:stock.unknownProducts===null?null:String(stock.unknownProducts),
+          totalCount:stock.totalProducts,scannedCount:String(stock.scannedProducts),scanLimit:stock.scanLimit,scanState:stock.state
         }:null;
         const payables=eligible&&draft.lines.some(l=>l.source==='SUPPLIER_PAYABLE')
           ?await loadOpeningSupplierPayables(tx,shopId,openingDate):null;

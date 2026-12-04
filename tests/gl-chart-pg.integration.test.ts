@@ -84,6 +84,11 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     CREATE TABLE purchase_order_lines(id uuid PRIMARY KEY,shop_id uuid,purchase_order_id uuid,product_id uuid,base_units_per_pack bigint,unit_cost_minor bigint);
     ALTER TABLE purchase_receipt_lines ADD COLUMN product_id uuid, ADD COLUMN purchase_order_line_id uuid,
       ADD COLUMN received_base_units bigint, ADD COLUMN received_pack_quantity numeric, ADD COLUMN stock_before bigint, ADD COLUMN stock_after bigint;
+    -- Mirror relevant existing migration 006/055 lookup indexes for scale QA.
+    CREATE INDEX ON stock_movements(shop_id,product_id,created_at DESC);
+    CREATE UNIQUE INDEX ON cogs_opening_evidence(shop_id,product_id);
+    CREATE INDEX ON cogs_stock_events(shop_id,product_id,valuation_version);
+    CREATE UNIQUE INDEX ON cogs_stock_events(shop_id,stock_movement_id);
     GRANT SELECT ON cogs_stock_events,purchase_order_lines TO ozzyl_app;
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
@@ -369,7 +374,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal(unknown.json().rows[0].recordedMinor,null);
   assert.equal((await opening(shopA,'ownerA')).json().draft.revision,'3');
   // GL-04C: use actual supplier query and bounded historical shop valuation.
-  // 51 tracked products force the real inventory reader's incomplete-scan branch.
+  // GL04E: 51 tracked products span keyset pages; missing evidence remains unknown.
   const liabilityId=randomUUID();
   const liability=await request(shopA,'ownerA','POST',{...fresh,id:liabilityId,code:'AP-01',name:'Supplier AP',kind:'LIABILITY'});
   assert.equal(liability.statusCode,201,liability.body);
@@ -394,7 +399,10 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal(findSource(assetComparison.json(),'SUPPLIER_PAYABLE').recordedMinor,'5000');
   assert.equal(findSource(assetComparison.json(),'SUPPLIER_PAYABLE').status,'MATCHED_RECORDED_TOTAL');
   assert.equal(findSource(assetComparison.json(),'INVENTORY').status,'SOURCE_UNKNOWN');
-  assert.equal(assetComparison.json().inventoryEvidence.complete,false);
+  assert.equal(assetComparison.json().inventoryEvidence.complete,true);
+  assert.equal(assetComparison.json().inventoryEvidence.totalCount,'51');
+  assert.equal(assetComparison.json().inventoryEvidence.scannedCount,'51');
+  assert.equal(assetComparison.json().inventoryEvidence.unknownCount,'51');
   // A single exact historical approved opening is valued by the original reader.
   // This fixture manipulates only synthetic rows in the disposable database.
   await isolated.query('DELETE FROM catalog_products WHERE shop_id=$1',[shopA]);
@@ -408,6 +416,92 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal(findSource(stockComparison.json(),'INVENTORY').recordedMinor,'1200');
   assert.equal(findSource(stockComparison.json(),'INVENTORY').differenceMinor,'-1200');
   assert.equal(stockComparison.json().inventoryEvidence.unknownCount,'0');
+  // Exercise canonical movement SQL inside the batch reader, not just anchors.
+  // Synthetic approved opening then a recorded partial sale with verified reference.
+  await isolated.query('UPDATE cogs_opening_evidence SET physical_base=2 WHERE product_id=$1',[product]);
+  const movement=randomUUID();
+  await isolated.query(`INSERT INTO stock_movements(id,shop_id,product_id,created_at,kind,before_pieces,after_pieces,delta_pieces)
+    VALUES($1,$2,$3,'2020-03-31T14:00:00Z','SALE',2,1,-1)`,[movement,shopA,product]);
+  await isolated.query(`INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,recorded_at,valuation_version,
+    on_hand_before,on_hand_after,physical_base,asset_before,asset_after,unknown_before,unknown_after,cost_minor,source_evidence)
+    SELECT gen_random_uuid(),o.shop_id,o.product_id,$1,'SALE','2020-03-31T14:00:00Z'::timestamptz,2,2,1,-1,1200,600,0,0,600,
+      jsonb_build_array(jsonb_build_object('kind','APPROVED_OPENING','referenceId',o.id::text,'sourceVersion',o.recorded_at::text))
+    FROM cogs_opening_evidence o WHERE o.shop_id=$2 AND o.product_id=$3`,[movement,shopA,product]);
+  const sold=await compare(shopA,'ownerA','4');
+  assert.equal(sold.statusCode,200,sold.body);
+  assert.equal(findSource(sold.json(),'INVENTORY').recordedMinor,'600');
+  // 1,201 known products across 25 pages; no client-side total.
+  await isolated.query(`INSERT INTO catalog_products(id,shop_id,created_at,track_stock,stock_on_hand)
+    SELECT gen_random_uuid(),$1,'2020-03-31T12:00:00Z'::timestamptz,true,1 FROM generate_series(1,1200)`,[shopA]);
+  await isolated.query(`INSERT INTO cogs_opening_evidence
+    SELECT gen_random_uuid(),$1,p.id,'2020-03-31T13:00:00Z'::timestamptz,1,100
+    FROM catalog_products p WHERE p.shop_id=$1 AND p.id<>$2`,[shopA,product]);
+  // Cross-tenant/future catalog and its evidence must not enter the cohort.
+  await isolated.query(`INSERT INTO catalog_products(id,shop_id,created_at,track_stock,stock_on_hand)
+    VALUES(gen_random_uuid(),$1,'2020-03-31T12:00:00Z',true,99),
+    (gen_random_uuid(),$2,'2020-03-31T18:00:00Z',true,99)`,[shopB,shopA]);
+  const largeStart=performance.now();
+  const large=await compare(shopA,'ownerA','4');
+  assert.equal(large.statusCode,200,large.body);
+  assert.equal(findSource(large.json(),'INVENTORY').recordedMinor,'120600');
+  assert.equal(large.json().inventoryEvidence.scannedCount,'1201');
+  assert.equal(large.json().inventoryEvidence.totalCount,'1201');
+  assert.equal(large.json().inventoryEvidence.knownCount,'1201');
+  console.log('GL04E 1201-product synthetic PG18 aggregate ms='+Math.round(performance.now()-largeStart));
+  await isolated.query('DELETE FROM cogs_opening_evidence WHERE product_id=$1',[product]);
+  const gap=await compare(shopA,'ownerA','4');
+  assert.equal(gap.statusCode,200,gap.body);
+  assert.equal(gap.json().inventoryEvidence.unknownCount,'1');
+  assert.equal(findSource(gap.json(),'INVENTORY').recordedMinor,null);
+  // At the exact bound, all 5,000 records must reconcile. Restore the
+  // missing anchor and fill 3,799 more known products in the same shop.
+  await isolated.query(`INSERT INTO cogs_opening_evidence VALUES($1,$2,$3,'2020-03-31T13:00:00Z',2,1200)`,
+    [randomUUID(),shopA,product]);
+  // Restore the exact reference ID used by the synthetic sale after re-adding the anchor.
+  await isolated.query(`UPDATE cogs_stock_events e SET source_evidence=jsonb_build_array(jsonb_build_object(
+    'kind','APPROVED_OPENING','referenceId',o.id::text,'sourceVersion',o.recorded_at::text))
+    FROM cogs_opening_evidence o WHERE e.shop_id=o.shop_id AND e.product_id=o.product_id AND e.stock_movement_id=$1`,[movement]);
+  await isolated.query(`WITH extra AS (
+    INSERT INTO catalog_products(id,shop_id,created_at,track_stock,stock_on_hand)
+    SELECT gen_random_uuid(),$1,'2020-03-31T12:00:00Z'::timestamptz,true,1 FROM generate_series(1,3799) RETURNING id
+  ) INSERT INTO cogs_opening_evidence SELECT gen_random_uuid(),$1,id,'2020-03-31T13:00:00Z'::timestamptz,1,100 FROM extra`,[shopA]);
+  const capStart=performance.now();
+  const atCap=await compare(shopA,'ownerA','4');
+  assert.equal(atCap.statusCode,200,atCap.body);
+  assert.equal(atCap.json().inventoryEvidence.scannedCount,'5000');
+  assert.equal(atCap.json().inventoryEvidence.knownCount,'5000');
+  assert.equal(findSource(atCap.json(),'INVENTORY').recordedMinor,'500500');
+  console.log('GL04E 5000-product synthetic PG18 aggregate ms='+Math.round(performance.now()-capStart));
+  // More than the new explicit safety cap never emits a partial subtotal.
+  await isolated.query(`INSERT INTO catalog_products(id,shop_id,created_at,track_stock,stock_on_hand)
+    VALUES(gen_random_uuid(),$1,'2020-03-31T12:00:00Z',true,1)`,[shopA]);
+  const oversized=await compare(shopA,'ownerA','4');
+  assert.equal(oversized.statusCode,200,oversized.body);
+  assert.equal(oversized.json().inventoryEvidence.scanState,'TOO_LARGE');
+  assert.equal(oversized.json().inventoryEvidence.totalCount,'5001');
+  assert.equal(oversized.json().inventoryEvidence.scannedCount,'0');
+  assert.equal(findSource(oversized.json(),'INVENTORY').recordedMinor,null);
+  // Return to the earlier synthetic one-product fixture for following AP checks.
+  await isolated.query('DELETE FROM cogs_stock_events WHERE stock_movement_id=$1',[movement]);
+  await isolated.query('DELETE FROM stock_movements WHERE id=$1',[movement]);
+  await isolated.query('DELETE FROM cogs_opening_evidence WHERE shop_id=$1',[shopA]);
+  await isolated.query('DELETE FROM catalog_products WHERE shop_id=$1 AND id<>$2',[shopA,product]);
+  await isolated.query(`INSERT INTO cogs_opening_evidence VALUES($1,$2,$3,'2020-03-31T13:00:00Z',1,1200)`,
+    [randomUUID(),shopA,product]);
+  // Dense page: 3 x 2001 movements exceed both per-product and page row
+  // budgets. Adaptive split must never turn a truncated history into money.
+  const dense=(await isolated.query<{id:string}>(`INSERT INTO catalog_products(id,shop_id,created_at,track_stock,stock_on_hand)
+    SELECT gen_random_uuid(),$1,'2020-03-31T12:00:00Z'::timestamptz,true,1 FROM generate_series(1,3) RETURNING id`,[shopA])).rows.map(r=>r.id);
+  await isolated.query(`INSERT INTO stock_movements(id,shop_id,product_id,created_at,kind,before_pieces,after_pieces,delta_pieces)
+    SELECT gen_random_uuid(),$1,p,'2020-03-31T14:00:00Z'::timestamptz,'CORRECTION',0,1,1
+    FROM unnest($2::uuid[]) p CROSS JOIN generate_series(1,2001)`,[shopA,dense]);
+  const denseResult=await compare(shopA,'ownerA','4');
+  assert.equal(denseResult.statusCode,200,denseResult.body);
+  assert.equal(denseResult.json().inventoryEvidence.scannedCount,'4');
+  assert.equal(denseResult.json().inventoryEvidence.unknownCount,'3');
+  assert.equal(findSource(denseResult.json(),'INVENTORY').recordedMinor,null);
+  await isolated.query('DELETE FROM stock_movements WHERE shop_id=$1 AND product_id=ANY($2::uuid[])',[shopA,dense]);
+  await isolated.query('DELETE FROM catalog_products WHERE shop_id=$1 AND id=ANY($2::uuid[])',[shopA,dense]);
   // Missing original AP allocation and receipt without payable must NOT be treated as zero.
   await isolated.query('DELETE FROM purchase_supplier_return_allocations WHERE return_id=$1',[ret]);
   const missingAllocation=await compare(shopA,'ownerA','4');
