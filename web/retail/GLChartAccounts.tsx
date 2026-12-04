@@ -143,7 +143,7 @@ function GLChartAccountsForShop({shopId}:{shopId:string}){
           <p className="g17-note">একই Code পুনরায় ব্যবহার করা যাবে না। Code ও Category সেভের পর পরিবর্তন হয় না;
             পুরোনো edit থেকে নতুন revision হলে সেভ বন্ধ থাকবে।</p>
         </div>
-        {chartValid&&<GLOpeningDraft key={revision} accounts={accounts}/>}
+        {chartValid&&<GLOpeningDraft key={revision} accounts={accounts} shopId={shopId}/>}
       </>}
     </details>
   </section>;

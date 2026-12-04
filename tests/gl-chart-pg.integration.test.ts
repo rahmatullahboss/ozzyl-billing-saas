@@ -58,12 +58,14 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       PRIMARY KEY(shop_id,user_id));
     GRANT SELECT ON users,sessions,shops,memberships TO ozzyl_app;
   `);
-  assert.equal(MIGRATION_FILES.at(-2),'252_gl_owner_chart_config_only.sql');
-  assert.equal(MIGRATION_FILES.at(-1),'253_gl_fiscal_calendar_config_only.sql');
+  assert.equal(MIGRATION_FILES.at(-3),'252_gl_owner_chart_config_only.sql');
+  assert.equal(MIGRATION_FILES.at(-2),'253_gl_fiscal_calendar_config_only.sql');
+  assert.equal(MIGRATION_FILES.at(-1),'254_gl_opening_draft_persistence_only.sql');
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
     import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/254_gl_opening_draft_persistence_only.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -269,6 +271,55 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       'SELECT * FROM public.g17_fiscal_policy_get($1::uuid)',[shopB]),{code:'42501'});
   }finally{await sqlApp.query('ROLLBACK');}
 
+  // GL-04: persistent draft is nonposting, revision checked and shop isolated.
+  const opening=(shop:string,key:string,method:'GET'|'PUT'='GET',input?:unknown)=>
+    server!.inject({method,url:'/api/shops/'+shop+'/accounting/opening-draft',
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},
+      payload:input===undefined?undefined:input});
+  assert.equal((await opening(shopA,'anonymous')).statusCode,401);
+  assert.equal((await opening(shopA,'cashierA')).statusCode,403);
+  assert.equal((await opening(shopB,'ownerA')).statusCode,403);
+  assert.equal((await opening(shopA,'ownerA')).json().draft,null);
+  const reactivated=await request(shopA,'ownerA','POST',{...updated,active:true,expectedRevision:2});
+  assert.equal(reactivated.statusCode,200,reactivated.body);
+  const line={source:'CASH',accountId:id,accountRevision:'3',evidenceRef:'QA-CASH-001',amountMinor:'12345',side:'DEBIT'};
+  const proposal={openingDate:'2020-04-01',fiscalPolicyRevision:2,expectedRevision:0,lines:[line]};
+  const first=await opening(shopA,'ownerA','PUT',proposal);
+  assert.equal(first.statusCode,200,first.body);
+  assert.equal(first.json().draft.revision,'1');
+  assert.equal(first.json().canPostJournal,false);
+  assert.equal(first.json().evidenceVerified,false);
+  assert.equal(first.json().preflight.complete,false);
+  assert.equal(first.json().preflight.debitMinor,'12345');
+  assert.deepEqual((await opening(shopA,'ownerA')).json().draft.lines,[line]);
+  assert.equal((await opening(shopA,'ownerA','PUT',proposal)).json().draft.revision,'1');
+  assert.equal((await opening(shopB,'ownerB')).json().draft,null);
+  assert.equal((await opening(shopA,'ownerA','PUT',{...proposal,openingDate:'2020-04-02',expectedRevision:1})).statusCode,422);
+  assert.equal((await opening(shopA,'ownerA','PUT',{...proposal,openingDate:'2020-02-31',expectedRevision:1})).statusCode,422);
+  assert.equal((await opening(shopA,'ownerA','PUT',{...proposal,fiscalPolicyRevision:1,expectedRevision:1})).statusCode,409);
+  assert.equal((await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:1,lines:[line,line]})).statusCode,422);
+  assert.equal((await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:1,lines:[{...line,accountRevision:'2'}]})).statusCode,409);
+  assert.equal((await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:1,lines:[{...line,accountId:ownB.json().account.id,accountRevision:'1'}]})).statusCode,409);
+  assert.equal((await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:1,lines:[{...line,amountMinor:'9223372036854775808'}]})).statusCode,422);
+  const contenders=await Promise.all([
+    opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:1,lines:[{...line,amountMinor:'222'}]}),
+    opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:1,lines:[{...line,amountMinor:'333'}]})
+  ]);
+  assert.deepEqual(contenders.map(x=>x.statusCode).sort(),[200,409]);
+  assert.equal((await opening(shopA,'ownerA')).json().draft.revision,'2');
+  const directPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','public.gl_opening_drafts','SELECT') sel,
+    has_table_privilege('ozzyl_app','public.gl_opening_drafts','INSERT') ins,
+    has_table_privilege('ozzyl_app','public.gl_opening_drafts','UPDATE') upd,
+    has_table_privilege('ozzyl_app','public.gl_opening_drafts','DELETE') del
+    FROM pg_class WHERE oid='public.gl_opening_drafts'::regclass`);
+  assert.deepEqual(directPerm.rows[0],{relrowsecurity:true,relforcerowsecurity:true,sel:false,ins:false,upd:false,del:false});
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",['forged']);
+    await assert.rejects(sqlApp.query('SELECT * FROM public.g17_opening_draft_get($1::uuid)',[shopA]),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
     WHERE shop_id=$1 AND user_id=$2`,[shopA,ownerA]);
   assert.equal((await request(shopA,'ownerA')).statusCode,403);

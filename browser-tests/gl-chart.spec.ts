@@ -126,6 +126,56 @@ test('opening draft is exact, shop-local and never writes finance data',async({p
   await expect(page.getByLabel('CASH account 2',{exact:true})).not.toContainText('CASH-01');
   expect(writes).toBe(0);
 });
+test('persistent opening draft reloads only the selected shop; stale or unproven save never succeeds',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const cash='33333333-3333-4333-8333-333333333333';
+  const chart=[{id:cash,code:'CASH-01',name:'Cash',kind:'ASSET',active:true,revision:'1'}];
+  let saved:any=null, writes=0, conflict=false, noProof=false;
+  await page.route('**/api/**',async route=>{
+    const req=route.request(),url=req.url(),shop=url.includes(a)?a:b;
+    if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,accounts:shop===a?chart:[]}});
+    if(!url.endsWith('/accounting/opening-draft'))return route.fulfill({status:405});
+    const response=(draft:unknown)=>({mode:'OPENING_DRAFT_ONLY',draft,policy:{fiscalYearStartMonth:4,revision:'2'},
+      todayDhaka:'2026-12-04',fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false});
+    if(req.method()==='GET')return route.fulfill({json:response(shop===a?saved:null)});
+    expect(req.method()).toBe('PUT');expect(shop).toBe(a);writes++;
+    const input=req.postDataJSON();
+    expect(input.openingDate).toBe('2026-04-01');expect(input.fiscalPolicyRevision).toBe(2);
+    if(conflict)return route.fulfill({status:409});
+    if(noProof)return route.fulfill({json:response(null)});
+    expect(input.expectedRevision).toBe(0);
+    saved={openingDate:input.openingDate,fiscalPolicyRevision:'2',lines:input.lines,revision:'1',updatedAt:'2026-12-04'};
+    return route.fulfill({json:response(saved)});
+  });
+  const region=await mount(page);
+  await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  const draft=region.getByRole('region',{name:'Opening Balance draft preview'});
+  await expect(draft.getByLabel('Opening Date')).toHaveValue('2026-04-01');
+  await draft.getByLabel('CASH account 2',{exact:true}).selectOption(cash);
+  await draft.getByLabel('CASH amount 2',{exact:true}).fill('123.45');
+  await draft.getByLabel('CASH evidence 2',{exact:true}).fill('QA-CASH');
+  await draft.getByRole('button',{name:'খসড়া সেভ করুন',exact:true}).click();
+  await expect(draft.getByRole('status')).toContainText('খসড়া সেভ হয়েছে');
+  expect(saved.lines).toEqual([{source:'CASH',accountId:cash,accountRevision:'1',amountMinor:'12345',evidenceRef:'QA-CASH',side:'DEBIT'}]);
+  await draft.getByRole('button',{name:'খসড়া পরিষ্কার করুন'}).click();
+  await expect(draft.getByLabel('CASH amount 2',{exact:true})).toHaveValue('');
+  await draft.getByRole('button',{name:'সংরক্ষিত খসড়া লোড করুন'}).click();
+  await expect(draft.getByLabel('CASH amount 2',{exact:true})).toHaveValue('123.45');
+  await draft.getByLabel('CASH amount 2',{exact:true}).fill('200.00');
+  conflict=true;await draft.getByRole('button',{name:'খসড়া সেভ করুন',exact:true}).click();
+  await expect(draft.getByRole('status')).toContainText('revision পরিবর্তিত হয়েছে');
+  await expect(draft.getByRole('status')).not.toContainText('খসড়া সেভ হয়েছে');
+  conflict=false;noProof=true;await draft.getByRole('button',{name:'খসড়া সেভ করুন',exact:true}).click();
+  await expect(draft.getByRole('status')).toContainText('revision proof');
+  await expect(draft.getByRole('status')).not.toContainText('খসড়া সেভ হয়েছে');
+  expect(writes).toBe(3);
+  await page.evaluate(async id=>{const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');mountChart(id);},b);
+  await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
+  await page.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  await expect(page.getByLabel('CASH amount 2',{exact:true})).toHaveValue('');
+  await expect(page.getByRole('button',{name:'খসড়া সেভ করুন',exact:true})).toBeDisabled();
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
 test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let writes=0;

@@ -4,6 +4,7 @@ import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,cookieName} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
+import {checkOpeningDraft,openingSourceKinds, type OpeningDraftLine, type OpeningAccount} from '../../shared/gl-opening-draft.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
  * mandatory cryptographic Owner proof and revocation check a second time. */
@@ -20,6 +21,22 @@ const fiscalBody=z.strictObject({
   fiscalYearStartMonth:z.number().int().min(1).max(12),
   expectedRevision:z.number().int().safe().min(0).max(9007199254740990)
 });
+const openingLine=z.strictObject({
+  source:z.enum(Object.keys(openingSourceKinds) as [keyof typeof openingSourceKinds,...(keyof typeof openingSourceKinds)[]]),
+  accountId:uuid,accountRevision:z.string().regex(/^[1-9][0-9]{0,15}$/),
+  evidenceRef:z.string().min(1).max(160).refine(v=>v.trim()===v&&!/[\u0000-\u001f\u007f]/.test(v)),
+  amountMinor:z.string().regex(/^(0|[1-9][0-9]{0,18})$/),side:z.enum(['DEBIT','CREDIT'])
+});
+const openingBody=z.strictObject({
+  openingDate:z.string().regex(/^\d{4}-\d{2}-\d{2}$/),
+  fiscalPolicyRevision:z.number().int().safe().min(1),
+  expectedRevision:z.number().int().safe().min(0).max(9007199254740990),
+  lines:z.array(openingLine).min(1).max(1000)
+});
+type OpeningRow={openingDate:string;fiscalPolicyRevision:string;lines:OpeningDraftLine[];revision:string;updatedAt:string};
+const openingSelected=`to_char(opening_date,'YYYY-MM-DD') AS "openingDate",
+  fiscal_policy_revision::text AS "fiscalPolicyRevision",lines,
+  revision::text AS revision,updated_at AS "updatedAt"`;
 type FiscalRow={
   fiscalYearStartMonth:number;timezone:'Asia/Dhaka';
   cadence:'MONTHLY';revision:string;
@@ -57,11 +74,54 @@ function errorMapping(error:unknown):never{
   if(code==='42501')throw new HttpError(403,'G17_OWNER_REVOKED','মালিকের সেশন/অনুমতি পরিবর্তিত হয়েছে');
   if(code==='23505')throw new HttpError(409,'G17_DUPLICATE_ACCOUNT','অন্য account-এর code/identity আগে থেকেই আছে');
   if(code==='40001')throw new HttpError(409,'G17_STALE_REVISION','অন্য পরিবর্তন আগে হয়েছে; তালিকা refresh করুন');
-  if(code==='23514'||code==='22001'||code==='22003')
+  if(code==='23514'||code==='22001'||code==='22003'||code==='22007'||code==='22008')
     throw new HttpError(422,'G17_INVALID_ACCOUNT','Account-এর তথ্য অনুমোদিত সীমার বাইরে');
   throw error;
 }
+async function openingReply(tx:PoolClient,shopId:string,draft:OpeningRow|null){
+  const fiscal=await tx.query<FiscalRow>(`SELECT fiscal_year_start_month AS "fiscalYearStartMonth",
+    timezone_name AS timezone,period_cadence AS cadence,revision::text AS revision
+    FROM public.g17_fiscal_policy_get($1::uuid)`,[shopId]);
+  const date=await tx.query<{todayDhaka:string}>(`SELECT to_char(
+    now() AT TIME ZONE 'Asia/Dhaka','YYYY-MM-DD') AS "todayDhaka"`);
+  const chart=await tx.query<OpeningAccount>(`SELECT ${selected}
+    FROM public.g17_chart_accounts_list($1::uuid)`,[shopId]);
+  const policy=fiscal.rows[0]??null;
+  return {mode:'OPENING_DRAFT_ONLY' as const,draft,policy,todayDhaka:date.rows[0].todayDhaka,
+    preflight:draft?checkOpeningDraft(chart.rows,draft.lines):null,
+    fiscalStale:!!draft&&draft.fiscalPolicyRevision!==policy?.revision,
+    evidenceVerified:false as const,canImportOpeningBalances:false as const,canPostJournal:false as const};
+}
 export function registerGlChartRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/accounting/opening-draft',
+    {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);
+    await assertOwner(request,shopId);
+    try{
+      return await authTransaction(request,shopId,async tx=>{
+        const rows=await tx.query<OpeningRow>(`SELECT ${openingSelected}
+          FROM public.g17_opening_draft_get($1::uuid)`,[shopId]);
+        return openingReply(tx,shopId,rows.rows[0]??null);
+      },true);
+    }catch(error){return errorMapping(error);}
+  });
+  app.put('/api/shops/:shopId/accounting/opening-draft',
+    {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);
+    await assertOwner(request,shopId);
+    const input=openingBody.parse(request.body);
+    try{
+      return await authTransaction(request,shopId,async tx=>{
+        const rows=await tx.query<OpeningRow>(`SELECT ${openingSelected}
+          FROM public.g17_opening_draft_put($1::uuid,$2::date,$3::bigint,$4::jsonb,$5::bigint)`,
+          [shopId,input.openingDate,input.fiscalPolicyRevision,JSON.stringify(input.lines),input.expectedRevision]);
+        if(rows.rowCount!==1)throw Error('G17_OPENING_DRAFT_INCONSISTENT');
+        return openingReply(tx,shopId,rows.rows[0]);
+      });
+    }catch(error){return errorMapping(error);}
+  });
   app.get('/api/shops/:shopId/accounting/chart',
     {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
     reply.header('Cache-Control','private, no-store');

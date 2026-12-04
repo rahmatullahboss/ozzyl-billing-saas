@@ -12,7 +12,7 @@ Latest documented Web runtime `f751f7aa851650cd542afb49ad24069f22fb4598` (Openin
 
 | Order | ID | Status | Owner | Next exact action |
 |---|---|---|---|---|
-| 1 | GL-04 | NEXT | A00 / accounting contributor | Reuse existing transient Opening Draft; persist shop-authorized draft, revision CAS, fiscal cutoff and independently reconciled evidence; no journal post. Declare task branch and file scope before edit. |
+| 1 | GL-04 | PARTIAL / VERIFIED_LOCAL | A00 / accounting contributor | Branch `task/gl04-opening-draft-persistence-20261204`, base `a42dc4d9`; persistent nonposting draft, revision CAS, fiscal/account validation and UI tested. Merge/deploy verified slice; next independent source evidence reconciliation and audited review. [Evidence](POS-GL04-PERSISTENT-OPENING-DRAFT-20261204-BN.md). |
 | 2 | OPS-07 | PARTIAL | A00 | Reconcile retained worktrees with clean/active/evidence safety checks; inspect scheduled restore roles and A00 evidence-only branch versus current Main; reconcile old issues/PRs, no duplicate implementation. |
 | 3 | OPS-04 | PARTIAL | A00 / QA | Actual merchant connected acceptance and uncovered branch/serial/expiry workflows; reuse existing tests. Owner may verify after deploy. |
 | 4 | OPS-05/06 | PARTIAL | A00 / operator | Physical scanner/printer and actual Android install; standard signed APK/AAB if publication intended. |
@@ -35,7 +35,7 @@ No new task branch claimed by this docs-only change. Active branch means unmerge
 | GL-01 | DONE (read-only slice) | G16 readiness 11 source kinds; source 25f5716 live, 6/6 unit and 2/2 browser. [Readiness](POS-V11-08-GL-SOURCE-READINESS-20261204-BN.md). | Historical unknowns continue into GL-04/05; not an audited GL. |
 | GL-02 | DONE (configuration only) | COA GL252 (9df61ec), fiscal calendar GL253 (614c287); migration receipts 239/239; [chart](POS-V11-09-GL-OWNER-CHART-20261204-BN.md), [calendar](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md). | Actual periods/posting tracked under GL-05/07. |
 | GL-03 | DONE (nonposting preflight) | Evidence checklist 6290e06 and mapping draft f751f7aa live, targeted 16/16 and Chromium 3/3, Android QA v22. [Evidence](POS-V11-11-OPENING-BALANCE-EVIDENCE-20261204-BN.md), [draft](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md). | Persistent evidence and real opening posting tracked under GL-04/05. |
-| GL-04 | NEXT | Existing transient account mapping and exact preflight available. | Persist authorized draft, CAS, evidence reconciliation, fiscal opening date. |
+| GL-04 | PARTIAL / VERIFIED_LOCAL | Persistent per-shop nonposting draft, GL254 Owner-only SQL + API, fiscal/account revision proof, 22/22 targeted tests, 4/4 Chromium, TypeScript PASS. [GL-04 evidence](POS-GL04-PERSISTENT-OPENING-DRAFT-20261204-BN.md). | Release tested persistence slice; independent source evidence reconciliation and audited review remain open. |
 | GL-05 | NEXT AFTER GL-04 | Canonical operational writers and exact-money contracts exist. | Balanced journal, account-event mappings, exactly-once posting and immutable reversal, actual opening admission. |
 | GL-06 | BLOCKED BY GL-05 | Operational finance reports exist. | Ledger, TB, P&L, Balance Sheet, accounting reconciliation. |
 | GL-07 | BLOCKED BY GL-05/06 | Fiscal calendar config live. | Actual period open/close, controlled adjustments/reversal and audit. |

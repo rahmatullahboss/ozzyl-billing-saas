@@ -1,4 +1,5 @@
-import React,{useState} from 'react';
+import React,{useEffect,useState} from 'react';
+import {fiscalPeriodPreview} from '../../shared/gl-fiscal-calendar-preview.js';
 import {checkOpeningDraft,openingAccountCandidates,openingSourceKinds,openingSources,parseOpeningTaka,
   type OpeningAccount,type OpeningDraftLine,type OpeningSource} from '../../shared/gl-opening-draft.js';
 import {formatVerifiedMinorBangla} from '../../shared/gl-opening-evidence.js';
@@ -13,21 +14,116 @@ function blank(source:OpeningSource,key:number):Row{
   return {key,source,accountId:'',accountRevision:'',evidenceRef:'',amountMinor:'',
     taka:'',side:openingSourceKinds[source]==='ASSET'?'DEBIT':'CREDIT'};
 }
-export function GLOpeningDraft({accounts}:{accounts:OpeningAccount[]}){
+type SavedDraft={openingDate:string;fiscalPolicyRevision:string;lines:OpeningDraftLine[];revision:string;updatedAt:string};
+type Policy={fiscalYearStartMonth:number;revision:string};
+type DraftReply={mode:'OPENING_DRAFT_ONLY';draft:SavedDraft|null;policy:Policy|null;
+  todayDhaka:string;fiscalStale:boolean;evidenceVerified:false;canImportOpeningBalances:false;canPostJournal:false};
+function fromMinor(minor:string):string{
+  if(!/^(0|[1-9]\d{0,18})$/.test(minor))return '';
+  const n=BigInt(minor);return String(n/100n)+'.'+String(n%100n).padStart(2,'0');
+}
+function restoreRows(lines:OpeningDraftLine[]):Row[]{
+  const rows:Row[]=[];
+  for(const source of openingSources){
+    const found=lines.filter(l=>l.source===source);
+    if(found.length===0)rows.push(blank(source,rows.length));
+    else for(const line of found)rows.push({...line,key:rows.length,taka:fromMinor(line.amountMinor)});
+  }
+  return rows;
+}
+function sameLines(a:OpeningDraftLine[],b:OpeningDraftLine[]):boolean{
+  return a.length===b.length&&a.every((x,i)=>{
+    const y=b[i];return x.source===y.source&&x.accountId===y.accountId&&
+      x.accountRevision===y.accountRevision&&x.evidenceRef===y.evidenceRef&&
+      x.amountMinor===y.amountMinor&&x.side===y.side;
+  });
+}
+async function draftRequest(shopId:string,method:'GET'|'PUT',body?:unknown,signal?:AbortSignal):Promise<DraftReply>{
+  const res=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/opening-draft',{
+    method,credentials:'same-origin',signal,
+    headers:{'content-type':'application/json','x-ozzyl-client':'1'},
+    body:body===undefined?undefined:JSON.stringify(body)
+  });
+  if(!res.ok)throw Error(res.status===409?'খসড়া, Account বা Fiscal revision পরিবর্তিত হয়েছে। সংরক্ষিত খসড়া আবার লোড করুন।':
+    res.status===422?'অঙ্ক, Account, প্রমাণের রেফারেন্স এবং Fiscal তারিখ যাচাই করুন।':
+      'খসড়া লোড বা সেভ করা যায়নি (HTTP '+res.status+')');
+  const result=await res.json() as DraftReply;
+  if(result.mode!=='OPENING_DRAFT_ONLY'||result.evidenceVerified!==false||
+    result.canImportOpeningBalances!==false||result.canPostJournal!==false||
+    (result.draft!==null&&(!result.draft||!Array.isArray(result.draft.lines)||!/^\d+$/.test(result.draft.revision))))
+    throw Error('খসড়ার server proof পাওয়া যায়নি।');
+  return result;
+}
+export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shopId:string}){
   const [rows,setRows]=useState(()=>openingSources.map((source,i)=>blank(source,i)));
   const [nextKey,setNextKey]=useState(openingSources.length);
+  const [saved,setSaved]=useState<DraftReply|null>(null);
+  const [date,setDate]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [message,setMessage]=useState('');
+  const [reload,setReload]=useState(0);
+  useEffect(()=>{
+    const ctrl=new AbortController();
+    setSaved(null);setBusy(true);setMessage('');
+    void draftRequest(shopId,'GET',undefined,ctrl.signal).then(result=>{
+      if(ctrl.signal.aborted)return;
+      setSaved(result);
+      if(result.draft){
+        const restored=restoreRows(result.draft.lines);
+        setRows(restored);setNextKey(restored.length);setDate(result.draft.openingDate);
+        if(result.fiscalStale)setMessage('Fiscal policy পরিবর্তিত হয়েছে; বর্তমান বছরের শুরু তারিখ যাচাই করুন।');
+      }else{
+        setRows(openingSources.map((s,i)=>blank(s,i)));setNextKey(openingSources.length);
+        setDate(result.policy?fiscalPeriodPreview(result.todayDhaka,result.policy.fiscalYearStartMonth).fiscalYearStart:'');
+      }
+    }).catch(e=>{if(!ctrl.signal.aborted)setMessage((e as Error).message);})
+      .finally(()=>{if(!ctrl.signal.aborted)setBusy(false);});
+    return()=>ctrl.abort();
+  },[shopId,reload]);
   function update(key:number,patch:Partial<Row>){
     setRows(old=>old.map(r=>r.key===key?{...r,...patch}:r));
   }
   const check=checkOpeningDraft(accounts,rows.map(r=>({...r,amountMinor:parseOpeningTaka(r.taka)??''})));
-  function clear(){setRows(openingSources.map((s,i)=>blank(s,i)));setNextKey(openingSources.length);}
+  const proposed:OpeningDraftLine[]=rows.filter(r=>r.accountId||r.taka||r.evidenceRef).map(r=>({
+    source:r.source,accountId:r.accountId,accountRevision:r.accountRevision,evidenceRef:r.evidenceRef,
+    amountMinor:parseOpeningTaka(r.taka)??'',side:r.side
+  }));
+  const proposalCheck=checkOpeningDraft(accounts,proposed);
+  const validLines=proposed.length>0&&!proposalCheck.blockers.some(b=>
+    !b.startsWith('MISSING_SOURCE:')&&b!=='UNBALANCED_OR_UNKNOWN');
+  let validDate=false;
+  if(saved?.policy){
+    try{validDate=date<=saved.todayDhaka&&fiscalPeriodPreview(date,saved.policy.fiscalYearStartMonth).fiscalYearStart===date;}
+    catch{/* invalid or missing date */}
+  }
+  async function save(){
+    if(busy||!saved?.policy||!validDate||!validLines)return;
+    setBusy(true);setMessage('');
+    const expected=Number(saved.draft?.revision??'0');
+    const fiscal=Number(saved.policy.revision);
+    try{
+      const result=await draftRequest(shopId,'PUT',{openingDate:date,fiscalPolicyRevision:fiscal,
+        expectedRevision:expected,lines:proposed});
+      if(!result.draft||result.draft.revision!==String(expected+1)||
+        result.draft.openingDate!==date||result.draft.fiscalPolicyRevision!==String(fiscal)||
+        !sameLines(result.draft.lines,proposed))throw Error('খসড়ার সঠিক revision proof পাওয়া যায়নি। আবার লোড করুন।');
+      setSaved(result);setMessage('খসড়া সেভ হয়েছে। প্রমাণ যাচাই হয়নি; কোনো Journal বা Opening Balance পোস্ট হয়নি।');
+    }catch(e){setMessage((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  function clear(){setRows(openingSources.map((s,i)=>blank(s,i)));setNextKey(openingSources.length);
+    setMessage('শুধু বর্তমান এন্ট্রি পরিষ্কার হয়েছে; সংরক্ষিত খসড়া মুছে যায়নি।');}
   return <section className="g17-opening-draft" aria-label="Opening Balance draft preview">
     <details>
       <summary>Opening Balance — Account Mapping ও খসড়া</summary>
       <p className="g17-note">সক্রিয় Account বেছে নিয়ে অঙ্ক ও প্রমাণের রেফারেন্স মিলিয়ে দেখুন।
-        এটি শুধু এই পেজের অস্থায়ী খসড়া; কোনো তথ্য সেভ, আপলোড বা পোস্ট হয় না।
-        Refresh বা দোকান পরিবর্তনে খসড়া মুছে যাবে। ব্যক্তিগত তথ্য নয়, শুধু প্রমাণের রেফারেন্স দিন।</p>
-      {openingSources.map(source=><fieldset key={source}>
+        বৈধ লাইনগুলো দোকানভিত্তিক খসড়া হিসেবে সেভ করুন; অসম্পূর্ণ গ্রুপ পরেও পূরণ করা যাবে।
+        ব্যক্তিগত তথ্য নয়, শুধু প্রমাণের রেফারেন্স দিন। কোনো তথ্য Ledger-এ পোস্ট হয় না।</p>
+      {saved?.policy?<label>Opening Date (Fiscal বছরের প্রথম দিন)
+        <input type="date" aria-label="Opening Date" value={date} max={saved.todayDhaka}
+          disabled={busy} onChange={e=>setDate(e.target.value)}/></label>:
+        <p className="g17-note">খসড়া সেভের জন্য Fiscal Calendar সেটআপ ও সার্ভার সংযোগ প্রয়োজন।</p>}
+      {openingSources.map(source=><fieldset key={source} disabled={busy}>
         <legend>{labels[source]}</legend>
         {rows.filter(row=>row.source===source).map(row=>{
           const candidates=openingAccountCandidates(accounts,source);
@@ -56,8 +152,16 @@ export function GLOpeningDraft({accounts}:{accounts:OpeningAccount[]}){
         <p>Debit: {formatVerifiedMinorBangla(check.debitMinor)??'অজানা'} · Credit: {formatVerifiedMinorBangla(check.creditMinor)??'অজানা'}</p>
         <p>{check.balanced?'অঙ্ক সমান':'অঙ্ক অসমান অথবা অসম্পূর্ণ'} · {check.complete?'খসড়ার গঠন সম্পূর্ণ; প্রমাণ যাচাই হয়নি':'খসড়া অসম্পূর্ণ'}</p>
         <p>Opening Balance Import: OFF · Journal Posting: OFF</p>
+        {saved?.draft&&<p>সংরক্ষিত revision: {saved.draft.revision}</p>}
+        {message&&<p>{message}</p>}
       </div>
-      <button type="button" className="secondary" onClick={clear}>খসড়া পরিষ্কার করুন</button>
+      <div className="g17-actions">
+        <button type="button" disabled={busy||!saved?.policy||!validDate||!validLines} onClick={()=>void save()}>
+          {busy?'লোড/সেভ হচ্ছে…':'খসড়া সেভ করুন'}
+        </button>
+        <button type="button" className="secondary" disabled={busy} onClick={()=>setReload(x=>x+1)}>সংরক্ষিত খসড়া লোড করুন</button>
+        <button type="button" className="secondary" disabled={busy} onClick={clear}>খসড়া পরিষ্কার করুন</button>
+      </div>
     </details>
   </section>;
 }
