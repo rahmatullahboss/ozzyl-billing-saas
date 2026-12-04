@@ -83,6 +83,49 @@ test('Owner account setup creates/edits only code/name/class/status; no finance 
   await expect(page.getByRole('table',{name:'Owner chart account list'}))
     .not.toContainText('Cash in drawer');
 });
+test('opening draft is exact, shop-local and never writes finance data',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  let writes=0;
+  const chart=[
+    {id:'asset',code:'CASH-01',name:'Cash',kind:'ASSET',active:true,revision:'1'},
+    {id:'liab',code:'AP-01',name:'Liability',kind:'LIABILITY',active:true,revision:'1'},
+    {id:'equity',code:'CAP-01',name:'Capital',kind:'EQUITY',active:true,revision:'1'},
+    {id:'inactive',code:'OLD-01',name:'Inactive',kind:'ASSET',active:false,revision:'1'}
+  ];
+  await page.route('**/api/**',async route=>{
+    if(route.request().method()!=='GET'){writes++;return route.fulfill({status:405});}
+    return route.fulfill({status:200,json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,
+      accounts:route.request().url().includes(a)?chart:[]}});
+  });
+  const region=await mount(page);
+  await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  const draft=region.getByRole('region',{name:'Opening Balance draft preview'});
+  const sources=['RECEIVABLE_POS','RECEIVABLE_LEGACY','CASH','BANK','MOBILE','INVENTORY',
+    'SUPPLIER_PAYABLE','TAX_LIABILITY','OTHER_LIABILITY','EQUITY'];
+  for(let i=0;i<sources.length;i++){
+    const source=sources[i];
+    const select=draft.getByLabel(source+' account '+i,{exact:true});
+    await expect(select).not.toContainText('Inactive');
+    await select.selectOption(i<6?'asset':i<9?'liab':'equity');
+    await draft.getByLabel(source+' amount '+i,{exact:true}).fill(i===2||i===9?'123.45':'0');
+    await draft.getByLabel(source+' evidence '+i,{exact:true}).fill('ref-'+source);
+  }
+  await expect(draft.getByRole('status')).toContainText('খসড়ার গঠন সম্পূর্ণ; প্রমাণ যাচাই হয়নি');
+  await expect(draft.getByRole('status')).toContainText('৳১২৩.৪৫');
+  await draft.getByLabel('EQUITY amount 9',{exact:true}).fill('123.44');
+  await expect(draft.getByRole('status')).toContainText('অঙ্ক অসমান অথবা অসম্পূর্ণ');
+  await expect(draft.getByRole('status')).toContainText('Journal Posting: OFF');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  await page.evaluate(async id=>{
+    const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');mountChart(id);
+  },b);
+  await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
+  await page.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  await expect(page.getByLabel('CASH account 2',{exact:true})).toHaveValue('');
+  await expect(page.getByLabel('CASH amount 2',{exact:true})).toHaveValue('');
+  await expect(page.getByLabel('CASH account 2',{exact:true})).not.toContainText('CASH-01');
+  expect(writes).toBe(0);
+});
 test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let writes=0;

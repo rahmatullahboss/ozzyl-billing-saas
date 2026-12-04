@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import './gl-chart-accounts.css';
+import {GLOpeningDraft} from './GLOpeningDraft.js';
 
 /** G17 Owner-only chart configuration; never a financial ledger. */
 type Kind='ASSET'|'LIABILITY'|'EQUITY'|'REVENUE'|'EXPENSE';
@@ -30,9 +31,13 @@ async function request<T>(shopId:string,method:'GET'|'POST',body?:unknown):Promi
   return response.json() as Promise<T>;
 }
 export function GLChartAccounts({shopId}:{shopId:string}){
+  return <GLChartAccountsForShop key={shopId} shopId={shopId}/>;
+}
+function GLChartAccountsForShop({shopId}:{shopId:string}){
   const [accounts,setAccounts]=useState<Account[]>([]);
   const [revision,setRevision]=useState(0);
   const [loaded,setLoaded]=useState(false);
+  const [chartValid,setChartValid]=useState(false);
   const [busy,setBusy]=useState(false);
   const [error,setError]=useState('');
   const [message,setMessage]=useState('');
@@ -40,13 +45,13 @@ export function GLChartAccounts({shopId}:{shopId:string}){
   const [editing,setEditing]=useState<Account|null>(null);
   useEffect(()=>{
     let active=true;
-    setLoaded(false);setError('');
+    setLoaded(false);setChartValid(false);setAccounts([]);setError('');
     void request<ChartReply>(shopId,'GET').then(result=>{
       if(!active)return;
       if(result.mode!=='CHART_CONFIG_ONLY'||result.noBalance!==true||
         result.noJournalPosting!==true)throw Error('G17_UNSAFE_CHART_RESPONSE');
       setAccounts(result.accounts);
-      setLoaded(true);
+      setChartValid(true);setLoaded(true);
     }).catch(()=>{
       if(active){setError('Chart configuration লোড হয়নি; অনুমতি ও database schema যাচাই করুন।');setLoaded(true);}
     });
@@ -138,6 +143,7 @@ export function GLChartAccounts({shopId}:{shopId:string}){
           <p className="g17-note">একই Code পুনরায় ব্যবহার করা যাবে না। Code ও Category সেভের পর পরিবর্তন হয় না;
             পুরোনো edit থেকে নতুন revision হলে সেভ বন্ধ থাকবে।</p>
         </div>
+        {chartValid&&<GLOpeningDraft key={revision} accounts={accounts}/>}
       </>}
     </details>
   </section>;
