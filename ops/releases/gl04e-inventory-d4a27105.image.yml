@@ -1,0 +1,4 @@
+# GL-04E scalable opening inventory reconciliation; application image only.
+services:
+  app:
+    image: ozzyl-billing:gl04e-inventory-d4a27105-20261204
