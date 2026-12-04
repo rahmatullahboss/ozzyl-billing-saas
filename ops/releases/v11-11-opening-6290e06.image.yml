@@ -1,0 +1,5 @@
+# V11-11 Opening Balance Evidence, read-only Owner UI, app image only.
+# No data, schema, financial writer, flags, Postgres or volume change.
+services:
+  app:
+    image: ozzyl-billing:v11-11-opening-6290e06-20261204
