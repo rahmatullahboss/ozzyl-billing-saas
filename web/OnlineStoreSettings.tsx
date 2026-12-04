@@ -2,7 +2,7 @@ import React,{useCallback,useEffect,useState} from 'react';
 import {Store,ExternalLink,Copy,PackageCheck,Package,RefreshCw,CheckCircle2,XCircle,Globe,AlertCircle} from 'lucide-react';
 import './online-store-settings.css';
 import {StorefrontIntegrations} from './StorefrontIntegrations.js';
-type Settings={slug:string;enabled:boolean;tagline:string};
+type Settings={slug:string;enabled:boolean;tagline:string;autoPublish:boolean};
 type Product={id:string;name:string;sku:string;active:boolean;unitCode:string;published:boolean;availablePieces:number|null};
 type Request={id:string;customerName:string;customerPhone:string;customerAddress:string|null;note:string|null;items:Array<{productId:string;name:string;quantity:number;unitPriceMinor:number}>;totalMinor:number;status:'REQUESTED'|'ACCEPTED'|'REJECTED';invoiceId:string|null;createdAt:string};
 const money=(p:number)=>'৳'+(p/100).toLocaleString('bn-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -53,7 +53,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
     setBusy('settings');setError('');setNotice('');
     try{
       const r=await api<Omit<Settings,'slug'>>('/shops/'+shopId+'/storefront/settings',{
-        method:'PUT',body:JSON.stringify({enabled:settings.enabled,tagline:settings.tagline})
+        method:'PUT',body:JSON.stringify({enabled:settings.enabled,tagline:settings.tagline,autoPublish:settings.autoPublish})
       });
       setSettings({...settings,...r});setNotice('স্টোর সেটিংস সংরক্ষিত হয়েছে');
     }catch(e){setError((e as Error).message);}
@@ -68,6 +68,19 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       });
       setProducts(list=>list.map(x=>x.id===product.id?{...x,published:r.published}:x));
       setPublishedCount(n=>n+(r.published?1:-1));
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(null);}
+  }
+  async function publishAll(){
+    if(busy||loading)return;
+    if(!window.confirm('এই দোকানের সব সক্রিয় পিসভিত্তিক পণ্য অনলাইনে প্রকাশ করবেন?'))return;
+    setBusy('publish-all');setError('');setNotice('');
+    try{
+      const result=await api<{publishedCount:number}>('/shops/'+shopId+'/storefront/products/publish-all',{
+        method:'POST',body:JSON.stringify({})
+      });
+      await load();
+      setNotice(result.publishedCount+'টি নতুন পণ্য অনলাইনে প্রকাশিত হয়েছে');
     }catch(e){setError((e as Error).message);}
     finally{setBusy(null);}
   }
@@ -124,6 +137,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
         <article className="oz-admin-online-card">
           <h3><Store size={20}/> স্টোর চালু করুন</h3>
           <div className="oz-admin-online-switch"><div><strong>Public Storefront</strong><span>ডিফল্টে বন্ধ; কেবল আপনার প্রকাশিত পণ্য দেখা যাবে</span></div><label><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings(s=>s?{...s,enabled:e.target.checked}:s)}/><span>{settings.enabled?'চালু':'বন্ধ'}</span></label></div>
+          <div className="oz-admin-online-switch"><div><strong>Auto Publish</strong><span>স্টোর চালু থাকলে নতুন যোগ্য পণ্য স্বয়ংক্রিয়ভাবে প্রকাশ; পুরোনো পণ্যের সিদ্ধান্ত অপরিবর্তিত</span></div><label><input type="checkbox" checked={settings.autoPublish} onChange={e=>setSettings(s=>s?{...s,autoPublish:e.target.checked}:s)}/><span>{settings.autoPublish?'চালু':'বন্ধ'}</span></label></div>
           <label className="oz-admin-online-field">স্টোরের সংক্ষিপ্ত পরিচিতি<textarea rows={2} maxLength={220} value={settings.tagline} onChange={e=>setSettings(s=>s?{...s,tagline:e.target.value}:s)} placeholder="আপনার দোকানের বিশেষত্ব লিখুন"/></label>
           <button type="button" className="oz-admin-online-primary" onClick={()=>void save()} disabled={Boolean(busy)}>{busy==='settings'?'সেভ হচ্ছে...':'সেটিংস সংরক্ষণ'}</button>
         </article>
@@ -141,7 +155,11 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       </div>
       {tab==='products'&&<article className="oz-admin-online-card">
         <div className="oz-admin-online-listhead"><div><h3>Online Product Publishing</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><form onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}} className="oz-admin-online-find"><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit">খুঁজুন</button></form></div>
-        <div className="oz-admin-online-products">{filtered.map(p=><div className="oz-admin-online-product" key={p.id}><div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small></div><label><input type="checkbox" checked={p.published} disabled={Boolean(busy)||!p.active||p.unitCode!=='PCS'} onChange={()=>void publish(p)}/><span>{p.published?'অনলাইনে আছে':'অপ্রকাশিত'}</span></label></div>)}
+        <div className="oz-admin-online-actions">
+          <button type="button" className="oz-admin-online-primary" disabled={Boolean(busy)||loading} onClick={()=>void publishAll()}><PackageCheck size={16}/>{busy==='publish-all'?'প্রকাশ হচ্ছে...':'সব যোগ্য পণ্য প্রকাশ করুন'}</button>
+        </div>
+        {totalCount>0&&publishedCount===0&&<p className="oz-admin-online-help" role="status">ক্যাটালগে পণ্য আছে, কিন্তু কোনো পণ্য অনলাইনে প্রকাশিত হয়নি। নিচের তালিকা থেকে নির্বাচন করুন অথবা সব যোগ্য পণ্য প্রকাশ করুন।</p>}
+        <div className="oz-admin-online-products">{filtered.map(p=><div className="oz-admin-online-product" key={p.id}><div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small></div><label><input type="checkbox" checked={p.published} disabled={Boolean(busy)||(!p.published&&(!p.active||p.unitCode!=='PCS'))} onChange={()=>void publish(p)}/><span>{p.published?'অনলাইনে আছে':'অপ্রকাশিত'}</span></label></div>)}
           {filtered.length===0&&<p>এখানে কোনো পণ্য পাওয়া যায়নি।</p>}</div>
         <div className="oz-admin-online-pages"><button type="button" disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>আগের পৃষ্ঠা</button><span>পৃষ্ঠা {page}</span><button type="button" disabled={!hasMore||loading} onClick={()=>setPage(p=>p+1)}>পরের পৃষ্ঠা</button></div>
         <p className="oz-admin-online-help">শুধু সক্রিয় PCS পণ্য প্রথম সংস্করণে অনলাইনে প্রকাশ করা যাবে। পণ্যের দাম, নাম ও স্টক POS Catalog থেকেই নিয়ন্ত্রিত হবে।</p>

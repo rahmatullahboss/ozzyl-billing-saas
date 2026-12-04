@@ -37,7 +37,7 @@ export const templateOptions:{value:ReceiptTemplate;label:string;detail:string;c
   {value:'blue',label:'Corporate Blue',detail:'ইন্টারন্যাশনাল ব্যবসায়িক ডিজাইন',color:true},
   {value:'emerald',label:'Emerald Signature',detail:'সফট সবুজ, আধুনিক ব্র্যান্ডিং',color:true}
 ];
-export type ShopProduct={id:string;name:string;sku:string;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode;sellingUnits?:import('./commerce/selling-unit-presentation.js').SellingUnitView[];wholesaleAuthorized?:boolean};
+export type ShopProduct={id:string;name:string;sku:string;storefrontPublished?:boolean;unitPriceMinor:number;costPriceMinor?:number|null;categoryId?:string|null;active:boolean;trackStock:boolean;stockOnHand:number;reservedPieces?:number;availablePieces?:number;barcodeCode:string;manufacturerBarcodes?:string[];imageUrl?:string;unitCode?:UnitCode;sellingUnits?:import('./commerce/selling-unit-presentation.js').SellingUnitView[];wholesaleAuthorized?:boolean};
 type CatalogCategory={id:string;name:string;archivedAt:string|null};
 export type ShopBranding={
   name:string;address:string;phone:string;footer:string;
@@ -78,6 +78,8 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [editing,setEditing]=useState<string|null>(null);
   const [trackStock,setTrackStock]=useState(false),[initialStock,setInitialStock]=useState('0');
   const [unitCode,setUnitCode]=useState<UnitCode>('PCS');
+  const [autoPublishDefault,setAutoPublishDefault]=useState<boolean|null>(null);
+  const [publicationChoice,setPublicationChoice]=useState<boolean|undefined>(undefined);
   const [confirmStockResume,setConfirmStockResume]=useState(false);
   const [selected,setSelected]=useState<string[]>([]),[printSelection,setPrintSelection]=useState<ShopProduct[]>([]);
   const [adjusting,setAdjusting]=useState<ShopProduct|null>(null);
@@ -141,8 +143,9 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     void storeFetch<{categories:CatalogCategory[]}>('/shops/'+shopId+'/retail/categories')
       .then(result=>setCategories(result.categories)).catch(e=>setError(e.message));
   },[shopId]);
+  useEffect(()=>{let current=true;setAutoPublishDefault(null);setPublicationChoice(undefined);void storeFetch<{autoPublish:boolean;enabled:boolean}>('/shops/'+shopId+'/storefront/settings').then(r=>{if(current)setAutoPublishDefault(r.autoPublish===true&&r.enabled===true);}).catch(()=>{});return ()=>{current=false;};},[shopId]);
   useEffect(()=>{if(!stockAdjustProductId)return;const target=items.find(p=>p.id===stockAdjustProductId);if(!target)return;setAdjusting(target);onStockAdjustmentOpened?.();},[stockAdjustProductId,items,onStockAdjustmentOpened]);
-  function clear(){setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setManufacturerCodes('');setCategoryId('');setTrackStock(false);setInitialStock('0');setUnitCode('PCS');setConfirmStockResume(false);}
+  function clear(){setPublicationChoice(undefined);setEditing(null);setName('');setSku('');setPrice('');setCostPrice('');setManufacturerCodes('');setCategoryId('');setTrackStock(false);setInitialStock('0');setUnitCode('PCS');setConfirmStockResume(false);}
   const editingProduct=items.find(p=>p.id===editing);
   const resumingStock=!!editingProduct&&!editingProduct.trackStock&&trackStock;
   async function submit(e:React.FormEvent){
@@ -155,7 +158,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       const initial=initialStock.trim()||'0';
       if(!editing&&trackStock)quantityToBaseUnits(initial,unitCode);
       const manufacturerBarcodes=manufacturerCodes.split(/[,\n\r]+/).map(s=>s.trim()).filter(Boolean);
-      const payload={name,sku,manufacturerBarcodes,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,unitCode,...(editing?{}:unitCode==='PCS'?{initialStockPieces:Number(initial)}:{initialStockQuantity:initial})};
+      const payload={name,sku,manufacturerBarcodes,unitPriceMinor:takaToMinor(price),costPriceMinor,categoryId:categoryId||null,active:editing?(items.find(p=>p.id===editing)?.active??true):true,trackStock,unitCode,...(publicationChoice===undefined?{}:{storefrontPublished:unitCode==='PCS'&&publicationChoice}),...(editing?{}:unitCode==='PCS'?{initialStockPieces:Number(initial)}:{initialStockQuantity:initial})};
       await storeFetch('/shops/'+shopId+'/products'+(editing?'/'+editing:''),editing?'PATCH':'POST',payload);
       await reload();onSaved?.();clear();
       if(window.matchMedia('(max-width:680px)').matches)setFormOpen(false);
@@ -178,7 +181,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const trackedCount=listSummary?.trackedCount??items.filter(p=>p.trackStock).length;
   const totalCount=listSummary?.totalCount??items.length;
   function beginEdit(p:ShopProduct){
-    setEditing(p.id);setName(p.name);setSku(p.sku);setManufacturerCodes((p.manufacturerBarcodes??[]).join('\n'));setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);setUnitCode(p.unitCode??'PCS');
+    setPublicationChoice(undefined);setEditing(p.id);setName(p.name);setSku(p.sku);setManufacturerCodes((p.manufacturerBarcodes??[]).join('\n'));setPrice(priceText(p.unitPriceMinor));setCostPrice(p.costPriceMinor==null?'':priceText(p.costPriceMinor));setCategoryId(p.categoryId??'');setTrackStock(p.trackStock);setUnitCode(p.unitCode??'PCS');
     setConfirmStockResume(false);setError('');setNotice('');setFormOpen(true);
     if(window.matchMedia('(max-width:680px)').matches)window.requestAnimationFrame(()=>formRef.current?.scrollIntoView({behavior:'smooth',block:'start'}));
   }
@@ -285,6 +288,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
                 <small>{t('catalogEx.marginHelp')}</small>
               </p>}
             <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={trackStock} onChange={e=>{setTrackStock(e.target.checked);setConfirmStockResume(false);}}/> <span><strong>{t(unitCode==='PCS'?'catalogEx.trackPcs':'catalogEx.trackUnit')}</strong><small>{t('catalogEx.unitHint')}</small></span></label>
+            <label className="stock-form-extra catalog-stock-option"><input type="checkbox" checked={unitCode==='PCS'&&(publicationChoice??(editing?editingProduct?.storefrontPublished===true:autoPublishDefault===true))} disabled={unitCode!=='PCS'||(!!editing&&editingProduct?.active===false&&!editingProduct.storefrontPublished)} onChange={e=>setPublicationChoice(e.target.checked)}/><span><strong>{language==='bn'?'অনলাইন স্টোরে দেখান':'Show in online store'}</strong><small>{language==='bn'?'শুধু সক্রিয় পিসভিত্তিক পণ্য; স্টোর চালু থাকলে ক্রেতারা দেখতে পাবেন।':'Active piece-based items only; visible when the public store is enabled.'}</small></span></label>
             {resumingStock&&<div role="alert" className="alert"><p>{formatStockQuantity(editingProduct!.stockOnHand,editingProduct!.unitCode??'PCS')}. {t('catalogEx.resumeWarning')}</p><label><input type="checkbox" checked={confirmStockResume} onChange={e=>setConfirmStockResume(e.target.checked)}/> {t('catalogEx.resumeConfirm')}</label></div>}
             {editingProduct?.trackStock&&!trackStock&&<p className="tool-muted">{formatStockQuantity(editingProduct.stockOnHand,editingProduct.unitCode??'PCS')}. {t('catalogEx.offWarning')}</p>}
             {!editing&&trackStock&&<label>{t('catalogEx.initial')} ({UNIT_LABEL[unitCode]})<input aria-label={t('catalogEx.initial')} inputMode="decimal" type="number" min="0" max="1000000" step={unitCode==='PCS'?'1':'0.001'} value={initialStock} onChange={e=>setInitialStock(e.target.value)}/><small>{t('catalogEx.initialExample')}</small></label>}
