@@ -1,0 +1,106 @@
+import {test,expect,type Page} from '@playwright/test';
+const a='11111111-1111-4111-8111-111111111111';
+const b='22222222-2222-4222-8222-222222222222';
+type Account={id:string;code:string;name:string;kind:string;active:boolean;revision:string};
+async function mount(page:Page,shop=a){
+  await page.goto('/browser-tests/gl-chart-harness.html');
+  await page.evaluate(async id=>{
+    const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');
+    mountChart(id);
+  },shop);
+  await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
+  return page.getByRole('region',{name:'Owner Chart of Accounts configuration'});
+}
+test('Owner account setup creates/edits only code/name/class/status; no finance writers, works 390px',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const records:Record<string,Account[]>={[a]:[],[b]:[]};
+  const writes:string[]=[];
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),url=new URL(request.url());
+    const match=url.pathname.match(/^\/api\/shops\/([0-9a-f-]+)\/accounting\/chart$/);
+    if(!match)return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+    const id=match[1],items=records[id]??[];
+    if(request.method()==='GET')return route.fulfill({status:200,
+      json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,
+        fiscalPeriodConfigured:false,accounts:items}});
+    writes.push(request.method()+' '+url.pathname);
+    const payload=request.postDataJSON() as {
+      id:string;code:string;name:string;kind:string;active:boolean;expectedRevision:number
+    };
+    expect(Object.keys(payload).sort()).toEqual([
+      'active','code','expectedRevision','id','kind','name'
+    ]);
+    if(request.method()!=='POST')
+      return route.fulfill({status:405,json:{message:'no other writes'}});
+    const old=items.find(account=>account.id===payload.id);
+    if(payload.expectedRevision===0){
+      if(old||items.some(item=>item.code===payload.code))
+        return route.fulfill({status:409,json:{code:'G17_DUPLICATE_ACCOUNT'}});
+      const row={...payload,revision:'1'};
+      items.push(row);
+      return route.fulfill({status:201,json:{mode:'CHART_CONFIG_ONLY',
+        noBalance:true,noJournalPosting:true,account:row}});
+    }
+    if(!old||old.revision!==String(payload.expectedRevision)||
+      old.code!==payload.code||old.kind!==payload.kind)
+      return route.fulfill({status:409,json:{code:'G17_STALE_ACCOUNT'}});
+    Object.assign(old,payload,{revision:String(payload.expectedRevision+1)});
+    return route.fulfill({status:200,json:{mode:'CHART_CONFIG_ONLY',
+      noBalance:true,noJournalPosting:true,account:old}});
+  });
+  const region=await mount(page);
+  await expect(region.getByText('এখনো কোনো Account নেই।', {exact:false})).toBeVisible();
+  await region.getByLabel('GL account code').fill('cash-001');
+  await region.getByLabel('GL account name').fill('Cash on hand');
+  await region.getByLabel('GL account category').selectOption('ASSET');
+  await region.getByRole('button',{name:'Account Save'}).click();
+  await expect(region.getByRole('table',{name:'Owner chart account list'}))
+    .toContainText('CASH-001');
+  await expect(region.getByRole('table',{name:'Owner chart account list'}))
+    .toContainText('Cash on hand');
+  await region.getByRole('button',{name:'Edit'}).click();
+  await expect(region.getByLabel('GL account code')).toBeDisabled();
+  await expect(region.getByLabel('GL account category')).toBeDisabled();
+  await region.getByLabel('GL account name').fill('Cash in drawer');
+  await region.getByLabel('সক্রিয় Account').uncheck();
+  await region.getByRole('button',{name:'Account Save'}).click();
+  await expect(region.getByRole('table',{name:'Owner chart account list'}))
+    .toContainText('Cash in drawer');
+  await expect(region.getByRole('table',{name:'Owner chart account list'}))
+    .toContainText('নিষ্ক্রিয়');
+  expect(records[a][0].revision).toBe('2');
+  expect(writes).toHaveLength(2);
+  expect(writes.every(entry=>entry.includes('/accounting/chart'))).toBe(true);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+    document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  // Changing the selected shop remounts component and never leaks old accounts.
+  await page.evaluate(async id=>{
+    const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');
+    mountChart(id);
+  },b);
+  await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
+  await expect(page.getByText('এখনো কোনো Account নেই।',{exact:false})).toBeVisible();
+  await expect(page.getByRole('table',{name:'Owner chart account list'}))
+    .not.toContainText('Cash in drawer');
+});
+test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  let writes=0;
+  await page.route('**/api/**',async route=>{
+    if(route.request().method()==='GET')
+      return route.fulfill({status:200,json:{mode:'CHART_CONFIG_ONLY',noBalance:true,
+        noJournalPosting:true,accounts:[]}});
+    writes++;
+    return route.fulfill({status:409,json:{code:'G17_STALE_ACCOUNT'}});
+  });
+  const region=await mount(page);
+  await region.getByLabel('GL account code').fill('=bad');
+  await region.getByLabel('GL account name').fill('Gross Revenue');
+  await expect(region.getByRole('button',{name:'Account Save'})).toBeDisabled();
+  await region.getByLabel('GL account code').fill('SALES-001');
+  await region.getByRole('button',{name:'Account Save'}).click();
+  await expect(region.getByRole('alert')).toContainText('revision');
+  await expect(region.getByRole('table',{name:'Owner chart account list'}))
+    .not.toContainText('SALES-001');
+  expect(writes).toBe(1);
+});

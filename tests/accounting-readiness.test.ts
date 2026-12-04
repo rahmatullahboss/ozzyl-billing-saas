@@ -34,7 +34,8 @@ test('complete G16 recorded source NEVER becomes GL, trial balance, bank verific
   assert.equal(actual.trialBalanceAvailable,false);
   assert.equal(actual.providerSettlementVerified,false);
   assert.equal(actual.auditedNetProfitAvailable,false);
-  assert.equal(actual.chartOfAccounts,'NOT_IMPLEMENTED');
+  assert.equal(actual.chartOfAccounts,'CONFIGURATION_AVAILABLE');
+  assert.ok(actual.blockerCodes.includes('OPENING_BALANCE_NOT_IMPLEMENTED'));
   assert.equal(actual.journalWriter,'NOT_IMPLEMENTED');
   assert.ok(actual.blockerCodes.includes('BALANCED_JOURNAL_POSTING_NOT_IMPLEMENTED'));
 });

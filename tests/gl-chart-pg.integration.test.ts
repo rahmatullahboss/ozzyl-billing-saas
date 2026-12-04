@@ -1,0 +1,221 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import pg from 'pg';
+import Fastify,{type FastifyError,type FastifyRequest,type FastifyReply} from 'fastify';
+import cookie from '@fastify/cookie';
+import {ZodError} from 'zod';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
+
+test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, not a financial ledger',
+  {timeout:180000},async t=>{
+  const {config}=await import('../src/config.js');
+  const ownerUrl=new URL(config.ownerUrl),appUrl=new URL(config.databaseUrl);
+  if(config.production||ownerUrl.hostname!=='127.0.0.1'||appUrl.hostname!=='127.0.0.1'||
+     ownerUrl.port!=='55492'||appUrl.port!=='55492'||
+     ownerUrl.username!=='ozzyl_owner'||appUrl.username!=='ozzyl_app'){
+    t.skip('Only isolated PG18 localhost:55492 with pinned test roles is allowed');return;
+  }
+  const qaName='ozzyl_gl252_qa_'+randomUUID().replaceAll('-','').slice(0,12);
+  const adminUrl=new URL(ownerUrl);adminUrl.pathname='/postgres';
+  const isolatedOwner=new URL(ownerUrl);isolatedOwner.pathname='/'+qaName;
+  const isolatedApp=new URL(appUrl);isolatedApp.pathname='/'+qaName;
+  const admin=new pg.Client({connectionString:adminUrl.toString()});
+  let isolated:pg.Client|undefined,sqlApp:pg.Client|undefined;
+  let server:ReturnType<typeof Fastify>|undefined;
+  let db:typeof import('../src/db.js')|undefined;
+  let created=false,adminConnected=false;
+  const beforeDb=config.databaseUrl,beforeOwner=config.ownerUrl;
+  t.after(async()=>{
+    await server?.close().catch(()=>undefined);
+    await db?.pool.end().catch(()=>undefined);
+    await sqlApp?.end().catch(()=>undefined);
+    await isolated?.end().catch(()=>undefined);
+    if(created&&adminConnected)await admin.query('DROP DATABASE "'+qaName+'" WITH (FORCE)');
+    if(adminConnected)await admin.end();
+    config.databaseUrl=beforeDb;config.ownerUrl=beforeOwner;
+  });
+  await admin.connect();adminConnected=true;
+  await admin.query('CREATE DATABASE "'+qaName+'"');created=true;
+  isolated=new pg.Client({connectionString:isolatedOwner.toString()});await isolated.connect();
+  // Targeted PG18 contract fixture: the host already has globally registered
+  // private roles from the production lineage. Replaying every older migration
+  // into a new database is forbidden by their genuine global-role guards.
+  // Recreate only the four canonical columns/interfaces GL252 needs, then run
+  // the *exact* new SQL byte-for-byte in this disposable database.
+  await isolated.query(`
+    CREATE TABLE users(id uuid PRIMARY KEY,email text,display_name text,
+      password_hash text,email_verified_at timestamptz);
+    CREATE TABLE sessions(token_hash text PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),
+      expires_at timestamptz NOT NULL);
+    CREATE TABLE shops(id uuid PRIMARY KEY,slug text,name text,owner_user_id uuid REFERENCES users(id),
+      active_until timestamptz NOT NULL,subscription_mode text NOT NULL DEFAULT 'FIXED',
+      subscription_disabled_at timestamptz);
+    CREATE TABLE memberships(shop_id uuid NOT NULL REFERENCES shops(id),
+      user_id uuid NOT NULL REFERENCES users(id),role text NOT NULL,
+      active boolean NOT NULL DEFAULT true,invite_revoked_at timestamptz,
+      PRIMARY KEY(shop_id,user_id));
+    GRANT SELECT ON users,sessions,shops,memberships TO ozzyl_app;
+  `);
+  assert.equal(MIGRATION_FILES.at(-1),'252_gl_owner_chart_config_only.sql');
+  await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
+    import.meta.url),'utf8'));
+  const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
+    FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
+  assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
+  const permissions=await isolated.query(`SELECT
+    has_table_privilege('ozzyl_app','public.gl_chart_accounts','SELECT') "select",
+    has_table_privilege('ozzyl_app','public.gl_chart_accounts','INSERT') "insert",
+    has_table_privilege('ozzyl_app','public.gl_chart_accounts','UPDATE') "update",
+    has_table_privilege('ozzyl_app','public.gl_chart_accounts','DELETE') "delete"`);
+  assert.deepEqual(permissions.rows[0],{select:false,insert:false,update:false,delete:false});
+  const column=await isolated.query(`SELECT column_name FROM information_schema.columns
+    WHERE table_schema='public' AND table_name='gl_chart_accounts'`);
+  for(const name of ['amount_minor','balance_minor','debit_minor','credit_minor','opening_balance_minor'])
+    assert.equal(column.rows.some(r=>r.column_name===name),false);
+  const [shopA,shopB,ownerA,ownerB,cashierA]=Array.from({length:5},()=>randomUUID());
+  const tag=randomUUID().slice(0,9);
+  const tokens:Record<string,string>={};
+  for(const [id,key] of [[ownerA,'ownerA'],[ownerB,'ownerB'],[cashierA,'cashierA']] as const){
+    const token=randomUUID()+randomUUID();tokens[key]=token;
+    await isolated.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at)
+      VALUES($1,$2,$3,$4,now())`,
+    [id,'gl252-'+key+'-'+tag+'@example.invalid',key,'qa']);
+    await isolated.query(`INSERT INTO sessions(token_hash,user_id,expires_at)
+      VALUES($1,$2,now()+interval '1 day')`,
+    [createHash('sha256').update(token).digest('hex'),id]);
+  }
+  for(const [id,ownerId,which] of [[shopA,ownerA,'a'],[shopB,ownerB,'b']] as const){
+    await isolated.query(`INSERT INTO shops(id,slug,name,owner_user_id,active_until)
+      VALUES($1,$2,'Synthetic chart shop',$3,now()+interval '365 days')`,
+    [id,'gl252-'+which+'-'+tag,ownerId]);
+    await isolated.query(`INSERT INTO memberships(shop_id,user_id,role)
+      VALUES($1,$2,'OWNER')`,[id,ownerId]);
+  }
+  await isolated.query(`INSERT INTO memberships(shop_id,user_id,role)
+      VALUES($1,$2,'CASHIER')`,[shopA,cashierA]);
+
+  config.databaseUrl=isolatedApp.toString();config.ownerUrl=isolatedOwner.toString();
+  const [{registerGlChartRoutes},database]=await Promise.all([
+    import('../src/retail/gl-chart-routes.js'),import('../src/db.js')
+  ]);
+  db=database;
+  server=Fastify({logger:false});
+  await server.register(cookie);
+  // Match the real app.ts global validation mapping without booting unrelated
+  // commerce/payment modules in this isolated GL-only route test.
+  server.setErrorHandler((error:FastifyError,_request:FastifyRequest,reply:FastifyReply)=>{
+    if(error instanceof ZodError)return reply.code(422).send({code:'VALIDATION_ERROR'});
+    if('statusCode' in error&&typeof error.statusCode==='number')
+      return reply.code(error.statusCode).send({code:'INVALID_REQUEST'});
+    return reply.code(500).send({code:'INTERNAL_ERROR'});
+  });
+  registerGlChartRoutes(server);
+  await server.ready();
+  const path=(id:string)=>'/api/shops/'+id+'/accounting/chart';
+  const request=(id:string,key:string,method:'GET'|'POST'='GET',payload?:unknown)=>
+    server!.inject({method,url:path(id),
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},
+      payload:payload===undefined?undefined:payload});
+  assert.equal((await request(shopA,'anonymous')).statusCode,401);
+  assert.equal((await request(shopA,'cashierA')).statusCode,403);
+  assert.equal((await request(shopB,'ownerA')).statusCode,403);
+  const empty=await request(shopA,'ownerA');
+  assert.equal(empty.statusCode,200,empty.body);
+  assert.equal(empty.json().accounts.length,0);
+  assert.equal(empty.json().noJournalPosting,true);
+  assert.equal(empty.json().noBalance,true);
+  const id=randomUUID();
+  const fresh={id,code:'CASH-001',name:'Cash on hand',kind:'ASSET',active:true,
+    expectedRevision:0};
+  const createdAccount=await request(shopA,'ownerA','POST',fresh);
+  assert.equal(createdAccount.statusCode,201,createdAccount.body);
+  assert.equal(createdAccount.json().account.revision,'1');
+  const repeated=await request(shopA,'ownerA','POST',fresh);
+  assert.equal(repeated.statusCode,201,repeated.body);
+  assert.equal(repeated.json().account.id,id);
+  assert.equal(repeated.json().account.revision,'1');
+  assert.equal((await request(shopA,'ownerA','POST',{...fresh,id:randomUUID()})).statusCode,409);
+  assert.equal((await request(shopA,'ownerA','POST',{...fresh,id:randomUUID(),
+    code:'CASH-002',name:'Other',kind:'UNKNOWN'})).statusCode,422);
+  const updated={...fresh,name:'Cash in store',active:false,expectedRevision:1};
+  const patch=await request(shopA,'ownerA','POST',updated);
+  assert.equal(patch.statusCode,200,patch.body);
+  assert.equal(patch.json().account.revision,'2');
+  assert.equal((await request(shopA,'ownerA','POST',updated)).statusCode,409);
+  assert.equal((await request(shopA,'ownerA','POST',{
+    ...updated,code:'BANK-001',expectedRevision:2})).statusCode,409);
+  assert.equal((await request(shopB,'ownerB')).json().accounts.length,0);
+  const ownB=await request(shopB,'ownerB','POST',{...fresh,id:randomUUID()});
+  assert.equal(ownB.statusCode,201,ownB.body);
+  assert.equal((await request(shopA,'ownerA')).json().accounts.length,1);
+  assert.equal((await request(shopB,'ownerB')).json().accounts.length,1);
+
+  // Test the real untrusted generic PostgreSQL login, not just HTTP middleware.
+  sqlApp=new pg.Client({connectionString:isolatedApp.toString()});await sqlApp.connect();
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await assert.rejects(
+      sqlApp.query(`INSERT INTO gl_chart_accounts(shop_id,id,code,name,kind,created_by)
+        VALUES($1,$2,'BAD-001','Untrusted','ASSET',$3)`,
+      [shopA,randomUUID(),ownerA]),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",['forged-token']);
+    await assert.rejects(sqlApp.query('SELECT * FROM g17_chart_accounts_list($1::uuid)',[shopA]),
+      {code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopB]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(sqlApp.query('SELECT * FROM g17_chart_accounts_list($1::uuid)',[shopB]),
+      {code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+
+  // Capacity is bounded to the Owner list's 200 visible rows. All synthetic
+  // bulk setup stays in a disposable transaction and is rolled back.
+  await isolated.query('BEGIN');
+  try{
+    await isolated.query("SELECT set_config('app.shop_id',$1,true)",[shopB]);
+    await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerB]);
+    for(let i=1;i<=199;i++){
+      const code='QA'+String(i).padStart(3,'0');
+      await isolated.query(`SELECT id FROM public.g17_chart_account_put(
+        $1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::boolean,$7::bigint)`,
+      [shopB,randomUUID(),code,'Synthetic account '+i,'ASSET',true,0]);
+    }
+    const capacity=await isolated.query(`SELECT count(*)::int n
+      FROM public.g17_chart_accounts_list($1::uuid)`,[shopB]);
+    assert.equal(capacity.rows[0].n,200);
+    await assert.rejects(isolated.query(`SELECT id FROM public.g17_chart_account_put(
+      $1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::boolean,$7::bigint)`,
+    [shopB,randomUUID(),'QA201','Over capacity','ASSET',true,0]),{code:'23514'});
+  }finally{await isolated.query('ROLLBACK');}
+
+  await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
+    WHERE shop_id=$1 AND user_id=$2`,[shopA,ownerA]);
+  assert.equal((await request(shopA,'ownerA')).statusCode,403);
+  await isolated.query(`UPDATE memberships SET invite_revoked_at=NULL
+    WHERE shop_id=$1 AND user_id=$2`,[shopA,ownerA]);
+  await isolated.query('DELETE FROM sessions WHERE token_hash=$1',
+    [createHash('sha256').update(tokens.ownerA).digest('hex')]);
+  assert.equal((await request(shopA,'ownerA')).statusCode,401);
+
+  await isolated.query('BEGIN');
+  try{
+    await isolated.query("SELECT set_config('app.shop_id',$1,true)",[shopB]);
+    await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerB]);
+    // The privileged migration-owner role in the shared QA cluster may
+    // BYPASSRLS for direct table reads. The production app login is not
+    // privileged and cannot query this table at all. Check the exact
+    // auth-proven function used by the real owner route instead.
+    const shopOnly=await isolated.query(`SELECT count(*)::int n
+      FROM g17_chart_accounts_list($1::uuid)`,[shopB]);
+    assert.equal(shopOnly.rows[0].n,1);
+  }finally{await isolated.query('ROLLBACK');}
+});

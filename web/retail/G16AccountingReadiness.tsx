@@ -22,7 +22,7 @@ export function G16AccountingReadiness({report}:{report:AccountingReadinessInput
     {label:'Bank / bKash / Nagad settlement',
       value:'Provider দ্বারা যাচাইকৃত নয়'},
     {label:'Chart of Accounts ও opening balance',
-      value:'এখনো বাস্তবায়িত নয়'},
+      value:'Owner Chart setup উপলব্ধ; opening balances ও posting mapping বাস্তবায়িত নয়'},
     {label:'Balanced, immutable journal posting',
       value:'এখনো বাস্তবায়িত নয়'},
     {label:'Trial Balance, Period Close, Balance Sheet',

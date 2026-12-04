@@ -240,6 +240,7 @@ export const MIGRATION_FILES=[
   '249_a00_g16_location_custody_readability.sql',
   '250_storefront_auto_publish.sql',
   '251_shop_business_focus.sql',
+  '252_gl_owner_chart_config_only.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

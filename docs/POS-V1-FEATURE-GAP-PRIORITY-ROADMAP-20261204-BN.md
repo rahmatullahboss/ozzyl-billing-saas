@@ -208,6 +208,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - **Web LIVE VERIFIED:** source `25f5716` running healthy as `ozzyl-billing:v11-08-gl-readiness-25f5716-20261204`, guarded 17-overlay image-only `V11_GL_READINESS_IMAGE_RELEASE_PASS` and no-op `V11_GL_READINESS_IMAGE_ALREADY_LIVE_PASS`, PG container unchanged, migration ledger 237/237, Storefront 2/2. [Exact deployed source and recovery evidence](POS-V11-08-GL-SOURCE-READINESS-20261204-BN.md).
 - V11-08 full accounting remains **OPEN**: tenant-specific COA/opening balances, canonical exactly-once debit/credit journal, reconciliation/reversals, verified payment settlement, Trial Balance and period close.
 
+## ৪.১৬ V11-09 Owner Chart of Accounts Setup — ২০২৬-১২-০৪
+- New **forward-only 252** table `gl_chart_accounts` stores per-shop Code/Name/Category/Active and optimistic Revision only; **no balances or journal**, default empty. Owner session-bound SECURITY DEFINER read/write, restrictive app SQL grants, forced RLS and composite shop/code uniqueness. Reuses G16 Owner UI for bilingual-friendly, compact setup. Source Readiness now reflects CoA setup available while historical GL posting remains OFF.
+- **VERIFIED_LOCAL:** exact SQL252 in disposable PG18 fixture including Owner vs Cashier, two-shop isolation, tampered bearer, generic role DML denial, replay, stale conflict and 200-account cap; 12/12 combined migration/readiness targeted tests; 2/2 Chrome 390px chart UI tests, zero financial writes; Android v19 debug QA package built/signed, NOT Play. [Exact reviewed code, known QA scope, release & missing GL milestones](POS-V11-09-GL-OWNER-CHART-20261204-BN.md).
+- **OPEN:** fiscal period configuration, opening balances, source-ledger posting, account-event mapping, debit-credit balancing, Trial Balance, close and audited Net Profit. No provider/finance writer activation.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

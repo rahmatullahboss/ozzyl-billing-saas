@@ -32,7 +32,7 @@ export const ACCOUNTING_MANDATORY_EVENTS=[
 ] as const;
 export type AccountingCheckState='RECORDED_SOURCE_AVAILABLE'|'SOURCE_INCOMPLETE'|
   'RECORDED_OPERATING_EVIDENCE_AVAILABLE'|'KNOWN_AT_SNAPSHOT'|
-  'RECORDED_HISTORY_INCOMPLETE'|'NOT_IMPLEMENTED'|'NOT_VERIFIED';
+  'RECORDED_HISTORY_INCOMPLETE'|'CONFIGURATION_AVAILABLE'|'NOT_IMPLEMENTED'|'NOT_VERIFIED';
 export type AccountingReadinessResult={
   version:1;scope:'SHOP_READ_ONLY';from:string;to:string;
   outcome:'GL_NOT_READY';canPostJournal:false;trialBalanceAvailable:false;
@@ -83,7 +83,8 @@ export function assessAccountingReadiness(input:AccountingReadinessInput|null):A
     ...(!dueReady?['HISTORICAL_RECEIVABLES_INCOMPLETE']:[]),
     ...(dueReady&&!completeDays?['HISTORICAL_CLOSE_AT_CURRENT_SNAPSHOT']:[]),
     'BANK_PROVIDER_SETTLEMENT_NOT_VERIFIED',
-    'COA_AND_OPENING_BALANCE_NOT_IMPLEMENTED',
+    'OPENING_BALANCE_NOT_IMPLEMENTED',
+    'ACCOUNT_EVENT_MAPPING_NOT_IMPLEMENTED',
     'BALANCED_JOURNAL_POSTING_NOT_IMPLEMENTED',
     'TRIAL_BALANCE_AND_PERIOD_CLOSE_NOT_IMPLEMENTED'
   ];
@@ -95,7 +96,7 @@ export function assessAccountingReadiness(input:AccountingReadinessInput|null):A
     operatingSources:operating?'RECORDED_OPERATING_EVIDENCE_AVAILABLE':'SOURCE_INCOMPLETE',
     historicalReceivables:dueReady?'KNOWN_AT_SNAPSHOT':'RECORDED_HISTORY_INCOMPLETE',
     openingClosingCutoff:dueReady?(completeDays?'FULL_DAYS':'CURRENT_SNAPSHOT'):'UNKNOWN',
-    chartOfAccounts:'NOT_IMPLEMENTED',journalWriter:'NOT_IMPLEMENTED',
+    chartOfAccounts:'CONFIGURATION_AVAILABLE',journalWriter:'NOT_IMPLEMENTED',
     trialBalanceAndClose:'NOT_IMPLEMENTED',
     blockerCodes:codes,
     sourceOperatingBlockers:Array.isArray(op?.blockers)?
