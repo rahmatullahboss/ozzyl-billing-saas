@@ -1,0 +1,4 @@
+# V11-01 Settings shop identity reset: image-only app overlay; no migration or backend switch.
+services:
+  app:
+    image: ozzyl-billing:v11-01-settings-0f01bfe-20261204

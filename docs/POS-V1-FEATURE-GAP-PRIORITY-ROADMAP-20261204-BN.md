@@ -158,6 +158,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - Existing capability PG test extended for current canonical 237 migrations and the verified disposable PostgreSQL 18 runner. Fresh apply/replay 237/237, integration 7/7 PASS (including different Owner vs Cashier, two tenants, revocation, concurrent CAS, audit and Business Type non-activation), mobile Settings 2/2 PASS, TypeScript PASS. No merchant production writes. [Exact acceptance and activation matrix](POS-V11-01-ACTIVATION-ACCEPTANCE-20261204-BN.md).
 - V11-01 canonical settings acceptance is locally verified; real Owner/merchant adoption, external payment/provider certification and broader vertical acceptance remain OPEN.
 
+## ৪.৭ V11-01 Owner Settings tenant-switch isolation — Production LIVE
+- **Main runtime source `0f01bfe`** makes three existing Owner Settings subcomponents remount by shop ID, preventing prior-shop pending UI state from leaking across a shop change. No Billing visuals or financial code touched. TypeScript PASS; 390px Owner Settings browser tests 2/2 PASS.
+- New image `ozzyl-billing:v11-01-settings-0f01bfe-20261204` built and **deployed** through guarded image-only 12→13 Compose overlays; exact OCI revision, app healthy, 237/237 migration unchanged, PostgreSQL container unchanged, private backup fresh and public storefront parity PASS. [Actual image-only release evidence](POS-V11-01-SETTINGS-TENANT-SWITCH-LIVE-RELEASE-20261204-BN.md).
+- Merchant authenticated live multi-shop testing and physical device acceptance are still separate. No extra feature is enabled.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
