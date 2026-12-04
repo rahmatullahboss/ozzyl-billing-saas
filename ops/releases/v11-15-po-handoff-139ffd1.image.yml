@@ -1,0 +1,5 @@
+# V11-15 owner reorder-to-purchase manual-only handoff; image-only app update.
+# No database, financial writers, environment, volumes or non-app services change.
+services:
+  app:
+    image: ozzyl-billing:v11-15-po-handoff-139ffd1-20261204
