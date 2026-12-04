@@ -1,0 +1,4 @@
+# V11-12 opening balance nonposting draft; application image only.
+services:
+  app:
+    image: ozzyl-billing:v11-12-opening-draft-f751f7aa-20261204

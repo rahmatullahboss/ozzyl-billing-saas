@@ -229,6 +229,7 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 ## ৪.১৯ V11-12 Opening Balance Draft Preflight — ২০২৬-১২-০৪
 - Existing Owner Chart of Accounts with ephemeral, nonposting source-to-account mapping; exact poisha totals and explicit unresolved source references, no persistence or approval.
 - **VERIFIED_LOCAL:** 16/16 focused tests, 3/3 Chromium chart/draft tests (390px), TypeScript and Vite build PASS. [Implementation and QA](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md).
+- **WEB LIVE VERIFIED:** source `f751f7aa`, guarded image-only deploy `V11_OPENING_DRAFT_IMAGE_RELEASE_PASS`, repeat no-op PASS, 239/239 ledger, healthy app and unchanged PostgreSQL, Storefront and anonymous Owner denial PASS. Android QA v22 debug build PASS, not Play release. [Release evidence](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md).
 - **OPEN:** persistent tenant-scoped draft, authentic evidence reconciliation, balanced opening journal, fiscal lock and GL reports.
 
 ## ৫. Acceptance and evidence tracking

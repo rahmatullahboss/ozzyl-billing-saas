@@ -34,7 +34,17 @@ migration, ledger, opening import, or posting authorization.
   task checkout `npm ci --offline --ignore-scripts --no-audit --no-fund` PASS.
 - Capacitor sync and portable-settings verification PASS; package preflight `PACKAGE_CONFIG_PASS`.
   Android debug QA versionCode 22, versionName `1.2.19-opening-draft-qa.20261204`, offline `:app:assembleDebug` BUILD SUCCESSFUL; SHA256 `c37a875f718e028178871cb0f05a2ca36c1b458d25f7a16fe07e04c629bc58a1`. Not an on-device, production-signed or Play release.
-- No new migration, database mutation or production evidence in this checkpoint.
+- No new migration or database mutation.
+
+## Production Web rollout — executed and verified
+- Reviewed source `f751f7aa851650cd542afb49ad24069f22fb4598` is on Main. Dockerfile.pilot build (including TypeScript, Vite and API esbuild) PASS, image `ozzyl-billing:v11-12-opening-draft-f751f7aa-20261204`; OCI revision matches source.
+- Existing image-only guard reused via `scripts/v11-12-opening-draft-image-only-release.mjs` and `ops/releases/v11-12-opening-draft-f751f7aa.image.yml`. Previous image `ozzyl-billing:v11-11-opening-6290e06-20261204` preserved for rollback.
+- Dry-run `V11_OPENING_DRAFT_IMAGE_DRY_RUN_PASS`: 239/239 immutable migration receipts, fresh paired recovery evidence, 21 existing Compose overlays, only app image change, app and PostgreSQL healthy.
+- Deploy `V11_OPENING_DRAFT_IMAGE_RELEASE_PASS`: app healthy, PostgreSQL unchanged, 239/239 ledger, Storefront parity, anonymous Owner Chart 401, remaining Compose fields unchanged.
+- Independent Docker inspect confirmed target image, exact OCI revision and healthy state. Repeated guard `V11_OPENING_DRAFT_IMAGE_ALREADY_LIVE_PASS`, productionChanged=false.
+- Authenticated real merchant UAT and real external opening evidence reconciliation not performed. No financial writer, approval, import, ledger or period close activated.
+
+## Development notes
 - Local worktree exception: exact source and isolated runnable QA; the existing
   local primary checkout is archived Hono branch and shared worktrees are in use.
 - Next: persistent tenant-authorized draft and independent evidence reconciliation,
