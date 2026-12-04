@@ -88,14 +88,13 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.equal(MIGRATION_FILES.at(-3),'252_gl_owner_chart_config_only.sql');
-  assert.equal(MIGRATION_FILES.at(-2),'253_gl_fiscal_calendar_config_only.sql');
-  assert.equal(MIGRATION_FILES.at(-1),'254_gl_opening_draft_persistence_only.sql');
+  assert.deepEqual(MIGRATION_FILES.slice(-4),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/254_gl_opening_draft_persistence_only.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/255_gl_opening_reference_review_only.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -421,6 +420,51 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal(missingPayable.statusCode,200,missingPayable.body);
   assert.equal(findSource(missingPayable.json(),'SUPPLIER_PAYABLE').status,'SOURCE_UNKNOWN');
   assert.equal(missingPayable.json().canPostJournal,false);
+  // GL255 records an Owner reference review, not source verification.
+  const review=(shop:string,key:string,method:'GET'|'POST'='GET',payload?:unknown,revision='4')=>
+    server!.inject({method,url:'/api/shops/'+shop+'/accounting/opening-draft/reviews'+(method==='GET'?'?revision='+revision:''),
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},payload:payload===undefined?undefined:payload});
+  assert.equal((await review(shopA,'anonymous')).statusCode,401);
+  assert.equal((await review(shopA,'cashierA')).statusCode,403);
+  assert.equal((await review(shopB,'ownerA')).statusCode,403);
+  const reviewBody={id:randomUUID(),draftRevision:'4',lineIndex:1,decision:'REFERENCE_REVIEWED',note:'QA external reference only'};
+  assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,draftRevision:'3'})).statusCode,409);
+  assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,lineIndex:99})).statusCode,422);
+  assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,evidenceVerified:true})).statusCode,422);
+  const reviews=await Promise.all([review(shopA,'ownerA','POST',reviewBody),review(shopA,'ownerA','POST',reviewBody)]);
+  for(const item of reviews){
+    assert.equal(item.statusCode,200,item.body);
+    assert.equal(item.json().event.id,reviewBody.id);
+    assert.deepEqual(item.json().event.line,assetLines[1]);
+    assert.equal(item.json().event.reviewedBy,ownerA);
+    assert.equal(item.json().evidenceVerified,false);
+    assert.equal(item.json().canPostJournal,false);
+  }
+  assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,note:'Changed'})).statusCode,409);
+  assert.equal((await review(shopA,'ownerA')).json().events.length,1);
+  assert.equal((await review(shopB,'ownerB')).json().events.length,0);
+  const correction=await review(shopA,'ownerA','POST',{...reviewBody,id:randomUUID(),decision:'NEEDS_CORRECTION',note:'Correct reference'});
+  assert.equal(correction.statusCode,200,correction.body);
+  assert.equal((await review(shopA,'ownerA')).json().events.length,2);
+  const revise=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:4,lines:assetLines});
+  assert.equal(revise.statusCode,200,revise.body);
+  assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,id:randomUUID()})).statusCode,409);
+  assert.equal((await review(shopA,'ownerA','GET',undefined,'5')).json().events.length,0);
+  assert.equal((await review(shopA,'ownerA','GET',undefined,'4')).json().events.length,2);
+  assert.equal((await review(shopA,'ownerA','POST',reviewBody)).json().event.draftRevision,'4');
+  const reviewPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','gl_opening_review_events','SELECT') sel,
+    has_table_privilege('ozzyl_app','gl_opening_review_events','INSERT') ins,
+    has_table_privilege('ozzyl_app','gl_opening_review_events','UPDATE') upd,
+    has_table_privilege('ozzyl_app','gl_opening_review_events','DELETE') del
+    FROM pg_class WHERE oid='public.gl_opening_review_events'::regclass`);
+  assert.deepEqual(reviewPerm.rows[0],{relrowsecurity:true,relforcerowsecurity:true,sel:false,ins:false,upd:false,del:false});
+  await isolated.query('BEGIN');
+  try{
+    await isolated.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(isolated.query('UPDATE gl_opening_review_events SET note=$1 WHERE shop_id=$2 AND id=$3',['mutate',shopA,reviewBody.id]),{code:'23514'});
+  }finally{await isolated.query('ROLLBACK');}
   const directPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
     has_table_privilege('ozzyl_app','public.gl_opening_drafts','SELECT') sel,
     has_table_privilege('ozzyl_app','public.gl_opening_drafts','INSERT') ins,

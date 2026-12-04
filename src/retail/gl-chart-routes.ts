@@ -96,7 +96,49 @@ async function openingReply(tx:PoolClient,shopId:string,draft:OpeningRow|null){
     fiscalStale:!!draft&&draft.fiscalPolicyRevision!==policy?.revision,
     evidenceVerified:false as const,canImportOpeningBalances:false as const,canPostJournal:false as const};
 }
+const reviewSelected=`id,draft_revision::text AS "draftRevision",
+  to_char(opening_date,'YYYY-MM-DD') AS "openingDate",fiscal_policy_revision::text AS "fiscalPolicyRevision",
+  line_index AS "lineIndex",line_snapshot AS line,decision,note,reviewed_by AS "reviewedBy",reviewed_at AS "reviewedAt"`;
+const reviewRevision=z.string().regex(/^[1-9][0-9]{0,15}$/);
+const reviewInput=z.strictObject({
+  id:uuid,draftRevision:reviewRevision,lineIndex:z.number().int().min(0).max(999),
+  decision:z.enum(['REFERENCE_REVIEWED','NEEDS_CORRECTION']),
+  note:z.string().min(1).max(300).refine(v=>v.trim()===v&&Array.from(v).every(c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)!==127))
+});
+const reviewBoundary={mode:'OPENING_REFERENCE_REVIEW_ONLY' as const,evidenceVerified:false as const,canImportOpeningBalances:false as const,canPostJournal:false as const};
 export function registerGlChartRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/accounting/opening-draft/reviews',
+    {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);
+    await assertOwner(request,shopId);
+    const {revision,offset}=z.strictObject({revision:reviewRevision,
+      offset:z.string().regex(/^(0|[1-9][0-9]{0,5})$/).default('0')}).parse(request.query);
+    try{
+      return await authTransaction(request,shopId,async tx=>{
+        const result=await tx.query(`SELECT ${reviewSelected}
+          FROM public.g17_opening_review_list($1::uuid,$2::bigint,$3::integer)`,[shopId,revision,offset]);
+        return {...reviewBoundary,draftRevision:revision,events:result.rows.slice(0,50),
+          nextOffset:result.rows.length>50?Number(offset)+50:null};
+      },true);
+    }catch(error){return errorMapping(error);}
+  });
+  app.post('/api/shops/:shopId/accounting/opening-draft/reviews',
+    {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);
+    await assertOwner(request,shopId);
+    const input=reviewInput.parse(request.body);
+    try{
+      return await authTransaction(request,shopId,async tx=>{
+        const result=await tx.query(`SELECT ${reviewSelected}
+          FROM public.g17_opening_review_add($1::uuid,$2::uuid,$3::bigint,$4::integer,$5::text,$6::text)`,
+          [shopId,input.id,input.draftRevision,input.lineIndex,input.decision,input.note]);
+        if(result.rowCount!==1)throw Error('G17_REVIEW_INCONSISTENT');
+        return {...reviewBoundary,event:result.rows[0]};
+      });
+    }catch(error){return errorMapping(error);}
+  });
   app.get('/api/shops/:shopId/accounting/opening-draft/source-comparison',
     {config:{rateLimit:{max:4,timeWindow:'1 minute'}}},async(request,reply)=>{
     reply.header('Cache-Control','private, no-store');

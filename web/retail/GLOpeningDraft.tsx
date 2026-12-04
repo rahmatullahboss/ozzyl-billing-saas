@@ -56,6 +56,86 @@ async function draftRequest(shopId:string,method:'GET'|'PUT',body?:unknown,signa
     throw Error('খসড়ার server proof পাওয়া যায়নি।');
   return result;
 }
+type ReviewEvent={id:string;draftRevision:string;openingDate:string;fiscalPolicyRevision:string;lineIndex:number;line:OpeningDraftLine;
+  decision:'REFERENCE_REVIEWED'|'NEEDS_CORRECTION';note:string;reviewedBy:string;reviewedAt:string};
+function OpeningReview({shopId,draft}:{shopId:string;draft:SavedDraft}){
+  const [lineIndex,setLineIndex]=useState(0);
+  const [decision,setDecision]=useState<ReviewEvent['decision']>('REFERENCE_REVIEWED');
+  const [note,setNote]=useState('');
+  const [revision,setRevision]=useState(draft.revision);
+  const [events,setEvents]=useState<ReviewEvent[]>([]);
+  const [nextOffset,setNextOffset]=useState<number|null>(null);
+  const [message,setMessage]=useState('');
+  const [busy,setBusy]=useState(false);
+  const [attempt,setAttempt]=useState<{id:string;draftRevision:string;lineIndex:number;decision:ReviewEvent['decision'];note:string}|null>(null);
+  const url='/api/shops/'+encodeURIComponent(shopId)+'/accounting/opening-draft/reviews';
+  const boundary=(result:any)=>result.mode==='OPENING_REFERENCE_REVIEW_ONLY'&&result.evidenceVerified===false&&
+    result.canImportOpeningBalances===false&&result.canPostJournal===false;
+  async function loadHistory(offset=0,signal?:AbortSignal){
+    const res=await fetch(url+'?revision='+encodeURIComponent(revision)+'&offset='+offset,{
+      credentials:'same-origin',cache:'no-store',signal,headers:{'x-ozzyl-client':'1'}});
+    if(!res.ok)throw Error('Review history পাওয়া যায়নি (HTTP '+res.status+')');
+    const result=await res.json();
+    if(!boundary(result)||result.draftRevision!==revision||!Array.isArray(result.events)||
+      result.events.some((e:ReviewEvent)=>e.draftRevision!==revision))throw Error('Review history proof পাওয়া যায়নি।');
+    if(signal?.aborted)return;
+    setEvents(old=>offset===0?result.events:[...old,...result.events]);setNextOffset(result.nextOffset);
+  }
+  useEffect(()=>{
+    const ctrl=new AbortController();
+    setBusy(true);setEvents([]);setNextOffset(null);setMessage('');
+    void loadHistory(0,ctrl.signal).catch(e=>{if(!ctrl.signal.aborted)setMessage((e as Error).message);})
+      .finally(()=>{if(!ctrl.signal.aborted)setBusy(false);});
+    return()=>ctrl.abort();
+  },[shopId,revision]);
+  async function submit(){
+    if(busy||revision!==draft.revision||!note.trim()||!draft.lines[lineIndex])return;
+    setBusy(true);setMessage('');
+    const payload=attempt??{id:crypto.randomUUID(),draftRevision:draft.revision,lineIndex,decision,note:note.trim()};
+    setAttempt(payload);
+    try{
+      const res=await fetch(url,{method:'POST',credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},body:JSON.stringify(payload)});
+      if(!res.ok)throw Error(res.status===409?'Draft/Account পরিবর্তিত হয়েছে; খসড়া পুনরায় লোড করুন।':'Review সংরক্ষণ নিশ্চিত হয়নি (HTTP '+res.status+')');
+      const result=await res.json();const e=result.event as ReviewEvent;
+      if(!boundary(result)||!e||e.id!==payload.id||e.draftRevision!==draft.revision||e.openingDate!==draft.openingDate||
+        e.fiscalPolicyRevision!==draft.fiscalPolicyRevision||e.lineIndex!==payload.lineIndex||
+        e.decision!==payload.decision||e.note!==payload.note||!e.reviewedBy||!e.reviewedAt||
+        !e.line||!sameLines([e.line],[draft.lines[payload.lineIndex]]))throw Error('Review receipt proof পাওয়া যায়নি।');
+      setAttempt(null);setNote('');setMessage('Review history সংরক্ষিত। কোনো প্রমাণ স্বয়ংক্রিয়ভাবে যাচাই বা পোস্ট হয়নি।');
+      try{await loadHistory();}catch{setMessage('Review receipt সংরক্ষিত; history refresh করুন।');}
+    }catch(e){setMessage((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  async function refresh(offset=0){
+    setBusy(true);setMessage('');
+    try{await loadHistory(offset);}catch(e){setMessage((e as Error).message);}finally{setBusy(false);}
+  }
+  return <section aria-label="Opening reference review" className="g17-note">
+    <h4>প্রমাণের রেফারেন্স পর্যালোচনা</h4>
+    <p>মালিক নিজে রেফারেন্স দেখে মন্তব্য লিখবেন। আসল দলিল আলাদাভাবে সংরক্ষণ করুন; এখানে দলিল, অ্যাকাউন্ট নম্বর, ব্যক্তিগত তথ্য বা গোপন তথ্য লিখবেন না। এটি প্রমাণের সত্যতা যাচাই বা Journal অনুমোদন নয়।</p>
+    <label>History revision<input type="number" min="1" max={draft.revision} value={revision} disabled={busy||!!attempt}
+      onChange={e=>setRevision(e.target.value)}/></label>
+    {revision===draft.revision&&<fieldset disabled={busy||!!attempt}>
+      <legend>Revision {draft.revision}</legend>
+      <label>সংরক্ষিত লাইন<select aria-label="Review line" value={lineIndex} onChange={e=>setLineIndex(Number(e.target.value))}>
+        {draft.lines.map((l,i)=><option key={i} value={i}>{labels[l.source]} — {l.evidenceRef} — {formatVerifiedMinorBangla(l.amountMinor)}</option>)}
+      </select></label>
+      <label>Review অবস্থা<select aria-label="Review decision" value={decision} onChange={e=>setDecision(e.target.value as ReviewEvent['decision'])}>
+        <option value="REFERENCE_REVIEWED">রেফারেন্স পর্যালোচনা করেছি</option><option value="NEEDS_CORRECTION">সংশোধন প্রয়োজন</option>
+      </select></label>
+      <label>মন্তব্য<input aria-label="Review note" maxLength={300} value={note} onChange={e=>setNote(e.target.value)}/></label>
+    </fieldset>}
+    {revision===draft.revision&&<button type="button" className="secondary" disabled={busy||!note.trim()} onClick={()=>void submit()}>{attempt?'একই Review পুনরায় চেষ্টা করুন':'Review সংরক্ষণ করুন'}</button>}
+    {attempt&&<button type="button" className="secondary" disabled={busy} onClick={()=>setAttempt(null)}>নতুন চেষ্টা প্রস্তুত করুন</button>}
+    <button type="button" className="secondary" disabled={busy||!revision} onClick={()=>void refresh()}>Review history লোড করুন</button>
+    {message&&<p aria-live="polite">{message}</p>}
+    {events.map(e=><div key={e.id}><strong>{labels[e.line.source]} — {e.decision==='REFERENCE_REVIEWED'?'রেফারেন্স পর্যালোচিত':'সংশোধন প্রয়োজন'}</strong>
+      <p>{e.line.evidenceRef} · {formatVerifiedMinorBangla(e.line.amountMinor)} · Revision {e.draftRevision}</p>
+      <p>{e.note}</p><small>{e.reviewedAt} · Owner ID: {e.reviewedBy}</small></div>)}
+    {nextOffset!==null&&<button type="button" className="secondary" disabled={busy} onClick={()=>void refresh(nextOffset)}>আরও History</button>}
+    <p>Evidence Verified: NO · Journal Posting: OFF</p>
+  </section>;
+}
 export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shopId:string}){
   const [rows,setRows]=useState(()=>openingSources.map((source,i)=>blank(source,i)));
   const [nextKey,setNextKey]=useState(openingSources.length);
@@ -219,6 +299,7 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
           <p>Evidence Verified: NO · Journal Posting: OFF</p>
         </>}
       </section>
+      {matchesSaved&&saved?.draft&&!saved.fiscalStale&&<OpeningReview key={shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>}
     </details>
   </section>;
 }

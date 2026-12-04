@@ -190,6 +190,7 @@ test('saved opening source comparison is revision-bound, read-only and hidden af
     if(url.endsWith('/accounting/opening-draft'))return route.fulfill({json:{mode:'OPENING_DRAFT_ONLY',draft:shop===a?{
       openingDate:'2026-04-01',fiscalPolicyRevision:'2',lines,revision:'7',updatedAt:'2026-12-04'}:null,
       policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-04',fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    if(url.includes('/opening-draft/reviews?'))return route.fulfill({json:{mode:'OPENING_REFERENCE_REVIEW_ONLY',draftRevision:'7',events:[],nextOffset:null,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
     expect(shop).toBe(a);expect(url).toContain('/source-comparison?revision=7');reads++;
     return route.fulfill({json:{mode:'OPENING_SOURCE_COMPARISON_ONLY',scope:'SHOP_ONLY',openingDate:'2026-04-01',
       draftRevision:invalid?'6':'7',fiscalStale:false,cutoffAt:'2026-03-31T18:00:00.000Z',recordedInvoiceCount:'1',
@@ -221,6 +222,45 @@ test('saved opening source comparison is revision-bound, read-only and hidden af
   await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
   await page.getByText('Opening Balance — Account Mapping ও খসড়া').click();
   await expect(page.getByRole('button',{name:'উৎসের সঙ্গে মিলিয়ে দেখুন'})).toBeDisabled();
+});
+test('opening reference review saves exact receipt, retries same ID and hides on draft edits',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const id='33333333-3333-4333-8333-333333333333';
+  const chart=[{id,code:'CASH-01',name:'Cash',kind:'ASSET',active:true,revision:'1'}];
+  const lines=[{source:'CASH',accountId:id,accountRevision:'1',amountMinor:'12345',evidenceRef:'CASH-QA',side:'DEBIT'}];
+  const boundary={mode:'OPENING_REFERENCE_REVIEW_ONLY',evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false};
+  let event:any=null,attemptId='',writes=0;
+  await page.route('**/api/**',async route=>{
+    const req=route.request(),url=req.url(),shop=url.includes(a)?a:b;
+    if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,accounts:shop===a?chart:[]}});
+    if(url.endsWith('/accounting/opening-draft'))return route.fulfill({json:{mode:'OPENING_DRAFT_ONLY',draft:shop===a?{
+      openingDate:'2026-04-01',fiscalPolicyRevision:'2',lines,revision:'7',updatedAt:'2026-12-04'}:null,
+      policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-04',fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    expect(shop).toBe(a);
+    if(req.method()==='GET'){
+      const revision=new URL(url).searchParams.get('revision');
+      return route.fulfill({json:{...boundary,draftRevision:revision,events:revision==='7'&&event?[event]:[],nextOffset:null}});
+    }
+    expect(req.method()).toBe('POST');expect(url).toContain('/opening-draft/reviews');
+    const input=req.postDataJSON();writes++;
+    if(writes===1){attemptId=input.id;return route.fulfill({json:{...boundary,event:null}});}
+    expect(input.id).toBe(attemptId);expect(input.draftRevision).toBe('7');expect(input.lineIndex).toBe(0);
+    event={...input,line:lines[0],openingDate:'2026-04-01',fiscalPolicyRevision:'2',reviewedBy:'QA-OWNER',reviewedAt:'2026-12-04T12:00:00Z'};
+    return route.fulfill({json:{...boundary,event}});
+  });
+  const region=await mount(page);
+  await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  const review=region.getByRole('region',{name:'Opening reference review'});
+  await review.getByLabel('Review note').fill('Reference checked');
+  await review.getByRole('button',{name:'Review সংরক্ষণ করুন'}).click();
+  await expect(review).toContainText('Review receipt proof পাওয়া যায়নি');
+  await review.getByRole('button',{name:'একই Review পুনরায় চেষ্টা করুন'}).click();
+  await expect(review).toContainText('Review history সংরক্ষিত');
+  await expect(review).toContainText('QA-OWNER');
+  await expect(review).toContainText('Evidence Verified: NO');
+  expect(writes).toBe(2);
+  await region.getByLabel('CASH amount 2',{exact:true}).fill('125.00');
+  await expect(review).toHaveCount(0);
 });
 test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
   await page.setViewportSize({width:390,height:844});
