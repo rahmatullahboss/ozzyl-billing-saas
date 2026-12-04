@@ -73,3 +73,9 @@
 .oz-admin-online-delivery-date{display:flex;align-items:center;gap:12px;justify-content:space-between;font-weight:750;font-size:12px;margin:8px 0 14px;color:#436b73}
 .oz-admin-online-delivery-date input{border:1px solid #c4ded8;border-radius:7px;padding:7px 9px;color:#08766b;font-size:13px;max-width:170px}
 @media(max-width:520px){.oz-admin-online-delivery-date{flex-direction:column;align-items:start}}
+.oz-admin-online-bulk{display:flex;align-items:center;justify-content:space-between;flex-wrap:wrap;gap:12px;padding:12px 0;border-bottom:1px solid #e2eaee}
+.oz-admin-online-bulk label,.oz-admin-online-product-info{display:flex;align-items:center;gap:10px;min-width:0}
+.oz-admin-online-product-info>div{min-width:0;overflow-wrap:anywhere}
+.oz-admin-online-bulk input,.oz-admin-online-product-info input{width:18px;height:18px;flex-shrink:0;accent-color:var(--os-green)}
+.oz-admin-online-primary:disabled{opacity:.5;cursor:not-allowed}
+@media(max-width:520px){.oz-admin-online-bulk button{width:100%}.oz-admin-online-product{gap:8px}.oz-admin-online-product label{white-space:normal}}

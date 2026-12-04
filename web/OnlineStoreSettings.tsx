@@ -33,9 +33,10 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
   const [hasMore,setHasMore]=useState(false);
   const [totalCount,setTotalCount]=useState(0);
   const [publishedCount,setPublishedCount]=useState(0);
+  const [selected,setSelected]=useState<string[]>([]);
   const [tab,setTab]=useState<'products'|'requests'>('products');
   const load=useCallback(async()=>{
-    setLoading(true);setError('');
+    setLoading(true);setError('');setSelected([]);
     try{
       const prefix='/shops/'+shopId+'/storefront';
       const [conf,catalog,orders,courier]=await Promise.all([
@@ -71,8 +72,34 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       });
       setProducts(list=>list.map(x=>x.id===product.id?{...x,published:r.published}:x));
       setPublishedCount(n=>n+(r.published?1:-1));
+      setSelected(ids=>ids.filter(id=>id!==product.id));
     }catch(e){setError((e as Error).message);}
     finally{setBusy(null);}
+  }
+  async function publishSelected(){
+    if(busy||loading)return;
+    const targets=products.filter(p=>selected.includes(p.id)&&!p.published&&storefrontPublicationState(p,savedEnabled).canToggle);
+    if(!targets.length)return;
+    if(!window.confirm(targets.length+'টি নির্বাচিত পণ্য অনলাইনে প্রকাশ করবেন? স্টোর চালু থাকলে ক্রেতারা দেখতে পাবেন।'))return;
+    setBusy('bulk-publish');setError('');setNotice('');
+    let succeeded=0;
+    const failed:string[]=[];
+    try{
+      for(const product of targets){
+        try{
+          const r=await api<{published:boolean}>('/shops/'+shopId+'/storefront/products/'+product.id,{
+            method:'PATCH',body:JSON.stringify({published:true})
+          });
+          if(!r.published)throw new Error('প্রকাশ নিশ্চিত হয়নি');
+          setProducts(list=>list.map(x=>x.id===product.id?{...x,published:true}:x));
+          setPublishedCount(n=>n+1);
+          setSelected(ids=>ids.filter(id=>id!==product.id));
+          succeeded++;
+        }catch(e){failed.push(product.name+': '+(e as Error).message);}
+      }
+      if(succeeded)setNotice(succeeded+'টি পণ্যের প্রকাশ নির্বাচিত হয়েছে।');
+      if(failed.length)setError(failed.length+'টি পণ্য প্রকাশ করা যায়নি। '+failed.join(' · '));
+    }finally{setBusy(null);}
   }
   async function handle(request:Request,action:'accept'|'reject'){
     if(busy)return;
@@ -117,6 +144,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
   }
   const waiting=requests.filter(o=>o.status==='REQUESTED').length;
   const filtered=products;
+  const eligible=filtered.filter(p=>!p.published&&storefrontPublicationState(p,savedEnabled).canToggle);
   const url=settings?window.location.origin+'/store/'+settings.slug:'';
   return <section className="oz-admin-online">
     <div className="oz-admin-online-heading"><div><span className="oz-admin-online-kicker"><Globe size={15}/> OZZYL ONLINE STORE</span><h2>আপনার দোকান, এখন অনলাইনেও</h2><p>POS-এর একই পণ্য, একই মূল্যে—আলাদা করে catalog লিখতে হবে না।</p></div><button type="button" className="oz-admin-online-refresh" onClick={()=>void load()} disabled={loading||Boolean(busy)}><RefreshCw size={16}/> রিফ্রেশ</button></div>
@@ -143,15 +171,19 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
         <button type="button" className={tab==='requests'?'selected':''} onClick={()=>setTab('requests')}><PackageCheck size={17}/> অনলাইন অর্ডার {waiting>0&&<b>{waiting}</b>}</button>
       </div>
       {tab==='products'&&<article className="oz-admin-online-card">
-        <div className="oz-admin-online-listhead"><div><h3>Online Product Publishing</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><form onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}} className="oz-admin-online-find"><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit">খুঁজুন</button></form></div>
+        <div className="oz-admin-online-listhead"><div><h3>Online Product Publishing</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><form onSubmit={e=>{e.preventDefault();if(busy||loading)return;setSelected([]);setPage(1);setQuery(search.trim());}} className="oz-admin-online-find"><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit" disabled={loading||Boolean(busy)}>খুঁজুন</button></form></div>
         {!savedEnabled&&<p className="oz-admin-online-help" role="status">Public Storefront বর্তমানে বন্ধ। পণ্য প্রকাশ নির্বাচনের পর স্টোর চালু করে সেটিংস সংরক্ষণ করুন।</p>}
         {settings.enabled!==savedEnabled&&<p className="oz-admin-online-help" role="status">স্টোর চালু/বন্ধের পরিবর্তন এখনো সংরক্ষণ করা হয়নি।</p>}
+        <div className="oz-admin-online-bulk">
+          <label><input type="checkbox" aria-label="এই পৃষ্ঠার প্রকাশযোগ্য পণ্য নির্বাচন" checked={eligible.length>0&&eligible.every(p=>selected.includes(p.id))} disabled={loading||Boolean(busy)||!eligible.length} onChange={e=>setSelected(e.target.checked?eligible.map(p=>p.id):[])}/> এই পৃষ্ঠার প্রকাশযোগ্য পণ্য নির্বাচন</label>
+          <button type="button" className="oz-admin-online-primary" disabled={loading||Boolean(busy)||!selected.length} onClick={()=>void publishSelected()}>{busy==='bulk-publish'?'প্রকাশ হচ্ছে...':selected.length+'টি নির্বাচিত পণ্য প্রকাশ'}</button>
+        </div>
         <div className="oz-admin-online-products">{filtered.map(p=>{
           const state=storefrontPublicationState(p,savedEnabled);
-          return <div className="oz-admin-online-product" key={p.id}><div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.unitCode} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small><small>{publicationLabels[state.reason]}{state.reason==='VISIBLE'&&p.availablePieces===0?' · স্টক শেষ':''}</small></div><label><input type="checkbox" aria-label={p.name+' অনলাইন প্রকাশ'} checked={p.published} disabled={loading||Boolean(busy)||!state.canToggle} onChange={()=>void publish(p)}/><span>{p.published?'প্রকাশ নির্বাচিত':'প্রকাশ করুন'}</span></label></div>;
+          return <div className="oz-admin-online-product" key={p.id}><div className="oz-admin-online-product-info">{!p.published&&state.canToggle&&<input type="checkbox" aria-label={p.name+' নির্বাচন'} checked={selected.includes(p.id)} disabled={loading||Boolean(busy)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id))}/>}<div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.unitCode} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small><small>{publicationLabels[state.reason]}{state.reason==='VISIBLE'&&p.availablePieces===0?' · স্টক শেষ':''}</small></div></div><label><input type="checkbox" aria-label={p.name+' অনলাইন প্রকাশ'} checked={p.published} disabled={loading||Boolean(busy)||!state.canToggle} onChange={()=>void publish(p)}/><span>{p.published?'প্রকাশ নির্বাচিত':'প্রকাশ করুন'}</span></label></div>;
         })}
           {filtered.length===0&&<p>এখানে কোনো পণ্য পাওয়া যায়নি।</p>}</div>
-        <div className="oz-admin-online-pages"><button type="button" disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>আগের পৃষ্ঠা</button><span>পৃষ্ঠা {page}</span><button type="button" disabled={!hasMore||loading} onClick={()=>setPage(p=>p+1)}>পরের পৃষ্ঠা</button></div>
+        <div className="oz-admin-online-pages"><button type="button" disabled={page===1||loading||Boolean(busy)} onClick={()=>setPage(p=>p-1)}>আগের পৃষ্ঠা</button><span>পৃষ্ঠা {page}</span><button type="button" disabled={!hasMore||loading||Boolean(busy)} onClick={()=>setPage(p=>p+1)}>পরের পৃষ্ঠা</button></div>
         <p className="oz-admin-online-help">শুধু সক্রিয় PCS পণ্য প্রথম সংস্করণে অনলাইনে প্রকাশ করা যাবে। পণ্যের দাম, নাম ও স্টক POS Catalog থেকেই নিয়ন্ত্রিত হবে।</p>
       </article>}
       {tab==='requests'&&<article className="oz-admin-online-card">
