@@ -1,0 +1,84 @@
+# Ozzyl POS — Master Progress Tracker (বাংলা)
+
+**Canonical status file — update this file after every meaningful task, before A00 integration and after deployment.**
+
+Roadmap: [POS-MASTER-ROADMAP-BN.md](POS-MASTER-ROADMAP-BN.md) | Detailed historical evidence: [V1.1 Feature Inventory](POS-V1-FEATURE-GAP-PRIORITY-ROADMAP-20261204-BN.md).
+
+**Snapshot: 2026-12-04; source baseline Main `b7dc5da267cfc8eeaaebce45f35cacc6112a0660`.**
+
+Latest documented Web runtime `f751f7aa851650cd542afb49ad24069f22fb4598` (Opening Draft), app healthy, migration receipts **239/239**, public Storefront parity and anonymous chart 401; Android QA v22 debug, not public signed release. Source: [Opening Draft release](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md). No new live transaction performed in this documentation task.
+
+## 1. Work now / next
+
+| Order | ID | Status | Owner | Next exact action |
+|---|---|---|---|---|
+| 1 | GL-04 | NEXT | A00 / accounting contributor | Reuse existing transient Opening Draft; persist shop-authorized draft, revision CAS, fiscal cutoff and independently reconciled evidence; no journal post. Declare task branch and file scope before edit. |
+| 2 | OPS-07 | PARTIAL | A00 | Reconcile retained worktrees with clean/active/evidence safety checks; inspect scheduled restore roles and A00 evidence-only branch versus current Main; reconcile old issues/PRs, no duplicate implementation. |
+| 3 | OPS-04 | PARTIAL | A00 / QA | Actual merchant connected acceptance and uncovered branch/serial/expiry workflows; reuse existing tests. Owner may verify after deploy. |
+| 4 | OPS-05/06 | PARTIAL | A00 / operator | Physical scanner/printer and actual Android install; standard signed APK/AAB if publication intended. |
+| 5 | GL-05 | NEXT AFTER GL-04 | A00 / finance | Exact source-to-account mapping and once-only balanced journal/reversal tests. No posting before GL-04 scope and actual source eligibility. |
+| 6 | OFF-01 | PARTIAL | A00 / offline | Approved permitted offline sale design; privacy, reconnect and idempotency. |
+
+No new task branch claimed by this docs-only change. Active branch means unmerged evidence/commits, not proof of a running agent.
+
+## 2. Complete status matrix
+
+| ID | Status | Done / source evidence | Remaining / next |
+|---|---|---|---|
+| OPS-01 | PARTIAL / LIVE_VERIFIED slices | Activation PG18 7/7, settings mobile 2/2, setup guide and server sync live; [activation](POS-V11-01-ACTIVATION-ACCEPTANCE-20261204-BN.md), [settings](POS-V11-01-SETTINGS-TENANT-SWITCH-LIVE-RELEASE-20261204-BN.md), [setup](POS-V11-04-SERVER-SYNC-LIVE-RELEASE-20261204-BN.md). | Actual merchant adoption and specialized preset checks. |
+| OPS-02 | PARTIAL / LIVE_VERIFIED slices | Explicit publication, bulk selection/auto-publish controls; PG18 buyer/order/reservation 6/6. [Connected evidence](POS-V11-05-CONNECTED-ORDER-RETURN-PG18-ACCEPTANCE-20261204-BN.md). | Merchant-specific visibility and live order UAT; optional storefront V2 separate. |
+| OPS-03 | PARTIAL / LIVE_VERIFIED slices | Non-billing UI V2, responsive desktop/mobile and shop-state isolation. [UI release](UI-V2-NON-BILLING-RELEASE-20261204-BN.md). | Focused actual device/user feedback; do not redo complete pages. |
+| OPS-04 | PARTIAL / VERIFIED_LOCAL | Connected order suite 6/6; Cash Shift/GRN/refund/report suite 28/28. [Orders](POS-V11-05-CONNECTED-ORDER-RETURN-PG18-ACCEPTANCE-20261204-BN.md), [finance](POS-V11-05-FINANCE-GRN-CASH-REFUND-PG18-20261204-BN.md). | Real merchant end-to-end, specialized branch/serial/expiry scope, gaps only. |
+| OPS-05 | PARTIAL / LIVE_VERIFIED slice | Operator checklist and Android USB discovery, unit 7/7, Chromium 3/3. [Hardware](POS-V11-06-HARDWARE-OPERATOR-QA-20261204-BN.md). | Physical devices, reconnect and installed native verification. Previously owner-accepted printing/scanning not reopened without defect. |
+| OPS-06 | PARTIAL / VERIFIED_LOCAL | Android debug v22 signed with debug key, shared build passed. [v22 receipt](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md). | Production signing, update/install and public distribution if intended. |
+| OPS-07 | PARTIAL | Role parity repair merged; [recovery evidence](POS-V11-BACKUP-RESTORE-ROLE-REPAIR-20261204-BN.md); cleanup below. | Scheduled restore branch, old PR/Issue reconciliation, safe retained worktree handling. |
+| GL-01 | DONE (read-only slice) | G16 readiness 11 source kinds; source 25f5716 live, 6/6 unit and 2/2 browser. [Readiness](POS-V11-08-GL-SOURCE-READINESS-20261204-BN.md). | Historical unknowns continue into GL-04/05; not an audited GL. |
+| GL-02 | DONE (configuration only) | COA GL252 (9df61ec), fiscal calendar GL253 (614c287); migration receipts 239/239; [chart](POS-V11-09-GL-OWNER-CHART-20261204-BN.md), [calendar](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md). | Actual periods/posting tracked under GL-05/07. |
+| GL-03 | DONE (nonposting preflight) | Evidence checklist 6290e06 and mapping draft f751f7aa live, targeted 16/16 and Chromium 3/3, Android QA v22. [Evidence](POS-V11-11-OPENING-BALANCE-EVIDENCE-20261204-BN.md), [draft](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md). | Persistent evidence and real opening posting tracked under GL-04/05. |
+| GL-04 | NEXT | Existing transient account mapping and exact preflight available. | Persist authorized draft, CAS, evidence reconciliation, fiscal opening date. |
+| GL-05 | NEXT AFTER GL-04 | Canonical operational writers and exact-money contracts exist. | Balanced journal, account-event mappings, exactly-once posting and immutable reversal, actual opening admission. |
+| GL-06 | BLOCKED BY GL-05 | Operational finance reports exist. | Ledger, TB, P&L, Balance Sheet, accounting reconciliation. |
+| GL-07 | BLOCKED BY GL-05/06 | Fiscal calendar config live. | Actual period open/close, controlled adjustments/reversal and audit. |
+| OFF-01 | PARTIAL / LIVE_VERIFIED privacy | G15 draft-only, 41/41 unit, 2/2 IndexedDB browser; fresh quote acknowledgement, no cached prices. [Privacy](POS-V11-07-OFFLINE-PRICE-PRIVACY-20261204-BN.md). | Full offline sale design and secure financial sync not implemented. |
+| PAY-01 | DISCOVERY | Manual recorded payment and operational reconciliation exist. | Provider contracts/credentials and sandbox, verified actual settlement. |
+| TAX-01 | DISCOVERY | Existing VAT settings gated. | Applicable law and actual fiscal compliance, no unverified claim. |
+| WEB-01 | PARTIAL | Basic storefront, domains and courier adapters in source. | Live provider checks, variants/units/theme/SEO and cross-channel workflows. |
+| CRM-01 | PARTIAL | G11 and transactional SMS implementation evidence in historical docs; provider/consent controls gated. | Actual remaining combination matrix, verified send providers; reconcile old tasks before coding. |
+| INV-01 | PARTIAL / LIVE_VERIFIED slices | Reorder scenario d54290f and manual draft handoff 139ffd1 deployed. [Scenario](POS-V11-15-REORDER-SCENARIO-WEB-ANDROID-20261204-BN.md), [purchase](POS-V11-15-REORDER-PURCHASE-MANUAL-HANDOFF-20261204-BN.md). | Real lead-time, supplier quote/cost and performance data. |
+| HR-01 | DEFERRED | Staff/roles and staff sales exist. | Demand-backed attendance/payroll/commission scope. |
+| EXT-01 | DEFERRED | Optional advanced verticals not commercial connected POS blockers. | Demand and separate design authorization. |
+
+## 3. Branch and cleanup ledger
+
+Cleanup executed 2026-12-04 against refreshed GitHub Main `b7dc5da2`. Ancestry only (not name/date or patch similarity), native Git worktree remove without force, exact-SHA lease on atomic remote deletion batches; no application/database/container changes.
+
+| Asset | Before | Removed | After |
+|---|---:|---:|---:|
+| GitHub remote branches | 544 | 214 | 330 |
+| Local branches | 516 | 253 | 263 |
+| Registered worktrees | 255 | 9 | 246 |
+
+Retained worktree reasons (246 total): 156 dirty/untracked/ignored evidence, 74 non-ancestor of Main, 7 active process/container or unavailable inspection, 3 production/release checkout, 4 outside authorized POS root, 2 primary/Main. Do not force-delete. Some ancestor remote refs retained because local worktree/unique work is protected. The current production Compose source is under the POS directory; do not remove it or any referenced deployment configuration. Local primary checkout is archived Hono; local Main is historical and must not be reset blindly. Cleanup report on pcare: `/data/pos/pos-merged-cleanup-report-20261204.json` (local operational evidence; not a second progress tracker). The temporary docs checkout is excluded from this snapshot and should be removed after merge.
+
+Recent surviving branches to reconcile (not a complete list of every unmerged historical ref):
+- `task/v11-20261204-scheduled-restore-roles`: 4 unique commits against previous Main, historical base; selectively compare current recovery scripts; do not reapply outdated SQL or repeat backup merely for cleanup.
+- `task/a00-release-evidence-20261202`: 1 unique docs/evidence commit against previous Main; compare and preserve relevant receipts, no synthetic acceptance.
+- `task/v11-opening-account-mapping-20261204`: now **merged and live** at f751f7aa; no remaining feature branch task for transient preflight. GL-04 is the next scope.
+- Older remote refs without ancestry proof remain intact pending actual source/patch reconciliation.
+
+Open issue/PR inventory prior to cleanup: 28 issues and 33 PRs. Reconcile current Main and linked evidence before closing or marking superseded. High-priority historical groups: #138/#143 warranty funded exchange, #36–41 MUS, #46–51 electronics/EMI/SMS, #23 identity security, #11 cash/return UAT, #12 G11 marketing; PR #102–123 G16/serial/migrations, #127–129 correction, #130–131 ERP plan. [Issues](https://github.com/rahmatullahboss/ozzyl-billing-saas/issues) / [PRs](https://github.com/rahmatullahboss/ozzyl-billing-saas/pulls). Open historical issue is not proof of a current defect. Do not close unresolved work without evidence.
+
+## 4. Agent handoff template (update this file, not a new tracker)
+
+| Field | Required entry |
+|---|---|
+| Roadmap ID + owner | One accountable owner; contributor and distinct scope |
+| Branch / base SHA / intended files | Exact current source and declared write boundary |
+| Status | NEXT / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / PARTIAL / BLOCKED / DEFERRED / DONE / DISCOVERY |
+| Source and evidence | Commit SHA, test command/count/FAIL/SKIP reason and receipt path |
+| Production / native | Exact image/runtime SHA, migration receipt, live result; signed vs debug |
+| Remaining / next | Concrete next action and dependency; no invented completion |
+| Updated | Asia/Dhaka date/time; A00 reconciles conflicting edits |
+
+### Operating rule
+Each agent reads this tracker and roadmap before searching history or starting work; claims existing NEXT/PARTIAL row, records status after implementation/QA/merge/deployment, and updates existing row instead of duplicating task. A00 verifies exact state and ensures the Main tracker is current. Keep existing detailed receipts linked, not copied wholesale. Merged clean branch/worktree cleanup is routine, but protected state must be retained and reported. No new background work is claimed by a tracker entry.

@@ -1,4 +1,8 @@
-# Ozzyl Billing — Agent instructions (updated 2026-12-03)
+# Ozzyl Billing — Agent instructions (updated 2026-12-04)
+
+## Mandatory owner roadmap and tracker (2026-12-04)
+
+Start every task by reading [POS Master Roadmap](docs/POS-MASTER-ROADMAP-BN.md) and [POS Master Tracker](docs/POS-MASTER-TRACKER-BN.md). The tracker is the single canonical current status source; historical roadmap/release docs are linked evidence, not competing trackers. Claim an existing roadmap ID with owner, branch/base SHA, scope/files and next action; update that row after local QA, merge and deployment. A00 reconciles the tracker before Main integration. Do not recreate completed functionality, manufacture PASS, or equate merged/debug with live/public release. After merge remove only exact-head branches reachable from refreshed remote Main and clean inactive non-production worktrees, preserving dirty, active, unmerged, evidence-bearing, locked, production and unrelated worktrees; use no force worktree removal. Record retained exceptions and cleanup counts. Never delete production data, backups, images or volumes. This documentation/cleanup rule does not create new deployment gates or require unnecessary regression/backups.
 
 ## Owner release workflow (2026-12-03)
 
