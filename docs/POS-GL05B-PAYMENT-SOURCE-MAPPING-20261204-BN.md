@@ -1,0 +1,18 @@
+# GL-05B — Canonical payment source mapping proposals (2026-12-04)
+
+Base Main `aed885315972bee8c96e783520e0bbac3e2bac59`. Scope: isolated server-side nonposting canonical payment reader and semantic account mapping contract; reuse GL-05A proposal validator, G16 Owner proof and existing invoice_payments/invoices. No API registration, new writer, migration, UI, native version or posting eligibility.
+
+## Implemented
+- `src/retail/gl-payment-source.ts`: one payment by canonical shop/payment ID, exact integer poisha text, invoice identity, explicitly recorded collection day, actual UTC microsecond recording/issue time and corresponding Dhaka days. Same-shop composite join; existing transaction-scoped G16 owner proof (locks authorization, hence not a READ ONLY transaction). No customer/reference PII, aggregate report, legacy date fallback or invented timestamps.
+- Supported proposals only: positive recorded CASH, MANUAL_BANK, MANUAL_MOBILE. Debit distinct explicitly mapped recorded cash/bank/mobile clearing ASSET, credit receivable ASSET. No inference from account names, duplicate semantic account aliases, implicit defaults or verified physical/provider settlement. No duplicate drawer event or aggregate posting. Cash correction, exchange, return, refund, zero, negative, missing timestamp and unsupported events remain blocked for later source-specific rules.
+- Strict date evidence (collection day between invoice day and recording day, recorded timestamp no earlier than invoice), exact amount limits, active same-shop category and observed account revisions. Stable source identity INVOICE_PAYMENT_RECORDED + canonical payment ID irrespective of method; payload digest binds original row fields. Same source changed method or amount conflicts with a future stored receipt, not new source identity.
+- All results are nonposting; caller-provided account mapping is a proposal, not persisted or independently approved. Actual posting requires authorized locked reread, proof of open eligible accounting period and posted receivable/opening, durable mapping, canonical event immutability, correction handling and database exactly-once uniqueness. No current runtime route imports this module.
+
+## QA on pcare
+- `node --import tsx --test tests/gl-payment-source.test.ts tests/gl-journal-proposal.test.ts`: 14/14 PASS (7 new payment cases, 7 prior journal cases).
+- `node --import tsx --test tests/gl-payment-source-pg.integration.test.ts`: 1/1 PASS, zero skips. Isolated local PG18 database with minimal canonical interfaces, exact G16 actor authorization function body extracted from installed SQL102 (not full installed migration151 ACL parity), forced tenant RLS fixture and runtime app role. Verifies actual SQL, precision, date, Owner/Cashier, forged session, foreign payment, wrong tenant scope, revoked membership and unknown legacy dates. No production data, global role changes or journal posting.
+- `npm run typecheck`: PASS. No build, Android, migration or production restart because this isolated foundation has no runtime caller.
+- GL04D production remains separately live at 8822f8af (241/241 migration ledger per release evidence); directly inspected running image healthy. No authenticated merchant source review claimed.
+
+## Next
+GL-05 durable semantic mapping configuration, canonical invoice issue/revenue vs fulfillment policy, correction and exchange source mapping, PG18 immutable journal/unique receipt, atomic posting and reversal. GL-04 external source eligibility remains prerequisite for actual opening posting, not for independent engineering preparation. GL-06/07 remain dependent on the actual ledger.
