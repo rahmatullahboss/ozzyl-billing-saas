@@ -9,7 +9,7 @@ import {config} from '../src/config.js';
 test('storefront owner publication controls: opt-in, bulk, manual override, tenant and role isolation',async t=>{
   const appUrl=new URL(config.databaseUrl),ownerUrl=new URL(config.ownerUrl);
   if(process.env.NODE_ENV==='production'||!/^\/ozzyl_billing_storefront_[a-f0-9]{24}$/.test(appUrl.pathname)||
-    [appUrl,ownerUrl].some(url=>url.hostname!=='127.0.0.1'||url.port!=='55492'||url.pathname!==appUrl.pathname)){
+    [appUrl,ownerUrl].some(url=>url.hostname!=='127.0.0.1'||url.port!==(process.env.OZZYL_STOREFRONT_FRESH_CLUSTER==='YES'?'55998':'55492')||url.pathname!==appUrl.pathname)){
     t.skip('Requires guarded disposable local storefront PostgreSQL database');
     return;
   }
