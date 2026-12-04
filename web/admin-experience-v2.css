@@ -51,6 +51,13 @@
     border:1px solid var(--admin-border);border-radius:var(--admin-radius);margin-bottom:20px;
   }
   .app.oz-admin-v2 .catalog-workspace-tabs button {flex:0 1 auto;min-height:40px}
+  .app.oz-admin-v2 .catalog-main-grid:has(>.catalog-form-panel:not(.is-expanded)) {grid-template-columns:minmax(0,1fr)}
+  .app.oz-admin-v2 .catalog-main-grid .store-tool-card {padding:clamp(14px,2vw,22px);border-radius:var(--admin-radius);min-width:0}
+  .app.oz-admin-v2 .catalog-list-panel .catalog-list {max-height:none;overflow:visible;padding-inline-end:0}
+  .app.oz-admin-v2 .catalog-list-panel .catalog-item {padding-block:14px}
+  .app.oz-admin-v2 .catalog-list-panel .catalog-actions {gap:8px}
+  .app.oz-admin-v2 .catalog-list-panel .catalog-actions button {min-height:40px}
+  .app.oz-admin-v2 .catalog-form-header {gap:12px;flex-wrap:wrap}
   .app.oz-admin-v2 .page .ri06-margin {
     padding:clamp(16px,2vw,24px);display:grid;gap:16px;
     background:var(--admin-surface);border-color:var(--admin-border);
@@ -64,7 +71,14 @@
   .app.oz-admin-v2 .ri06-margin :where(p,small) {line-height:1.6;overflow-wrap:anywhere}
   .app.oz-admin-v2 .ri06-margin .ri06-margin-pages {margin:0;gap:12px}
   .app.oz-admin-v2 .ri06-margin .ri06-margin-scroll {border:1px solid var(--admin-border);border-radius:8px}
-  .app.oz-admin-v2 .oz-admin-online {min-width:0}
+  .app.oz-admin-v2 .oz-admin-online {min-width:0;padding-inline:0}
+  .app.oz-admin-v2 .oz-admin-online [hidden] {display:none!important}
+  .app.oz-admin-v2 .oz-admin-online-columns[data-settings-visible="false"] {grid-template-columns:minmax(0,1fr)}
+  .app.oz-admin-v2 .oz-admin-online-tabs {margin-block:16px;flex-wrap:wrap}
+  .app.oz-admin-v2 .oz-admin-online-tabs button {min-height:44px}
+  .app.oz-admin-v2 .oz-admin-online-find {min-width:0;flex-wrap:wrap}
+  .app.oz-admin-v2 .oz-admin-online-find input {min-width:0;max-width:100%}
+  .app.oz-admin-v2 .oz-admin-online-product > div {min-width:0;overflow-wrap:anywhere}
   .app.oz-admin-v2 .oz-admin-online-card {padding:clamp(16px,2vw,24px);min-width:0}
   .app.oz-admin-v2 .oz-admin-online :where(.oz-admin-online-columns,.oz-admin-online-stats,.oz-admin-online-actions,.oz-admin-online-tabs) {gap:12px}
   .app.oz-admin-v2 .oz-admin-online :where(.oz-admin-online-url,.oz-admin-online-help) {overflow-wrap:anywhere;line-height:1.6}

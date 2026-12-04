@@ -1,5 +1,49 @@
 import {test,expect} from '@playwright/test';
 
+test('online store uses focused sections, preserves settings draft and keeps controls within viewport',async({page})=>{
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    if(route.request().method()!=='GET')return route.fulfill({status:405,json:{message:'Read-only UI fixture'}});
+    if(path==='/api/me')return route.fulfill({json:session});
+    if(path.endsWith('/walk-in-policy'))return route.fulfill({json:{enabled:false}});
+    if(path.endsWith('/storefront/settings'))return route.fulfill({json:{slug:'fixture-shop',enabled:true,tagline:'Fixture description'}});
+    if(path.endsWith('/storefront/products'))return route.fulfill({json:{products:[{id:'fixture-product',name:'Fixture product',sku:'QA-01',active:true,unitCode:'PCS',published:true,availablePieces:12}],hasMore:false,page:1,totalCount:1,publishedCount:1}});
+    if(path.endsWith('/storefront/requests'))return route.fulfill({json:{requests:[]}});
+    if(path.endsWith('/storefront/courier'))return route.fulfill({json:{provider:'STEADFAST',autoBook:false,configured:false,steadfastConfigured:false,pathaoConfigured:false,pathaoStoreId:null,pathaoEnvironment:null,pathaoLiveEnabled:false}});
+    if(path.endsWith('/storefront/courier/shipments'))return route.fulfill({json:{shipments:[]}});
+    if(path.endsWith('/storefront/domain'))return route.fulfill({json:null});
+    return route.fulfill({status:404,json:{message:'No synthetic data for this endpoint'}});
+  });
+  for(const width of [1366,390]){
+    await page.setViewportSize({width,height:840});
+    await page.goto('/app/online-store');
+    const root=page.locator('.oz-admin-online');
+    await expect(root.getByText('Fixture product',{exact:true})).toBeVisible();
+    const tabs=root.locator('.oz-admin-online-tabs');
+    const settings=tabs.getByRole('button',{name:'স্টোর সেটিংস'});
+    const products=tabs.getByRole('button',{name:'প্রকাশিত পণ্য'});
+    const orders=tabs.getByRole('button',{name:'অনলাইন অর্ডার'});
+    const integrations=tabs.getByRole('button',{name:'কুরিয়ার ও ডোমেইন'});
+    const tagline=root.getByLabel('স্টোরের সংক্ষিপ্ত পরিচিতি');
+    await expect(tagline).toBeHidden();
+    await expect(root.locator('.oz-integration-root')).toBeHidden();
+    await settings.click();
+    await expect(tagline).toBeVisible();
+    await tagline.fill('Unsaved QA draft');
+    await orders.click();
+    await expect(root.getByText('এখনো কোনো অনলাইন অর্ডার নেই।')).toBeVisible();
+    await integrations.click();
+    await expect(root.locator('.oz-integration-root')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await settings.click();
+    await expect(tagline).toHaveValue('Unsaved QA draft');
+    await products.click();
+    await expect(root.getByText('Fixture product',{exact:true})).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await page.screenshot({path:'test-results/admin-v2-store-'+width+'.png',animations:'disabled'});
+  }
+});
+
 const shopId='10000000-0000-4000-8000-000000000001';
 const session={user:{id:'10000000-0000-4000-8000-000000000002',name:'Fixture Owner',email:'fixture@example.invalid',hasPassword:true,googleConnected:false},shops:[{id:shopId,name:'UI QA',role:'OWNER',activeUntil:'2099-01-01T00:00:00Z',createdAt:'2026-01-01T00:00:00Z',trialDaysGranted:15,subscriptionMode:'ONGOING',subscriptionKind:'MANAGED',subscriptionDisabledAt:null}],isPlatformAdmin:false};
 
@@ -36,6 +80,17 @@ test('non-billing shell, separated catalog analysis, gross margin inset and POS 
       await expect(page.locator('.app.oz-admin-v2')).toBeVisible();
       await expect(page.locator('html')).toHaveAttribute('data-ozzyl-theme',mode);
       await expect(page.locator('.ri06-margin')).toHaveCount(0);
+      const formPanel=page.locator('.catalog-form-panel');
+      const toggle=formPanel.locator('.catalog-form-toggle');
+      await expect(toggle).toBeVisible();
+      if(await toggle.getAttribute('aria-expanded')==='true')await toggle.click();
+      await expect(toggle).toHaveAttribute('aria-expanded','false');
+      const listLayout=await page.locator('.catalog-list-panel').evaluate(el=>{
+        const parent=el.parentElement!.getBoundingClientRect(), box=el.getBoundingClientRect();
+        return {unused:parent.width-box.width, scroll:getComputedStyle(el.querySelector('.catalog-list')!).overflowY};
+      });
+      expect(listLayout.unused).toBeLessThanOrEqual(2);
+      expect(listLayout.scroll).toBe('visible');
       const insights=page.locator('.catalog-workspace-tabs').getByRole('button',{name:/পণ্য ও লাভের বিশ্লেষণ|Product & margin insights/});
       await insights.click();
       await expect(insights).toHaveAttribute('aria-pressed','true');

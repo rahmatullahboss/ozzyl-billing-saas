@@ -30,7 +30,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
   const [hasMore,setHasMore]=useState(false);
   const [totalCount,setTotalCount]=useState(0);
   const [publishedCount,setPublishedCount]=useState(0);
-  const [tab,setTab]=useState<'products'|'requests'>('products');
+  const [tab,setTab]=useState<'products'|'requests'|'settings'|'integrations'>('products');
   const load=useCallback(async()=>{
     setLoading(true);setError('');
     try{
@@ -119,9 +119,15 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
     <div className="oz-admin-online-heading"><div><span className="oz-admin-online-kicker"><Globe size={15}/> OZZYL ONLINE STORE</span><h2>আপনার দোকান, এখন অনলাইনেও</h2><p>POS-এর একই পণ্য, একই মূল্যে—আলাদা করে catalog লিখতে হবে না।</p></div><button type="button" className="oz-admin-online-refresh" onClick={()=>void load()} disabled={loading||Boolean(busy)}><RefreshCw size={16}/> রিফ্রেশ</button></div>
     {error&&<div className="oz-admin-online-error" role="alert"><AlertCircle size={18}/>{error}</div>}
     {notice&&<div className="oz-admin-online-notice" role="status"><CheckCircle2 size={18}/>{notice}</div>}
+      <div className="oz-admin-online-tabs" role="group" aria-label="অনলাইন স্টোর ব্যবস্থাপনা">
+        <button type="button" className={tab==='products'?'selected':''} aria-pressed={tab==='products'} onClick={()=>setTab('products')}><Package size={17}/> প্রকাশিত পণ্য</button>
+        <button type="button" className={tab==='requests'?'selected':''} aria-pressed={tab==='requests'} onClick={()=>setTab('requests')}><PackageCheck size={17}/> অনলাইন অর্ডার {waiting>0&&<b>{waiting}</b>}</button>
+        <button type="button" className={tab==='settings'?'selected':''} aria-pressed={tab==='settings'} onClick={()=>setTab('settings')}><Store size={17}/> স্টোর সেটিংস</button>
+        <button type="button" className={tab==='integrations'?'selected':''} aria-pressed={tab==='integrations'} onClick={()=>setTab('integrations')}><Globe size={17}/> কুরিয়ার ও ডোমেইন</button>
+      </div>
     {loading&&!settings?<p>স্টোর সেটিংস লোড হচ্ছে...</p>:settings&&<>
-      <div className="oz-admin-online-columns">
-        <article className="oz-admin-online-card">
+      <div className="oz-admin-online-columns" data-settings-visible={tab==='settings'}>
+        <article className="oz-admin-online-card" hidden={tab!=='settings'}>
           <h3><Store size={20}/> স্টোর চালু করুন</h3>
           <div className="oz-admin-online-switch"><div><strong>অনলাইন দোকান</strong><span>ডিফল্টে বন্ধ; কেবল আপনার প্রকাশিত পণ্য দেখা যাবে</span></div><label><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings(s=>s?{...s,enabled:e.target.checked}:s)}/><span>{settings.enabled?'চালু':'বন্ধ'}</span></label></div>
           <label className="oz-admin-online-field">স্টোরের সংক্ষিপ্ত পরিচিতি<textarea rows={2} maxLength={220} value={settings.tagline} onChange={e=>setSettings(s=>s?{...s,tagline:e.target.value}:s)} placeholder="আপনার দোকানের বিশেষত্ব লিখুন"/></label>
@@ -134,10 +140,6 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
           <a href={'/store/'+settings.slug} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> স্টোর দেখুন</a></div>
           <div className="oz-admin-online-stats"><div><strong>{totalCount}</strong><small>ক্যাটালগ পণ্য</small></div><div><strong>{publishedCount}</strong><small>অনলাইনে প্রকাশিত</small></div><div><strong>{waiting}</strong><small>অপেক্ষমাণ অনুরোধ</small></div></div>
         </article>
-      </div>
-      <div className="oz-admin-online-tabs">
-        <button type="button" className={tab==='products'?'selected':''} aria-pressed={tab==='products'} onClick={()=>setTab('products')}><Package size={17}/> প্রকাশিত পণ্য</button>
-        <button type="button" className={tab==='requests'?'selected':''} aria-pressed={tab==='requests'} onClick={()=>setTab('requests')}><PackageCheck size={17}/> অনলাইন অর্ডার {waiting>0&&<b>{waiting}</b>}</button>
       </div>
       {tab==='products'&&<article className="oz-admin-online-card">
         <div className="oz-admin-online-listhead"><div><h3>অনলাইনে পণ্য প্রকাশ</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><form onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}} className="oz-admin-online-find"><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit">খুঁজুন</button></form></div>
@@ -160,6 +162,6 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
         </div>)}</div>}
       </article>}
     </>}
-    <StorefrontIntegrations shopId={shopId}/>
+    <div hidden={tab!=='integrations'}><StorefrontIntegrations shopId={shopId}/></div>
   </section>;
 }
