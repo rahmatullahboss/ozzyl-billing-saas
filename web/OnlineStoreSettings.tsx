@@ -4,7 +4,7 @@ import './online-store-settings.css';
 import {StorefrontIntegrations} from './StorefrontIntegrations.js';
 import {storefrontPublicationState} from '../shared/storefront-policy.js';
 const publicationLabels={INACTIVE:'নিষ্ক্রিয় পণ্য — ক্যাটালগে সক্রিয় করুন',UNSUPPORTED_UNIT:'এই ইউনিট অনলাইনে সমর্থিত নয় (শুধু PCS)',UNPUBLISHED:'অপ্রকাশিত — প্রকাশ করলে দেখা যাবে',STORE_DISABLED:'প্রকাশ নির্বাচিত — স্টোর বন্ধ',VISIBLE:'প্রকাশযোগ্য — স্টোর চালু'} as const;
-type Settings={slug:string;enabled:boolean;tagline:string};
+type Settings={slug:string;enabled:boolean;tagline:string;autoPublish:boolean};
 type Product={id:string;name:string;sku:string;active:boolean;unitCode:string;published:boolean;availablePieces:number|null};
 type Request={id:string;customerName:string;customerPhone:string;customerAddress:string|null;note:string|null;items:Array<{productId:string;name:string;quantity:number;unitPriceMinor:number}>;totalMinor:number;status:'REQUESTED'|'ACCEPTED'|'REJECTED';invoiceId:string|null;createdAt:string};
 const money=(p:number)=>'৳'+(p/100).toLocaleString('bn-BD',{minimumFractionDigits:2,maximumFractionDigits:2});
@@ -57,7 +57,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
     setBusy('settings');setError('');setNotice('');
     try{
       const r=await api<Omit<Settings,'slug'>>('/shops/'+shopId+'/storefront/settings',{
-        method:'PUT',body:JSON.stringify({enabled:settings.enabled,tagline:settings.tagline})
+        method:'PUT',body:JSON.stringify({enabled:settings.enabled,tagline:settings.tagline,autoPublish:settings.autoPublish})
       });
       setSettings({...settings,...r});setSavedEnabled(r.enabled);setNotice('স্টোর সেটিংস সংরক্ষিত হয়েছে');
     }catch(e){setError((e as Error).message);}
@@ -73,6 +73,19 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       setProducts(list=>list.map(x=>x.id===product.id?{...x,published:r.published}:x));
       setPublishedCount(n=>n+(r.published?1:-1));
       setSelected(ids=>ids.filter(id=>id!==product.id));
+    }catch(e){setError((e as Error).message);}
+    finally{setBusy(null);}
+  }
+  async function publishAll(){
+    if(busy||loading)return;
+    if(!window.confirm('এই দোকানের সব সক্রিয় পিসভিত্তিক পণ্য অনলাইনে প্রকাশ করবেন?'))return;
+    setBusy('publish-all');setError('');setNotice('');
+    try{
+      const result=await api<{publishedCount:number}>('/shops/'+shopId+'/storefront/products/publish-all',{
+        method:'POST',body:JSON.stringify({})
+      });
+      await load();
+      setNotice(result.publishedCount+'টি নতুন পণ্য অনলাইনে প্রকাশিত হয়েছে');
     }catch(e){setError((e as Error).message);}
     finally{setBusy(null);}
   }
@@ -161,6 +174,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
         <article className="oz-admin-online-card" hidden={tab!=='settings'}>
           <h3><Store size={20}/> স্টোর চালু করুন</h3>
           <div className="oz-admin-online-switch"><div><strong>অনলাইন দোকান</strong><span>ডিফল্টে বন্ধ; কেবল আপনার প্রকাশিত পণ্য দেখা যাবে</span></div><label><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings(s=>s?{...s,enabled:e.target.checked}:s)}/><span>{settings.enabled?'চালু':'বন্ধ'}</span></label></div>
+          <div className="oz-admin-online-switch"><div><strong>Auto Publish</strong><span>স্টোর চালু থাকলে নতুন যোগ্য পণ্য স্বয়ংক্রিয়ভাবে প্রকাশ; পুরোনো পণ্যের সিদ্ধান্ত অপরিবর্তিত</span></div><label><input type="checkbox" checked={settings.autoPublish} onChange={e=>setSettings(s=>s?{...s,autoPublish:e.target.checked}:s)}/><span>{settings.autoPublish?'চালু':'বন্ধ'}</span></label></div>
           <label className="oz-admin-online-field">স্টোরের সংক্ষিপ্ত পরিচিতি<textarea rows={2} maxLength={220} value={settings.tagline} onChange={e=>setSettings(s=>s?{...s,tagline:e.target.value}:s)} placeholder="আপনার দোকানের বিশেষত্ব লিখুন"/></label>
           <button type="button" className="oz-admin-online-primary" onClick={()=>void save()} disabled={Boolean(busy)}>{busy==='settings'?'সেভ হচ্ছে...':'সেটিংস সংরক্ষণ'}</button>
         </article>
@@ -180,6 +194,10 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
           <label><input type="checkbox" aria-label="এই পৃষ্ঠার প্রকাশযোগ্য পণ্য নির্বাচন" checked={eligible.length>0&&eligible.every(p=>selected.includes(p.id))} disabled={loading||Boolean(busy)||!eligible.length} onChange={e=>setSelected(e.target.checked?eligible.map(p=>p.id):[])}/> এই পৃষ্ঠার প্রকাশযোগ্য পণ্য নির্বাচন</label>
           <button type="button" className="oz-admin-online-primary" disabled={loading||Boolean(busy)||!selected.length} onClick={()=>void publishSelected()}>{busy==='bulk-publish'?'প্রকাশ হচ্ছে...':selected.length+'টি নির্বাচিত পণ্য প্রকাশ'}</button>
         </div>
+        <div className="oz-admin-online-actions">
+          <button type="button" className="oz-admin-online-primary" disabled={Boolean(busy)||loading} onClick={()=>void publishAll()}><PackageCheck size={16}/>{busy==='publish-all'?'প্রকাশ হচ্ছে...':'সব যোগ্য পণ্য প্রকাশ করুন'}</button>
+        </div>
+        {totalCount>0&&publishedCount===0&&<p className="oz-admin-online-help" role="status">ক্যাটালগে পণ্য আছে, কিন্তু কোনো পণ্য অনলাইনে প্রকাশিত হয়নি।</p>}
         <div className="oz-admin-online-products">{filtered.map(p=>{
           const state=storefrontPublicationState(p,savedEnabled);
           return <div className="oz-admin-online-product" key={p.id}><div className="oz-admin-online-product-info">{!p.published&&state.canToggle&&<input type="checkbox" aria-label={p.name+' নির্বাচন'} checked={selected.includes(p.id)} disabled={loading||Boolean(busy)} onChange={e=>setSelected(ids=>e.target.checked?[...ids,p.id]:ids.filter(id=>id!==p.id))}/>}<div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.unitCode} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small><small>{publicationLabels[state.reason]}{state.reason==='VISIBLE'&&p.availablePieces===0?' · স্টক শেষ':''}</small></div></div><label><input type="checkbox" aria-label={p.name+' অনলাইন প্রকাশ'} checked={p.published} disabled={loading||Boolean(busy)||!state.canToggle} onChange={()=>void publish(p)}/><span>{p.published?'প্রকাশ নির্বাচিত':'প্রকাশ করুন'}</span></label></div>;

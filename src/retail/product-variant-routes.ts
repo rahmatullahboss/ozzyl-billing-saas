@@ -5,6 +5,7 @@ import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
+import {setProductStorefrontPublication} from '../storefront-publication.js';
 import {defineVariant} from '../../shared/product-variant-contract.js';
 import {quantityToBaseUnits,type UnitCode} from '../../shared/quantity-units.js';
 
@@ -202,6 +203,7 @@ export function registerProductVariantRoutes(app:FastifyInstance){
       const result=await tx.query("INSERT INTO catalog_products(shop_id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,cost_price_minor,category_id,unit_code) VALUES($1,$2,$3,$4,$5,true,$6,$7,$8,$9) RETURNING id,barcode_code",
         [shopId,name,identity.sku,body.unitPriceMinor,body.active,initial,body.costPriceMinor,row.category_id,row.unit_code]);
       const productId=result.rows[0].id as string;
+      await setProductStorefrontPublication(tx,shopId,actor.id,productId);
       await tx.query("INSERT INTO catalog_product_variants(shop_id,parent_product_id,product_id,size,color,combination_key,normalized_sku,created_by) VALUES($1,$2,$3,$4,$5,$6,$7,$8)",
         [shopId,parentId,productId,identity.size,identity.color,identity.combinationKey,identity.normalizedSku,actor.id]);
       if(initial>0)await tx.query("INSERT INTO stock_movements(shop_id,product_id,actor_user_id,kind,delta_pieces,before_pieces,after_pieces,reason) VALUES($1,$2,$3,'INITIAL',$4,0,$4,$5)",

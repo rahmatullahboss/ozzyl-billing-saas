@@ -35,6 +35,7 @@ import {enqueueSaleConfirmation} from './pos-transactional-sms.js';
 import {registerPosTransactionalSmsRoutes} from './pos-transactional-sms-routes.js';
 import {withPosSmsAdminTx} from './pos-sms-write-db.js';
 import {registerStorefrontRoutes} from './storefront-routes.js';
+import {setProductStorefrontPublication} from './storefront-publication.js';
 import {registerStorefrontCourierRoutes} from './storefront-courier-routes.js';
 import {registerStorefrontDomainRoutes} from './storefront-custom-domains.js';
 import {guardStorefrontHost,customHostAllowsMutation} from './storefront-host-guard.js';
@@ -170,6 +171,7 @@ const catalogInput=z.object({
   categoryId:z.string().uuid().nullable().optional(),
   active:z.boolean().default(true),
   trackStock:z.boolean().optional(),
+  storefrontPublished:z.boolean().optional(),
   initialStockPieces:z.number().int().min(0).max(MAX_PIECES).optional(),
   unitCode:z.enum(['PCS','KG','G','L','ML','M','CM']).optional(),
   initialStockQuantity:z.string().trim().min(1).max(20).optional(),
@@ -1109,7 +1111,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const scope=" FROM catalog_products WHERE shop_id=$1 AND ($2::text='' OR name ILIKE '%'||$2||'%' OR sku ILIKE '%'||$2||'%' OR barcode_code ILIKE '%'||$2||'%' OR EXISTS (SELECT 1 FROM product_barcode_aliases b WHERE b.shop_id=catalog_products.shop_id AND b.product_id=catalog_products.id AND b.code ILIKE '%'||$2||'%'))"+
         " AND ($3::text='all' OR ($3::text='active' AND active=true) OR ($3::text='inactive' AND active=false))";
       const result=await tx.query(
-        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id,unit_code"+(owner?',cost_price_minor':'')+
+        "SELECT id,name,sku,unit_price_minor,active,track_stock,stock_on_hand,reserved_pieces,barcode_code,category_id,unit_code"+(owner?',cost_price_minor,storefront_published':'')+
           scope+" ORDER BY active DESC,name ASC,id ASC LIMIT $4 OFFSET $5",
         [shopId,search,productStatus,pageSize+1,offset]
       );
@@ -1134,7 +1136,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           trackedCount:Number(overview.rows[0].tracked),matchingCount:Number(matching.rows[0].count)};
       }
       return {products:rows.map(x=>({id:x.id,name:x.name,sku:x.sku??'',unitPriceMinor:Number(x.unit_price_minor),active:x.active,trackStock:x.track_stock,stockOnHand:Number(x.stock_on_hand),reservedPieces:Number(x.reserved_pieces),availablePieces:Number(x.stock_on_hand)-Number(x.reserved_pieces),barcodeCode:x.barcode_code,manufacturerBarcodes:barcodeByProduct.get(x.id)??[],unitCode:x.unit_code,categoryId:x.category_id??null,
-          ...(owner?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor)}:{})})),
+          ...(owner?{costPriceMinor:x.cost_price_minor===null?null:Number(x.cost_price_minor),storefrontPublished:x.storefront_published}:{})})),
         hasMore,nextOffset:hasMore?offset+pageSize:null,...(totals??{})};
     });
   });
@@ -1160,6 +1162,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           [shopId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??false,initial,input.costPriceMinor??null,input.categoryId??null,unit]
         );
         const id=saved.rows[0].id;
+        await setProductStorefrontPublication(tx,shopId,owner.id,id,input.storefrontPublished);
         if(aliases?.length)await replaceManufacturerBarcodes(tx,shopId,id,aliases,owner.id);
         if(input.costPriceMinor!==undefined&&input.costPriceMinor!==null)await tx.query(
           "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_COST_CHANGED',$3,$4::jsonb)",
@@ -1222,6 +1225,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
           "UPDATE catalog_products SET name=$3,sku=$4,unit_price_minor=$5,active=$6,track_stock=COALESCE($7,track_stock),cost_price_minor=CASE WHEN $8::boolean THEN $9::bigint ELSE cost_price_minor END,category_id=CASE WHEN $10::boolean THEN $11::uuid ELSE category_id END,updated_at=now() WHERE shop_id=$1 AND id=$2 RETURNING id",
           [shopId,productId,input.name,input.sku||null,input.unitPriceMinor,input.active,input.trackStock??null,input.costPriceMinor!==undefined,input.costPriceMinor??null,input.categoryId!==undefined,input.categoryId??null]
         );
+        if(input.storefrontPublished!==undefined)await setProductStorefrontPublication(tx,shopId,owner.id,productId,input.storefrontPublished);
         if(aliases)await replaceManufacturerBarcodes(tx,shopId,productId,aliases,owner.id);
         return saved;
       });

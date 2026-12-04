@@ -8,16 +8,21 @@ test('explicit page selection publishes eligible products only and reports indiv
     {id:'e',name:'Private',sku:'E',active:true,unitCode:'PCS',published:false,availablePieces:null}
   ];
   const writes:string[]=[];
-  let enabled=false;
+  let enabled=false,autoPublish=false;
   let failMilk=true;
   await page.route('**/api/shops/fixture-shop/storefront/**',async route=>{
     const request=route.request(),path=new URL(request.url()).pathname.split('/storefront/')[1];
     const json=(body:unknown,status=200)=>route.fulfill({status,json:body});
     if(path==='settings'){
-      if(request.method()==='PUT')enabled=request.postDataJSON().enabled;
-      return json({slug:'fixture',enabled,tagline:''});
+      if(request.method()==='PUT'){enabled=request.postDataJSON().enabled;autoPublish=request.postDataJSON().autoPublish;}
+      return json({slug:'fixture',enabled,tagline:'',autoPublish});
     }
     if(path==='products')return json({products,hasMore:false,page:1,totalCount:products.length,publishedCount:products.filter(p=>p.published).length});
+    if(path==='products/publish-all'){
+      const eligible=products.filter(p=>p.active&&p.unitCode==='PCS'&&!p.published);
+      eligible.forEach(p=>p.published=true);writes.push('all');
+      return json({publishedCount:eligible.length});
+    }
     if(path.startsWith('products/')){
       const id=path.split('/')[1],product=products.find(p=>p.id===id)!;
       writes.push(id);
@@ -58,13 +63,24 @@ test('explicit page selection publishes eligible products only and reports indiv
   await expect(page.getByRole('checkbox',{name:'Archived অনলাইন প্রকাশ'})).not.toBeChecked();
   expect(writes).toEqual(['a','b','b','d']);
   await page.getByRole('button',{name:'স্টোর সেটিংস'}).click();
-  await page.locator('.oz-admin-online-switch input').check();
+  await page.locator('.oz-admin-online-switch').filter({hasText:'অনলাইন দোকান'}).locator('input').check();
+  await page.locator('.oz-admin-online-switch').filter({hasText:'Auto Publish'}).locator('input').check();
   await page.getByRole('button',{name:'প্রকাশিত পণ্য'}).click();
   await expect(page.getByText('স্টোর চালু/বন্ধের পরিবর্তন এখনো সংরক্ষণ করা হয়নি।')).toBeVisible();
   await page.getByRole('button',{name:'স্টোর সেটিংস'}).click();
-  await expect(page.locator('.oz-admin-online-switch input')).toBeChecked();
+  await expect(page.locator('.oz-admin-online-switch input:checked')).toHaveCount(2);
   await page.getByRole('button',{name:'সেটিংস সংরক্ষণ'}).click();
   await page.getByRole('button',{name:'প্রকাশিত পণ্য'}).click();
   await expect(page.getByText('প্রকাশযোগ্য — স্টোর চালু · স্টক শেষ')).toBeVisible();
+  expect(autoPublish).toBe(true);
+  page.once('dialog',dialog=>dialog.dismiss());
+  await page.getByRole('button',{name:'সব যোগ্য পণ্য প্রকাশ করুন'}).click();
+  expect(writes).toEqual(['a','b','b','d']);
+  page.once('dialog',dialog=>dialog.accept());
+  await page.getByRole('button',{name:'সব যোগ্য পণ্য প্রকাশ করুন'}).click();
+  await expect(page.getByRole('checkbox',{name:'Private অনলাইন প্রকাশ'})).toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Rice অনলাইন প্রকাশ'})).not.toBeChecked();
+  await expect(page.getByRole('checkbox',{name:'Archived অনলাইন প্রকাশ'})).not.toBeChecked();
+  expect(writes).toEqual(['a','b','b','d','all']);
   expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBeTruthy();
 });

@@ -4,6 +4,7 @@ import {ZodError} from 'zod';
 import {actorFromRequest,shopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
+import {setProductStorefrontPublication} from '../storefront-publication.js';
 import {retailId} from './catalog-schema.js';
 import {catalogImportBatchSchema,type CatalogImportBatch} from './catalog-import-schema.js';
 
@@ -107,6 +108,7 @@ export async function registerRetailCatalogImportRoutes(app:FastifyInstance):Pro
             [shopId,item.name,item.sku||null,item.unitPriceMinor,item.trackStock,item.initialStockPieces,item.costPriceMinor,item.categoryId,item.unitCode??'PCS']
           );
           const id=r.rows[0].id as string;
+          await setProductStorefrontPublication(tx,shopId,identity.id,id);
           imported.push({id,name:item.name,barcodeCode:String(r.rows[0].barcode_code)});
           await tx.query(
             "INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'RETAIL_PRODUCT_CSV_IMPORTED',$3,$4::jsonb)",

@@ -12,6 +12,7 @@ import {configuredMediaStore} from './retail/media-store.js';
 import {binaryDigest} from './retail/media-schema.js';
 import {queueCourierAfterAcceptance,dispatchQueuedCourier} from './storefront-courier.js';
 import {storefrontAvailability,storefrontQuoteMinor} from '../shared/storefront-policy.js';
+import {setProductStorefrontPublication} from './storefront-publication.js';
 
 // Public routes disclose ONLY merchant-published items. POS catalog and
 // canonical tracked-order stock/payment services remain the single authority.
@@ -29,7 +30,7 @@ const listInput=z.strictObject({
 });
 const publishInput=z.strictObject({published:z.boolean()});
 const settingsInput=z.strictObject({
-  enabled:z.boolean(),tagline:z.string().trim().max(220)
+  enabled:z.boolean(),tagline:z.string().trim().max(220),autoPublish:z.boolean().optional()
 });
 const intentInput=z.strictObject({
   customer:checkoutCustomer.omit({id:true}).extend({address:z.string().trim().min(8).max(260)}),
@@ -264,8 +265,8 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
     const {shopId}=shopParams.parse(request.params);
     const actor=await owner(request,shopId,deps.requireShop);
     return orderRead(actor,async tx=>{
-      const row=await tx.query('SELECT slug,storefront_enabled,storefront_tagline FROM shops WHERE id=$1',[shopId]);
-      return {slug:row.rows[0].slug,enabled:row.rows[0].storefront_enabled,tagline:row.rows[0].storefront_tagline};
+      const row=await tx.query('SELECT slug,storefront_enabled,storefront_tagline,storefront_auto_publish FROM shops WHERE id=$1',[shopId]);
+      return {slug:row.rows[0].slug,enabled:row.rows[0].storefront_enabled,tagline:row.rows[0].storefront_tagline,autoPublish:row.rows[0].storefront_auto_publish};
     });
   });
   app.put('/api/shops/:shopId/storefront/settings',async request=>{
@@ -273,11 +274,27 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
     const actor=await owner(request,shopId,deps.requireShop,deps.requireActive);
     const body=settingsInput.parse(request.body);
     return orderWrite(actor,true,async tx=>{
-      const old=await tx.query('SELECT storefront_enabled,storefront_tagline FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
-      await tx.query('UPDATE shops SET storefront_enabled=$2,storefront_tagline=$3 WHERE id=$1',[shopId,body.enabled,body.tagline]);
+      const old=await tx.query('SELECT storefront_enabled,storefront_tagline,storefront_auto_publish FROM shops WHERE id=$1 FOR UPDATE',[shopId]);
+      const autoPublish=body.autoPublish??old.rows[0].storefront_auto_publish;
+      await tx.query('UPDATE shops SET storefront_enabled=$2,storefront_tagline=$3,storefront_auto_publish=$4 WHERE id=$1',[shopId,body.enabled,body.tagline,autoPublish]);
       await tx.query("INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_SETTINGS_CHANGED',$3::jsonb)",
-        [shopId,actor.id,JSON.stringify({wasEnabled:old.rows[0]?.storefront_enabled,enabled:body.enabled})]);
-      return {enabled:body.enabled,tagline:body.tagline};
+        [shopId,actor.id,JSON.stringify({wasEnabled:old.rows[0]?.storefront_enabled,enabled:body.enabled,wasAutoPublish:old.rows[0]?.storefront_auto_publish,autoPublish})]);
+      return {enabled:body.enabled,tagline:body.tagline,autoPublish};
+    });
+  });
+  app.post('/api/shops/:shopId/storefront/products/publish-all',async request=>{
+    const {shopId}=shopParams.parse(request.params);
+    const actor=await owner(request,shopId,deps.requireShop,deps.requireActive);
+    z.strictObject({}).parse(request.body??{});
+    return orderWrite(actor,true,async tx=>{
+      const updated=await tx.query(
+        "UPDATE catalog_products SET storefront_published=true,updated_at=now() WHERE shop_id=$1 AND active=true AND unit_code='PCS' AND storefront_published=false RETURNING id",
+        [shopId]);
+      if(updated.rows.length){
+        await tx.query("INSERT INTO audit_events(shop_id,user_id,action,detail) VALUES($1,$2,'STOREFRONT_PRODUCTS_BULK_PUBLISHED',$3::jsonb)",
+          [shopId,actor.id,JSON.stringify({count:updated.rows.length})]);
+      }
+      return {publishedCount:updated.rows.length};
     });
   });
   app.patch('/api/shops/:shopId/storefront/products/:productId',async request=>{
@@ -285,16 +302,7 @@ export function registerStorefrontRoutes(app:FastifyInstance,deps:{
     const actor=await owner(request,shopId,deps.requireShop,deps.requireActive);
     const {published}=publishInput.parse(request.body);
     return orderWrite(actor,true,async tx=>{
-      const product=await tx.query('SELECT active,unit_code,storefront_published FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,productId]);
-      if(!product.rowCount)fail(404,'PRODUCT_NOT_FOUND','পণ্য পাওয়া যায়নি');
-      if(published&&(!product.rows[0].active||product.rows[0].unit_code!=='PCS'))
-        fail(422,'PRODUCT_NOT_ELIGIBLE','শুধু সক্রিয় পিসভিত্তিক পণ্য অনলাইনে প্রকাশ করা যাবে');
-      if(product.rows[0].storefront_published!==published){
-        await tx.query('UPDATE catalog_products SET storefront_published=$3,updated_at=now() WHERE shop_id=$1 AND id=$2',
-          [shopId,productId,published]);
-        await tx.query("INSERT INTO audit_events(shop_id,user_id,action,target_id,detail) VALUES($1,$2,'STOREFRONT_PRODUCT_PUBLISHED',$3,$4::jsonb)",
-          [shopId,actor.id,productId,JSON.stringify({published})]);
-      }
+      await setProductStorefrontPublication(tx,shopId,actor.id,productId,published);
       return {productId,published};
     });
   });

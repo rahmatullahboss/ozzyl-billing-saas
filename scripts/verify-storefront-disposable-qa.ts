@@ -10,16 +10,23 @@ import {spawnSync} from 'node:child_process';
 import pg from 'pg';
 import {config} from '../src/config.js';
 
+const fresh=process.env.OZZYL_STOREFRONT_FRESH_CLUSTER==='YES';
+const qaPort=fresh?'55998':'55492';
 const ownerService=new URL(config.ownerUrl);
 const appService=new URL(config.databaseUrl);
 if(process.env.NODE_ENV==='production'||
   ownerService.protocol!=='postgres:'||
-  ownerService.hostname!=='127.0.0.1'||ownerService.port!=='55492'||
+  ownerService.hostname!=='127.0.0.1'||ownerService.port!==qaPort||
   ownerService.username!=='ozzyl_owner'||
   appService.hostname!==ownerService.hostname||appService.port!==ownerService.port||
   appService.username!=='ozzyl_app'||
   !ownerService.password||!appService.password)
   throw Error('STOREFRONT_QA_LOCAL_ONLY_GUARD');
+if(fresh){
+  const proof=spawnSync('docker',['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}','ozzyl-storefront-publish-fresh-qa'],{encoding:'utf8'});
+  const port=spawnSync('docker',['port','ozzyl-storefront-publish-fresh-qa','5432/tcp'],{encoding:'utf8'});
+  if(proof.status!==0||proof.stdout.trim()!=='storefront-publication-disposable'||port.status!==0||port.stdout.trim()!=='127.0.0.1:55998')throw Error('STOREFRONT_FRESH_CLUSTER_IDENTITY');
+}
 
 const database='ozzyl_billing_storefront_'+randomUUID().replaceAll('-','').slice(0,24);
 const adminUrl=new URL(ownerService);adminUrl.pathname='/postgres';
@@ -49,7 +56,7 @@ try{
   isolatedControl.username=controlLogin;
   isolatedControl.password=controlSecret;
   const result=spawnSync(process.execPath,
-    ['--import','tsx','--test','tests/storefront-policy.test.ts','tests/storefront.integration.test.ts'],
+    ['--import','tsx','--test','tests/storefront-policy.test.ts',...(!fresh?['tests/storefront.integration.test.ts']:[]),'tests/storefront-publication-controls.integration.test.ts'],
     {cwd:process.cwd(),env:{...process.env,
       DATABASE_URL:isolatedApp.toString(),DATABASE_OWNER_URL:isolatedOwner.toString(),
       DOMAIN_CONTROL_DATABASE_URL:isolatedControl.toString(),DOMAIN_CONTROL_LOCAL_QA:'YES',

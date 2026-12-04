@@ -165,7 +165,7 @@ test('online store uses focused sections, preserves settings draft and keeps con
     if(route.request().method()!=='GET')return route.fulfill({status:405,json:{message:'Read-only UI fixture'}});
     if(path==='/api/me')return route.fulfill({json:session});
     if(path.endsWith('/walk-in-policy'))return route.fulfill({json:{enabled:false}});
-    if(path.endsWith('/storefront/settings'))return route.fulfill({json:{slug:'fixture-shop',enabled:true,tagline:'Fixture description'}});
+    if(path.endsWith('/storefront/settings'))return route.fulfill({json:{slug:'fixture-shop',enabled:true,autoPublish:false,tagline:'Fixture description'}});
     if(path.endsWith('/storefront/products'))return route.fulfill({json:{products:[{id:'fixture-product',name:'Fixture product',sku:'QA-01',active:true,unitCode:'PCS',published:true,availablePieces:12}],hasMore:false,page:1,totalCount:1,publishedCount:1}});
     if(path.endsWith('/storefront/requests'))return route.fulfill({json:{requests:[]}});
     if(path.endsWith('/storefront/courier'))return route.fulfill({json:{provider:'STEADFAST',autoBook:false,configured:false,steadfastConfigured:false,pathaoConfigured:false,pathaoStoreId:null,pathaoEnvironment:null,pathaoLiveEnabled:false}});
