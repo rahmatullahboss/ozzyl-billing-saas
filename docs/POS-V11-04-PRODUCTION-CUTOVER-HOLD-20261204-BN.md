@@ -1,4 +1,6 @@
-# Ozzyl POS V11-04 server-sync — Production Cutover HOLD / ready evidence
+# Ozzyl POS V11-04 server-sync — Historical Production HOLD (resolved 2026-12-04)
+
+**Superseded:** The earlier credential HOLD was resolved using existing private Compose `migrate` service, with no owner credential in the App environment. Production migration 251, the App image and post-cutover checks all PASS. Refer to [LIVE release evidence](POS-V11-04-SERVER-SYNC-LIVE-RELEASE-20261204-BN.md). The HOLD data below is retained as historical incident context.
 
 ## Verified
 - GitHub Main runtime source `3acf3823dbd233723ca0f3cf8d0f66d4f397ae56` implements server-synced Owner-only business focus; subsequent Main `2728197f501c21a7eb58933e6362b4d8d0c754de` adds backup/restore role fixes and does not change the running App business code.

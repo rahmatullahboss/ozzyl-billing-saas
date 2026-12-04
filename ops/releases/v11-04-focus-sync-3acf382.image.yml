@@ -1,4 +1,7 @@
 # V11-04 business-focus sync. Add only after all existing production Compose overlays.
+# Both the ephemeral canonical owner migrator and long-running app use exact reviewed image.
 services:
+  migrate:
+    image: ozzyl-billing:v11-04-sync-3acf382-20261204
   app:
     image: ozzyl-billing:v11-04-sync-3acf382-20261204

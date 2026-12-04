@@ -148,6 +148,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - V11-06 previous scanner/camera/Android policy 18/18 plus printer/BLE simulation 6/6 PASS; physical printer, USB/HID/Android hardware, signed app releases remain unverified. [Core workflows, G15 & hardware acceptance matrix](POS-V11-P0-WORKFLOW-OFFLINE-HARDWARE-EVIDENCE-20261204-BN.md).
 - P1/P2/P3 (GL accounting, Bangladesh mobile payment provider, tax compliance, payroll, predictive stock, restaurant and iOS) remain OPEN/conditional. Do not mark all 17 V11 tasks complete or activate live regulated/payment writers without provider/merchant/legal readiness.
 
+## ৪.৫ Production V11-04 server-sync cutover — ২০২৬-১২-০৪
+- **LIVE_VERIFIED** with exact image source SHA `3acf382`. Prior credential HOLD resolved through existing profile-scoped owner `migrate` Compose service, not via extracting/embedding a credential in the ordinary App, and without creating a new SQL writer.
+- Live migration `251_shop_business_focus.sql` applied **236→237** by canonical migrator; exact source-ledger SHA parity 237/237, no pending/unknown/mismatched. New App healthy, PostgreSQL container unchanged, 401 anonymous Owner-only endpoint; existing 2/2 published public products still visible and disabled storefront 404. Compose other settings unchanged, only app+migrate image override.
+- [Actual verified release](POS-V11-04-SERVER-SYNC-LIVE-RELEASE-20261204-BN.md). Live authenticated Owner UI cross-device walkthrough not claimed; external/regulated capabilities remain excluded.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

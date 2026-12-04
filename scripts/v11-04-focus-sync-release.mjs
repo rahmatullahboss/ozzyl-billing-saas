@@ -6,6 +6,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {hostname} from 'node:os';
+import {loadEnvFile} from 'node:process';
 import {existsSync,readFileSync} from 'node:fs';
 import {createHash,randomUUID} from 'node:crypto';
 import {fileURLToPath} from 'node:url';
@@ -24,8 +25,11 @@ assert.ok(mode==='--dry-run'||mode==='--deploy','Unsupported mode');
 assert.ok(!process.env.GITHUB_ACTIONS&&!process.env.CODESPACES,'Never deploy in hosted CI');
 if(mode==='--deploy'){
   assert.equal(process.env.OZZYL_V11_FOCUS_SYNC_DEPLOY,'YES','Explicit release approval missing');
-  assert.ok(process.env.DATABASE_OWNER_URL&&process.env.DATABASE_APP_PASSWORD,
-    'OWNER_MIGRATOR_CREDENTIAL_REQUIRED: use the authorized operator environment');
+  // Reuse the protected Compose environment for the dedicated, ephemeral
+  // `migrate` service. It is deliberately NOT added to the running app.
+  loadEnvFile(envFile);
+  assert.ok(process.env.BILLING_DB_OWNER_PASSWORD&&process.env.BILLING_DB_APP_PASSWORD,
+    'PROTECTED_COMPOSE_MIGRATOR_CONFIG_REQUIRED');
 }
 
 let environment=process.env;
@@ -91,23 +95,30 @@ for(const [k,v] of Object.entries(envVariables)){
   environment[k]=v;environment['BILLING_'+k]=v;
 }
 environment.BILLING_PUBLIC_ORIGIN=envVariables.APP_ORIGIN;
-if(mode==='--deploy'){
-  const authorized=new URL(process.env.DATABASE_OWNER_URL);
-  const runtime=new URL(envVariables.DATABASE_URL);
-  assert.equal(authorized.protocol,'postgres:');
-  assert.equal(authorized.username,'ozzyl_owner');
-  for(const field of ['hostname','port','pathname'])
-    assert.equal(authorized[field],runtime[field],'Migrator must target live POS PostgreSQL only');
-  assert.equal(runtime.username,'ozzyl_app');
-  assert.ok(authorized.password&&runtime.password,'Migration credentials must not be blank');
-}
+// Long-running App must never carry the PostgreSQL owner credential.
+assert.ok(!Object.hasOwn(envVariables,'DATABASE_OWNER_URL'),'Owner credential leaked to HTTP App');
+const appDb=new URL(envVariables.DATABASE_URL);
+assert.ok(appDb.username==='ozzyl_app'&&appDb.hostname==='postgres'&&
+  appDb.pathname==='/ozzyl_billing','Unexpected active application database identity');
 const original=['compose','--env-file',envFile,...paths.flatMap(f=>['-f',f])];
 const updated=[...original,'-f',override];
-const oldConfig=JSON.parse(docker([...original,'config','--format','json']));
-const nextConfig=JSON.parse(docker([...updated,'config','--format','json']));
+const oldConfig=JSON.parse(docker([...original,'--profile','setup','config','--format','json']));
+const nextConfig=JSON.parse(docker([...updated,'--profile','setup','config','--format','json']));
 assert.equal(oldConfig.name,'ozzyl-billing');
 assert.equal(oldConfig.services.app.image,previous);
-const patched=structuredClone(oldConfig);patched.services.app.image=image;
+assert.ok(oldConfig.services.migrate?.environment?.DATABASE_OWNER_URL,
+  'Canonical dedicated migrator is missing');
+const migrateDb=new URL(oldConfig.services.migrate.environment.DATABASE_OWNER_URL);
+assert.ok(migrateDb.protocol==='postgres:'&&migrateDb.hostname===appDb.hostname&&
+  migrateDb.port===appDb.port&&migrateDb.pathname===appDb.pathname&&
+  migrateDb.username==='ozzyl_owner','Canonical migrator must target identical production DB');
+assert.ok(oldConfig.services.migrate.environment.DATABASE_APP_PASSWORD,
+  'Migrator password missing');
+assert.ok(JSON.stringify(oldConfig.services.migrate.command).includes('migrate.js'),
+  'Unexpected migrator entrypoint');
+const patched=structuredClone(oldConfig);
+patched.services.app.image=image;
+patched.services.migrate.image=image;
 assert.deepEqual(nextConfig,patched,'Deployment would change a non-image Compose setting');
 assert.deepEqual(
   Object.entries(oldConfig.services.app.environment||{}).filter(([k,v])=>String(envVariables[k]??'')!==String(v??'')),
@@ -136,7 +147,9 @@ if(mode==='--dry-run'){
   try{
     // Apply exactly one reviewed, additive schema migration through the normal
     // owner-only migrator. Never edit schema_migrations or run DDL as ozzyl_app.
-    const migrator=docker([...updated,'run','-T','--rm','--no-deps','-e','DATABASE_OWNER_URL','-e','DATABASE_APP_PASSWORD','app','node','dist/server/migrate.js'],98000);
+    // Existing profile-scoped migration service already contains the protected
+    // owner-only credential from canonical Compose; App never receives it.
+    const migrator=docker([...updated,'--profile','setup','run','-T','--rm','--no-deps','migrate'],98000);
     assert.ok(migrator.includes('"status":"MIGRATION_PASS"'),'Canonical migrator did not confirm completion');
     compareLedger(ledger(),true);
     // Only app is replaced. Previously running image remains for rollback.
