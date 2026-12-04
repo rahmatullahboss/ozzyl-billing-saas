@@ -1,0 +1,4 @@
+# V11-04 business-focus sync. Add only after all existing production Compose overlays.
+services:
+  app:
+    image: ozzyl-billing:v11-04-sync-3acf382-20261204

@@ -140,6 +140,14 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - Real fresh PostgreSQL 18: 237 applied / 237 no-op replay, integration 7/7 PASS including invalid input, cross-shop/cashier deny, owner revocation, concurrent CAS and audit. Mobile browser 1/1, unit 1/1, TypeScript PASS.
 - See [Business Focus server-sync acceptance](POS-V11-04-BUSINESS-FOCUS-SYNC-20261204-BN.md). Before calling LIVE: production snapshot/ledger, guarded migration, exact image deploy, /ready and public read-path revalidation.
 
+## ৪.৪ P0 workflow/offline/device evidence & production cutover — ২০২৬-১২-০৪
+- V11-04 server-sync runtime source `3acf382` built, merged and fresh PostgreSQL 18 acceptance 237/237 migration + replay and 7/7 integration PASS. **PRODUCTION HOLD:** normal App correctly lacks privileged owner DB URL. An initial guarded migration attempt returned HOLD without changing 236 installed receipts or the healthy previous App image. Canonical migrator release requires an existing authorized operator environment; editor blocked an attempted secret handoff. Never synthesize a credential, bypass the guard or write migration history manually. [Exact cutover HOLD and safe operator runbook](POS-V11-04-PRODUCTION-CUTOVER-HOLD-20261204-BN.md).
+- Recovery blocker **FIXED**: current restricted Postgres role placeholders added only to network-isolated backup restore checker; a real paired encrypted DB+media R2 download, checksum and independent restore PASS at 2026-12-04 04:18 UTC. Existing backup cron schedule and actual production roles unchanged. [Backup repair receipt](POS-V11-BACKUP-RESTORE-ROLE-REPAIR-20261204-BN.md).
+- V11-05 targeted functional contract QA: refund/credits/GRN/tracked checkout 34 PASS, 1 integration SKIP; finance/margins/serial procurement 38 PASS. **Not** full connected cashier/stock/return/report device E2E.
+- V11-07 existing G15 safe offline item-only drafts: 38/38 concurrency/privacy/recovery PASS plus G12 mocked Hold API/repository 21/21 PASS. **Not** completed offline financial sale; keep false-success protection and OFF activation.
+- V11-06 previous scanner/camera/Android policy 18/18 plus printer/BLE simulation 6/6 PASS; physical printer, USB/HID/Android hardware, signed app releases remain unverified. [Core workflows, G15 & hardware acceptance matrix](POS-V11-P0-WORKFLOW-OFFLINE-HARDWARE-EVIDENCE-20261204-BN.md).
+- P1/P2/P3 (GL accounting, Bangladesh mobile payment provider, tax compliance, payroll, predictive stock, restaurant and iOS) remain OPEN/conditional. Do not mark all 17 V11 tasks complete or activate live regulated/payment writers without provider/merchant/legal readiness.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
