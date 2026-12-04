@@ -16,6 +16,11 @@
 - Browser 390px: `npx playwright test --config browser-tests/business-onboarding.mock.config.ts`, **2/2 PASS**: Owner business type server save/reload/stale and capability activation with reason, scoped shop persistence, blocked gated SMS/Warranty/Serial toggles, no unrelated writes, Cashier hidden. The controlled checkbox is asserted after asynchronous server acknowledgment; do not fake optimistic financial success.
 - `npm run typecheck` PASS. No financial endpoint, schema, front-end production component or payment provider modified in this QA task.
 
+## Owner Settings tenant-bound component lifecycle fix
+- `web/AccountSettings.tsx` renders `BusinessSetupGuide`, `CommerceCapabilitiesSettings`, and `RefundPolicySettings` with explicit React `key={shop.id}`, so changing shop identity remounts all three settings controls and discards previous shop's local pending confirmation/retry/input state instead of showing it during the next shop's API load.
+- Existing `BusinessSetupGuide` API already checks shop ID on asynchronous load/save. No Finance, Storefront, billing panel, database or canonical writer change. TypeScript PASS; mobile Owner Settings 2/2 regression PASS.
+- This is defense in depth for changing the selected shop in the same React lifetime; it is not an assertion that merchant multi-shop switching has been tested on a live account.
+
 ## Remaining P0/P1 gates
 Authenticated Production owner two-device walkthrough and real merchant opt-in are not claimed. Underlying per-capability adoption requires the feature-specific issuer/settlement/serial/receipt checks and real provider approvals. A complete general ledger, verified Bangladesh payments, regulated VAT and native printer/scanner UAT remain separate roadmap items. Keep production-only feature toggles OFF unless their own gates pass.
 

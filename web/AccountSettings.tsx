@@ -49,7 +49,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
         <AccountSecurity user={user} onChanged={onIdentityChanged}/>
         <p className="account-settings-footnote"><ShieldCheck size={15}/> {t('settings.passwordNote')}</p>
       </section>
-      {owner&&<div id="settings-business-guide"><BusinessSetupGuide shopId={shop.id} openTarget={onOpenSetupTarget}/></div>}
+      {owner&&<div id="settings-business-guide"><BusinessSetupGuide key={shop.id} shopId={shop.id} openTarget={onOpenSetupTarget}/></div>}
       {owner&&<section id="settings-walkin" className="panel account-settings-section account-settings-walkin" aria-label={t('settings.walkin')}>
         <div className="account-settings-section-head">
           <span className="account-settings-icon"><ShoppingBag size={19}/></span>
@@ -62,11 +62,11 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
         </label>
         <p className="account-walkin-note">{t('settings.walkinNote')}</p>
       </section>}
-      {owner&&<CommerceCapabilitiesSettings shopId={shop.id}/>}
+      {owner&&<CommerceCapabilitiesSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<section id="settings-capabilities" className="panel account-settings-section account-settings-permissions" aria-label={t('settings.permissions')}>
         <details className="account-permission-details">
           <summary><ShieldCheck size={18}/> {t('settings.permissions')} <span>{t('settings.permissionsDetail')}</span></summary>
-          <RefundPolicySettings shopId={shop.id}/>
+          <RefundPolicySettings key={shop.id} shopId={shop.id}/>
         </details>
       </section>}
       {owner&&<section id="settings-design" className="panel account-settings-section account-settings-shortcut">
