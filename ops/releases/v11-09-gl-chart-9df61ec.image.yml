@@ -1,0 +1,5 @@
+# V11-09 Owner Chart of Accounts configuration, app-only release after GL252.
+# No billing journal, stock, payment, environment, volumes or PG service changes.
+services:
+  app:
+    image: ozzyl-billing:v11-09-gl-chart-9df61ec-20261204
