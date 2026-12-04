@@ -1,0 +1,5 @@
+# V11-08 G16 Accounting Readiness: read-only UI, app-image-only update.
+# No CoA/journal schema, financial writer, Postgres, environment or volume changes.
+services:
+  app:
+    image: ozzyl-billing:v11-08-gl-readiness-25f5716-20261204
