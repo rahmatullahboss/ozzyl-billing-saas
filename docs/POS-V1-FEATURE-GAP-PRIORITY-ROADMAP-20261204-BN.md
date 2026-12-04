@@ -113,6 +113,14 @@ Official references:
 
 Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel non-overlapping tracks permitted; shared file ownership explicit. Confirm P0 targeted outcomes before expanding P1. Pharmacy/electronics vertical P0 checks mandatory when marketed to those merchants; local VAT applicability decided before onboarding regulated businesses.
 
+## ৪.১ Progress log — ২০২৬-১২-০৪
+- V11-01: DISCOVERY; source audit already recorded. Per-tenant activation and role acceptance still pending.
+- V11-02: IN_PROGRESS; first slice reuses existing OnlineStoreSettings, shared storefront policy and existing PATCH API. Separates saved store activation from unsaved toggle, configured publish flag from public eligibility; displays inactive/non-PCS/unpublished/store-disabled reasons and sold-out state; allows unpublishing previously published but now ineligible product. No automatic exposure, stock mutation, schema or checkout changes.
+- Local checks: storefront-policy 5/5 PASS (includes seven publication-state assertions); TypeScript PASS; git diff --check PASS. Actual merchant product root cause, selected bulk publish, authenticated two-tenant browser/API checks, and production verification remain open. This slice is not full V11-02 completion.
+- V11-02 follow-up: selected page-local bulk publish through existing owner PATCH route (explicit confirmation, no auto-publish, ineligible items excluded, per-product failure and retry, archived published item can be unpublished). Operations are individual audited writes, not an atomic bulk transaction. Browser mock acceptance on 390px mobile PASS 1/1: cancellation, selected-only writes, partial failure/retry, inactive unpublish, saved vs unsaved activation, sold-out status, no horizontal overflow. Storefront policy 5/5 PASS; full build including typecheck PASS; diff check PASS. Initial test harness uncheck timing corrected to click + await server-confirmed state.
+- Actual merchant root cause, authenticated two-tenant API/stock acceptance and production verification still OPEN; no live writes, no new API/schema or automatic exposure. QA fixture is dev-only, not part of production Vite entry.
+- Remaining V11 tasks retain OPEN status; no duplicate implementation.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

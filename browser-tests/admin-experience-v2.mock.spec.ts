@@ -1,4 +1,48 @@
 import {test,expect} from '@playwright/test';
+import {categories as expenseCategories,list as expenseList,report as expenseReport} from './fixtures/expense-responses.js';
+
+test('management workspaces retain customer editing, expense navigation and supplier lists on narrow and wide screens',async({page})=>{
+  test.setTimeout(90000);
+  const customer={id:'qa-customer',name:'Fixture Customer',phone:'01700000000',address:'Synthetic address',active:true,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z'};
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    const fulfill=(json:unknown)=>route.fulfill({json});
+    if(route.request().method()!=='GET')return route.fulfill({status:405,json:{message:'Read-only UI fixture'}});
+    if(path==='/api/me')return fulfill(session);
+    if(path.endsWith('/walk-in-policy'))return fulfill({enabled:false});
+    if(path.endsWith('/customers'))return fulfill({customers:[customer],total:1,page:1,limit:25});
+    if(path.endsWith('/expense-categories'))return fulfill({categories:expenseCategories});
+    if(path.endsWith('/expenses'))return fulfill(expenseList);
+    if(path.endsWith('/expense-report')||path.endsWith('/expenses/report')||path.endsWith('/reports/expenses'))return fulfill(expenseReport);
+    if(path.endsWith('/suppliers'))return fulfill({suppliers:[{id:'fixture-supplier',name:'Fixture Supplier',phone:'01700000001',active:true}]});
+    if(path.endsWith('/purchases'))return fulfill({orders:[]});
+    if(path.endsWith('/products'))return fulfill({products:[]});
+    if(path.endsWith('/warranty/serial-capability'))return fulfill({enabled:false});
+    return route.fulfill({status:404,json:{message:'No synthetic data for this endpoint'}});
+  });
+  for(const width of [1366,390]){
+    await page.setViewportSize({width,height:840});
+    await page.goto('/app/customers');
+    const customers=page.locator('.customer-management');
+    await expect(customers.locator('.customer-directory-row')).toContainText('Fixture Customer');
+    await customers.locator('.customer-edit').click();
+    await expect(customers.locator('.customer-editor input').filter({hasNot:page.locator('button')}).first()).toBeVisible();
+    await expect(customers.locator('.customer-editor input[value="Fixture Customer"]')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await page.goto('/app/expenses');
+    const expenses=page.locator('.expense-management');
+    await expect(expenses.locator('.expense-metric-grid')).toBeVisible();
+    await expenses.locator('.expense-tabs button').nth(1).click();
+    await expect(expenses.locator('.expense-history')).toContainText('নভেম্বরের দোকান ভাড়া');
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    await page.goto('/app/purchases');
+    const purchases=page.locator('.supplier-purchases');
+    await purchases.locator('.purchase-tabs button').nth(1).click();
+    await expect(purchases.locator('.purchase-list')).toContainText('Fixture Supplier');
+    await expect(purchases.locator('.purchase-form')).toBeVisible();
+    expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+  }
+});
 
 test('dashboard prioritizes recent bills, reports prioritize totals, settings index navigates without overflow',async({page})=>{
   test.setTimeout(90000);

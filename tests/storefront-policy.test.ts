@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {readFileSync} from 'node:fs';
-import {storefrontAvailability,storefrontQuoteMinor} from '../shared/storefront-policy.js';
+import {storefrontAvailability,storefrontQuoteMinor,storefrontPublicationState} from '../shared/storefront-policy.js';
 
 const product={active:true,published:true,unitCode:'PCS',trackStock:true,stockOnHand:20,reservedPieces:5};
 test('storefront discloses only owner-published active PCS products',()=>{
@@ -9,6 +9,15 @@ test('storefront discloses only owner-published active PCS products',()=>{
   assert.equal(storefrontAvailability({...product,published:false},3),'PRODUCT_UNAVAILABLE');
   assert.equal(storefrontAvailability({...product,active:false},3),'PRODUCT_UNAVAILABLE');
   assert.equal(storefrontAvailability({...product,unitCode:'KG'},3),'PRODUCT_UNAVAILABLE');
+});
+test('admin publication state separates configured publication, store status and eligibility',()=>{
+  assert.deepEqual(storefrontPublicationState(product,true),{reason:'VISIBLE',canToggle:true});
+  assert.deepEqual(storefrontPublicationState(product,false),{reason:'STORE_DISABLED',canToggle:true});
+  assert.deepEqual(storefrontPublicationState({...product,published:false},true),{reason:'UNPUBLISHED',canToggle:true});
+  assert.deepEqual(storefrontPublicationState({...product,active:false},true),{reason:'INACTIVE',canToggle:true});
+  assert.deepEqual(storefrontPublicationState({...product,active:false,published:false},true),{reason:'INACTIVE',canToggle:false});
+  assert.deepEqual(storefrontPublicationState({...product,unitCode:'KG',published:false},true),{reason:'UNSUPPORTED_UNIT',canToggle:false});
+  assert.deepEqual(storefrontPublicationState({...product,unitCode:'KG'},true),{reason:'UNSUPPORTED_UNIT',canToggle:true});
 });
 test('online availability excludes already reserved stock and fails closed on inconsistent evidence',()=>{
   assert.equal(storefrontAvailability(product,15),null);
