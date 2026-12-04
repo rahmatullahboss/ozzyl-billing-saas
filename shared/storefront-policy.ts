@@ -5,6 +5,12 @@ export type ShopSellableProduct={
   active:boolean;published:boolean;unitCode:string;trackStock:boolean;
   stockOnHand:number;reservedPieces:number;
 };
+/** Admin presentation distinguishes a saved publish flag from public visibility.
+ * A sold-out product may still appear in the public catalog. */
+export function storefrontPublicationState(product:Pick<ShopSellableProduct,'active'|'published'|'unitCode'>,storeEnabled:boolean){
+  const reason=!product.active?'INACTIVE':product.unitCode!=='PCS'?'UNSUPPORTED_UNIT':!product.published?'UNPUBLISHED':!storeEnabled?'STORE_DISABLED':'VISIBLE';
+  return {reason,canToggle:product.published||(product.active&&product.unitCode==='PCS')} as const;
+}
 export type StorefrontAvailability='PRODUCT_UNAVAILABLE'|'INSUFFICIENT_STOCK'|'INVALID_QUANTITY'|null;
 export function storefrontAvailability(product:ShopSellableProduct,quantity:number):StorefrontAvailability{
   if(!product.active||!product.published||product.unitCode!=='PCS')

@@ -2,6 +2,8 @@ import React,{useCallback,useEffect,useState} from 'react';
 import {Store,ExternalLink,Copy,PackageCheck,Package,RefreshCw,CheckCircle2,XCircle,Globe,AlertCircle} from 'lucide-react';
 import './online-store-settings.css';
 import {StorefrontIntegrations} from './StorefrontIntegrations.js';
+import {storefrontPublicationState} from '../shared/storefront-policy.js';
+const publicationLabels={INACTIVE:'নিষ্ক্রিয় পণ্য — ক্যাটালগে সক্রিয় করুন',UNSUPPORTED_UNIT:'এই ইউনিট অনলাইনে সমর্থিত নয় (শুধু PCS)',UNPUBLISHED:'অপ্রকাশিত — প্রকাশ করলে দেখা যাবে',STORE_DISABLED:'প্রকাশ নির্বাচিত — স্টোর বন্ধ',VISIBLE:'প্রকাশযোগ্য — স্টোর চালু'} as const;
 type Settings={slug:string;enabled:boolean;tagline:string};
 type Product={id:string;name:string;sku:string;active:boolean;unitCode:string;published:boolean;availablePieces:number|null};
 type Request={id:string;customerName:string;customerPhone:string;customerAddress:string|null;note:string|null;items:Array<{productId:string;name:string;quantity:number;unitPriceMinor:number}>;totalMinor:number;status:'REQUESTED'|'ACCEPTED'|'REJECTED';invoiceId:string|null;createdAt:string};
@@ -15,6 +17,7 @@ async function api<T>(url:string,init:RequestInit={}):Promise<T>{
 }
 export function OnlineStoreSettings({shopId}:{shopId:string}){
   const [settings,setSettings]=useState<Settings|null>(null);
+  const [savedEnabled,setSavedEnabled]=useState(false);
   const [products,setProducts]=useState<Product[]>([]);
   const [requests,setRequests]=useState<Request[]>([]);
   const [deliveryDates,setDeliveryDates]=useState<Record<string,string>>({});
@@ -42,7 +45,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
         api<{provider:'STEADFAST'|'PATHAO';autoBook:boolean}>(prefix+'/courier')
       ]);
       setPathaoAutoBook(courier.provider==='PATHAO'&&courier.autoBook);
-      setSettings(conf);setProducts(catalog.products);setRequests(orders.requests);
+      setSettings(conf);setSavedEnabled(conf.enabled);setProducts(catalog.products);setRequests(orders.requests);
       setHasMore(catalog.hasMore);setTotalCount(catalog.totalCount);setPublishedCount(catalog.publishedCount);
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
@@ -55,7 +58,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       const r=await api<Omit<Settings,'slug'>>('/shops/'+shopId+'/storefront/settings',{
         method:'PUT',body:JSON.stringify({enabled:settings.enabled,tagline:settings.tagline})
       });
-      setSettings({...settings,...r});setNotice('স্টোর সেটিংস সংরক্ষিত হয়েছে');
+      setSettings({...settings,...r});setSavedEnabled(r.enabled);setNotice('স্টোর সেটিংস সংরক্ষিত হয়েছে');
     }catch(e){setError((e as Error).message);}
     finally{setBusy(null);}
   }
@@ -132,16 +135,21 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
           <div className="oz-admin-online-url">{url}</div>
           <div className="oz-admin-online-actions"><button type="button" onClick={()=>{void navigator.clipboard.writeText(url).then(()=>setNotice('লিংক কপি হয়েছে')).catch(()=>setError('লিংক কপি করা যায়নি'));}}><Copy size={16}/> লিংক কপি</button>
           <a href={'/store/'+settings.slug} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> স্টোর দেখুন</a></div>
-          <div className="oz-admin-online-stats"><div><strong>{totalCount}</strong><small>ক্যাটালগ পণ্য</small></div><div><strong>{publishedCount}</strong><small>অনলাইনে প্রকাশিত</small></div><div><strong>{waiting}</strong><small>Pending Request</small></div></div>
+          <div className="oz-admin-online-stats"><div><strong>{totalCount}</strong><small>ক্যাটালগ পণ্য</small></div><div><strong>{publishedCount}</strong><small>প্রকাশ নির্বাচিত</small></div><div><strong>{waiting}</strong><small>Pending Request</small></div></div>
         </article>
       </div>
       <div className="oz-admin-online-tabs">
-        <button type="button" className={tab==='products'?'selected':''} onClick={()=>setTab('products')}><Package size={17}/> প্রকাশিত পণ্য</button>
+        <button type="button" className={tab==='products'?'selected':''} onClick={()=>setTab('products')}><Package size={17}/> পণ্য প্রকাশ</button>
         <button type="button" className={tab==='requests'?'selected':''} onClick={()=>setTab('requests')}><PackageCheck size={17}/> অনলাইন অর্ডার {waiting>0&&<b>{waiting}</b>}</button>
       </div>
       {tab==='products'&&<article className="oz-admin-online-card">
         <div className="oz-admin-online-listhead"><div><h3>Online Product Publishing</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><form onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}} className="oz-admin-online-find"><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit">খুঁজুন</button></form></div>
-        <div className="oz-admin-online-products">{filtered.map(p=><div className="oz-admin-online-product" key={p.id}><div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small></div><label><input type="checkbox" checked={p.published} disabled={Boolean(busy)||!p.active||p.unitCode!=='PCS'} onChange={()=>void publish(p)}/><span>{p.published?'অনলাইনে আছে':'অপ্রকাশিত'}</span></label></div>)}
+        {!savedEnabled&&<p className="oz-admin-online-help" role="status">Public Storefront বর্তমানে বন্ধ। পণ্য প্রকাশ নির্বাচনের পর স্টোর চালু করে সেটিংস সংরক্ষণ করুন।</p>}
+        {settings.enabled!==savedEnabled&&<p className="oz-admin-online-help" role="status">স্টোর চালু/বন্ধের পরিবর্তন এখনো সংরক্ষণ করা হয়নি।</p>}
+        <div className="oz-admin-online-products">{filtered.map(p=>{
+          const state=storefrontPublicationState(p,savedEnabled);
+          return <div className="oz-admin-online-product" key={p.id}><div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.unitCode} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small><small>{publicationLabels[state.reason]}{state.reason==='VISIBLE'&&p.availablePieces===0?' · স্টক শেষ':''}</small></div><label><input type="checkbox" aria-label={p.name+' অনলাইন প্রকাশ'} checked={p.published} disabled={loading||Boolean(busy)||!state.canToggle} onChange={()=>void publish(p)}/><span>{p.published?'প্রকাশ নির্বাচিত':'প্রকাশ করুন'}</span></label></div>;
+        })}
           {filtered.length===0&&<p>এখানে কোনো পণ্য পাওয়া যায়নি।</p>}</div>
         <div className="oz-admin-online-pages"><button type="button" disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>আগের পৃষ্ঠা</button><span>পৃষ্ঠা {page}</span><button type="button" disabled={!hasMore||loading} onClick={()=>setPage(p=>p+1)}>পরের পৃষ্ঠা</button></div>
         <p className="oz-admin-online-help">শুধু সক্রিয় PCS পণ্য প্রথম সংস্করণে অনলাইনে প্রকাশ করা যাবে। পণ্যের দাম, নাম ও স্টক POS Catalog থেকেই নিয়ন্ত্রিত হবে।</p>
