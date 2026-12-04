@@ -65,7 +65,7 @@ export function reconcileFinancePeriodRows(rows:readonly EventRow[],includeSuppl
 
 /** Event-date reconciliation, with separately reconstructed recorded-time receivables.
  * Never infer the time of a historical NULL payment from the sale date. */
-export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string,period:FinancePeriod){
+export async function g16HistoricalDueTx(tx:G16Tx,shopId:string,branchId:string|null,period:FinancePeriod){
   const {from,to}=validateFinancePeriod(period.from,period.to);
   // Use recorded timestamps, NOT operator-selected received_on dates, for the
   // state actually recorded by the cutoff. Both endpoints share one snapshot.

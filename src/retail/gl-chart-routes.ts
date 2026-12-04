@@ -5,6 +5,8 @@ import {actorFromRequest,shopActor,activeSubscription,cookieName} from '../auth.
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {checkOpeningDraft,openingSourceKinds, type OpeningDraftLine, type OpeningAccount} from '../../shared/gl-opening-draft.js';
+import {compareOpeningSources} from '../../shared/gl-opening-source-comparison.js';
+import {g16HistoricalDueTx} from '../branch/g16-finance-period.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
  * mandatory cryptographic Owner proof and revocation check a second time. */
@@ -93,6 +95,35 @@ async function openingReply(tx:PoolClient,shopId:string,draft:OpeningRow|null){
     evidenceVerified:false as const,canImportOpeningBalances:false as const,canPostJournal:false as const};
 }
 export function registerGlChartRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/accounting/opening-draft/source-comparison',
+    {config:{rateLimit:{max:4,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);
+    await assertOwner(request,shopId);
+    const {revision}=z.strictObject({revision:z.string().regex(/^[1-9][0-9]{0,15}$/)}).parse(request.query);
+    try{
+      return await authTransaction(request,shopId,async tx=>{
+        const rows=await tx.query<OpeningRow>(`SELECT ${openingSelected}
+          FROM public.g17_opening_draft_get($1::uuid)`,[shopId]);
+        const draft=rows.rows[0];
+        if(!draft||draft.revision!==revision)throw new HttpError(409,'G17_STALE_REVISION','সংরক্ষিত খসড়া পরিবর্তিত হয়েছে; আবার লোড করুন।');
+        const policy=await tx.query<{revision:string}>(`SELECT revision::text AS revision
+          FROM public.g17_fiscal_policy_get($1::uuid)`,[shopId]);
+        const chart=await tx.query<OpeningAccount>(`SELECT ${selected}
+          FROM public.g17_chart_accounts_list($1::uuid)`,[shopId]);
+        const fiscalStale=policy.rows[0]?.revision!==draft.fiscalPolicyRevision;
+        const openingDate=draft.openingDate;
+        // Shop-wide historical due; no branch selector, no browser-supplied source.
+        // Do not query unsupported dates or stale policies; never substitute zero.
+        const source=!fiscalStale&&openingDate>='2000-01-01'&&openingDate<='9998-12-31'
+          ?{from:openingDate,to:openingDate,timeZone:'Asia/Dhaka',includesHistoricalDue:true,
+              historicalDue:await g16HistoricalDueTx(tx,shopId,null,{from:openingDate,to:openingDate})}
+          :null;
+        return compareOpeningSources({openingDate,revision:draft.revision,fiscalStale,
+          lines:draft.lines,accounts:chart.rows,source});
+      },true);
+    }catch(error){return errorMapping(error);}
+  });
   app.get('/api/shops/:shopId/accounting/opening-draft',
     {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
     reply.header('Cache-Control','private, no-store');

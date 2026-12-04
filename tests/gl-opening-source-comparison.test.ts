@@ -1,0 +1,38 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {compareOpeningSources} from '../shared/gl-opening-source-comparison.js';
+import type {OpeningDraftLine,OpeningAccount} from '../shared/gl-opening-draft.js';
+import type {OpeningEvidenceInput} from '../shared/gl-opening-evidence.js';
+const account:OpeningAccount={id:'a',code:'AR-01',name:'AR',kind:'ASSET',active:true,revision:'1'};
+const line:OpeningDraftLine={source:'RECEIVABLE_POS',accountId:'a',accountRevision:'1',evidenceRef:'POS-REF',amountMinor:'9007199254740993',side:'DEBIT'};
+const date='2026-04-01';
+const source:OpeningEvidenceInput={from:date,to:date,timeZone:'Asia/Dhaka',includesHistoricalDue:true,historicalDue:{basis:'RECORDED_TIME_BEFORE_LOCAL_MIDNIGHT_OR_CURRENT_SNAPSHOT',opening:{cutoff:'OPENING',completeDay:true,cutoffAt:'2026-03-31T18:00:00.000Z',shop:{exactDueMinor:line.amountMinor,knownDueMinor:line.amountMinor,knownInvoices:'2',unknownInvoices:'0',unknownOriginalMinor:'0'}}}};
+const base={openingDate:date,revision:'7',fiscalStale:false,lines:[line],accounts:[account],source};
+test('exact historical POS amount matched only; all other groups require evidence, no posting authority',()=>{
+  const result=compareOpeningSources(base);
+  assert.equal(result.draftRevision,'7');assert.equal(result.rows.length,10);
+  assert.deepEqual(result.rows[0],{source:'RECEIVABLE_POS',status:'MATCHED_RECORDED_TOTAL',proposedMinor:line.amountMinor,recordedMinor:line.amountMinor,differenceMinor:'0'});
+  assert.ok(result.rows.slice(1).every(x=>x.status==='EXTERNAL_EVIDENCE_REQUIRED'&&x.recordedMinor===null));
+  assert.equal(result.evidenceVerified,false);assert.equal(result.canPostJournal,false);
+});
+test('one poisha difference exact, multiple source lines sum without float',()=>{
+  const result=compareOpeningSources({...base,lines:[{...line,amountMinor:'9007199254740992'},{...line,evidenceRef:'POS-2',amountMinor:'2'}]});
+  assert.equal(result.rows[0].status,'AMOUNT_MISMATCH');assert.equal(result.rows[0].differenceMinor,'1');
+});
+test('missing draft is not zero; explicit zero compares only known zero source',()=>{
+  assert.equal(compareOpeningSources({...base,lines:[]}).rows[0].status,'DRAFT_MISSING_OR_INVALID');
+  const zero=structuredClone(source);zero.historicalDue!.opening!.shop!.exactDueMinor='0';zero.historicalDue!.opening!.shop!.knownDueMinor='0';
+  assert.equal(compareOpeningSources({...base,source:zero,lines:[{...line,amountMinor:'0'}]}).rows[0].status,'MATCHED_RECORDED_TOTAL');
+});
+test('different cutoff, missing or incomplete historical evidence remain unknown',()=>{
+  const wrong=structuredClone(source);wrong.historicalDue!.opening!.shop!.unknownInvoices='1';
+  for(const evidence of [null,wrong,{...source,from:'2026-05-01'}]){
+    const result=compareOpeningSources({...base,source:evidence});
+    assert.equal(result.rows[0].status,'SOURCE_UNKNOWN');assert.equal(result.rows[0].recordedMinor,null);
+  }
+});
+test('stale fiscal/account or duplicate refs never match',()=>{
+  for(const patch of [{fiscalStale:true},{accounts:[{...account,revision:'2'}]},{lines:[line,line]}]){
+    assert.equal(compareOpeningSources({...base,...patch}).rows[0].status,'DRAFT_MISSING_OR_INVALID');
+  }
+});

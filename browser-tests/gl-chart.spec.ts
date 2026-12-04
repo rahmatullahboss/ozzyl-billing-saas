@@ -176,6 +176,47 @@ test('persistent opening draft reloads only the selected shop; stale or unproven
   await expect(page.getByRole('button',{name:'খসড়া সেভ করুন',exact:true})).toBeDisabled();
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
+test('saved opening source comparison is revision-bound, read-only and hidden after local edits',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const id='33333333-3333-4333-8333-333333333333';
+  const chart=[{id,code:'AR-01',name:'Receivables',kind:'ASSET',active:true,revision:'1'}];
+  const lines=[{source:'RECEIVABLE_POS',accountId:id,accountRevision:'1',amountMinor:'7500',evidenceRef:'POS-QA',side:'DEBIT'}];
+  const sources=['RECEIVABLE_POS','RECEIVABLE_LEGACY','CASH','BANK','MOBILE','INVENTORY','SUPPLIER_PAYABLE','TAX_LIABILITY','OTHER_LIABILITY','EQUITY'];
+  let reads=0,invalid=false;
+  await page.route('**/api/**',async route=>{
+    const req=route.request(),url=req.url(),shop=url.includes(a)?a:b;
+    expect(req.method()).toBe('GET');
+    if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,accounts:shop===a?chart:[]}});
+    if(url.endsWith('/accounting/opening-draft'))return route.fulfill({json:{mode:'OPENING_DRAFT_ONLY',draft:shop===a?{
+      openingDate:'2026-04-01',fiscalPolicyRevision:'2',lines,revision:'7',updatedAt:'2026-12-04'}:null,
+      policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-04',fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    expect(shop).toBe(a);expect(url).toContain('/source-comparison?revision=7');reads++;
+    return route.fulfill({json:{mode:'OPENING_SOURCE_COMPARISON_ONLY',scope:'SHOP_ONLY',openingDate:'2026-04-01',
+      draftRevision:invalid?'6':'7',fiscalStale:false,cutoffAt:'2026-03-31T18:00:00.000Z',recordedInvoiceCount:'1',
+      rows:sources.map((source,i)=>({source,status:i===0?'MATCHED_RECORDED_TOTAL':'EXTERNAL_EVIDENCE_REQUIRED',
+        proposedMinor:i===0?'7500':null,recordedMinor:i===0?'7500':null,differenceMinor:i===0?'0':null})),
+      preflightComplete:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+  });
+  const region=await mount(page);
+  await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  const comparison=region.getByRole('region',{name:'Opening source comparison'});
+  const compare=comparison.getByRole('button',{name:'উৎসের সঙ্গে মিলিয়ে দেখুন'});
+  await expect(compare).toBeEnabled();await compare.click();
+  await expect(comparison).toContainText('রেকর্ডভিত্তিক মোট মিলে গেছে');
+  await expect(comparison).toContainText('Evidence Verified: NO');
+  await expect(comparison).toContainText('Revision 7');
+  await region.getByLabel('RECEIVABLE_POS amount 0',{exact:true}).fill('76.00');
+  await expect(compare).toBeDisabled();
+  await expect(comparison).not.toContainText('রেকর্ডভিত্তিক মোট মিলে গেছে');
+  await region.getByRole('button',{name:'সংরক্ষিত খসড়া লোড করুন'}).click();
+  await expect(compare).toBeEnabled();invalid=true;await compare.click();
+  await expect(comparison.getByRole('alert')).toContainText('সঠিক প্রমাণ পাওয়া যায়নি');
+  expect(reads).toBe(2);
+  await page.evaluate(async id=>{const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');mountChart(id);},b);
+  await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
+  await page.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  await expect(page.getByRole('button',{name:'উৎসের সঙ্গে মিলিয়ে দেখুন'})).toBeDisabled();
+});
 test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let writes=0;

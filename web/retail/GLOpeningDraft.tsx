@@ -3,6 +3,8 @@ import {fiscalPeriodPreview} from '../../shared/gl-fiscal-calendar-preview.js';
 import {checkOpeningDraft,openingAccountCandidates,openingSourceKinds,openingSources,parseOpeningTaka,
   type OpeningAccount,type OpeningDraftLine,type OpeningSource} from '../../shared/gl-opening-draft.js';
 import {formatVerifiedMinorBangla} from '../../shared/gl-opening-evidence.js';
+import type {compareOpeningSources} from '../../shared/gl-opening-source-comparison.js';
+type Comparison=ReturnType<typeof compareOpeningSources>;
 
 const labels:Record<OpeningSource,string>={
   RECEIVABLE_POS:'POS গ্রাহক বকেয়া',RECEIVABLE_LEGACY:'পুরোনো গ্রাহক বকেয়া',CASH:'নগদ',
@@ -62,9 +64,11 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
   const [busy,setBusy]=useState(false);
   const [message,setMessage]=useState('');
   const [reload,setReload]=useState(0);
+  const [comparison,setComparison]=useState<Comparison|null>(null);
+  const [comparisonMessage,setComparisonMessage]=useState('');
   useEffect(()=>{
     const ctrl=new AbortController();
-    setSaved(null);setBusy(true);setMessage('');
+    setSaved(null);setBusy(true);setMessage('');setComparison(null);setComparisonMessage('');
     void draftRequest(shopId,'GET',undefined,ctrl.signal).then(result=>{
       if(ctrl.signal.aborted)return;
       setSaved(result);
@@ -96,9 +100,31 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
     try{validDate=date<=saved.todayDhaka&&fiscalPeriodPreview(date,saved.policy.fiscalYearStartMonth).fiscalYearStart===date;}
     catch{/* invalid or missing date */}
   }
+  const ordered=(lines:OpeningDraftLine[])=>openingSources.flatMap(source=>lines.filter(line=>line.source===source));
+  const matchesSaved=!!saved?.draft&&date===saved.draft.openingDate&&sameLines(ordered(proposed),ordered(saved.draft.lines));
+  async function compareSaved(){
+    if(busy||!saved?.draft||!matchesSaved)return;
+    setBusy(true);setComparison(null);setComparisonMessage('');
+    try{
+      const revision=saved.draft.revision;
+      const res=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/opening-draft/source-comparison?revision='+encodeURIComponent(revision),{
+        credentials:'same-origin',headers:{'x-ozzyl-client':'1'},cache:'no-store'
+      });
+      if(!res.ok)throw Error(res.status===409?'খসড়ার revision পরিবর্তিত হয়েছে; পুনরায় লোড করুন।':'উৎসের হিসাব পাওয়া যায়নি; কোনো অঙ্ক যাচাই হয়নি।');
+      const result=await res.json() as Comparison;
+      if(result.mode!=='OPENING_SOURCE_COMPARISON_ONLY'||result.scope!=='SHOP_ONLY'||
+        result.draftRevision!==revision||result.openingDate!==saved.draft.openingDate||
+        result.evidenceVerified!==false||result.canImportOpeningBalances!==false||result.canPostJournal!==false||
+        !Array.isArray(result.rows)||result.rows.length!==openingSources.length||
+        !openingSources.every(s=>result.rows.filter(r=>r.source===s).length===1))
+        throw Error('উৎস তুলনার সঠিক প্রমাণ পাওয়া যায়নি।');
+      setComparison(result);
+    }catch(e){setComparisonMessage((e as Error).message);}
+    finally{setBusy(false);}
+  }
   async function save(){
     if(busy||!saved?.policy||!validDate||!validLines)return;
-    setBusy(true);setMessage('');
+    setBusy(true);setMessage('');setComparison(null);setComparisonMessage('');
     const expected=Number(saved.draft?.revision??'0');
     const fiscal=Number(saved.policy.revision);
     try{
@@ -162,6 +188,30 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
         <button type="button" className="secondary" disabled={busy} onClick={()=>setReload(x=>x+1)}>সংরক্ষিত খসড়া লোড করুন</button>
         <button type="button" className="secondary" disabled={busy} onClick={clear}>খসড়া পরিষ্কার করুন</button>
       </div>
+      <section aria-label="Opening source comparison" className="g17-note">
+        <h4>সংরক্ষিত খসড়া — উৎসের সঙ্গে তুলনা</h4>
+        <p>শুধু নির্দিষ্ট তারিখের সম্পূর্ণ দোকানের রেকর্ডভিত্তিক POS গ্রাহক বকেয়া মিলবে।
+          অন্য উৎসের প্রমাণ আলাদাভাবে প্রয়োজন। মোট সমান হলেও প্রমাণ অনুমোদিত বা Ledger পোস্ট হয়েছে বোঝায় না।</p>
+        <button type="button" className="secondary" disabled={busy||!matchesSaved} onClick={()=>void compareSaved()}>উৎসের সঙ্গে মিলিয়ে দেখুন</button>
+        {!matchesSaved&&<p>তুলনার আগে বর্তমান খসড়া সেভ বা লোড করুন।</p>}
+        {comparisonMessage&&<p role="alert">{comparisonMessage}</p>}
+        {comparison&&matchesSaved&&comparison.draftRevision===saved?.draft?.revision&&<>
+          <p>Revision {comparison.draftRevision} · {comparison.openingDate} · {comparison.cutoffAt?'রেকর্ড cutoff '+comparison.cutoffAt:'Cutoff অযাচাইকৃত'}</p>
+          {comparison.fiscalStale&&<p>Fiscal policy পরিবর্তিত হয়েছে।</p>}
+          {comparison.rows.map(row=><div key={row.source}>
+            <strong>{labels[row.source]}</strong> — {({
+              MATCHED_RECORDED_TOTAL:'রেকর্ডভিত্তিক মোট মিলে গেছে',
+              AMOUNT_MISMATCH:'মোট অমিল',
+              DRAFT_MISSING_OR_INVALID:'খসড়া অনুপস্থিত বা পুরোনো',
+              SOURCE_UNKNOWN:'উৎস অজানা',
+              EXTERNAL_EVIDENCE_REQUIRED:'আলাদা প্রমাণ প্রয়োজন'
+            })[row.status]}
+            {row.source==='RECEIVABLE_POS'&&<p>খসড়া: {formatVerifiedMinorBangla(row.proposedMinor)??'অজানা'} · রেকর্ড: {formatVerifiedMinorBangla(row.recordedMinor)??'অজানা'}
+              {row.differenceMinor!==null&&' · পার্থক্য (পয়সা): '+row.differenceMinor}</p>}
+          </div>)}
+          <p>Evidence Verified: NO · Journal Posting: OFF</p>
+        </>}
+      </section>
     </details>
   </section>;
 }

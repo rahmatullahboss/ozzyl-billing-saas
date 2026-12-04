@@ -57,6 +57,16 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       active boolean NOT NULL DEFAULT true,invite_revoked_at timestamptz,
       PRIMARY KEY(shop_id,user_id));
     GRANT SELECT ON users,sessions,shops,memberships TO ozzyl_app;
+    -- Minimal historical-reader table interfaces; exact G16 reader SQL runs below.
+    CREATE TABLE invoices(id uuid PRIMARY KEY,shop_id uuid,created_at timestamptz,issue_branch_id uuid,
+      total_minor bigint,paid_minor bigint,status text,voided_at timestamptz,tracked_order boolean);
+    CREATE TABLE invoice_payments(shop_id uuid,invoice_id uuid,amount_minor bigint,received_at timestamptz);
+    CREATE TABLE invoice_order_returns(shop_id uuid,invoice_id uuid,credit_minor bigint,refund_minor bigint,recorded_at timestamptz);
+    CREATE TABLE invoice_order_partial_returns(LIKE invoice_order_returns);
+    CREATE TABLE refund_records(id uuid,shop_id uuid,invoice_id uuid,amount_minor bigint,recorded_at timestamptz);
+    CREATE TABLE g16_refund_payment_allocations(shop_id uuid,refund_id uuid,amount_minor bigint,recorded_at timestamptz);
+    GRANT SELECT ON invoices,invoice_payments,invoice_order_returns,invoice_order_partial_returns,
+      refund_records,g16_refund_payment_allocations TO ozzyl_app;
   `);
   assert.equal(MIGRATION_FILES.at(-3),'252_gl_owner_chart_config_only.sql');
   assert.equal(MIGRATION_FILES.at(-2),'253_gl_fiscal_calendar_config_only.sql');
@@ -307,6 +317,38 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   ]);
   assert.deepEqual(contenders.map(x=>x.statusCode).sort(),[200,409]);
   assert.equal((await opening(shopA,'ownerA')).json().draft.revision,'2');
+  // Actual historical G16 reader: one invoice before midnight, one after, one foreign shop.
+  const i1=randomUUID(),i2=randomUUID(),i3=randomUUID();
+  await isolated.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,tracked_order)
+    VALUES($1,$2,'2020-03-31T12:00:00Z',10000,2500,'POSTED',false),
+      ($3,$2,'2020-03-31T18:00:00Z',7000,0,'POSTED',false),
+      ($4,$5,'2020-03-31T10:00:00Z',99000,0,'POSTED',false)`,[i1,shopA,i2,i3,shopB]);
+  await isolated.query(`INSERT INTO invoice_payments VALUES($1,$2,2500,'2020-03-31T13:00:00Z')`,[shopA,i1]);
+  const ar={...line,source:'RECEIVABLE_POS',amountMinor:'7500',evidenceRef:'POS-CUTOFF'};
+  const arSave=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:2,lines:[ar]});
+  assert.equal(arSave.statusCode,200,arSave.body);
+  const compare=(shop:string,key:string,revision='3')=>server!.inject({method:'GET',
+    url:'/api/shops/'+shop+'/accounting/opening-draft/source-comparison?revision='+revision,
+    headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{}});
+  assert.equal((await compare(shopA,'anonymous')).statusCode,401);
+  assert.equal((await compare(shopA,'cashierA')).statusCode,403);
+  assert.equal((await compare(shopB,'ownerA')).statusCode,403);
+  assert.equal((await compare(shopA,'ownerA','2')).statusCode,409);
+  const matched=await compare(shopA,'ownerA');
+  assert.equal(matched.statusCode,200,matched.body);
+  assert.equal(matched.json().draftRevision,'3');
+  assert.equal(matched.json().cutoffAt,'2020-03-31T18:00:00.000Z');
+  assert.equal(matched.json().recordedInvoiceCount,'1');
+  assert.equal(matched.json().rows[0].recordedMinor,'7500');
+  assert.equal(matched.json().rows[0].status,'MATCHED_RECORDED_TOTAL');
+  assert.equal(matched.json().evidenceVerified,false);
+  assert.equal(matched.json().canPostJournal,false);
+  await isolated.query('UPDATE invoice_payments SET received_at=NULL WHERE invoice_id=$1',[i1]);
+  const unknown=await compare(shopA,'ownerA');
+  assert.equal(unknown.statusCode,200,unknown.body);
+  assert.equal(unknown.json().rows[0].status,'SOURCE_UNKNOWN');
+  assert.equal(unknown.json().rows[0].recordedMinor,null);
+  assert.equal((await opening(shopA,'ownerA')).json().draft.revision,'3');
   const directPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
     has_table_privilege('ozzyl_app','public.gl_opening_drafts','SELECT') sel,
     has_table_privilege('ozzyl_app','public.gl_opening_drafts','INSERT') ins,
