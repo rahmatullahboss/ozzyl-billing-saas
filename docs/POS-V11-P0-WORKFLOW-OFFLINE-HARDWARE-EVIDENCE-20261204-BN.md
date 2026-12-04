@@ -30,5 +30,9 @@ Reused existing tests: barcode/camera/Android policy **18/18 PASS**, receipt/cut
 
 No physical device, signed AAB/Play release, bank integration or regulated VAT certification was performed here. Keep these tickets OPEN.
 
-## Release distinction
-The production container observed healthy on image `ozzyl-billing:v11-04-a71beaf-20261204`; new business-focus source image `ozzyl-billing:v11-04-sync-3acf382-20261204` is built but was **not deployed** in this review due to absence of privileged owner migration credentials in the running unprivileged App environment. Backup/recovery condition has independently passed. Migration 251 remains pending and must be executed via canonical migrator by an authorized host operator, never app-role direct SQL or forged receipt.
+## Release distinction — Historical state corrected
+The original early-December snapshot recorded a healthy image `ozzyl-billing:v11-04-a71beaf-20261204` and `251_shop_business_focus.sql` **pending**. That status is **historical, not current**. An authorized canonical Compose `migrate` service subsequently applied 251 and the Business Type image went live, then the V11-01 Owner Settings tenant isolation image went live.
+
+**Current verified 2026-12-04:** `ozzyl-billing:v11-01-settings-0f01bfe-20261204` healthy; **237/237 exact ledger**, 0 pending; unchanged PostgreSQL container and live public Storefront 2/2 products. See [V11-04 live release](POS-V11-04-SERVER-SYNC-LIVE-RELEASE-20261204-BN.md) and [V11-01 Settings release](POS-V11-01-SETTINGS-TENANT-SWITCH-LIVE-RELEASE-20261204-BN.md).
+
+V11-05 Buyer→Owner→Invoice→Handover→Return connected PostgreSQL 18 evidence is [here](POS-V11-05-CONNECTED-ORDER-RETURN-PG18-ACCEPTANCE-20261204-BN.md); **6/6 PASS** on the synthetic isolated instance. This does not prove all merchant cash-close/GRN, true offline completed billing, physical peripherals, GL, provider payments or regulated VAT readiness.

@@ -163,6 +163,12 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - New image `ozzyl-billing:v11-01-settings-0f01bfe-20261204` built and **deployed** through guarded image-only 12→13 Compose overlays; exact OCI revision, app healthy, 237/237 migration unchanged, PostgreSQL container unchanged, private backup fresh and public storefront parity PASS. [Actual image-only release evidence](POS-V11-01-SETTINGS-TENANT-SWITCH-LIVE-RELEASE-20261204-BN.md).
 - Merchant authenticated live multi-shop testing and physical device acceptance are still separate. No extra feature is enabled.
 
+## ৪.৮ V11-05 connected Online Order and Return acceptance — ২০২৬-১২-০৪
+- **VERIFIED_LOCAL (connected subset):** extended original Fresh PostgreSQL 18 Storefront Owner publication suite to exercise real Buyer Request → Owner Accept → Canonical Invoice → reserved stock → partial physical handover → inspected return + credit and reservation release.
+- Last-piece parallel Owner acceptance: one 200 / one 409, exactly one invoice and stock reservation; stale buyer price rejected without an invoice. Buyer/Owner identical idempotency retries do not double post. Different merchant Owner cannot accept or see invoices. Unpaid returns never invent cash refunds.
+- `node scripts/verify-storefront-fresh-cluster.mjs`: 237 applied + 237 no-op replay; **6/6 PASS, 0 FAIL, 0 SKIP** on isolated local PostgreSQL 18. No production changes. Existing separate 55492/55493 serial runner skipped because those QA ports were occupied; no process interrupted. [Evidence and remaining connected core workflow gaps](POS-V11-05-CONNECTED-ORDER-RETURN-PG18-ACCEPTANCE-20261204-BN.md).
+- V11-05 broader cash shift, GRN, offline financial posting, reporting, hardware and live merchant UAT are still OPEN; do not claim V11-05 globally complete.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
