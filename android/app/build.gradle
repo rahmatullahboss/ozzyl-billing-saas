@@ -17,8 +17,8 @@ android {
         applicationId "com.ozzyl.billing"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 19
-        versionName "1.2.16-gl-chart-qa.20261204"
+        versionCode 20
+        versionName "1.2.17-fiscal-calendar-qa.20261204"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

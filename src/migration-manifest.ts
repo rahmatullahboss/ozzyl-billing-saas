@@ -241,6 +241,7 @@ export const MIGRATION_FILES=[
   '250_storefront_auto_publish.sql',
   '251_shop_business_focus.sql',
   '252_gl_owner_chart_config_only.sql',
+  '253_gl_fiscal_calendar_config_only.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

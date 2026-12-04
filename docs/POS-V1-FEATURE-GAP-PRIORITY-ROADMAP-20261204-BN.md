@@ -214,6 +214,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - **WEB LIVE VERIFIED:** source `9df61ec` deployed as healthy `ozzyl-billing:v11-09-gl-chart-9df61ec-20261204`. Guarded GL252 migration `GL252_ADMISSION_PASS`: 237→238 source-aligned receipts, empty default chart, forced RLS, app role table DML denied. Guarded App-image-only `V11_GL_CHART_IMAGE_RELEASE_PASS`, repeat `V11_GL_CHART_IMAGE_ALREADY_LIVE_PASS`, 18 existing Compose overlays preserved, PG container unchanged, Owner anonymous Chart GET 401, public Storefront 2/2. [Migration, rollback, tests, exact live receipts](POS-V11-09-GL-OWNER-CHART-20261204-BN.md).
 - **OPEN:** fiscal period configuration, opening balances, source-ledger posting, account-event mapping, debit-credit balancing, Trial Balance, close and audited Net Profit. No provider/finance writer activation.
 
+## ৪.১৭ V11-10 Owner Accounting Period Calendar — ২০২৬-১২-০৪
+- Shop Owner fiscal-year start month (1–12), fixed Dhaka timezone and Monthly cadence; **configuration only**. Saved state requires canonical revision proof. Strict date-window/leap-year preview, no actual account period opened/closed, no financial report date filter changed. New **forward-only 253** with owner session-proven SQL functions and forced RLS, generic App table grants denied; no journal/amounts.
+- **VERIFIED_LOCAL:** exact new 253 SQL on isolated PG18 fixture, 15/15 combined tests, 2/2 Chromium mobile 390px, TypeScript PASS. [Scope, exact QA, admission and remaining blockers](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md). Status `VERIFIED_LOCAL` until separate live release evidence.
+- **OPEN:** actual accounting periods, journal effective date, opening balances, double-entry/GL reconciliation, period close and Trial Balance.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

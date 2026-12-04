@@ -58,8 +58,11 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       PRIMARY KEY(shop_id,user_id));
     GRANT SELECT ON users,sessions,shops,memberships TO ozzyl_app;
   `);
-  assert.equal(MIGRATION_FILES.at(-1),'252_gl_owner_chart_config_only.sql');
+  assert.equal(MIGRATION_FILES.at(-2),'252_gl_owner_chart_config_only.sql');
+  assert.equal(MIGRATION_FILES.at(-1),'253_gl_fiscal_calendar_config_only.sql');
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
+    import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
     import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
@@ -196,6 +199,75 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       $1::uuid,$2::uuid,$3::text,$4::text,$5::text,$6::boolean,$7::bigint)`,
     [shopB,randomUUID(),'QA201','Over capacity','ASSET',true,0]),{code:'23514'});
   }finally{await isolated.query('ROLLBACK');}
+
+  // V11-10 period calendar: independent configuration only. This verifies
+  // the identical Owner session/role guard on GET/PUT and the exact 253 SQL.
+  const policyUrl=(shop:string)=>'/api/shops/'+shop+'/accounting/fiscal-calendar';
+  const fiscal=async(shop:string,key:string,method:'GET'|'PUT'='GET',input?:unknown)=>
+    server!.inject({method,url:policyUrl(shop),
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},
+      payload:input===undefined?undefined:input});
+  assert.equal((await fiscal(shopA,'anonymous')).statusCode,401);
+  assert.equal((await fiscal(shopA,'cashierA')).statusCode,403);
+  assert.equal((await fiscal(shopB,'ownerA')).statusCode,403);
+  const initial=await fiscal(shopA,'ownerA');
+  assert.equal(initial.statusCode,200,initial.body);
+  assert.equal(initial.json().configured,false);
+  assert.equal(initial.json().policy,null);
+  assert.equal(initial.json().canOpenPeriod,false);
+  assert.equal(initial.json().canClosePeriod,false);
+  assert.equal(initial.json().canPostJournal,false);
+  assert.equal(initial.json().financeReportsChanged,false);
+  assert.match(initial.json().todayDhaka,/^\d{4}-\d{2}-\d{2}$/);
+  const policyInput={fiscalYearStartMonth:7,expectedRevision:0};
+  const save=await fiscal(shopA,'ownerA','PUT',policyInput);
+  assert.equal(save.statusCode,200,save.body);
+  assert.equal(save.json().policy.fiscalYearStartMonth,7);
+  assert.equal(save.json().policy.revision,'1');
+  assert.equal(save.json().policy.timezone,'Asia/Dhaka');
+  assert.equal(save.json().policy.cadence,'MONTHLY');
+  assert.equal(save.json().canClosePeriod,false);
+  const retry=await fiscal(shopA,'ownerA','PUT',policyInput);
+  assert.equal(retry.statusCode,200,retry.body);
+  assert.equal(retry.json().policy.revision,'1');
+  const mismatched=await fiscal(shopA,'ownerA','PUT',
+    {fiscalYearStartMonth:4,expectedRevision:0});
+  assert.equal(mismatched.statusCode,409);
+  assert.equal((await fiscal(shopA,'ownerA','PUT',{
+    fiscalYearStartMonth:13,expectedRevision:1})).statusCode,422);
+  const changed=await fiscal(shopA,'ownerA','PUT',{
+    fiscalYearStartMonth:4,expectedRevision:1});
+  assert.equal(changed.statusCode,200,changed.body);
+  assert.equal(changed.json().policy.revision,'2');
+  assert.equal((await fiscal(shopA,'ownerA','PUT',{
+    fiscalYearStartMonth:10,expectedRevision:1})).statusCode,409);
+  assert.equal((await fiscal(shopB,'ownerB')).json().configured,false);
+  assert.equal((await fiscal(shopB,'ownerB','PUT',{
+    fiscalYearStartMonth:10,expectedRevision:0})).statusCode,200);
+  assert.equal((await fiscal(shopB,'ownerB')).json().policy.fiscalYearStartMonth,10);
+  assert.equal((await fiscal(shopA,'ownerA')).json().policy.fiscalYearStartMonth,4);
+  const fiscalPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
+    FROM pg_class WHERE oid='public.gl_fiscal_policies'::regclass`);
+  assert.deepEqual(fiscalPerm.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
+  for(const privilege of ['SELECT','INSERT','UPDATE','DELETE']){
+    const denied:pg.QueryResult<{permitted:boolean}>=await isolated.query(`SELECT
+      has_table_privilege('ozzyl_app','public.gl_fiscal_policies',$1) permitted`,
+      [privilege]);
+    assert.equal(denied.rows[0].permitted,false);
+  }
+  for(const field of ['balance_minor','amount_minor','status','closed_at','posted_at']){
+    const check:pg.QueryResult<{count:number}>=await isolated.query(`SELECT count(*)::int count
+      FROM information_schema.columns WHERE table_schema='public'
+        AND table_name='gl_fiscal_policies' AND column_name=$1`,[field]);
+    assert.equal(check.rows[0].count,0);
+  }
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopB]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(sqlApp.query(
+      'SELECT * FROM public.g17_fiscal_policy_get($1::uuid)',[shopB]),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
 
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
     WHERE shop_id=$1 AND user_id=$2`,[shopA,ownerA]);

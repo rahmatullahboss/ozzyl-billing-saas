@@ -1,0 +1,86 @@
+import {test,expect,type Page} from '@playwright/test';
+const a='11111111-1111-4111-8111-111111111111';
+const b='22222222-2222-4222-8222-222222222222';
+const flags={canOpenPeriod:false,canClosePeriod:false,
+  canPostJournal:false,financeReportsChanged:false};
+async function mount(page:Page,shop=a){
+  await page.goto('/browser-tests/gl-chart-harness.html');
+  await page.evaluate(async id=>{
+    const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+    mountFiscal(id);
+  },shop);
+  await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+  return page.getByRole('region',{name:'Owner fiscal calendar configuration'});
+}
+test('390px fiscal calendar config saves by canonical version only, no financial writer, cross-shop isolation',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  type Policy={fiscalYearStartMonth:number;timezone:'Asia/Dhaka';cadence:'MONTHLY';revision:string};
+  const rows:Record<string,Policy|null>={[a]:null,[b]:null};
+  const writes:string[]=[];
+  await page.route('**/api/**',route=>{
+    const request=route.request(),url=new URL(request.url());
+    const match=url.pathname.match(/^\/api\/shops\/([0-9a-f-]+)\/accounting\/fiscal-calendar$/);
+    if(!match)return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+    const shop=match[1];
+    if(request.method()==='GET')return route.fulfill({status:200,
+      json:{mode:'FISCAL_CONFIG_ONLY',configured:Boolean(rows[shop]),
+        policy:rows[shop],todayDhaka:'2026-12-04',...flags}});
+    writes.push(request.method()+' '+url.pathname);
+    expect(request.method()).toBe('PUT');
+    const body=request.postDataJSON() as{fiscalYearStartMonth:number;expectedRevision:number};
+    expect(Object.keys(body).sort()).toEqual(['expectedRevision','fiscalYearStartMonth']);
+    if(Number(rows[shop]?.revision??'0')!==body.expectedRevision)
+      return route.fulfill({status:409,json:{code:'G17_STALE_REVISION'}});
+    rows[shop]={fiscalYearStartMonth:body.fiscalYearStartMonth,
+      revision:String(body.expectedRevision+1),timezone:'Asia/Dhaka',cadence:'MONTHLY'};
+    return route.fulfill({status:200,json:{mode:'FISCAL_CONFIG_ONLY',
+      configured:true,policy:rows[shop],...flags}});
+  });
+  const region=await mount(page);
+  await expect(region.getByText('এখনো কনফিগার করা হয়নি।',{exact:false})).toBeVisible();
+  await region.getByLabel('Fiscal year start month').selectOption('7');
+  await expect(region.getByLabel('Advisory fiscal date preview')).toContainText('2026-07-01');
+  await expect(region.getByLabel('Advisory fiscal date preview')).toContainText('2027-06-30');
+  await region.getByRole('button',{name:'Save Calendar Setting'}).click();
+  await expect(region.getByRole('status')).toContainText('configuration সেভ হয়েছে');
+  await expect(region.getByText('Configured · Revision 1',{exact:false})).toBeVisible();
+  await region.getByLabel('Fiscal year start month').selectOption('4');
+  await region.getByRole('button',{name:'Save Calendar Setting'}).click();
+  await expect(region.getByText('Configured · Revision 2',{exact:false})).toBeVisible();
+  expect(rows[a]?.revision).toBe('2');
+  expect(writes).toHaveLength(2);
+  expect(writes.every(s=>s.includes('/accounting/fiscal-calendar'))).toBe(true);
+  await expect(region).toContainText('Period Close: OFF');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+    .toBeLessThanOrEqual(1);
+  await page.evaluate(async shop=>{
+    const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+    mountFiscal(shop);
+  },b);
+  await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+  await expect(page.getByText('এখনো কনফিগার করা হয়নি।',{exact:false})).toBeVisible();
+});
+test('HTTP 200 without canonical version proof cannot report Saved; 409 conflict also blocked',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  let step=0;
+  await page.route('**/api/**',route=>{
+    if(route.request().method()==='GET')return route.fulfill({status:200,
+      json:{mode:'FISCAL_CONFIG_ONLY',configured:false,policy:null,
+        todayDhaka:'2026-12-04',...flags}});
+    step++;
+    if(step===1)return route.fulfill({status:200,json:{
+      mode:'FISCAL_CONFIG_ONLY',configured:true,
+      policy:{fiscalYearStartMonth:7,timezone:'Asia/Dhaka',cadence:'MONTHLY',revision:'0'},
+      ...flags}});
+    return route.fulfill({status:409,json:{code:'G17_STALE_REVISION'}});
+  });
+  const region=await mount(page);
+  await region.getByLabel('Fiscal year start month').selectOption('7');
+  await region.getByRole('button',{name:'Save Calendar Setting'}).click();
+  await expect(region.getByRole('alert')).toContainText('Canonical version proof');
+  await expect(region.getByText('Configured · Revision')).toHaveCount(0);
+  await region.getByRole('button',{name:'Save Calendar Setting'}).click();
+  await expect(region.getByRole('alert')).toContainText('Refresh');
+  await expect(region.getByRole('status')).toHaveCount(0);
+  expect(step).toBe(2);
+});

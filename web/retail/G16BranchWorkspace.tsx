@@ -11,6 +11,7 @@ import {G16SealedShortage} from './G16SealedShortage.js';
 import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
 import {G16AccountingReadiness} from './G16AccountingReadiness.js';
 import {GLChartAccounts} from './GLChartAccounts.js';
+import {GLFiscalCalendarSettings} from './GLFiscalCalendarSettings.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
 type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean;revision:string};
@@ -569,6 +570,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
     {owner&&<G16StockReconciliation key={shopId} products={products}
       load={id=>requestJson(shopId,'/inventory-reconciliation/'+encodeURIComponent(id))}/>}
     {owner&&<GLChartAccounts key={shopId} shopId={shopId}/>}
+    {owner&&<GLFiscalCalendarSettings key={'fiscal:'+shopId} shopId={shopId}/>}
     {owner&&selectedBranch&&<section className="g16-panel">
       <h2>Finance — তারিখভিত্তিক হিসাব</h2>
       <form className="g16-form" onSubmit={e=>{e.preventDefault();setError('');setFinanceRange({from:financeFrom,to:financeTo});}}>
