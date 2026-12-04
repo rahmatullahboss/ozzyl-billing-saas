@@ -38,7 +38,7 @@ test('explicit page selection publishes eligible products only and reports indiv
   });
   await page.setViewportSize({width:390,height:844});
   await page.goto('/__qa__/storefront-owner.html');
-  await expect(page.getByText('Public Storefront বর্তমানে বন্ধ।',{exact:false})).toBeVisible();
+  await expect(page.getByText('অনলাইন স্টোর বর্তমানে বন্ধ।',{exact:false})).toBeVisible();
   await expect(page.getByRole('checkbox',{name:'Rice নির্বাচন',exact:true})).toHaveCount(0);
   await expect(page.getByRole('checkbox',{name:'Rice অনলাইন প্রকাশ'})).toBeDisabled();
   await expect(page.getByRole('checkbox',{name:'Archived অনলাইন প্রকাশ'})).toBeEnabled();
@@ -62,10 +62,15 @@ test('explicit page selection publishes eligible products only and reports indiv
   await page.getByRole('checkbox',{name:'Archived অনলাইন প্রকাশ'}).click();
   await expect(page.getByRole('checkbox',{name:'Archived অনলাইন প্রকাশ'})).not.toBeChecked();
   expect(writes).toEqual(['a','b','b','d']);
-  await page.locator('.oz-admin-online-switch').filter({hasText:'Public Storefront'}).locator('input').check();
+  await page.getByRole('button',{name:'স্টোর সেটিংস'}).click();
+  await page.locator('.oz-admin-online-switch').filter({hasText:'অনলাইন দোকান'}).locator('input').check();
   await page.locator('.oz-admin-online-switch').filter({hasText:'Auto Publish'}).locator('input').check();
+  await page.getByRole('button',{name:'প্রকাশিত পণ্য'}).click();
   await expect(page.getByText('স্টোর চালু/বন্ধের পরিবর্তন এখনো সংরক্ষণ করা হয়নি।')).toBeVisible();
+  await page.getByRole('button',{name:'স্টোর সেটিংস'}).click();
+  await expect(page.locator('.oz-admin-online-switch input:checked')).toHaveCount(2);
   await page.getByRole('button',{name:'সেটিংস সংরক্ষণ'}).click();
+  await page.getByRole('button',{name:'প্রকাশিত পণ্য'}).click();
   await expect(page.getByText('প্রকাশযোগ্য — স্টোর চালু · স্টক শেষ')).toBeVisible();
   expect(autoPublish).toBe(true);
   page.once('dialog',dialog=>dialog.dismiss());

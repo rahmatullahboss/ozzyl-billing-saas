@@ -50,7 +50,7 @@ export function PlatformOnlyApp({
     if(window.location.pathname!==destination)window.history.pushState(null,'',destination);
     setPage(next);
   }
-  return <div className="app platform-only">
+  return <div className="app platform-only oz-admin-v2">
     <aside className="sidebar">
       <div className="brand"><img className="ozzyl-wordmark" src="/branding/ozzyl-wordmark.svg" width="180" height="45" alt="Ozzyl Billing" /></div>
       <div className="store-label">{t('platform.eyebrow')}</div>

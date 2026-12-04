@@ -1,5 +1,8 @@
 .oz-admin-online{--os-green:#087c72;--os-ink:#173549;color:var(--os-ink);max-width:1160px;margin:0 auto;padding:18px 8px 48px}
 .oz-admin-online *{box-sizing:border-box}
+/* The owner storefront may also render outside the authenticated app shell. */
+.oz-admin-online [hidden]{display:none!important}
+.oz-admin-online-columns[data-settings-visible="false"]{grid-template-columns:minmax(0,1fr)}
 .oz-admin-online button,.oz-admin-online input,.oz-admin-online textarea{font:inherit}
 .oz-admin-online-heading{display:flex;align-items:center;justify-content:space-between;gap:16px;margin:0 0 19px}
 .oz-admin-online-kicker{font-size:11px;color:var(--os-green);font-weight:850;display:flex;align-items:center;gap:5px;letter-spacing:.06em}

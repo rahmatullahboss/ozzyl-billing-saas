@@ -23,6 +23,7 @@ test('catalog intelligence and cash shift borders have real spacing in dark and 
         await page.goto('/app/'+view);
         await expect(page.locator('html')).toHaveAttribute('data-ozzyl-theme',mode);
         await expect(page.locator('.app')).toBeVisible();
+        if(view==='catalog')await page.getByRole('button',{name:'পণ্য ও লাভের বিশ্লেষণ'}).click();
         const container=view==='catalog'?page.locator('.pi-panel'):page.locator('.cash-shifts>.panel.cash-shift-form');
         await expect(container).toBeVisible();
         if(view==='catalog')await expect(page.locator('.cogs-coverage')).toBeVisible();

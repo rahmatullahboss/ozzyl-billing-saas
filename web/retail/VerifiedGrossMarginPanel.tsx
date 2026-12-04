@@ -168,7 +168,7 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
  };
  return <section className="panel ri06-margin" aria-label="প্রমাণিত গ্রস মার্জিন">
    <header className="ri06-margin-head">
-     <div><h2>গ্রস মার্জিন যাচাই (RI-06)</h2>
+     <div><h2>গ্রস মার্জিন যাচাই</h2>
        <p>শুধু উৎস-প্রমাণিত বিলের বিক্রয়মূল্য ও বাস্তব স্টক খরচের পার্থক্য। এটি নিট লাভ নয়।</p></div>
      <div className="ri06-margin-actions">
        <label>সময়সীমা
@@ -205,7 +205,7 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
        {' '}স্টক খরচ {money(data.verifiedOnlyTotalsOnPage.netPhysicalCogsMinor)},
        {' '}গ্রস মার্জিন {money(data.verifiedOnlyTotalsOnPage.grossMarginMinor)}।
        {' '}<strong>পৃষ্ঠার সব বিলের গ্রস মার্জিন:</strong>
-       {' '}{data.fullPageGrossMarginMinor===null?'UNKNOWN':money(data.fullPageGrossMarginMinor)}।
+       {' '}{data.fullPageGrossMarginMinor===null?'তথ্য অসম্পূর্ণ':money(data.fullPageGrossMarginMinor)}।
        <small>এটি পুরো ৩০/৬০/৯০ দিনের মোট নয়; অসম্পূর্ণ বিলকে শূন্য খরচ ধরা হয়নি।</small>
        <small>সময় নির্বাচন বিল ইস্যুর ঢাকা তারিখ অনুযায়ী; ওই বিলের পরে নথিভুক্ত ফেরতও বর্তমান snapshot পর্যন্ত গণনায় আসে। টাকা আদায়ের তারিখ বা Cash Collection এই মার্জিন নয়।</small>
      </div>
@@ -216,9 +216,9 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
          <tbody>{data.invoices.map(row=><tr key={row.invoiceId}>
            <td><strong>#{row.invoiceNumber}</strong>
              <small>{new Date(row.issuedAt).toLocaleDateString('bn-BD',{timeZone:'Asia/Dhaka'})}</small></td>
-           <td>{row.netRevenueMinor===null?'UNKNOWN':money(row.netRevenueMinor)}</td>
-           <td>{row.netPhysicalCogsMinor===null?'UNKNOWN':money(row.netPhysicalCogsMinor)}</td>
-           <td>{row.grossMarginMinor===null?'UNKNOWN':money(row.grossMarginMinor)}</td>
+           <td>{row.netRevenueMinor===null?'তথ্য অসম্পূর্ণ':money(row.netRevenueMinor)}</td>
+           <td>{row.netPhysicalCogsMinor===null?'তথ্য অসম্পূর্ণ':money(row.netPhysicalCogsMinor)}</td>
+           <td>{row.grossMarginMinor===null?'তথ্য অসম্পূর্ণ':money(row.grossMarginMinor)}</td>
            <td>{rate(row.grossMarginRateBps)}</td>
            <td>{explanations[row.coverage]}</td>
          </tr>)}</tbody>
@@ -227,8 +227,8 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
      </div>
      <section className="ri06-margin-product-preview" aria-label="উৎস-প্রমাণিত পণ্য মার্জিন">
        <h3>পণ্যভিত্তিক প্রমাণিত গ্রস মার্জিন — এই পৃষ্ঠা</h3>
-       <p>শুধু এই পৃষ্ঠার প্রমাণিত বিল; UNKNOWN বিল বা পণ্য বাদ রয়েছে।
-          পণ্যের নামটি মূল বিলের snapshot থেকে নেওয়া। পুরো সময়সীমার মোট লাভ নয়।</p>
+       <p>শুধু এই পৃষ্ঠার প্রমাণিত বিল; অসম্পূর্ণ তথ্যের বিল বা পণ্য বাদ রয়েছে।
+          পণ্যের নামটি মূল বিলের সংরক্ষিত তথ্য থেকে নেওয়া। পুরো সময়সীমার মোট লাভ নয়।</p>
        {data.productMarginsOnPage.length>0&&<div className="ri06-margin-scroll">
          <table>
            <thead><tr><th>পণ্য (বিলের নাম)</th><th>নিট বিক্রয়</th>
@@ -271,26 +271,25 @@ export function VerifiedGrossMarginPanel({shopId}:{shopId:string}){
      {comparison?.reportState==='COMPLETE_SCAN'&&
        <div className="ri06-margin-scroll">
          <p>১৮০ দিনে {comparison.scannedInvoices}টি বিল পরীক্ষা হয়েছে।
-           অসম্পূর্ণ প্রমাণ থাকলে পুরো সময়সীমার লাভ UNKNOWN থাকবে।</p>
+           অসম্পূর্ণ প্রমাণ থাকলে পুরো সময়সীমার লাভের তথ্য অসম্পূর্ণ থাকবে।</p>
          <table>
            <thead><tr><th>দিন</th><th>বর্তমান</th><th>আগের সমদৈর্ঘ্য</th>
              <th>পরিবর্তন</th><th>হার</th></tr></thead>
            <tbody>{comparison.comparisons?.map(item=><tr key={item.days}>
              <td>{item.days}</td>
-             <td>{item.current.fullPeriodGrossMarginMinor===null?'UNKNOWN':
+             <td>{item.current.fullPeriodGrossMarginMinor===null?'তথ্য অসম্পূর্ণ':
                money(item.current.fullPeriodGrossMarginMinor)}
                <small>{item.current.verifiedInvoices}/{item.current.invoices} যাচাই হয়েছে</small></td>
-             <td>{item.previous.fullPeriodGrossMarginMinor===null?'UNKNOWN':
+             <td>{item.previous.fullPeriodGrossMarginMinor===null?'তথ্য অসম্পূর্ণ':
                money(item.previous.fullPeriodGrossMarginMinor)}
                <small>{item.previous.verifiedInvoices}/{item.previous.invoices} যাচাই হয়েছে</small></td>
-             <td>{item.verifiedGrossMarginChangeMinor===null?'UNKNOWN':
+             <td>{item.verifiedGrossMarginChangeMinor===null?'তথ্য অসম্পূর্ণ':
                money(item.verifiedGrossMarginChangeMinor)}</td>
              <td>{item.grossMarginChangeBps===null?'—':rate(item.grossMarginChangeBps)}</td>
            </tr>)}</tbody>
          </table>
        </div>}
-     <p className="ri06-margin-note">বড় দোকানের পূর্ণ রিপোর্টের জন্য উৎস-প্রমাণিত scalable
-       aggregation এখনো release gate-এর বাইরে। এখানে cash collection বা net profit তুলনা হয় না।</p>
+     <p className="ri06-margin-note">বড় দোকানে পূর্ণ সময়সীমার নির্ভরযোগ্য হিসাব পাওয়া না গেলে মোট দেখানো হবে না। এখানে টাকা আদায় বা নিট লাভের তুলনা করা হয় না।</p>
    </section>
    <VerifiedDailyMonthlyMarginPanel shopId={shopId}/>
    <p className="ri06-margin-note">অসম্পূর্ণ খরচ, অনির্ধারিত রিটার্ন বা বাকি ডেলিভারির ক্ষেত্রে লাভ দেখানো হয় না।

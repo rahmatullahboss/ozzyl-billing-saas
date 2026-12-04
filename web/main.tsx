@@ -113,6 +113,8 @@ import './retail/spacing-detail-polish.css';
 import './retail/dark-catalog-cash-spacing.css';
 import './photo-thermal-receipts.css';
 import './receipt-raster-parity.css';
+import './admin-experience-v2.css';
+import './admin-experience-v2-modules.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders','branch-pickup':'nav.branchPickup',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
@@ -187,7 +189,7 @@ function App(){
     setViewState(next);
   }
   const [shopId,setShopId]=useState('');
-  const [catalogTab,setCatalogTab]=useState<'products'|'categories'|'medicines'>('products');
+  const [catalogTab,setCatalogTab]=useState<'products'|'categories'|'medicines'|'insights'>('products');
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
@@ -1334,37 +1336,41 @@ function App(){
   if(session.isPlatformAdmin&&(!shop||pathname==='/platform'||pathname==='/platform/dealers'))return <PlatformOnlyApp name={session.user.name} sessionScope={platformScope} hasShops={session.shops.length>0} onLogout={()=>{void post("/auth/logout",{}).then(()=>{setPlatformScope(crypto.randomUUID());window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">{language==='bn'?'দোকান পাওয়া যায়নি':'Shop not found'}</div>;
   return <>
-  <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':'')}>
+  <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':' oz-admin-v2')}>
     <aside className="sidebar">
       <div className="brand"><img className="ozzyl-wordmark" src="/branding/ozzyl-wordmark.svg" width="180" height="45" alt="Ozzyl Billing" /></div>
       <div className="store-label">{t('common.yourShop')}</div>
       <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div>
       <nav>
+        {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'দৈনন্দিন কাজ':'Daily operations'}</span>}
         {owner&&<button className={view==='dashboard'?'active':''} onClick={()=>setView('dashboard')}><LayoutDashboard size={18}/>{t('nav.dashboard')}</button>}
         <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>{t('nav.billing')}</button>
         <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>{t('nav.todayMine')}</button>
         <button className={view==='instant-print'?'active':''} onClick={()=>setView('instant-print')}><Printer size={18}/>{t('nav.instantPrint')}</button>
         <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>{t('nav.shifts')}</button>
         {import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<button className={view==='branches'?'active':''} onClick={()=>setView('branches')}><Package size={18}/>{t('nav.branches')}</button>}
+        {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'গ্রাহক ও অর্ডার':'Customers & orders'}</span>}
         <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>{t('nav.customers')}</button>
         {!owner&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<button className={view==='branch-pickup'?'active':''} onClick={()=>setView('branch-pickup')}><Package size={18}/>{language==='bn'?'শাখা পিকআপ':'Branch pickup'}</button>}
         {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>{t('nav.orders')}</button>}
-        {owner&&<><button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>{t('nav.reports')}</button>
+        {owner&&<>{view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'হিসাব ও কর্মী':'Finance & team'}</span>}<button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>{t('nav.reports')}</button>
           <button className={view==='expenses'?'active':''} onClick={()=>setView('expenses')}><Wallet size={18}/>{t('nav.expenses')}</button>
           <button className={view==='purchases'?'active':''} onClick={()=>setView('purchases')}><Package size={18}/>{t('nav.purchases')}</button>
           <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>{t('nav.staff')}</button>
+          {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'পণ্য ও বিক্রয়':'Products & sales'}</span>}
           <button className={view==='catalog'?'active':''} onClick={()=>setView('catalog')}><Package size={18}/>{t('nav.catalog')}</button>
           <button className={view==='online-store'?'active':''} onClick={()=>setView('online-store')}><ShoppingBag size={18}/>{t('nav.onlineStore')}</button>
           <button className={view==='stock'?'active':''} onClick={()=>setView('stock')}><Package size={18}/>{t('nav.stock')}</button>
           <button className={view==='warranty'?'active':''} onClick={()=>setView('warranty')}><Shield size={18}/>{t('nav.warranty')}</button>
           {SHOWROOM_EMI_UI_ENABLED&&<button className={view==='emi'?'active':''} onClick={()=>{setEmiFocus(null);setView('emi');}}><Wallet size={18}/>{t('nav.emi')}</button>}
+          {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'ব্যবস্থাপনা':'Administration'}</span>}
           <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>{t('nav.audit')}</button>
           <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>{t('nav.branding')}</button></>}
         <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>{t('nav.settings')}</button>
         {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>window.location.assign('/platform')}><Shield size={18}/>{t('nav.platform')}</button>}
         {session.isPlatformAdmin&&<button type="button" onClick={()=>window.location.assign('/platform/dealers')}><Users size={18}/>{t('nav.dealerManagement')}</button>}
       </nav>
-      <div className="sidebar-bottom"><span><Shield size={15}/>{owner?'OWNER ACCESS':'CASHIER ACCESS'}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>{t('common.logout')}</button></div>
+      <div className="sidebar-bottom"><span><Shield size={15}/>{view==='billing'?(owner?'OWNER ACCESS':'CASHIER ACCESS'):t(owner?'common.owner':'common.cashier')}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>{t('common.logout')}</button></div>
     </aside>
     <main className="content">
       <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin}
@@ -1557,8 +1563,7 @@ function App(){
           <div className="filters"><label>{t('app.from')}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t('app.to')}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>{t('app.viewReports')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"export",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportBills')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"events",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportEvents')}</button></div>
           <div className="insight-shortcuts" aria-label={t('app.viewReports')}><button onClick={()=>quickReport(1)}>{t('app.today')}</button><button onClick={()=>quickReport(7)}>{t('app.last7')}</button><button onClick={()=>quickReport(30)}>{t('app.last30')}</button></div>
           {reportLoading&&<p className="insight-loading" role="status">{t('app.chartLoading')}</p>}
-          <React.Suspense fallback={<p role="status">{t('app.loadingReports')}</p>}><ReportInsights report={report} loading={reportLoading}/></React.Suspense>
-          {report&&<div className="metrics" aria-label={t('app.reportSummary')}>
+          {report&&<div className="metrics admin-report-summary" aria-label={t('app.reportSummary')}>
             <Stat title={t('app.gross')} value={formatBDT(report.grossIssuedMinor??0)}/>
             <Stat title={t('app.collected')} value={formatBDT(report.collectedMinor??0)}/>
             <Stat title={t('app.refundRecorded')} value={formatBDT(report.refundRecordedMinor??0)}/>
@@ -1567,7 +1572,10 @@ function App(){
             <Stat title={t('app.refundCount')} value={String(report.refundRecordedCount??0)}/>
           </div>}
           {report&&<p className="tool-muted" role="status">নির্বাচিত সময়ের বিক্রি {formatBDT(report.totalMinor)} (বিল তৈরির তারিখে); টাকা আদায় {formatBDT(report.collectedMinor??0)} (আদায়ের তারিখে); রিফান্ডের রেকর্ড {formatBDT(report.refundRecordedMinor??0)} (রেকর্ড করার তারিখে)। {report.byRefundMethod?.map(p=>(p.method==='CASH'?'নগদ':p.method==='MANUAL_BANK'?'ব্যাংক':'মোবাইল')+' '+formatBDT(p.totalMinor)).join(' · ')}। রিফান্ড রেকর্ড করা মানেই ব্যাংক/মোবাইলে স্বয়ংক্রিয়ভাবে টাকা ফেরত নয়।</p>}
-          <h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}
+          <section className="admin-report-bills" aria-label={t('app.bills')}><h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}</section>
+          <details className="admin-report-charts" open><summary>{language==='bn'?'বিক্রয় ও আদায়ের বিশ্লেষণ':'Sales & collection analysis'}</summary>
+            <React.Suspense fallback={<p role="status">{t('app.loadingReports')}</p>}><ReportInsights report={report} loading={reportLoading}/></React.Suspense>
+          </details>
         </>}
         {view==='shifts'&&<React.Suspense fallback={<p role="status">{t('app.cashShiftLoading')}</p>}><CashShifts key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} owner={!!owner}/></React.Suspense>}
         {view==='branches'&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><G16BranchWorkspace key={shop.id} shopId={shop.id} owner={!!owner} products={products} staff={staff}/></React.Suspense>}
@@ -1582,12 +1590,13 @@ function App(){
           {addStaff&&<AddStaff shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
         </>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>{t('nav.catalog')}</h1><p>{t('app.catalogHelp')}</p></div></div>
-          <div role="group" aria-label={t('app.catalogTabs')} style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:16}}>
+          <div role="group" aria-label={t('app.catalogTabs')} className="catalog-workspace-tabs">
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>{t('app.productStock')}</button>
             <button type="button" className={catalogTab==='categories'?'primary':'secondary'} aria-pressed={catalogTab==='categories'} onClick={()=>setCatalogTab('categories')}>{t('app.categoryCost')}</button>
             <button type="button" className={catalogTab==='medicines'?'primary':'secondary'} aria-pressed={catalogTab==='medicines'} onClick={()=>setCatalogTab('medicines')}>{language==='bn'?'ওষুধের ডাটাবেজ':'Medicine Master'}</button>
+            <button type="button" className={catalogTab==='insights'?'primary':'secondary'} aria-pressed={catalogTab==='insights'} onClick={()=>setCatalogTab('insights')}>{language==='bn'?'পণ্য ও লাভের বিশ্লেষণ':'Product & margin insights'}</button>
           </div>
-          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:catalogTab==='categories'?<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>:<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><MedicineMasterLookup key={shop.id} shopId={shop.id}/></React.Suspense>}</>}
+          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense></>:catalogTab==='insights'?<><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:catalogTab==='categories'?<CategoriesPanel shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>:<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><MedicineMasterLookup key={shop.id} shopId={shop.id}/></React.Suspense>}</>}
         {view==='online-store'&&owner&&<React.Suspense fallback={<p role="status">লোড হচ্ছে...</p>}><OnlineStoreSettings key={shop.id} shopId={shop.id}/></React.Suspense>}
         {view==='stock'&&owner&&<StockAlertsPanel shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='warranty'&&owner&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><WarrantyManagement key={shop.id} shopId={shop.id}/></React.Suspense>}

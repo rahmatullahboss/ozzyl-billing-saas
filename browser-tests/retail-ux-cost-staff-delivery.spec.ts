@@ -36,6 +36,7 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   await page.getByLabel('প্রাথমিক স্টক').fill('24');
   await page.getByRole('button',{name:'পণ্য সেভ করুন'}).click();
   await expect(page.getByText('পণ্য সেভ হয়েছে; এখন বিলে ব্যবহার করা যাবে।')).toBeVisible();
+  await page.getByRole('button',{name:'পণ্য ও লাভের বিশ্লেষণ'}).click();
   await expect(page.locator('.pi-panel')).toBeVisible();
   await expect(page.locator('.pi-panel')).toContainText('Retail Cost QA');
   await expect(page.locator('.pi-panel')).toContainText('পুনরায় অর্ডারের পূর্বানুমান');
@@ -71,6 +72,7 @@ test('owner: cost + stock same product save, compact staff, owner permissions in
   });
   expect(product.categoryId).toBe(categories.find(c=>c.name==='Personal Care')?.id);
 
+  await page.getByRole('button',{name:'পণ্য ও স্টক'}).click();
   await page.getByRole('button',{name:'Retail Cost QA সম্পাদনা'}).click();
   await expect(page.getByLabel('পণ্যের ক্যাটাগরি')).toHaveValue(product.categoryId);
   await expect(page.getByLabel('ক্রয় মূল্য (৳) — ঐচ্ছিক',{exact:true})).toHaveValue('80.25');

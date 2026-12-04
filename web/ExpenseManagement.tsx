@@ -304,7 +304,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
         <h1>{t('expense.title')}</h1>
         <p>{t('expense.intro')}</p>
       </div>
-      <div className="expense-header-actions"><span className="expense-owner-tag"><ShieldCheck size={15}/> OWNER ACCESS</span>
+      <div className="expense-header-actions"><span className="expense-owner-tag"><ShieldCheck size={15}/> {t('common.owner')}</span>
         <button className="expense-primary" type="button" onClick={()=>{setError('');setShowAdd(true);}} disabled={!canWrite}><Plus size={18}/> {t('expense.new')}</button>
       </div>
     </header>

@@ -1,0 +1,132 @@
+/* Management-page presentation layer. No unscoped .app / .panel rules.
+ * Billing route never mounts .oz-admin-v2; receipt and print CSS are untouched. */
+@media screen {
+  .app.oz-admin-v2 .page :is(.stock-intelligence,.warranty-workspace,.emi-page,.g16-workspace,.oz-audit,.retail-staff-restore) {
+    min-width:0;max-width:100%;line-height:1.55;
+  }
+  .app.oz-admin-v2 .page :is(.stock-intelligence-header,.stock-intelligence-tabs,.warranty-tabs,.emi-page-head,.emi-toolbar,.g16-head,.oz-audit-header,.oz-audit-toolbar,.retail-staff-head) {
+    gap:12px;flex-wrap:wrap;
+  }
+  .app.oz-admin-v2 .page :is(.stock-intelligence-header,.emi-page-head,.oz-audit-header,.g16-head) {
+    margin-bottom:20px;
+  }
+  .app.oz-admin-v2 .page :is(.stock-intelligence-header,.emi-page-head,.oz-audit-header,.g16-head) :is(h1,h2) {
+    font-size:clamp(22px,2vw,28px);line-height:1.35;margin:4px 0 8px;
+  }
+  .app.oz-admin-v2 .page :is(.stock-intelligence-header,.emi-page-head,.oz-audit-header,.g16-head) p {
+    max-width:76ch;line-height:1.6;
+  }
+  .app.oz-admin-v2 .page :is(.stock-intelligence-refresh,.stock-intelligence-tabs button,.warranty-tabs button,.emi-tabs button,.oz-audit-refresh,.retail-staff-reload) {
+    min-height:44px;line-height:1.35;
+  }
+  .app.oz-admin-v2 .page :is(.stock-intelligence-tabs,.warranty-tabs,.emi-tabs) {
+    padding:8px;border-radius:var(--admin-radius);
+    border:1px solid var(--admin-border);background:var(--admin-surface);
+  }
+  .app.oz-admin-v2 .stock-intelligence {
+    padding:clamp(16px,2vw,24px);border:1px solid var(--admin-border);
+    border-radius:var(--admin-radius);background:var(--admin-surface);
+  }
+  .app.oz-admin-v2 .stock-intelligence-summary {
+    padding:16px;gap:14px;flex-wrap:wrap;
+    border-radius:var(--admin-radius);
+  }
+  .app.oz-admin-v2 .stock-intelligence-list {min-width:0;gap:10px}
+  .app.oz-admin-v2 .stock-intelligence-item {
+    display:flex;align-items:center;flex-wrap:wrap;gap:12px;padding:16px;
+    border:1px solid var(--admin-border);background:var(--admin-surface);
+    border-radius:var(--admin-radius);box-shadow:none;min-width:0;
+  }
+  .app.oz-admin-v2 .stock-intelligence-item>div:first-child {flex:1 1 180px;min-width:0;overflow-wrap:anywhere}
+  .app.oz-admin-v2 .stock-intelligence-numbers {display:flex;gap:12px;flex-wrap:wrap;min-width:0}
+  .app.oz-admin-v2 .stock-intelligence-actions {gap:8px;flex-wrap:wrap}
+  .app.oz-admin-v2 .stock-intelligence-actions button,
+  .app.oz-admin-v2 .stock-intelligence-item>button {min-height:42px}
+  .app.oz-admin-v2 .stock-intelligence-form {
+    padding:clamp(16px,2vw,22px);border:1px solid var(--admin-border);
+    border-radius:var(--admin-radius);background:var(--admin-surface);min-width:0;
+  }
+  .app.oz-admin-v2 .stock-intelligence-form label {min-width:0;gap:8px}
+  .app.oz-admin-v2 .stock-intelligence-form :is(input,textarea,select) {min-width:0;max-width:100%;box-sizing:border-box}
+  .app.oz-admin-v2 .stock-intelligence-pagination {padding-top:16px;gap:12px}
+  .app.oz-admin-v2 .warranty-workspace {gap:16px}
+  .app.oz-admin-v2 .warranty-workspace .warranty-card {padding:clamp(16px,2vw,24px);border-radius:var(--admin-radius)}
+  .app.oz-admin-v2 .warranty-workspace .warranty-card-head {gap:12px;flex-wrap:wrap}
+  .app.oz-admin-v2 .warranty-workspace .warranty-cards {gap:14px}
+  .app.oz-admin-v2 .warranty-workspace .warranty-search {min-width:0;flex-wrap:wrap}
+  .app.oz-admin-v2 .warranty-workspace .warranty-search input {min-width:0;flex:1 1 220px}
+  .app.oz-admin-v2 .warranty-workspace :is(.warranty-search button,.warranty-actions button) {min-height:42px}
+  .app.oz-admin-v2 .warranty-workspace :is(.warranty-form,.warranty-claim-form) {gap:16px}
+  .app.oz-admin-v2 .warranty-workspace :is(.warranty-form label,.warranty-claim-form label) {line-height:1.5}
+  .app.oz-admin-v2 .warranty-workspace .warranty-history {padding-inline-start:26px;overflow-wrap:anywhere}
+  .app.oz-admin-v2 .emi-page {padding:0 0 32px}
+  .app.oz-admin-v2 .emi-kpis {gap:12px}
+  .app.oz-admin-v2 .emi-kpis>div {padding:18px;border-color:var(--admin-border);border-radius:var(--admin-radius)}
+  .app.oz-admin-v2 .emi-kpis strong {line-height:1.4}
+  .app.oz-admin-v2 .emi-toolbar {align-items:stretch}
+  .app.oz-admin-v2 .emi-toolbar form {min-width:0}
+  .app.oz-admin-v2 .emi-toolbar form input {min-width:0}
+  .app.oz-admin-v2 .emi-layout {grid-template-columns:minmax(220px,320px) minmax(0,1fr);gap:16px}
+  .app.oz-admin-v2 .emi-list {padding:12px;gap:6px;min-width:0}
+  .app.oz-admin-v2 .emi-list-item {padding:12px;min-height:56px;gap:10px}
+  .app.oz-admin-v2 .emi-detail {padding:clamp(16px,2vw,24px);min-width:0}
+  .app.oz-admin-v2 .emi-detail>header {gap:12px;flex-wrap:wrap}
+  .app.oz-admin-v2 .emi-table-wrap {max-width:100%;overflow-x:auto}
+  .app.oz-admin-v2 .emi-table :is(th,td) {padding:11px 12px}
+  .app.oz-admin-v2 .emi-collect,.app.oz-admin-v2 .emi-reschedule form {padding:16px}
+  .app.oz-admin-v2 .emi-actions {flex-wrap:wrap}
+  .app.oz-admin-v2 .g16-grid {gap:16px}
+  .app.oz-admin-v2 .g16-panel {padding:clamp(16px,2vw,24px);background:var(--admin-surface);border-color:var(--admin-border);border-radius:var(--admin-radius)}
+  .app.oz-admin-v2 .g16-panel h2 {margin:0 0 16px}
+  .app.oz-admin-v2 .g16-panel form {margin-top:20px;padding-top:18px;border-color:var(--admin-border)}
+  .app.oz-admin-v2 .g16-panel label {gap:8px}
+  .app.oz-admin-v2 .g16-panel button {min-height:42px}
+  .app.oz-admin-v2 .g16-scroll {overflow-x:auto;max-width:100%;border:1px solid var(--admin-border);border-radius:8px}
+  .app.oz-admin-v2 .g16-scroll :is(th,td) {padding:12px}
+  .app.oz-admin-v2 .g16-request-form {gap:12px}
+  .app.oz-admin-v2 .g16-summary {gap:12px}
+  .app.oz-admin-v2 .g16-transfer-detail {padding:16px;border-color:var(--admin-border)}
+  .app.oz-admin-v2 .oz-audit {padding:0;max-width:1260px;color:var(--admin-ink);--audit-ink:var(--admin-ink);--audit-border:var(--admin-border)}
+  .app.oz-admin-v2 .oz-audit :is(.oz-audit-filters,.oz-audit-scroll) {
+    background:var(--admin-surface);border-color:var(--admin-border);border-radius:var(--admin-radius);
+  }
+  .app.oz-admin-v2 .oz-audit-filters {padding:clamp(14px,2vw,22px);gap:12px}
+  .app.oz-admin-v2 .oz-audit-filters :is(input,select) {min-width:0;max-width:100%}
+  .app.oz-admin-v2 .oz-audit-toolbar {gap:12px;flex-wrap:wrap}
+  .app.oz-admin-v2 .oz-audit-scroll {max-width:100%;overflow-x:auto}
+  .app.oz-admin-v2 .oz-audit-scroll :is(td,th) {padding:12px 14px}
+  .app.oz-admin-v2 .oz-audit-scroll tbody td:nth-child(5) {overflow-wrap:anywhere}
+  .app.oz-admin-v2 .oz-audit-pagination {gap:12px;flex-wrap:wrap}
+  .app.oz-admin-v2 .retail-staff-list,.app.oz-admin-v2 .retail-staff-rows {min-width:0}
+  .app.oz-admin-v2 :is(.retail-staff-card,.retail-staff-row) {
+    border-radius:var(--admin-radius);border-color:var(--admin-border);
+    padding:clamp(14px,2vw,20px);min-width:0;
+  }
+  .app.oz-admin-v2 .retail-staff-row {gap:12px}
+  .app.oz-admin-v2 .retail-staff-actions {gap:8px;flex-wrap:wrap}
+  .app.oz-admin-v2 .retail-staff-actions button {min-height:42px}
+  .app.oz-admin-v2 .page :is(.instant-print-workspace,.cash-shifts,.tracked-page) {min-width:0}
+  .app.oz-admin-v2 .instant-print-workspace .instant-print-section {padding:clamp(16px,2vw,24px)}
+  .app.oz-admin-v2 .instant-print-workspace .instant-print-toolbar {gap:12px;flex-wrap:wrap}
+  .app.oz-admin-v2 .cash-shifts .cash-shift-details {padding:clamp(16px,2vw,24px)}
+  .app.oz-admin-v2 .tracked-page .tracked-toolbar {gap:12px}
+  @media(max-width:980px) {
+    .app.oz-admin-v2 .emi-layout {grid-template-columns:minmax(0,1fr)}
+    .app.oz-admin-v2 .emi-list {max-height:none;overflow:visible}
+  }
+  @media(max-width:680px) {
+    .app.oz-admin-v2 .stock-intelligence {padding:14px}
+    .app.oz-admin-v2 .stock-intelligence-item {padding:12px}
+    .app.oz-admin-v2 .warranty-tabs {display:grid;grid-template-columns:repeat(2,minmax(0,1fr))}
+    .app.oz-admin-v2 .warranty-tabs button {min-width:0;white-space:normal;padding:8px}
+    .app.oz-admin-v2 .emi-kpis {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .app.oz-admin-v2 .emi-toolbar form {flex-basis:100%}
+    .app.oz-admin-v2 .emi-tabs {width:100%}
+    .app.oz-admin-v2 .emi-tabs button {flex:1 1 70px}
+    .app.oz-admin-v2 .g16-grid {grid-template-columns:minmax(0,1fr)}
+    .app.oz-admin-v2 .g16-request-form {grid-template-columns:minmax(0,1fr)}
+    .app.oz-admin-v2 .g16-request-form .g16-wide {grid-column:auto}
+    .app.oz-admin-v2 .oz-audit-scroll {border:0;overflow:visible;background:transparent}
+    .app.oz-admin-v2 .oz-audit-scroll td {padding:8px 10px}
+  }
+}
