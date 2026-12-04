@@ -169,6 +169,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - `node scripts/verify-storefront-fresh-cluster.mjs`: 237 applied + 237 no-op replay; **6/6 PASS, 0 FAIL, 0 SKIP** on isolated local PostgreSQL 18. No production changes. Existing separate 55492/55493 serial runner skipped because those QA ports were occupied; no process interrupted. [Evidence and remaining connected core workflow gaps](POS-V11-05-CONNECTED-ORDER-RETURN-PG18-ACCEPTANCE-20261204-BN.md).
 - V11-05 broader cash shift, GRN, offline financial posting, reporting, hardware and live merchant UAT are still OPEN; do not claim V11-05 globally complete.
 
+## ৪.৯ V11-14 Android current-bundle QA package — ২০২৬-১২-০৪
+- **VERIFIED_LOCAL (debug APK only)**. Existing shared Capacitor Android project synced the latest bundled React code and built offline with `/opt/android-sdk`. Existing `android/app/build.gradle` bumped versionCode **12→13**, versionName `1.2.10-v11-qa.20261204`; package `com.ozzyl.billing` unchanged.
+- `mobile:android:sync`, `PACKAGE_CONFIG_PASS`, portable Gradle tests 3/3, Gradle `assembleDebug` PASS; `aapt` identity and `apksigner` APK v2 signature PASS. QA SHA-256 `cee00d4387f10e0737d17d9b7fd6cb08d7ef5a0545d690a81d51e8fca32f90af`. No attached ADB devices. [Android QA evidence and explicit signed/physical release gates](POS-V11-14-ANDROID-DEBUG-READINESS-20261204-BN.md).
+- No Production-signed APK/AAB, Owner key, Play publication or physical printer/scanner claim. No production POS merchant data changed.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
