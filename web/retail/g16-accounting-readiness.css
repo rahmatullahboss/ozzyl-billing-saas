@@ -1,0 +1,13 @@
+.g16-accounting-readiness{margin:16px 0;padding:16px;border:1px solid var(--line,#d4e0e5);border-radius:12px;display:grid;gap:12px;min-width:0}
+.g16-accounting-intro{display:flex;justify-content:space-between;gap:16px;align-items:start;flex-wrap:wrap}
+.g16-accounting-readiness h3,.g16-accounting-readiness p{margin:0}
+.g16-accounting-readiness p{font-size:.85rem;line-height:1.6}
+.g16-accounting-intro strong{display:inline-flex;align-items:center;border:1px solid var(--line,#d4e0e5);padding:5px 9px;border-radius:20px;font-size:.8rem;white-space:nowrap}
+.g16-accounting-table-wrap{overflow-x:auto;min-width:0}
+.g16-accounting-readiness table{border-collapse:collapse;width:100%;font-size:.84rem;text-align:left}
+.g16-accounting-readiness td,.g16-accounting-readiness th{padding:10px 12px;vertical-align:top;border-bottom:1px solid var(--line,#d4e0e5);line-height:1.5}
+.g16-accounting-readiness th{font-weight:600}
+.g16-accounting-readiness details{max-width:100%;overflow-wrap:anywhere;font-size:.82rem}
+.g16-accounting-readiness details summary{cursor:pointer;padding:8px 0}
+.g16-accounting-readiness code{font-size:.78rem;word-break:break-word}
+@media(max-width:620px){.g16-accounting-readiness{padding:12px}.g16-accounting-readiness td,.g16-accounting-readiness th{padding:8px 7px}}

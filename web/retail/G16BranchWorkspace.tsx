@@ -9,6 +9,7 @@ import {G16NonstockPackOpen} from './G16NonstockPackOpen.js';
 import {G16HistoricalSerialRelease} from './G16HistoricalSerialRelease.js';
 import {G16SealedShortage} from './G16SealedShortage.js';
 import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
+import {G16AccountingReadiness} from './G16AccountingReadiness.js';
 
 type Branch={id:string;code:string;name:string;active:boolean;revision:string};
 type Location={id:string;branchId:string|null;code:string;name:string;kind:'SALEABLE'|'WAREHOUSE'|'QUARANTINE';active:boolean;revision:string};
@@ -578,6 +579,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       {financeRange&&report&&!report.financePeriod&&<p role="status">Finance schema প্রস্তুত নয়; এই হিসাব এখন পাওয়া যাচ্ছে না।</p>}
       {report?.financePeriod&&<div style={{overflowX:'auto'}}>
         <p>{report.financePeriod.from} — {report.financePeriod.to} (Asia/Dhaka)</p>
+        <G16AccountingReadiness report={report.financePeriod}/>
         <table aria-label="Branch finance event reconciliation" style={{width:'100%',textAlign:'left'}}>
           <thead><tr><th>লেনদেন</th><th>এই শাখা</th><th>শাখা অজ্ঞাত (দোকান)</th><th>সম্পূর্ণ দোকান</th></tr></thead>
           <tbody>{report.financePeriod.events.map(event=><tr key={event.kind}>

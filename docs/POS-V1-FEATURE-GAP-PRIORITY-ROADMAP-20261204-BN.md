@@ -202,6 +202,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - **Web LIVE VERIFIED:** Main source `43b0fde` now running as healthy `ozzyl-billing:v11-07-g15-43b0fde-20261204`. Guarded 16-overlay app-image-only `V11_G15_PRIVACY_IMAGE_RELEASE_PASS` + no-op `V11_G15_PRIVACY_IMAGE_ALREADY_LIVE_PASS`; same PG container, source ledger 237/237, Storefront 2/2, no G15 auto-activation. [Release receipt](POS-V11-07-OFFLINE-PRICE-PRIVACY-20261204-BN.md).
 - **Open:** completed offline financial sale, encrypted Android financial queue, actual on-device private data migration, verified provider payout, GL and VAT certification. Existing G15 default OFF and never auto-posts.
 
+## ৪.১৫ V11-08 General Ledger — Existing G16 Finance Source Readiness — ২০২৬-১২-০৪
+- Reused single Owner-only G16 Finance Period API: `G16AccountingReadiness` in the existing non-Billing G16 Finance page. Read-only shop-level checks for 11 canonical event kinds, physical COGS/recorded operating source coverage and exact/unknown historical due. Future GL blockers are explicit; **no journal, COA, trial balance, audited profit or verified bank balance** is fabricated, no source writer/DB/API changed.
+- **VERIFIED_LOCAL:** 6/6 pure fail-closed contract tests; 2/2 Chromium 390px browser tests for complete/incomplete source, GL OFF and zero financial API POSTs; TypeScript/Web/Capacitor build PASS; Android v18 local QA APK v2 debug signature PASS (not production signed). [Implementation and exact remaining GL architecture](POS-V11-08-GL-SOURCE-READINESS-20261204-BN.md).
+- V11-08 full accounting remains **OPEN**: tenant-specific COA/opening balances, canonical exactly-once debit/credit journal, reconciliation/reversals, verified payment settlement, Trial Balance and period close.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
