@@ -1,0 +1,5 @@
+# V11-06 operator-only hardware self-check; app-only image cutover.
+# No Postgres migration, environment, volume, services or network changes.
+services:
+  app:
+    image: ozzyl-billing:v11-06-device-93d1e95-20261204

@@ -23,5 +23,11 @@
 - Connected merchant terminals and permission/asset constraints are external to this headless QA. No Production-signed Android AAB/APK or Play distribution.
 - G15 continues item-only Draft/Hold, **not** offline financial posting. General Ledger, provider-confirmed payment, VAT fiscal compliance and specialized V1.1 features remain OPEN.
 
-## Web release verification
-To be recorded after a guarded image-only release (if successful); merging alone does not imply live deployment.
+## LIVE Web release verification (executed)
+- Reviewed source Main SHA: `93d1e95b18f7877b97e44685348ec8bbcfaa9536`. Docker image built successfully with exact OCI revision label: `ozzyl-billing:v11-06-device-93d1e95-20261204`. Previous `ozzyl-billing:v11-15-po-handoff-139ffd1-20261204` image retained for rollback.
+- Reused existing guarded image-only Compose release runner as `scripts/v11-06-hardware-image-only-release.mjs`, paired with `ops/releases/v11-06-device-93d1e95.image.yml`. Prior app had **15** canonical Compose overlays; only the new `services.app.image` value differs. No schema migration, environment, network, volume, finance writer or other service config change.
+- Preflight `node --import tsx scripts/v11-06-hardware-image-only-release.mjs --dry-run` → **`V11_HARDWARE_IMAGE_DRY_RUN_PASS`**, 237 applied immutable migrations and exact checksums, healthy App/Postgres, verified encrypted paired DB/media recovery marker latest **2026-12-04T04:18:18.237Z**, exact image provenance and rollback image.
+- Authorized `OZZYL_V11_HARDWARE_DEPLOY=YES node --import tsx scripts/v11-06-hardware-image-only-release.mjs --deploy` → **`V11_HARDWARE_IMAGE_RELEASE_PASS`**, App healthy, original PostgreSQL container unchanged, Compose invariant PASS, synthetic anonymous Owner endpoint denied 401, public storefront parity PASS.
+- Post-release `docker inspect` confirms expected running image, exact OCI revision and **healthy**. Independent `node --import tsx scripts/storefront-live-ledger-readonly.ts` confirms `SOURCE_LEDGER_MATCH` **237/237** with zero mismatch/pending. `node scripts/v11-02-live-storefront-public-readonly.mjs` confirms `LIVE_STOREFRONT_PUBLIC_PARITY_PASS`: 2/2 expected published products, disabled shop 404.
+- Repeated deploy invocation → **`V11_HARDWARE_IMAGE_ALREADY_LIVE_PASS`**, `productionChanged:false` (no extra app restart).
+- Web diagnostic feature is **LIVE**. Real USB/BLE/ESC-POS/scanner and authenticated on-device merchant tests **not performed**; QA APK v16 stays local debug-only, not Production-signed Android/Play release.
