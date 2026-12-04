@@ -1,0 +1,5 @@
+# V11-15 Owner reorder read-only planning; image-only application rollout.
+# No PostgreSQL, finance writer, volumes, environment, services or network changes.
+services:
+  app:
+    image: ozzyl-billing:v11-15-reorder-d54290f-20261204
