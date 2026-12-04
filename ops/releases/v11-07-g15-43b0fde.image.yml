@@ -1,0 +1,5 @@
+# V11-07 G15 nonfinancial catalog price-at-rest privacy release.
+# App-image-only; no schema, payment writer, flags, Postgres or volume change.
+services:
+  app:
+    image: ozzyl-billing:v11-07-g15-43b0fde-20261204
