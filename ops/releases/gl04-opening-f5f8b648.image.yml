@@ -1,0 +1,4 @@
+# GL-04 persisted nonposting draft; application image only.
+services:
+  app:
+    image: ozzyl-billing:gl04-opening-f5f8b648-20261204
