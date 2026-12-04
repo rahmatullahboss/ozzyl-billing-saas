@@ -4,15 +4,15 @@
 
 Roadmap: [POS-MASTER-ROADMAP-BN.md](POS-MASTER-ROADMAP-BN.md) | Detailed historical evidence: [V1.1 Feature Inventory](POS-V1-FEATURE-GAP-PRIORITY-ROADMAP-20261204-BN.md).
 
-**Snapshot: 2026-12-04; runtime source Main `b12e4796e754ada58e5f1fcf3dc7e7045998d79d`.**
+**Snapshot: 2026-12-04; runtime source Main `5c805519a1a629eac196340081e3aaedece49c05`.**
 
-Latest Web runtime `b12e4796e754ada58e5f1fcf3dc7e7045998d79d` (GL-04B recorded POS receivables comparison + GL-05A nonposting contract), app healthy, migration receipts **240/240**, Storefront parity and anonymous comparison GET 401. Android previous verified debug v22; source versionCode 24, new package not built/signed. [GL-04B live receipt](POS-GL04B-OPENING-SOURCE-COMPARISON-20261204-BN.md). No authenticated merchant live action or external evidence verification performed.
+Latest Web runtime `5c805519a1a629eac196340081e3aaedece49c05` (GL-04C historical inventory and recorded supplier AP comparison), app healthy, migration receipts **240/240**, Storefront parity and anonymous comparison GET 401. Android last verified debug v22; source versionCode 25, new package not built/signed. [GL-04C live receipt](POS-GL04C-HISTORICAL-ASSETS-AP-20261204-BN.md). No authenticated merchant live reconciliation or external evidence verification performed.
 
 ## 1. Work now / next
 
 | Order | ID | Status | Owner | Next exact action |
 |---|---|---|---|---|
-| 1 | GL-04 | PARTIAL / VERIFIED_LOCAL (historical assets/AP) | A00 / accounting contributor | GL-04C historical tracked inventory and recorded supplier AP comparison verified; release read-only slice, then external evidence custody and revision-bound audited review. [Evidence](POS-GL04C-HISTORICAL-ASSETS-AP-20261204-BN.md). |
+| 1 | GL-04 | PARTIAL / LIVE_VERIFIED | A00 / accounting contributor | GL-04C historical inventory cohort and recorded supplier AP comparison live at `5c805519`. NEXT: revision-bound external evidence custody and audited review; large inventory cohort remains unresolved, no auto-approval or posting. [Evidence](POS-GL04C-HISTORICAL-ASSETS-AP-20261204-BN.md). |
 | 2 | OPS-07 | PARTIAL | A00 | Reconcile retained worktrees with clean/active/evidence safety checks; inspect scheduled restore roles and A00 evidence-only branch versus current Main; reconcile old issues/PRs, no duplicate implementation. |
 | 3 | OPS-04 | PARTIAL | A00 / QA | Actual merchant connected acceptance and uncovered branch/serial/expiry workflows; reuse existing tests. Owner may verify after deploy. |
 | 4 | OPS-05/06 | PARTIAL | A00 / operator | Physical scanner/printer and actual Android install; standard signed APK/AAB if publication intended. |
@@ -35,7 +35,7 @@ No new task branch claimed by this docs-only change. Active branch means unmerge
 | GL-01 | DONE (read-only slice) | G16 readiness 11 source kinds; source 25f5716 live, 6/6 unit and 2/2 browser. [Readiness](POS-V11-08-GL-SOURCE-READINESS-20261204-BN.md). | Historical unknowns continue into GL-04/05; not an audited GL. |
 | GL-02 | DONE (configuration only) | COA GL252 (9df61ec), fiscal calendar GL253 (614c287); migration receipts 239/239; [chart](POS-V11-09-GL-OWNER-CHART-20261204-BN.md), [calendar](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md). | Actual periods/posting tracked under GL-05/07. |
 | GL-03 | DONE (nonposting preflight) | Evidence checklist 6290e06 and mapping draft f751f7aa live, targeted 16/16 and Chromium 3/3, Android QA v22. [Evidence](POS-V11-11-OPENING-BALANCE-EVIDENCE-20261204-BN.md), [draft](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md). | Persistent evidence and real opening posting tracked under GL-04/05. |
-| GL-04 | PARTIAL | Persistent draft live at f5f8b648, POS AR comparison live at b12e4796. [GL-04A](POS-GL04-PERSISTENT-OPENING-DRAFT-20261204-BN.md), [GL-04B](POS-GL04B-OPENING-SOURCE-COMPARISON-20261204-BN.md). GL-04C recorded inventory/AP comparison 11/11 targeted incl. PG, 5/5 Chromium, TypeScript PASS. [GL-04C](POS-GL04C-HISTORICAL-ASSETS-AP-20261204-BN.md). | Release comparison; external evidence and revision-bound audited review, larger historical stock cohorts; no posting. |
+| GL-04 | PARTIAL / LIVE_VERIFIED | Persistent draft live at f5f8b648, POS AR comparison live at b12e4796. [GL-04A](POS-GL04-PERSISTENT-OPENING-DRAFT-20261204-BN.md), [GL-04B](POS-GL04B-OPENING-SOURCE-COMPARISON-20261204-BN.md). GL-04C recorded inventory/AP comparison live at 5c805519; 11/11 targeted incl. PG, 5/5 Chromium, TypeScript PASS, 240/240 unchanged migration receipts. [GL-04C](POS-GL04C-HISTORICAL-ASSETS-AP-20261204-BN.md). | External evidence and revision-bound audited review, larger historical stock cohorts; no posting. |
 | GL-05 | PARTIAL / VERIFIED_LOCAL (nonposting contract only) | A00 accounting contributor; task/gl05-journal-validation-20261204, base `cbae7640`; exact balanced proposal, canonical source/payload identity and immutable reversal proposal; 16/16 focused tests, TypeScript PASS. [GL-05A evidence](POS-GL05A-JOURNAL-PROPOSAL-20261204-BN.md). | GL-04 source reconciliation/review remains separate; actual source mapping, PostgreSQL atomic posting/uniqueness and period/reversal controls remain OPEN. |
 | GL-06 | BLOCKED BY GL-05 | Operational finance reports exist. | Ledger, TB, P&L, Balance Sheet, accounting reconciliation. |
 | GL-07 | BLOCKED BY GL-05/06 | Fiscal calendar config live. | Actual period open/close, controlled adjustments/reversal and audit. |

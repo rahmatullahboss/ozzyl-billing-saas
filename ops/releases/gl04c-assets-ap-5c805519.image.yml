@@ -1,0 +1,4 @@
+# GL-04C historical inventory and recorded supplier AP comparison; application image only.
+services:
+  app:
+    image: ozzyl-billing:gl04c-assets-ap-5c805519-20261204
