@@ -17,8 +17,8 @@ android {
         applicationId "com.ozzyl.billing"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 24
-        versionName "1.2.21-opening-source-qa.20261204"
+        versionCode 25
+        versionName "1.2.22-opening-assets-ap-qa.20261204"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

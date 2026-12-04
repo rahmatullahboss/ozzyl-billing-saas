@@ -7,6 +7,8 @@ import {HttpError} from '../http-error.js';
 import {checkOpeningDraft,openingSourceKinds, type OpeningDraftLine, type OpeningAccount} from '../../shared/gl-opening-draft.js';
 import {compareOpeningSources} from '../../shared/gl-opening-source-comparison.js';
 import {g16HistoricalDueTx} from '../branch/g16-finance-period.js';
+import {loadHistoricalShopValuation} from './cogs-historical-valuation.js';
+import {loadOpeningSupplierPayables} from './gl-opening-supplier-payables.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
  * mandatory cryptographic Owner proof and revocation check a second time. */
@@ -119,8 +121,23 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
           ?{from:openingDate,to:openingDate,timeZone:'Asia/Dhaka',includesHistoricalDue:true,
               historicalDue:await g16HistoricalDueTx(tx,shopId,null,{from:openingDate,to:openingDate})}
           :null;
+        // Scan expensive historical sources only for corresponding saved lines.
+        // Inventory is the previous complete Dhaka day's recorded WAC cohort,
+        // not today's stock multiplied by today's catalog price.
+        const eligible=!fiscalStale&&openingDate>'2000-01-01'&&openingDate<='9998-12-31';
+        const previous=eligible?new Date(Date.parse(openingDate+'T00:00:00Z')-86400000).toISOString().slice(0,10):null;
+        const stock=previous&&draft.lines.some(l=>l.source==='INVENTORY')
+          ?await loadHistoricalShopValuation(tx,shopId,previous):null;
+        const inventory=stock?{
+          basis:stock.scope,cutoffAt:new Date(stock.cutoff).toISOString(),
+          complete:stock.completeDay&&stock.state==='COMPLETE_SCAN',
+          exactMinor:stock.exactAssetMinor,knownCount:stock.knownProducts===null?null:String(stock.knownProducts),
+          unknownCount:stock.unknownProducts===null?null:String(stock.unknownProducts)
+        }:null;
+        const payables=eligible&&draft.lines.some(l=>l.source==='SUPPLIER_PAYABLE')
+          ?await loadOpeningSupplierPayables(tx,shopId,openingDate):null;
         return compareOpeningSources({openingDate,revision:draft.revision,fiscalStale,
-          lines:draft.lines,accounts:chart.rows,source});
+          lines:draft.lines,accounts:chart.rows,source,inventory,payables});
       },true);
     }catch(error){return errorMapping(error);}
   });

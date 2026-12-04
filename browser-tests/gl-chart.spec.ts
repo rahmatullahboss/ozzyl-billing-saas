@@ -193,8 +193,10 @@ test('saved opening source comparison is revision-bound, read-only and hidden af
     expect(shop).toBe(a);expect(url).toContain('/source-comparison?revision=7');reads++;
     return route.fulfill({json:{mode:'OPENING_SOURCE_COMPARISON_ONLY',scope:'SHOP_ONLY',openingDate:'2026-04-01',
       draftRevision:invalid?'6':'7',fiscalStale:false,cutoffAt:'2026-03-31T18:00:00.000Z',recordedInvoiceCount:'1',
-      rows:sources.map((source,i)=>({source,status:i===0?'MATCHED_RECORDED_TOTAL':'EXTERNAL_EVIDENCE_REQUIRED',
-        proposedMinor:i===0?'7500':null,recordedMinor:i===0?'7500':null,differenceMinor:i===0?'0':null})),
+      inventoryEvidence:{basis:'SHOP_GLOBAL_TRACKED_COHORT',complete:false,exactMinor:null,knownCount:null,unknownCount:null,cutoffAt:'2026-03-31T18:00:00.000Z'},
+      payablesEvidence:{basis:'RECORDED_RECEIPTS_LESS_PAYMENTS_AND_AP_OFFSETS',complete:true,exactMinor:'5000',knownCount:'1',unknownCount:'0',cutoffAt:'2026-03-31T18:00:00.000Z'},
+      rows:sources.map((source,i)=>({source,status:i===0?'MATCHED_RECORDED_TOTAL':source==='INVENTORY'?'SOURCE_UNKNOWN':source==='SUPPLIER_PAYABLE'?'AMOUNT_MISMATCH':'EXTERNAL_EVIDENCE_REQUIRED',
+        proposedMinor:i===0?'7500':source==='SUPPLIER_PAYABLE'?'4999':null,recordedMinor:i===0?'7500':source==='SUPPLIER_PAYABLE'?'5000':null,differenceMinor:i===0?'0':source==='SUPPLIER_PAYABLE'?'-1':null})),
       preflightComplete:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
   });
   const region=await mount(page);
@@ -205,6 +207,9 @@ test('saved opening source comparison is revision-bound, read-only and hidden af
   await expect(comparison).toContainText('রেকর্ডভিত্তিক মোট মিলে গেছে');
   await expect(comparison).toContainText('Evidence Verified: NO');
   await expect(comparison).toContainText('Revision 7');
+  await expect(comparison).toContainText('সম্পূর্ণ scan পাওয়া যায়নি');
+  await expect(comparison).toContainText('পার্থক্য (পয়সা): -1');
+  await expect(comparison).toContainText('শুধু রেকর্ডকৃত receipt-এর AP');
   await region.getByLabel('RECEIVABLE_POS amount 0',{exact:true}).fill('76.00');
   await expect(compare).toBeDisabled();
   await expect(comparison).not.toContainText('রেকর্ডভিত্তিক মোট মিলে গেছে');

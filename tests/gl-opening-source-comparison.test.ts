@@ -12,7 +12,9 @@ test('exact historical POS amount matched only; all other groups require evidenc
   const result=compareOpeningSources(base);
   assert.equal(result.draftRevision,'7');assert.equal(result.rows.length,10);
   assert.deepEqual(result.rows[0],{source:'RECEIVABLE_POS',status:'MATCHED_RECORDED_TOTAL',proposedMinor:line.amountMinor,recordedMinor:line.amountMinor,differenceMinor:'0'});
-  assert.ok(result.rows.slice(1).every(x=>x.status==='EXTERNAL_EVIDENCE_REQUIRED'&&x.recordedMinor===null));
+  assert.ok(result.rows.slice(1).every(x=>x.recordedMinor===null));
+  assert.equal(result.rows.find(x=>x.source==='INVENTORY')?.status,'DRAFT_MISSING_OR_INVALID');
+  assert.equal(result.rows.find(x=>x.source==='CASH')?.status,'EXTERNAL_EVIDENCE_REQUIRED');
   assert.equal(result.evidenceVerified,false);assert.equal(result.canPostJournal,false);
 });
 test('one poisha difference exact, multiple source lines sum without float',()=>{
@@ -30,6 +32,22 @@ test('different cutoff, missing or incomplete historical evidence remain unknown
     const result=compareOpeningSources({...base,source:evidence});
     assert.equal(result.rows[0].status,'SOURCE_UNKNOWN');assert.equal(result.rows[0].recordedMinor,null);
   }
+});
+test('historical WAC cohort and supplier AP compare only exact complete same-cutoff evidence',()=>{
+  const ap:OpeningAccount={...account,id:'p',kind:'LIABILITY'};
+  const lines:OpeningDraftLine[]=[{...line,source:'INVENTORY',amountMinor:'1200'},
+    {...line,source:'SUPPLIER_PAYABLE',accountId:'p',side:'CREDIT',amountMinor:'500'}];
+  const inventory={basis:'SHOP_GLOBAL_TRACKED_COHORT' as const,cutoffAt:'2026-03-31T18:00:00.000Z',complete:true,exactMinor:'1200',knownCount:'1',unknownCount:'0'};
+  const payables={...inventory,basis:'RECORDED_RECEIPTS_LESS_PAYMENTS_AND_AP_OFFSETS' as const,exactMinor:'501'};
+  const result=compareOpeningSources({...base,accounts:[account,ap],lines,inventory,payables});
+  assert.equal(result.rows.find(x=>x.source==='INVENTORY')?.status,'MATCHED_RECORDED_TOTAL');
+  assert.equal(result.rows.find(x=>x.source==='SUPPLIER_PAYABLE')?.differenceMinor,'-1');
+  for(const bad of [{...inventory,complete:false},{...inventory,unknownCount:'1'},
+    {...inventory,cutoffAt:'2026-03-31T18:00:01.000Z'},{...inventory,exactMinor:null}]){
+    const row=compareOpeningSources({...base,accounts:[account,ap],lines,inventory:bad,payables}).rows.find(x=>x.source==='INVENTORY');
+    assert.equal(row?.status,'SOURCE_UNKNOWN');assert.equal(row?.recordedMinor,null);
+  }
+  assert.equal(result.evidenceVerified,false);assert.equal(result.canPostJournal,false);
 });
 test('stale fiscal/account or duplicate refs never match',()=>{
   for(const patch of [{fiscalStale:true},{accounts:[{...account,revision:'2'}]},{lines:[line,line]}]){

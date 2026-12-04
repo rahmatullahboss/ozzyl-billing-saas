@@ -67,6 +67,26 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     CREATE TABLE g16_refund_payment_allocations(shop_id uuid,refund_id uuid,amount_minor bigint,recorded_at timestamptz);
     GRANT SELECT ON invoices,invoice_payments,invoice_order_returns,invoice_order_partial_returns,
       refund_records,g16_refund_payment_allocations TO ozzyl_app;
+    CREATE TABLE purchase_receipts(id uuid PRIMARY KEY,shop_id uuid,order_id uuid,total_minor bigint,created_at timestamptz);
+    CREATE TABLE purchase_receipt_lines(id uuid PRIMARY KEY,shop_id uuid,receipt_id uuid,order_id uuid,received_cost_minor bigint);
+    CREATE TABLE purchase_payables(id uuid PRIMARY KEY,shop_id uuid,receipt_id uuid,order_id uuid,original_amount_minor bigint,created_at timestamptz);
+    CREATE TABLE purchase_supplier_payments(id uuid PRIMARY KEY,shop_id uuid,payable_id uuid,amount_minor bigint,recorded_at timestamptz);
+    CREATE TABLE purchase_supplier_returns(id uuid PRIMARY KEY,shop_id uuid,payable_id uuid,credit_minor bigint,recorded_at timestamptz);
+    CREATE TABLE purchase_supplier_return_allocations(id uuid PRIMARY KEY,shop_id uuid,return_id uuid,payable_id uuid,ap_offset_minor bigint,receivable_minor bigint,created_at timestamptz);
+    CREATE TABLE catalog_products(id uuid PRIMARY KEY,shop_id uuid,created_at timestamptz,track_stock boolean,stock_on_hand bigint,name text DEFAULT 'QA',unit_code text DEFAULT 'PCS');
+    CREATE TABLE stock_movements(id uuid PRIMARY KEY,shop_id uuid,product_id uuid,created_at timestamptz,
+      kind text,before_pieces bigint,after_pieces bigint,delta_pieces bigint,invoice_line_id uuid,purchase_receipt_line_id uuid,reverses_id uuid);
+    CREATE TABLE cogs_opening_evidence(id uuid PRIMARY KEY,shop_id uuid,product_id uuid,recorded_at timestamptz,physical_base bigint,approved_asset_minor bigint);
+    CREATE TABLE cogs_stock_events(id uuid PRIMARY KEY,shop_id uuid,product_id uuid,stock_movement_id uuid,kind text,invoice_line_id uuid,
+      recorded_at timestamptz,valuation_version bigint,on_hand_before bigint,on_hand_after bigint,physical_base bigint,
+      asset_before bigint,asset_after bigint,unknown_before bigint,unknown_after bigint,cost_minor bigint,unknown_reason text,
+      source_evidence jsonb,source_purchase_receipt_line_id uuid);
+    CREATE TABLE purchase_order_lines(id uuid PRIMARY KEY,shop_id uuid,purchase_order_id uuid,product_id uuid,base_units_per_pack bigint,unit_cost_minor bigint);
+    ALTER TABLE purchase_receipt_lines ADD COLUMN product_id uuid, ADD COLUMN purchase_order_line_id uuid,
+      ADD COLUMN received_base_units bigint, ADD COLUMN received_pack_quantity numeric, ADD COLUMN stock_before bigint, ADD COLUMN stock_after bigint;
+    GRANT SELECT ON cogs_stock_events,purchase_order_lines TO ozzyl_app;
+    GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
+      purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
   assert.equal(MIGRATION_FILES.at(-3),'252_gl_owner_chart_config_only.sql');
   assert.equal(MIGRATION_FILES.at(-2),'253_gl_fiscal_calendar_config_only.sql');
@@ -349,6 +369,58 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal(unknown.json().rows[0].status,'SOURCE_UNKNOWN');
   assert.equal(unknown.json().rows[0].recordedMinor,null);
   assert.equal((await opening(shopA,'ownerA')).json().draft.revision,'3');
+  // GL-04C: use actual supplier query and bounded historical shop valuation.
+  // 51 tracked products force the real inventory reader's incomplete-scan branch.
+  const liabilityId=randomUUID();
+  const liability=await request(shopA,'ownerA','POST',{...fresh,id:liabilityId,code:'AP-01',name:'Supplier AP',kind:'LIABILITY'});
+  assert.equal(liability.statusCode,201,liability.body);
+  const rec=randomUUID(),po=randomUUID(),apId=randomUUID(),ret=randomUUID(),foreignReceipt=randomUUID();
+  await isolated.query(`INSERT INTO purchase_receipts VALUES
+    ($1,$2,$3,10000,'2020-03-31T12:00:00Z'),
+    ($4,$5,$3,99999,'2020-03-31T12:00:00Z')`,[rec,shopA,po,foreignReceipt,shopB]);
+  await isolated.query(`INSERT INTO purchase_receipt_lines(id,shop_id,receipt_id,order_id,received_cost_minor) VALUES($1,$2,$3,$4,10000)`,[randomUUID(),shopA,rec,po]);
+  await isolated.query(`INSERT INTO purchase_payables VALUES($1,$2,$3,$4,10000,'2020-03-31T12:00:00Z')`,[apId,shopA,rec,po]);
+  await isolated.query(`INSERT INTO purchase_supplier_payments VALUES
+    ($1,$2,$3,2000,'2020-03-31T13:00:00Z'),($4,$2,$3,1000,'2020-03-31T18:00:00Z')`,[randomUUID(),shopA,apId,randomUUID()]);
+  await isolated.query(`INSERT INTO purchase_supplier_returns VALUES($1,$2,$3,3000,'2020-03-31T14:00:00Z')`,[ret,shopA,apId]);
+  await isolated.query(`INSERT INTO purchase_supplier_return_allocations VALUES($1,$2,$3,$4,3000,0,'2020-03-31T14:00:00Z')`,[randomUUID(),shopA,ret,apId]);
+  await isolated.query(`INSERT INTO catalog_products(id,shop_id,created_at,track_stock,stock_on_hand) SELECT gen_random_uuid(),$1,'2020-03-31T12:00:00Z'::timestamptz,true,1 FROM generate_series(1,51)`,[shopA]);
+  const assetLines=[ar,{...ar,source:'INVENTORY',evidenceRef:'STOCK-QA',amountMinor:'0'},
+    {...ar,source:'SUPPLIER_PAYABLE',accountId:liabilityId,accountRevision:'1',evidenceRef:'AP-QA',amountMinor:'5000',side:'CREDIT'}];
+  const assetSave=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:3,lines:assetLines});
+  assert.equal(assetSave.statusCode,200,assetSave.body);
+  const assetComparison=await compare(shopA,'ownerA','4');
+  assert.equal(assetComparison.statusCode,200,assetComparison.body);
+  const findSource=(response:ReturnType<typeof assetComparison.json>,source:string)=>response.rows.find((x:{source:string})=>x.source===source);
+  assert.equal(findSource(assetComparison.json(),'SUPPLIER_PAYABLE').recordedMinor,'5000');
+  assert.equal(findSource(assetComparison.json(),'SUPPLIER_PAYABLE').status,'MATCHED_RECORDED_TOTAL');
+  assert.equal(findSource(assetComparison.json(),'INVENTORY').status,'SOURCE_UNKNOWN');
+  assert.equal(assetComparison.json().inventoryEvidence.complete,false);
+  // A single exact historical approved opening is valued by the original reader.
+  // This fixture manipulates only synthetic rows in the disposable database.
+  await isolated.query('DELETE FROM catalog_products WHERE shop_id=$1',[shopA]);
+  const product=randomUUID();
+  await isolated.query(`INSERT INTO catalog_products(id,shop_id,created_at,track_stock,stock_on_hand)
+    VALUES($1,$2,'2020-03-31T12:00:00Z',true,1)`,[product,shopA]);
+  await isolated.query(`INSERT INTO cogs_opening_evidence VALUES($1,$2,$3,'2020-03-31T13:00:00Z',1,1200)`,
+    [randomUUID(),shopA,product]);
+  const stockComparison=await compare(shopA,'ownerA','4');
+  assert.equal(stockComparison.statusCode,200,stockComparison.body);
+  assert.equal(findSource(stockComparison.json(),'INVENTORY').recordedMinor,'1200');
+  assert.equal(findSource(stockComparison.json(),'INVENTORY').differenceMinor,'-1200');
+  assert.equal(stockComparison.json().inventoryEvidence.unknownCount,'0');
+  // Missing original AP allocation and receipt without payable must NOT be treated as zero.
+  await isolated.query('DELETE FROM purchase_supplier_return_allocations WHERE return_id=$1',[ret]);
+  const missingAllocation=await compare(shopA,'ownerA','4');
+  assert.equal(missingAllocation.statusCode,200,missingAllocation.body);
+  assert.equal(findSource(missingAllocation.json(),'SUPPLIER_PAYABLE').recordedMinor,null);
+  assert.equal(missingAllocation.json().payablesEvidence.unknownCount,'1');
+  await isolated.query(`INSERT INTO purchase_supplier_return_allocations VALUES($1,$2,$3,$4,3000,0,'2020-03-31T14:00:00Z')`,[randomUUID(),shopA,ret,apId]);
+  await isolated.query(`INSERT INTO purchase_receipts VALUES($1,$2,$3,2000,'2020-03-31T12:00:00Z')`,[randomUUID(),shopA,po]);
+  const missingPayable=await compare(shopA,'ownerA','4');
+  assert.equal(missingPayable.statusCode,200,missingPayable.body);
+  assert.equal(findSource(missingPayable.json(),'SUPPLIER_PAYABLE').status,'SOURCE_UNKNOWN');
+  assert.equal(missingPayable.json().canPostJournal,false);
   const directPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
     has_table_privilege('ozzyl_app','public.gl_opening_drafts','SELECT') sel,
     has_table_privilege('ozzyl_app','public.gl_opening_drafts','INSERT') ins,

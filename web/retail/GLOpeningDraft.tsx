@@ -190,13 +190,13 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
       </div>
       <section aria-label="Opening source comparison" className="g17-note">
         <h4>সংরক্ষিত খসড়া — উৎসের সঙ্গে তুলনা</h4>
-        <p>শুধু নির্দিষ্ট তারিখের সম্পূর্ণ দোকানের রেকর্ডভিত্তিক POS গ্রাহক বকেয়া মিলবে।
-          অন্য উৎসের প্রমাণ আলাদাভাবে প্রয়োজন। মোট সমান হলেও প্রমাণ অনুমোদিত বা Ledger পোস্ট হয়েছে বোঝায় না।</p>
+        <p>নির্দিষ্ট তারিখের সম্পূর্ণ দোকানের POS গ্রাহক বকেয়া, রেকর্ডভিত্তিক স্টক মূল্য ও supplier payable তুলনা করুন।
+          স্টক ও supplier তুলনার আগে সংশ্লিষ্ট লাইন সেভ করুন। অসম্পূর্ণ ইতিহাস বা সীমিত scan থেকে অঙ্ক অনুমান করা হয় না। অন্য উৎসের প্রমাণ আলাদা প্রয়োজন। মোট সমান হলেও প্রমাণ অনুমোদিত বা Ledger পোস্ট হয়েছে বোঝায় না।</p>
         <button type="button" className="secondary" disabled={busy||!matchesSaved} onClick={()=>void compareSaved()}>উৎসের সঙ্গে মিলিয়ে দেখুন</button>
         {!matchesSaved&&<p>তুলনার আগে বর্তমান খসড়া সেভ বা লোড করুন।</p>}
         {comparisonMessage&&<p role="alert">{comparisonMessage}</p>}
         {comparison&&matchesSaved&&comparison.draftRevision===saved?.draft?.revision&&<>
-          <p>Revision {comparison.draftRevision} · {comparison.openingDate} · {comparison.cutoffAt?'রেকর্ড cutoff '+comparison.cutoffAt:'Cutoff অযাচাইকৃত'}</p>
+          <p>Revision {comparison.draftRevision} · {comparison.openingDate} · {comparison.cutoffAt?'POS বকেয়ার cutoff '+comparison.cutoffAt:'POS বকেয়ার cutoff অযাচাইকৃত'}</p>
           {comparison.fiscalStale&&<p>Fiscal policy পরিবর্তিত হয়েছে।</p>}
           {comparison.rows.map(row=><div key={row.source}>
             <strong>{labels[row.source]}</strong> — {({
@@ -206,8 +206,15 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
               SOURCE_UNKNOWN:'উৎস অজানা',
               EXTERNAL_EVIDENCE_REQUIRED:'আলাদা প্রমাণ প্রয়োজন'
             })[row.status]}
-            {row.source==='RECEIVABLE_POS'&&<p>খসড়া: {formatVerifiedMinorBangla(row.proposedMinor)??'অজানা'} · রেকর্ড: {formatVerifiedMinorBangla(row.recordedMinor)??'অজানা'}
+            {(['RECEIVABLE_POS','INVENTORY','SUPPLIER_PAYABLE'] as string[]).includes(row.source)&&<p>খসড়া: {formatVerifiedMinorBangla(row.proposedMinor)??'অজানা'} · রেকর্ড: {formatVerifiedMinorBangla(row.recordedMinor)??'অজানা'}
               {row.differenceMinor!==null&&' · পার্থক্য (পয়সা): '+row.differenceMinor}</p>}
+            {row.source==='INVENTORY'&&comparison.inventoryEvidence&&<small>
+              শুধু historical tracked cohort (সর্বোচ্চ ৫০ পণ্য) · জানা পণ্য {comparison.inventoryEvidence.knownCount??'অজানা'} · অজানা {comparison.inventoryEvidence.unknownCount??'অজানা'}
+              {!comparison.inventoryEvidence.complete&&' · সম্পূর্ণ scan পাওয়া যায়নি'}
+            </small>}
+            {row.source==='SUPPLIER_PAYABLE'&&comparison.payablesEvidence&&<small>
+              শুধু রেকর্ডকৃত receipt-এর AP · জানা receipt {comparison.payablesEvidence.knownCount??'অজানা'} · অজানা {comparison.payablesEvidence.unknownCount??'অজানা'}
+            </small>}
           </div>)}
           <p>Evidence Verified: NO · Journal Posting: OFF</p>
         </>}

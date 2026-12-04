@@ -1,0 +1,13 @@
+# GL-04C — historical inventory and recorded supplier AP comparison
+
+Base Main `c16451e655668aeb5910d0d803287c528bdf5de4`, 2026-12-04. Extends existing saved-revision read-only GL-04B comparison, no new table, migration, journal or financial writer.
+
+- Inventory: reuse `loadHistoricalShopValuation` at the day BEFORE the saved opening date, so closing Dhaka midnight equals opening cutoff. Uses historical recorded WAC evidence only, whole-shop tracked cohort, not current price or stock; bounded at 50 products, partial/inconsistent/unknown cost pool yields null. Scope is recorded cohort, not a complete physical asset audit.
+- Supplier AP: `loadOpeningSupplierPayables` derives recorded receipt original amount less payments and AP offsets strictly BEFORE the same cutoff. Receipt/line sum and payable identity, recorded time, return-credit split, missing allocations and negative due checked. Receipts without payable included as unknown. Future payments excluded; refund receivable and external/legacy liabilities not netted into AP. Does not assert external bank/supplier reconciliation.
+- Existing Owner-only, cryptographic tenant/revision and repeatable-read API reused; expensive inventory/AP scans only when corresponding line saved. Same-cutoff, complete known exact total required for match. All other sources remain explicit external evidence required. UI shows proposed and recorded amounts, difference in poisha, known/unknown source counts and incomplete scan. Equality is not review, approval or posting.
+- Android source versionCode 25; no signed distribution claim.
+
+## Targeted local verification
+- `node --import tsx --test tests/gl-chart-pg.integration.test.ts tests/gl-opening-source-comparison.test.ts tests/cogs-historical-valuation.test.ts tests/a00-purchase-source-classification.test.ts` **11/11 PASS, 0 SKIP**. Initial PG failure from incorrectly escaped numeric validation regex corrected; exact rerun PASS. Actual historical SQL in disposable synthetic PG18 fixture: cutoff-boundary payment excluded; foreign receipt excluded; AP 5000 minor; missing return allocation and missing payable unknown; stock 51-product scan cap unknown, single known opening asset 1200 minor, exact difference. Fixture uses actual reader SQL against synthetic interfaces, not a full replay or live reconciliation.
+- Existing historical valuation tests reused; exact money and cutoff cases, one-poisha mismatch, unknown/incomplete inventory, no posting. Mobile Chromium 5/5 PASS; TypeScript PASS.
+- Remaining GL-04: externally supplied evidence (cash/bank/mobile, legacy AR, taxes/other liabilities/equity), revision-bound audited review and larger historical stock cohorts. No evidence falsely approved.
