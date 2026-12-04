@@ -1,0 +1,132 @@
+# Ozzyl POS V1.1 — Feature Inventory, Competitor Gap & Priority Roadmap
+তারিখ: ২০২৬-১২-০৪ | অবস্থা: Active planning baseline; implementation authorization নয়।
+Baseline: GitHub main `b5c5a0805779607572a30574273464b7de38a823` (৩ ডিসেম্বরের direct-release checkout-ও একই SHA)। Running image: `ozzyl-billing:direct-v1-20261203`, created 2026-12-03 17:48 UTC (23:48 BST), Docker health healthy। Image revision label অনুপস্থিত; source-to-image SHA independently নিশ্চিত নয়। Public /api/health 403; authenticated live transaction বা merchant/device UAT এই audit-এ করা হয়নি। পুরোনো README-এর V1 exclusion list historical; current code এবং verified release receipts precedence পাবে।
+
+## ১. ব্যবহারের নিয়ম
+- I = source/UI/API implementation পাওয়া গেছে; সব tenant-এ চালু বা production acceptance PASS দাবি নয়।
+- P = আংশিক, gated, বা workflow interoperability সীমিত।
+- U = evidence অপর্যাপ্ত/অনুসন্ধানে পাওয়া যায়নি; absence প্রমাণ নয়।
+- N = নির্দিষ্ট capability অনুপস্থিত (যেমন completed offline sale; draft আছে)।
+- V = live acceptance evidence পৃথকভাবে record করতে হবে। প্রতিটি I/P-এর activation, role, branch, provider, schema এবং business-type applicability পরীক্ষা করতে হবে।
+- P0 = দৈনন্দিন core operation/বিক্রয় readiness বা data safety blocker; P1 = উচ্চ business value, target customer নির্ভর; P2 = advanced/optional differentiation; P3 = পৃথক vertical বা future demand। Priority নতুন implementation order নয়: আগে discover/reuse, then verify/fix। বিদ্যমান I-কে পুনর্নির্মাণ নয়। P0 offline গবেষণা/contract আগে, নিরাপদ implementation পরে; offline বাধ্যতামূলক না হলে connected-only pilot চালানো যায়।
+- Retail-first: ছোট দোকানে optional complex modules hide; settings-driven business presets। Web+Android shared frontend/backend; canonical DB, permissions, migrations, stock/financial writers unchanged unless reviewed task explicitly requires extension। Billing page-এর visual redesign বর্তমান অন্য-page UX scope থেকে বাদ; functional defect পৃথকভাবে scope করা যাবে। কোনো arbitrary KB/data budget নয়।
+- এটি roadmap, owner-approved feature implementation বা blanket migration/deployment authorization নয়। AGENTS.md ও current risk-based QA policy follow।
+
+## ২. Feature inventory (current source audit)
+প্রতিটি row-এর priority মানে gap/verification-এর গুরুত্ব। I-তে কাজ হলো acceptance/polish, নতুন implementation নয়। Source anchors baseline-relative; implementation presence and live availability separate.
+
+| ID | Capability | State | Priority | Evidence / remaining |
+|---|---|---|---|---|
+| B01 | Quick sale, product/customer search, barcode, discounts, server totals | I | P0 | web/BillingWorkspace.tsx, web/main.tsx; verify standard checkout, speed, receipt |
+| B02 | Cash/manual mobile/bank, credit, advance, later collection | I | P0 | src/app.ts, src/order-delivery-routes.ts; actual external settlement not implied |
+| B03 | Hold/resume across devices | I/P | P0 | src/commerce/held-cart-routes.ts, web/commerce/; offer combinations limited |
+| B04 | Full/partial return, exchange, void/reprint, immutable history | I | P0 | src/retail/refund-routes.ts, src/commerce/exchange-routes.ts; original invoice/stock/payment parity |
+| B05 | Partial delivery, reservation, pickup, tracked order | I | P0 | web/TrackedOrders.tsx, src/order-delivery-routes.ts, src/branch/g16-routes.ts |
+| B06 | Cash register shift, opening/closing, cash movements | I | P0 | web/retail/CashShifts.tsx; actual physical cash reconciliation |
+| B07 | PDF, digital invoice link, receipt templates/QR, instant print | I | P0 | web/InvoiceTemplates.tsx, web/PublicCustomerInvoice.tsx, web/InstantPrintWorkspace.tsx |
+| B08 | Offline item-only draft | I/P | P0 | web/commerce/G15ConnectedOfflinePanel.tsx explicitly no sale |
+| B09 | Completed offline sale and authoritative resync | N | P0-design / P1-delivery | durable queue/idempotency/conflict policy; no fake paid receipt |
+| B10 | Customer display, gift card/store credit | U | P2 | discover first; gift liability/refund controls |
+| B11 | Integrated payment capture/settlement | P/U | P1 | separate merchant payment from SaaS subscription and manual recording |
+| I01 | Catalog, categories, image, SKU, barcode aliases, CSV import, variants | I | P0 | web/retail/ProductCsvImport.tsx, ProductVariantManager.tsx, src/retail/catalog-routes.ts |
+| I02 | Optional stock, low stock, stock count, reconciliation | I | P0 | src/retail/stock-alert-routes.ts, stock-cycle-routes.ts; verify stock ledger |
+| I03 | Branch/warehouse/grants, transfer, opening stock, transit losses | I | P0 for chains | src/branch/g16-routes.ts, g16-transfers.ts, web/retail/G16BranchWorkspace.tsx |
+| I04 | Carton/box/piece, sealed pack, open/repack, bundle, weight barcode | I | P0 for wholesale | src/commerce/mus03-pack-routes.ts, mus03-bundle-routes.ts, mus04-scale-routes.ts |
+| I05 | Serial/IMEI, batch/expiry, FEFO, damaged/quarantine | I | P0 for verticals | src/electronics-serial-routes.ts, src/pharmacy/batch-routes.ts, src/branch/ |
+| I06 | Demand forecasting, reorder suggestion, automatic replenishment | U/P | P2 | reuse stock alerts/product analytics; reviewed PO suggestions before automation |
+| S01 | Supplier, purchasing, GRN, payable, settlement, supplier return | I | P0 for inventory shops | web/retail/SupplierPurchases.tsx, src/retail/purchase-routes.ts, src/branch/g16-supplier-return.ts |
+| S02 | Multi-unit procurement, purchase cost | I | P0 | src/retail/supplier-pack-factors.ts, src/branch/g16-receiving.ts |
+| S03 | Supplier quote comparison, lead-time/performance analytics | U | P2 | verify actual supplier tools before extending |
+| F01 | Expenses, voucher, partial payment, sales/collection reports | I | P0 | web/ExpenseManagement.tsx, web/ExpenseVoucher.tsx, src/expense-routes.ts |
+| F02 | Cashflow, due, supplier payable, gross margin/COGS, daily/monthly report | I | P0 | src/report-cashflow.ts, src/retail/ri06-verified-gross-margin.ts, ri06-daily-monthly-service.ts |
+| F03 | Payment corrections, reconciliation, refunds | I/P | P0 | web/retail/OwnerReconciliation.tsx, src/retail/g13-reconciliation-routes.ts; provider acceptance separate |
+| F04 | Full double-entry GL, chart of accounts, trial balance, balance sheet, period close | U/P | P1 | existing operational finance not a full accounting ERP; separate owner-approved design |
+| F05 | Bank statement import/automatic matching | U | P1/P2 | confirm bank feeds, avoid duplicate cash recognition |
+| F06 | VAT calculation/settings | P | P1 / P0 if regulated | src/retail/tax-routes.ts uses taxQaActivationAvailable; do not assume production enabled |
+| F07 | NBR Mushak 6.3/EFD/SDC applicable fiscal compliance | U/P | P1 / P0 if required | ordinary invoice not fiscal certificate; review applicable law, authorization and device requirements separately |
+| C01 | Customer profile, quick lookup, history, due, customer analytics | I | P0 | web/CustomerManagement.tsx, src/customer-intelligence-routes.ts |
+| C02 | Loyalty points, tier/wholesale, coupon/referral, consent, campaign | I/P | P1 | src/g11-loyalty-routes.ts, g11-coupon-routes.ts, g11-campaign-draft-routes.ts |
+| C03 | Promotion compatibility across Hold, bundle, selling unit, returns | P | P1 | web/main.tsx restrictions; preserve safety until reviewed canonical stacking rules |
+| C04 | SMS and Meta marketing/callbacks | P | P1 | src/pos-transactional-sms-routes.ts, g11-meta-webhook-routes.ts; merchant/provider activation verify |
+| E01 | Storefront, categories/images, online ordering, shared inventory | I/P | P0 | web/PublicStorefront.tsx, src/storefront-routes.ts; product visibility friction |
+| E02 | Custom domain, Pathao, Steadfast | I/P | P1 | src/storefront-custom-domains.ts, storefront-courier-routes.ts, courier-providers/; live credentials/TLS not verified |
+| E03 | Storefront publishing workflow | P | P0 | src/storefront-routes.ts: public catalog requires active + storefront_published + unit_code PCS; verify tenant settings, stock, cache; no blanket auto-publish |
+| E04 | Cross-channel returns, fulfillment, online PSP settlement | P/U | P1 | connected end-to-end order and inventory/payment parity |
+| E05 | Theme builder, SEO, abandoned carts, product feed, storefront variants/units | U/P | P1/P2 | reuse OnlineStoreSettings and public routes; explicit visibility/consent |
+| P01 | Pharmacy medicine search, batch/expiry/FEFO, unit-aware dispensing | I | P0 for pharmacy | web/pharmacy/MedicineMasterLookup.tsx, src/pharmacy/ |
+| P02 | Recall, quarantine, expiry disposal, original-batch and supplier returns | I/P | P0 for pharmacy | src/pharmacy/, src/branch/; verify custody/valuation lineage |
+| P03 | Prescription-specific OCR, clinical safety/interaction alerts | U | P3 | generic document scan is not clinical validation; separate scope and qualified data |
+| W01 | Serial, warranty, equal/upgrade/downgrade exchange | I | P0 for electronics | web/WarrantyManagement.tsx, WarrantyExchangePanel.tsx, src/warranty-exchange-routes.ts |
+| W02 | EMI installment collection, dashboard and reports | I | P0 for electronics | web/ShowroomEmiDashboard.tsx, src/showroom-emi-routes.ts |
+| W03 | Repair job card, technician assignment, service center | U | P2 | optional vertical; customer device custody and warranty link |
+| H01 | Owner/cashier RBAC, branch access, staff lifecycle, audit, staff sales | I | P0 | src/retail/staff-lifecycle-routes.ts, audit-routes.ts, src/branch/branch-grant-repository.ts |
+| H02 | Attendance, payroll, staff sales target/commission | U | P1/P2 | do not confuse SaaS dealer commission with merchant staff payroll |
+| D01 | Web/mobile responsive, Bangla/English, shared Android camera | I | P0 | web/i18n.tsx, MobileAppNavigation.tsx, NativeCameraScanner.tsx |
+| D02 | USB/Bluetooth/native thermal and file exports; hardware self-test | I/P | P0 | web/native-usb-printer.ts, bluetooth-printer.ts, web/retail/HardwareSelfTest.tsx; physical device acceptance pending |
+| D03 | Signed Android public distribution; iOS native | P/U | P1/P3 | implementation/debug APK not public store approval |
+| X01 | Multi-tenant SaaS signup, owner/cashier, onboarding, account security | I | P0 | web/SecureAuth.tsx, SaaSDashboard.tsx, AccountSecurity.tsx; verify trial/tenant roles |
+| X02 | SaaS dealer/admin portal, subscription lifecycle | I/P | P1 | web/dealer-portal/, platform-dealers/; manual SaaS collection not merchant payment gateway |
+| X03 | Restaurant tables, KOT/KDS, recipe, dining service | U | P3 | standalone opt-in vertical, not core retail release blocker |
+
+## ৩. Competitor benchmark (official vendor material; 2026-12-04)
+Vendor claims are capability examples, not independently tested parity or comparative scores. Plan/region/hardware restrictions apply.
+| Benchmark | Strength | Ozzyl implication |
+|---|---|---|
+| Loyverse | simple checkout, loyalty, offline sales with restrictions, customer display | P0 cashier UX, offline design; P2 display |
+| Shopify POS | omnichannel inventory, store fulfillment, gift card lifecycle | P0 publishing and order parity; P1 storefront/fulfillment; P2 gift card |
+| Lightspeed Retail | purchasing, stock visibility, demand forecasting and suggested POs | keep existing stock/GRN; P2 forecasting |
+| Odoo POS | temporary offline operation, POS sessions and traceable accounting | offline contract and P1 accounting integration/design |
+| MondayPOS (Bangladesh) | vendor advertises offline, local accounting/VAT, multi-outlet and HR | local payment, applicable VAT, Bengali workflows and target-segment readiness |
+
+Official references:
+- https://loyverse.com/features
+- https://help.loyverse.com/help/offline-work-of-pos
+- https://help.shopify.com/en/manual/intro-to-shopify/shopify-pos-launch-checklist
+- https://help.shopify.com/en/manual/sell-in-person/shopify-pos/payment-management/gift-cards
+- https://x-series-support.lightspeedhq.com/hc/en-us/articles/27946369696027-Using-demand-forecasting-with-reports-to-create-purchase-orders
+- https://www.odoo.com/documentation/19.0/applications/sales/point_of_sale/use.html
+- https://mondaypos.com/features
+- https://mondaypos.com/modules/accounting
+
+## ৪. Execution roadmap / master backlog
+সব ticket initial OPEN (verification backlog সহ); priority is proposed, not completed. কোনো parallel agent একই canonical writer/UI/API duplicate করবে না। A00 owns integration. Each ticket update includes owner, base/implemented SHA, tests, live state and blocker.
+
+| Ticket | Priority | Work and concrete acceptance |
+|---|---|---|
+| V11-01 | P0 | Inventory/activation matrix: roles, settings, business presets and supported combinations. Synthetic tenants only; verify positive/negative permissions, no customer-data writes. Mark I/P/U accurately. |
+| V11-02 | P0 | Storefront visibility: active/published/unit policy, publish preview, clear hidden reason, merchant-selected bulk publish, shared canonical availability. Test published/unpublished/archived/non-PCS, two-tenant isolation, cache refresh, order reservation. Never silently expose private catalog. |
+| V11-03 | P0 | All non-billing pages UX: consistent typography, padding, spacing, responsive tables, dialog/focus, loading/error/empty states, navigation, settings help; mobile and desktop visual acceptance; no billing visual edits, no arbitrary KB budget. |
+| V11-04 | P0 | Onboarding: preset Retail/Grocery/Wholesale/Pharmacy/Electronics/Online; configurable optional modules, walk-in flows, first bill and restore settings; avoid forced complex features. |
+| V11-05 | P0 | Verify real workflows: sell/hold/return/exchange/dues/GRN/transfer/batch/serial/cash close/financial reports; exactly-once, source-linked ledger, no cross-tenant leakage. Reuse existing valid tests. |
+| V11-06 | P0 | Hardware/native smoke: browser + Android camera, USB/Bluetooth receipt, paper sizes, reconnect, duplicate print protection, cash drawer where supported; actual device matrix distinct from emulator. |
+| V11-07 | P0 design; P1 implementation | Offline continuity: reuse G15 drafts; documented permitted offline sale class, durable encrypted/minimal queue, provisional vs committed state, stock concurrency, reconnect, retry/idempotency, duplicate prevention, auth expiry, shared-device safety. No offline refund/credit/serial or external payment until separately proven. Owner approves scope before implementation. |
+| V11-08 | P1 | Accounting design: canonical operational events to balanced postings, COA/ledger/trial balance/P&L/balance sheet/close, adjustments/reversals, opening balance and reconciliation. No second financial source of truth. |
+| V11-09 | P1 | Local merchant payment: bKash/Nagad/Bangla QR eligible provider contracts, sandbox signatures and idempotent capture/refund/reconciliation, verified settlement only; credentials handled separately. |
+| V11-10 | P1; regulated P0 | VAT/Mushak: applicable requirements review, tax rounding/snapshot, fiscal receipt/credit note and any required approved device/registration. No compliance claim absent evidence. |
+| V11-11 | P1 | Storefront V2: multi-channel fulfillment/return, supported variants, SEO/theme settings, domain/courier/payment live tests. Reuse canonical catalog/order/stock. |
+| V11-12 | P1 | Coupon/loyalty/hold/bundle/unit compatibility: explicit supported combination matrix, deterministic pricing, refund points parity, stale quote rejection; no unsafe stacking. |
+| V11-13 | P1/P2 | Merchant staff attendance/commission/payroll and targets based on actual demand; separate dealer commission. |
+| V11-14 | P1 | Android signed release readiness, version/update policy, privacy disclosures and device UAT. |
+| V11-15 | P2 | Forecast/reorder: lead time, stockout-aware demand, minimum stock and reviewed purchase draft; no autonomous purchasing by default. |
+| V11-16 | P2 | Supplier performance/quotation, customer display, gift card liabilities and repair workflow; independent optional capabilities. |
+| V11-17 | P3 | Restaurant KOT/KDS/table/recipe and iOS only if target market justifies; separate contract, not V1.1 blocker. |
+
+Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel non-overlapping tracks permitted; shared file ownership explicit. Confirm P0 targeted outcomes before expanding P1. Pharmacy/electronics vertical P0 checks mandatory when marketed to those merchants; local VAT applicability decided before onboarding regulated businesses.
+
+## ৫. Acceptance and evidence tracking
+For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
+- Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
+- Scope, priority, owner, base SHA, tested SHA, exact affected tests + results; SKIP rationale per risk-based QA.
+- Tenant/role/device/settings coverage; immutable financial/stock/receipt audit and migration checks where applicable.
+- Production version, activation and live observation where relevant; source-only, sandbox-only and physical UAT separately labeled.
+- Actual blocker, next action and accountable owner. No fabricated scores or release gate evidence. Docs-only: source/link checks, diff review, no DB backup/restore/rebuild/redeploy.
+
+## ৬. Baseline sources and linked repository policies
+- [AGENTS](../AGENTS.md)
+- [Risk-based QA](QA-RISK-BASED-NO-DUPLICATE-TESTS-20261114-BN.md)
+- [Existing retail gap master](73-UNIVERSAL-RETAIL-GAP-MASTER-20261109-BN.md)
+- [Previous competitor review](57-20261106-POS-COMPETITOR-UX-GAP-REVIEW-BN.md)
+- [Web + Android reuse](mobile/WEB-ANDROID-SHARED-CODEBASE-UPDATE-REUSE-RUNBOOK-20261111-BN.md)
+- [Engineering guardrails](50-ENGINEERING-GUARDRAILS-BN.md)
+
+এই নথি পুরোনো audit/contract overwrite করে না। Latest source and applicable owner instruction resolve conflicts. Next agents must update this roadmap with evidence instead of restarting implemented modules.
