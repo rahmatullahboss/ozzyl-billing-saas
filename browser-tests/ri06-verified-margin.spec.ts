@@ -58,9 +58,9 @@ test('RI06 owner preview: UNKNOWN not zero, 30/60/90, page-only coverage and 390
     })});
   });
   await page.goto(url);
-  await expect(page.getByRole('heading',{name:'গ্রস মার্জিন যাচাই (RI-06)'})).toBeVisible();
-  await expect(page.getByText('UNKNOWN',{exact:true})).toHaveCount(3);
-  await expect(page.locator('.ri06-margin-summary').last()).toContainText('পৃষ্ঠার সব বিলের গ্রস মার্জিন: UNKNOWN');
+  await expect(page.getByRole('heading',{name:'গ্রস মার্জিন যাচাই'})).toBeVisible();
+  await expect(page.getByText('তথ্য অসম্পূর্ণ',{exact:true})).toHaveCount(3);
+  await expect(page.locator('.ri06-margin-summary').last()).toContainText('পৃষ্ঠার সব বিলের গ্রস মার্জিন: তথ্য অসম্পূর্ণ');
   await expect(page.getByText('শুধু এই পৃষ্ঠার প্রমাণিত বিলের উপ-মোট:')).toBeVisible();
   await expect(page.getByText('এটি পুরো ৩০/৬০/৯০ দিনের মোট নয়; অসম্পূর্ণ বিলকে শূন্য খরচ ধরা হয়নি।')).toBeVisible();
   await expect(page.getByText(/সময় নির্বাচন বিল ইস্যুর ঢাকা তারিখ অনুযায়ী/)).toBeVisible();

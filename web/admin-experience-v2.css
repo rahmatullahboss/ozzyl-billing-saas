@@ -12,6 +12,11 @@
   html[data-ozzyl-theme="dark"] .app.oz-admin-v2 {
     --admin-page:#101c24; --admin-surface:#1a2a34; --admin-subtle:#243741;
     --admin-border:#3c505a; --admin-ink:#edf5f7; --admin-muted:#b4c7ce;
+    /* Local token aliases resolve existing dark rules (including legacy important
+       declarations) without changing the root theme or the checkout. */
+    --brand-surface:var(--admin-surface); --brand-border:var(--admin-border);
+    --brand-bg:var(--admin-page); --brand-soft:var(--admin-subtle);
+    --brand-deep:#10232e;
     background:var(--admin-page);
   }
   .app.oz-admin-v2 .content {min-width:0}
@@ -63,11 +68,66 @@
   .app.oz-admin-v2 .oz-admin-online-card {padding:clamp(16px,2vw,24px);min-width:0}
   .app.oz-admin-v2 .oz-admin-online :where(.oz-admin-online-columns,.oz-admin-online-stats,.oz-admin-online-actions,.oz-admin-online-tabs) {gap:12px}
   .app.oz-admin-v2 .oz-admin-online :where(.oz-admin-online-url,.oz-admin-online-help) {overflow-wrap:anywhere;line-height:1.6}
+  /* Existing module layouts share the same rhythm; do not change transactions,
+     component mounting or route permissions. */
+  .app.oz-admin-v2 .page :where(.saas-dashboard,.customer-management,.expense-management,.supplier-purchases,.cash-shifts,.stock-intelligence,.account-settings-page,.oz-audit,.emi-page,.g16-workspace,.oz-admin-online) {
+    min-width:0;
+    line-height:1.55;
+  }
+  .app.oz-admin-v2 .page :where(.customer-module-layout,.purchase-columns,.expense-overview-grid,.account-settings-sections,.cash-shift-metrics,.emi-layout,.g16-grid,.oz-admin-online-columns) {
+    gap:var(--admin-space-4);
+  }
+  .app.oz-admin-v2 .page :is(.customer-list-panel,.customer-editor,.customer-statement,.purchase-form.panel,.purchase-list,.cash-shift-form.panel,.cash-shift-details,.cash-shift-history,.account-settings-section,.expense-card,.g16-panel,.emi-detail,.emi-list,.stock-intelligence-item,.saas-recent) {
+    padding:clamp(16px,2vw,24px);
+    border-radius:var(--admin-radius);
+    min-width:0;
+  }
+  .app.oz-admin-v2 .page :is(.saas-kpi,.stat) {padding:16px;min-width:0}
+  .app.oz-admin-v2 .saas-kpi > strong {font-variant-numeric:tabular-nums;line-height:1.3;overflow-wrap:anywhere}
+  .app.oz-admin-v2 .saas-dashboard .dashboard-actions {padding:16px;gap:12px}
+  .app.oz-admin-v2 .saas-recent-heading {gap:12px;flex-wrap:wrap;margin-bottom:16px}
+  .app.oz-admin-v2 .page :where(.customer-directory-row,.customer-history-row,.purchase-record,.cash-shift-history-row,.cash-shift-event,.stock-intelligence-item,.oz-admin-online-product,.oz-admin-online-request) {min-width:0;gap:12px}
+  .app.oz-admin-v2 .page :where(.customer-row-info,.purchase-record,.oz-admin-online-product,.oz-admin-online-request) {overflow-wrap:anywhere}
+  .app.oz-admin-v2 .page :where(.customer-pagination,.stock-intelligence-pagination,.oz-audit-pagination,.emi-pages,.oz-admin-online-pages) {gap:8px;flex-wrap:wrap;margin-top:16px}
+  .app.oz-admin-v2 .page :where(.purchase-tabs,.expense-tabs,.stock-intelligence-tabs,.emi-tabs,.oz-admin-online-tabs) {gap:8px;flex-wrap:wrap}
+  .app.oz-admin-v2 .page :where(.oz-audit-scroll,.emi-table-wrap,.g16-scroll) {max-width:100%;overflow-x:auto}
+  .app.oz-admin-v2 .page :where(.expense-header,.stock-intelligence-header,.oz-audit-header,.emi-page-head,.g16-head,.oz-admin-online-heading) {gap:16px;flex-wrap:wrap}
+  .app.oz-admin-v2 .page :where(.expense-field,.oz-admin-online-field,.purchase-form label) {gap:6px}
+  .app.oz-admin-v2 .page :where(.ri06-margin-summary,.cash-shift-note,.oz-admin-online-help) {padding:12px 16px;background:var(--admin-subtle);border-radius:8px}
+  .app.oz-admin-v2 .ri06-margin-scroll tbody td:nth-child(n+2):nth-child(-n+5) {font-variant-numeric:tabular-nums;text-align:end}
+  .app.oz-admin-v2 .ri06-margin-scroll thead th:nth-child(n+2):nth-child(-n+5) {text-align:end}
+  .app.oz-admin-v2 .page > .filters {padding:16px;border:1px solid var(--admin-border);border-radius:var(--admin-radius);background:var(--admin-surface);margin-bottom:12px;align-items:end}
+  .app.oz-admin-v2 .page > .insight-shortcuts {gap:8px;margin-bottom:20px;flex-wrap:wrap}
+  .app.oz-admin-v2 .page :where(.tracked-page,.warranty-workspace,.instant-print-workspace,.catalog-workspace,.platform-workspace,.od-root) {min-width:0;line-height:1.55}
+  .app.oz-admin-v2 .page :where(.tracked-kpis,.tracked-extra-kpis,.tracked-layout,.warranty-cards,.instant-print-grid,.catalog-main-grid,.platform-metric-grid,.od-metrics) {gap:16px}
+  .app.oz-admin-v2 .page :is(.tracked-kpi,.warranty-card,.instant-print-section,.instant-print-preview,.catalog-overview-card,.platform-metric,.od-section) {padding:clamp(16px,2vw,24px);border-radius:var(--admin-radius);min-width:0}
+  .app.oz-admin-v2 .page :where(.tracked-toolbar,.tracked-quick-filters,.warranty-tabs,.instant-print-toolbar,.platform-toolbar,.od-tabs) {gap:10px;flex-wrap:wrap}
+  .app.oz-admin-v2 .page :where(.tracked-page-heading,.warranty-card-head,.instant-print-section-top,.platform-heading,.platform-content-head,.od-header,.od-section-heading) {gap:12px;flex-wrap:wrap}
+  .app.oz-admin-v2 .page .platform-table-scroll {max-width:100%;overflow:auto}
+  /* Standalone public screens have their own roots; none occur in the billing
+     workspace. Print paper and native print output are intentionally excluded. */
+  .oz-store .oz-store-section-title {gap:12px;flex-wrap:wrap}
+  .oz-store .oz-store-grid {gap:16px}
+  .oz-store .oz-store-product {min-width:0;border-radius:12px;box-shadow:none}
+  .oz-store .oz-store-product-info {padding:12px;overflow-wrap:anywhere;line-height:1.5}
+  .oz-store :where(button,a,input,textarea):focus-visible {outline:2px solid var(--teal,#087c72);outline-offset:3px}
+  .guest-invoice .guest-editor .guest-panel {padding:clamp(16px,2vw,24px);border-radius:12px;min-width:0}
+  .guest-invoice .guest-panel-heading {gap:12px;flex-wrap:wrap}
+  .customer-public-invoice .customer-invoice-topbar,.customer-public-invoice .customer-invoice-actions {gap:12px;flex-wrap:wrap}
+  .auth-page .auth-box {max-width:min(100%,480px)}
+  .auth-page .auth-box > form {gap:14px}
+  .auth-page .auth-box p {line-height:1.6}
+  .odp-root .odp-grid {gap:16px}
+  .odp-root .odp-card {padding:20px}
+  .odp-root .odp-header {flex-wrap:wrap}
+  .app.oz-admin-v2 .admin-nav-label {display:none}
   @media (min-width: 981px) {
     .app.oz-admin-v2 .sidebar {width:232px;padding:20px 12px 12px;box-shadow:none}
     .app.oz-admin-v2 .sidebar .store-label {margin:24px 8px 8px}
     .app.oz-admin-v2 .sidebar .store-switch {margin:0 0 16px;padding:10px}
     .app.oz-admin-v2 .sidebar nav {gap:3px;scrollbar-width:thin;scrollbar-color:var(--brand-border) transparent}
+    .app.oz-admin-v2 .admin-nav-label {display:block;padding:12px 11px 3px;color:#b8d4d4;font-size:11px;line-height:1.4;font-weight:500;letter-spacing:.02em}
+    .app.oz-admin-v2 .admin-nav-label:first-child {padding-top:2px}
     .app.oz-admin-v2 .sidebar nav button {padding:9px 11px;min-height:40px;gap:10px;line-height:1.4;font-size:14px}
     .app.oz-admin-v2 .sidebar-bottom {padding-top:10px}
   }

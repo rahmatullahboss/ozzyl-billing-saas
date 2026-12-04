@@ -123,7 +123,7 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
       <div className="oz-admin-online-columns">
         <article className="oz-admin-online-card">
           <h3><Store size={20}/> স্টোর চালু করুন</h3>
-          <div className="oz-admin-online-switch"><div><strong>Public Storefront</strong><span>ডিফল্টে বন্ধ; কেবল আপনার প্রকাশিত পণ্য দেখা যাবে</span></div><label><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings(s=>s?{...s,enabled:e.target.checked}:s)}/><span>{settings.enabled?'চালু':'বন্ধ'}</span></label></div>
+          <div className="oz-admin-online-switch"><div><strong>অনলাইন দোকান</strong><span>ডিফল্টে বন্ধ; কেবল আপনার প্রকাশিত পণ্য দেখা যাবে</span></div><label><input type="checkbox" checked={settings.enabled} onChange={e=>setSettings(s=>s?{...s,enabled:e.target.checked}:s)}/><span>{settings.enabled?'চালু':'বন্ধ'}</span></label></div>
           <label className="oz-admin-online-field">স্টোরের সংক্ষিপ্ত পরিচিতি<textarea rows={2} maxLength={220} value={settings.tagline} onChange={e=>setSettings(s=>s?{...s,tagline:e.target.value}:s)} placeholder="আপনার দোকানের বিশেষত্ব লিখুন"/></label>
           <button type="button" className="oz-admin-online-primary" onClick={()=>void save()} disabled={Boolean(busy)}>{busy==='settings'?'সেভ হচ্ছে...':'সেটিংস সংরক্ষণ'}</button>
         </article>
@@ -132,15 +132,15 @@ export function OnlineStoreSettings({shopId}:{shopId:string}){
           <div className="oz-admin-online-url">{url}</div>
           <div className="oz-admin-online-actions"><button type="button" onClick={()=>{void navigator.clipboard.writeText(url).then(()=>setNotice('লিংক কপি হয়েছে')).catch(()=>setError('লিংক কপি করা যায়নি'));}}><Copy size={16}/> লিংক কপি</button>
           <a href={'/store/'+settings.slug} target="_blank" rel="noopener noreferrer"><ExternalLink size={16}/> স্টোর দেখুন</a></div>
-          <div className="oz-admin-online-stats"><div><strong>{totalCount}</strong><small>ক্যাটালগ পণ্য</small></div><div><strong>{publishedCount}</strong><small>অনলাইনে প্রকাশিত</small></div><div><strong>{waiting}</strong><small>Pending Request</small></div></div>
+          <div className="oz-admin-online-stats"><div><strong>{totalCount}</strong><small>ক্যাটালগ পণ্য</small></div><div><strong>{publishedCount}</strong><small>অনলাইনে প্রকাশিত</small></div><div><strong>{waiting}</strong><small>অপেক্ষমাণ অনুরোধ</small></div></div>
         </article>
       </div>
       <div className="oz-admin-online-tabs">
-        <button type="button" className={tab==='products'?'selected':''} onClick={()=>setTab('products')}><Package size={17}/> প্রকাশিত পণ্য</button>
-        <button type="button" className={tab==='requests'?'selected':''} onClick={()=>setTab('requests')}><PackageCheck size={17}/> অনলাইন অর্ডার {waiting>0&&<b>{waiting}</b>}</button>
+        <button type="button" className={tab==='products'?'selected':''} aria-pressed={tab==='products'} onClick={()=>setTab('products')}><Package size={17}/> প্রকাশিত পণ্য</button>
+        <button type="button" className={tab==='requests'?'selected':''} aria-pressed={tab==='requests'} onClick={()=>setTab('requests')}><PackageCheck size={17}/> অনলাইন অর্ডার {waiting>0&&<b>{waiting}</b>}</button>
       </div>
       {tab==='products'&&<article className="oz-admin-online-card">
-        <div className="oz-admin-online-listhead"><div><h3>Online Product Publishing</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><form onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}} className="oz-admin-online-find"><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit">খুঁজুন</button></form></div>
+        <div className="oz-admin-online-listhead"><div><h3>অনলাইনে পণ্য প্রকাশ</h3><p>কোন পণ্য অনলাইনে দেখা যাবে, তা নির্বাচন করুন।</p></div><form onSubmit={e=>{e.preventDefault();setPage(1);setQuery(search.trim());}} className="oz-admin-online-find"><input placeholder="নাম বা SKU দিয়ে খুঁজুন" value={search} onChange={e=>setSearch(e.target.value)}/><button type="submit">খুঁজুন</button></form></div>
         <div className="oz-admin-online-products">{filtered.map(p=><div className="oz-admin-online-product" key={p.id}><div><strong>{p.name}</strong><small>{p.sku||'SKU নেই'} · {p.availablePieces===null?'স্টক ট্র্যাকিং বন্ধ':'বিক্রয়যোগ্য '+p.availablePieces+'টি'}</small></div><label><input type="checkbox" checked={p.published} disabled={Boolean(busy)||!p.active||p.unitCode!=='PCS'} onChange={()=>void publish(p)}/><span>{p.published?'অনলাইনে আছে':'অপ্রকাশিত'}</span></label></div>)}
           {filtered.length===0&&<p>এখানে কোনো পণ্য পাওয়া যায়নি।</p>}</div>
         <div className="oz-admin-online-pages"><button type="button" disabled={page===1||loading} onClick={()=>setPage(p=>p-1)}>আগের পৃষ্ঠা</button><span>পৃষ্ঠা {page}</span><button type="button" disabled={!hasMore||loading} onClick={()=>setPage(p=>p+1)}>পরের পৃষ্ঠা</button></div>
