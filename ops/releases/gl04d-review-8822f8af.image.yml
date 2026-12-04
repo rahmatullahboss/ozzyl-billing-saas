@@ -1,0 +1,4 @@
+# GL-04D reference review; application image only.
+services:
+  app:
+    image: ozzyl-billing:gl04d-review-8822f8af-20261204

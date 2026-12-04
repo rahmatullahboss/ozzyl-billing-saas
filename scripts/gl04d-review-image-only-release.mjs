@@ -1,0 +1,179 @@
+/**
+ * GL-04D revision-bound reference review: guarded app image after GL255 migration.
+ * This image rollout performs no migrations; no Postgres/container/network/env changes. Dry-run by default.
+ */
+import {spawnSync} from 'node:child_process';
+import {hostname} from 'node:os';
+import {existsSync,readFileSync} from 'node:fs';
+import {createHash,randomUUID} from 'node:crypto';
+import {isDeepStrictEqual} from 'node:util';
+import {fileURLToPath} from 'node:url';
+import {resolve,dirname} from 'node:path';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
+
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const mode=process.argv[2]||'--dry-run';
+const oldImage='ozzyl-billing:gl04c-assets-ap-5c805519-20261204';
+const nextImage='ozzyl-billing:gl04d-review-8822f8af-20261204';
+const sha='8822f8afb65f51e77a48066c54d96e7e74e202eb';
+const override='/data/pos/ozzyl-gl04d-review-8822f8af-release.yml';
+const canonicalOverride=root+'/ops/releases/gl04d-review-8822f8af.image.yml';
+const envFile='/data/pos/ozzyl-billing-production/.env.production';
+
+if(hostname()!=='pcare'||process.env.GITHUB_ACTIONS||process.env.CODESPACES)
+  throw Error('LOCAL_PRODUCTION_HOST_ONLY');
+if(!['--dry-run','--deploy'].includes(mode))throw Error('INVALID_RELEASE_MODE');
+if(mode==='--deploy'&&process.env.OZZYL_GL04D_REVIEW_DEPLOY!=='YES')
+  throw Error('EXPLICIT_OPERATOR_RELEASE_FLAG_REQUIRED');
+
+let dockerEnv={...process.env};
+function docker(args,timeout=35000){
+  const r=spawnSync('docker',args,{cwd:root,env:dockerEnv,
+    encoding:'utf8',timeout,maxBuffer:4*1024*1024});
+  if(r.error||r.status!==0)throw Error('DOCKER_'+args[0].toUpperCase()+'_FAILED_'+String(r.status??r.error?.code));
+  return r.stdout.trim();
+}
+function inspect(name){return JSON.parse(docker(['inspect',name]))[0];}
+function assertSafe(condition,message){if(!condition)throw Error(message);}
+function readLedger(){
+  const lines=docker(['exec','ozzyl-billing-postgres-1','psql','-X','-qAt','-F','\t',
+    '-U','ozzyl_owner','-d','ozzyl_billing','-c',
+    'SELECT filename,checksum FROM schema_migrations ORDER BY filename'],12000);
+  const records=new Map();
+  for(const line of lines.split('\n')){
+    if(!line)continue;
+    const pair=line.split('\t');
+    assertSafe(pair.length===2,'INVALID_MIGRATION_LEDGER_ROW');
+    records.set(pair[0],pair[1]);
+  }
+  const target=MIGRATION_FILES;
+  assertSafe(MIGRATION_FILES.length===241&&records.size===target.length,'EXPECTED_GL255_MIGRATION_BOUNDARY');
+  for(const file of target){
+    const actual=records.get(file);
+    const expected=createHash('sha256').update(readFileSync(root+'/sql/'+file)).digest('hex');
+    assertSafe(actual===expected,'IMMUTABLE_MIGRATION_LEDGER_DRIFT');
+  }
+  for(const file of records.keys())
+    assertSafe(target.includes(file),'UNKNOWN_PRODUCTION_MIGRATION');
+}
+async function readiness(){
+  const controller=new AbortController();
+  const timer=setTimeout(()=>controller.abort(),2800);
+  try{
+    const r=await fetch('http://127.0.0.1:18788/api/ready',{signal:controller.signal});
+    return r.status===200&&(await r.json()).ok===true;
+  }catch{return false;}finally{clearTimeout(timer);}
+}
+async function gate(){
+  const app=inspect('ozzyl-billing-app-1');
+  const postgres=inspect('ozzyl-billing-postgres-1');
+  const alreadyLive=app.Config.Image===nextImage;
+  assertSafe(alreadyLive||app.Config.Image===oldImage,'PRODUCTION_APP_IMAGE_CHANGED');
+  assertSafe(app.State.Health?.Status==='healthy','PRODUCTION_APP_NOT_HEALTHY');
+  assertSafe(postgres.State.Health?.Status==='healthy','PRODUCTION_POSTGRES_NOT_HEALTHY');
+  assertSafe(app.Config.Labels?.['com.docker.compose.project']==='ozzyl-billing',
+    'PRODUCTION_COMPOSE_PROJECT_MISMATCH');
+  assertSafe(JSON.parse(docker(['image','inspect',nextImage]))[0].Config.Labels?.['org.opencontainers.image.revision']===sha,
+    'TARGET_IMAGE_SHA_MISMATCH');
+  const previousImage=JSON.parse(docker(['image','inspect',oldImage]))[0];
+  const liveImage=JSON.parse(docker(['image','inspect',app.Config.Image]))[0];
+  assertSafe(previousImage.Id&&liveImage.Id===app.Image,
+    'OLD_ROLLBACK_IMAGE_NOT_AVAILABLE_OR_RUNNING_IMAGE_CHANGED');
+
+  const files=(app.Config.Labels?.['com.docker.compose.project.config_files']??'').split(',');
+  assertSafe(files.length>=25&&files.every(file=>file.startsWith('/data/pos/')||
+    file.startsWith('/opt/ozzyl-pos/releases/')),'UNEXPECTED_COMPOSE_FILE_PROVENANCE');
+  assertSafe(files.every(existsSync)&&existsSync(envFile)&&existsSync(override),
+    'MISSING_PROTECTED_COMPOSE_SOURCE');
+
+  assertSafe(readFileSync(override).equals(readFileSync(canonicalOverride)),
+    'DEPLOYMENT_OVERRIDE_NOT_CANONICAL');
+  // Existing verified environment values are reused; no secret value is
+  // rendered in logs, CLI arguments, or the app image.
+  const env=Object.fromEntries((app.Config.Env??[]).map(entry=>{
+    const sep=entry.indexOf('=');return [entry.slice(0,sep),entry.slice(sep+1)];
+  }));
+  assertSafe(!Object.hasOwn(env,'DATABASE_OWNER_URL'),'APP_OWNER_CREDENTIAL_LEAK');
+  for(const [name,value] of Object.entries(env)){
+    dockerEnv[name]=value;
+    dockerEnv['BILLING_'+name]=value;
+  }
+  dockerEnv.BILLING_PUBLIC_ORIGIN=env.APP_ORIGIN;
+  const oldArgs=['compose','--env-file',envFile,...files.flatMap(f=>['-f',f])];
+  const updatedArgs=[...oldArgs,'-f',override];
+  const previous=JSON.parse(docker([...oldArgs,'--profile','setup','config','--format','json']));
+  const candidate=JSON.parse(docker([...updatedArgs,'--profile','setup','config','--format','json']));
+  assertSafe(previous.name==='ozzyl-billing'&&previous.services.app.image===app.Config.Image,
+    'EXISTING_COMPOSE_CONFIG_MISMATCH');
+  const expected=structuredClone(previous);
+  expected.services.app.image=nextImage;
+  assertSafe(isDeepStrictEqual(candidate,expected),'NEW_COMPOSE_CHANGES_OTHER_FIELDS');
+  assertSafe(Object.entries(previous.services.app.environment||{})
+    .every(([k,v])=>String(env[k]??'')===String(v??'')),
+    'LIVE_ENV_DIFFERS_FROM_ORIGINAL_COMPOSE');
+  readLedger();
+  const backup=spawnSync(process.execPath,
+    ['scripts/a00-audit-backup-freshness-readonly.mjs','--require-paired-media'],
+    {cwd:root,encoding:'utf8',timeout:12000,maxBuffer:1024*1024});
+  assertSafe(backup.status===0,'FRESH_ENCRYPTED_DB_MEDIA_RECOVERY_REQUIRED');
+  assertSafe(await readiness(),'CURRENT_READINESS_FAILED');
+  return {oldArgs,updatedArgs,postgresId:postgres.Id,fileCount:files.length,alreadyLive};
+}
+
+const info=await gate();
+if(mode==='--dry-run'){
+  console.log(JSON.stringify({status:'GL04D_REVIEW_IMAGE_DRY_RUN_PASS',
+    targetSourceSha:sha,previousImage:oldImage,newImage:nextImage,
+    ledger:241,composeBaseOverlays:info.fileCount,unchangedExceptAppImage:true,
+    backupVerified:true,appAndPostgresHealthy:true,alreadyLive:info.alreadyLive,
+    productionChanged:false}));
+}else if(info.alreadyLive){
+  console.log(JSON.stringify({status:'GL04D_REVIEW_IMAGE_ALREADY_LIVE_PASS',
+    sourceSha:sha,newImage:nextImage,ledger:241,appAndPostgresHealthy:true,
+    otherComposeFieldsUnchanged:true,productionChanged:false}));
+}else{
+  let rolloutAttempted=false;
+  let rolledBackHealthy=false;
+  try{
+    rolloutAttempted=true;
+    docker([...info.updatedArgs,'up','-d','--no-deps','--no-build','app'],100000);
+    let ready=false;
+    for(let i=0;i<50;i++){
+      const running=inspect('ozzyl-billing-app-1');
+      if(running.Config.Image===nextImage&&running.State.Health?.Status==='healthy'&&
+        await readiness()){ready=true;break;}
+      await new Promise(resolve=>setTimeout(resolve,1000));
+    }
+    assertSafe(ready,'NEW_APP_READINESS_FAILED');
+    assertSafe(inspect('ozzyl-billing-postgres-1').Id===info.postgresId,
+      'POSTGRES_CONTAINER_RESTARTED');
+    readLedger();
+    const anonymous=await fetch(
+      'http://127.0.0.1:18788/api/shops/'+randomUUID()+'/accounting/opening-draft/reviews?revision=1');
+    assertSafe(anonymous.status===401,'OWNER_ONLY_ROUTE_NOT_DENIED');
+    const publicSmoke=spawnSync(process.execPath,
+      ['scripts/v11-02-live-storefront-public-readonly.mjs'],
+      {cwd:root,env:dockerEnv,encoding:'utf8',timeout:18000});
+    assertSafe(publicSmoke.status===0,'STOREFRONT_PUBLIC_PARITY_FAILED');
+    console.log(JSON.stringify({status:'GL04D_REVIEW_IMAGE_RELEASE_PASS',
+      sourceSha:sha,previousImage:oldImage,newImage:nextImage,
+      appHealthy:true,ledger:241,postgresUnchanged:true,
+      otherComposeFieldsUnchanged:true,storefrontParity:true,ownerAnonymousDenied401:true}));
+  }catch(error){
+    if(rolloutAttempted){
+      try{
+        docker([...info.oldArgs,'up','-d','--no-deps','--no-build','app'],100000);
+        for(let i=0;i<45;i++){
+          const running=inspect('ozzyl-billing-app-1');
+          if(running.Config.Image===oldImage&&running.State.Health?.Status==='healthy'&&
+            await readiness()){rolledBackHealthy=true;break;}
+          await new Promise(resolve=>setTimeout(resolve,1000));
+        }
+      }catch{/** log only safe rollout outcome; never expose env */}
+    }
+    console.error(JSON.stringify({status:'GL04D_REVIEW_IMAGE_RELEASE_HOLD',
+      reason:String(error?.message??error).slice(0,130),
+      rolledBackHealthy,forwardGL255SchemaRetained:true}));
+    process.exitCode=1;
+  }
+}
