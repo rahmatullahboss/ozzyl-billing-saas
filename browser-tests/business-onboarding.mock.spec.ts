@@ -93,3 +93,90 @@ test('owner focus is server-synced by shop, rejects stale edits, and cannot acti
   await expect(guide).toHaveCount(0);
   expect(writes.every(x=>!x.startsWith('UNEXPECTED:'))).toBe(true);
 });
+
+test('owner capability activation uses audited explicit opt-in, scoped version and provider block on mobile',async({page})=>{
+  const shopA='10000000-0000-4000-8000-000000000001';
+  const shopB='10000000-0000-4000-8000-000000000003';
+  let selectedShop=shopA,role:'OWNER'|'CASHIER'='OWNER';
+  const defs=[
+    ['INSTALLMENTS','Installment payments',true,false],
+    ['SERIAL_TRACKING','Serial / IMEI inventory',false,false],
+    ['WARRANTY','Warranty',false,false],
+    ['DIGITAL_INVOICE','Digital invoices',true,false],
+    ['TRANSACTIONAL_SMS','Transactional SMS',false,true]
+  ] as const;
+  const rows=new Map([shopA,shopB].map(id=>[id,defs.map(([capId,name,deploy,provider])=>({
+    id:capId,name,enabled:false,version:0,available:false,
+    deploymentEnabled:deploy,providerRequiresIndependentApproval:provider
+  }))]));
+  const events=new Map([shopA,shopB].map(id=>[id,[] as Array<{
+    capability:string;enabled:boolean;version:string;actor_id:string;reason:string;recorded_at:string
+  }>]));
+  const writes:Array<{shop:string;capability:string;key:string}>=[];
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),path=new URL(request.url()).pathname;
+    const send=(json:unknown,status=200)=>route.fulfill({status,json});
+    if(path==='/api/me')return send({
+      user:{id:'10000000-0000-4000-8000-000000000002',name:'Fixture Owner',
+        email:'fixture@example.invalid',hasPassword:true,googleConnected:false},
+      shops:[{id:selectedShop,name:'QA shop',role,activeUntil:'2099-01-01T00:00:00Z',
+        createdAt:'2026-01-01T00:00:00Z',trialDaysGranted:15,subscriptionMode:'ONGOING',
+        subscriptionKind:'MANAGED',subscriptionDisabledAt:null}],isPlatformAdmin:false
+    });
+    const match=path.match(/^\/api\/shops\/([^/]+)\/commerce\/capabilities(?:\/(history|[A-Z_]+))?$/);
+    if(match){
+      const shop=match[1],suffix=match[2];
+      if(shop!==selectedShop||role!=='OWNER')return send({code:'COMMERCE_OWNER_REQUIRED'},403);
+      if(request.method()==='GET'&&suffix==='history')return send({events:events.get(shop)});
+      if(request.method()==='GET'&&!suffix)return send({
+        schemaReady:true,capabilities:rows.get(shop)
+      });
+      if(request.method()==='PUT'&&suffix){
+        const input=request.postDataJSON() as {enabled:boolean;expectedVersion:number;reason:string};
+        const key=request.headers()['idempotency-key']??'';
+        if(key.length<16||input.reason.trim().length<8)return send({code:'INVALID'},422);
+        const item=rows.get(shop)!.find(x=>x.id===suffix);
+        if(!item||!item.deploymentEnabled||item.providerRequiresIndependentApproval)
+          return send({code:'NOT_CERTIFIED'},409);
+        if(input.expectedVersion!==item.version)return send({code:'COMMERCE_CAPABILITY_STALE_VERSION'},409);
+        item.enabled=input.enabled;item.version+=1;item.available=item.enabled;
+        writes.push({shop,capability:suffix,key});
+        events.get(shop)!.unshift({capability:suffix,enabled:input.enabled,version:String(item.version),
+          actor_id:'10000000-0000-4000-8000-000000000002',reason:input.reason,recorded_at:new Date().toISOString()});
+        return send({capability:suffix,enabled:input.enabled,version:item.version,replayed:false});
+      }
+    }
+    if(request.method()!=='GET')return send({code:'UNEXPECTED_WRITE'},405);
+    if(path.endsWith('/onboarding/business-focus'))return send({focus:'GENERAL',version:0,advisoryOnly:true});
+    if(path.endsWith('/walk-in-policy'))return send({enabled:false});
+    return send({code:'UNNEEDED_FIXTURE'},404);
+  });
+  await page.setViewportSize({width:390,height:844});
+  await page.goto('/app/settings');
+  const panel=page.getByRole('region',{name:'দোকানের ফিচার সেটিংস'});
+  await expect(panel).toBeVisible();
+  const option=(label:string)=>panel.locator('.commerce-cap-item').filter({hasText:label}).getByRole('checkbox');
+  await expect(option('কিস্তিতে বিক্রয়')).not.toBeChecked();
+  await expect(option('Serial / IMEI স্টক')).toBeDisabled();
+  await expect(option('ওয়ারেন্টি ও সার্ভিস')).toBeDisabled();
+  await expect(option('লেনদেনের SMS')).toBeDisabled();
+  await expect(option('গ্রাহকের ডিজিটাল ইনভয়েস')).toBeEnabled();
+  await panel.getByPlaceholder('যেমন: মালিকের অনুমোদিত পরীক্ষামূলক ব্যবহার')
+    .fill('Owner approved pilot trial');
+  await option('কিস্তিতে বিক্রয়').click();
+  await expect(option('কিস্তিতে বিক্রয়')).toBeChecked();
+  await expect(panel.getByText('পরিবর্তন অডিটসহ সংরক্ষিত হয়েছে')).toBeVisible();
+  await page.reload();
+  await expect(option('কিস্তিতে বিক্রয়')).toBeChecked();
+  expect(writes).toHaveLength(1);
+  expect(events.get(shopA)?.length).toBe(1);
+  expect(events.get(shopB)?.length).toBe(0);
+  selectedShop=shopB;
+  await page.reload();
+  await expect(option('কিস্তিতে বিক্রয়')).not.toBeChecked();
+  expect(writes).toHaveLength(1);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth+1)).toBe(true);
+  role='CASHIER';await page.reload();
+  await expect(panel).toHaveCount(0);
+  expect(writes.every(w=>w.shop===shopA&&w.capability==='INSTALLMENTS')).toBe(true);
+});

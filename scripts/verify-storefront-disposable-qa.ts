@@ -56,11 +56,20 @@ try{
   isolatedControl.username=controlLogin;
   isolatedControl.password=controlSecret;
   const result=spawnSync(process.execPath,
-    ['--import','tsx','--test','tests/storefront-policy.test.ts',...(!fresh?['tests/storefront.integration.test.ts']:[]),'tests/storefront-publication-controls.integration.test.ts',...(process.env.OZZYL_BUSINESS_FOCUS_QA==='YES'?['tests/business-focus-pg.integration.test.ts']:[])],
+    ['--import','tsx','--test','--test-concurrency=1',
+      'tests/storefront-policy.test.ts',
+      ...(!fresh?['tests/storefront.integration.test.ts']:[]),
+      'tests/storefront-publication-controls.integration.test.ts',
+      ...(process.env.OZZYL_BUSINESS_FOCUS_QA==='YES'?['tests/business-focus-pg.integration.test.ts']:[]),
+      ...(fresh&&process.env.OZZYL_CAPABILITY_FRESH_QA==='YES'?
+        ['tests/a00-commerce-shop-capability-pg.test.ts']:[])],
     {cwd:process.cwd(),env:{...process.env,
       DATABASE_URL:isolatedApp.toString(),DATABASE_OWNER_URL:isolatedOwner.toString(),
       DOMAIN_CONTROL_DATABASE_URL:isolatedControl.toString(),DOMAIN_CONTROL_LOCAL_QA:'YES',
-      NODE_ENV:'test'},stdio:'inherit',timeout:100000});
+      NODE_ENV:'test',
+      ...(fresh&&process.env.OZZYL_CAPABILITY_FRESH_QA==='YES'?{
+        OZZYL_A00_CAPABILITY_PG_QA:'YES',OZZYL_CAPABILITY_USE_EXISTING_ISOLATED_DB:'YES'
+      }:{})},stdio:'inherit',timeout:100000});
   if(result.error)throw result.error;
   if(result.status!==0)throw Error('STOREFRONT_INTEGRATION_FAIL: exit '+result.status);
   process.stdout.write('STOREFRONT_DISPOSABLE_PG_QA_PASS\n');

@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 test('A00 commerce 101: restricted owner-only, RLS, immutable audit, CAS and lost-ACK replay',
   {timeout:120_000},async t=>{
@@ -11,19 +12,34 @@ test('A00 commerce 101: restricted owner-only, RLS, immutable audit, CAS and los
   }
   const root=new URL(process.env.DATABASE_OWNER_URL??'');
   const appRoot=new URL(process.env.DATABASE_URL??'');
-  if(process.env.NODE_ENV==='production'||root.hostname!=='127.0.0.1'||
-    root.port!=='55492'||root.username!=='ozzyl_owner'||root.pathname!=='/ozzyl_billing'||
-    appRoot.hostname!=='127.0.0.1'||appRoot.port!=='55492'||
-    appRoot.username!=='ozzyl_app'||appRoot.pathname!=='/ozzyl_billing')
+  const reuse=process.env.OZZYL_CAPABILITY_USE_EXISTING_ISOLATED_DB==='YES';
+  const local=reuse?
+    root.port==='55998'&&root.pathname.startsWith('/ozzyl_billing_storefront_')&&
+    /^[a-f0-9]{24}$/.test(root.pathname.slice('/ozzyl_billing_storefront_'.length)):
+    root.port==='55492'&&root.pathname==='/ozzyl_billing';
+  if(process.env.NODE_ENV!=='test'||root.hostname!=='127.0.0.1'||!local||
+    root.username!=='ozzyl_owner'||appRoot.hostname!==root.hostname||
+    appRoot.port!==root.port||appRoot.username!=='ozzyl_app'||
+    appRoot.pathname!==root.pathname)
     throw Error('COMMERCE_QA_DISPOSABLE_PG18_LOCALHOST_ONLY');
+  if(reuse){
+    const proof=spawnSync('docker',['inspect','-f',
+      '{{index .Config.Labels "ozzyl.qa"}}','ozzyl-storefront-publish-fresh-qa'],
+      {encoding:'utf8',timeout:5000});
+    const exposed=spawnSync('docker',['port',
+      'ozzyl-storefront-publish-fresh-qa','5432/tcp'],{encoding:'utf8',timeout:5000});
+    if(proof.status!==0||proof.stdout.trim()!=='storefront-publication-disposable'||
+       exposed.status!==0||exposed.stdout.trim()!=='127.0.0.1:55998')
+      throw Error('COMMERCE_QA_FRESH_CLUSTER_IDENTITY_REQUIRED');
+  }
 
   const hex=randomBytes(8).toString('hex');
   const name='ozzyl_commerce_qa_'+hex;
   const login='cap_qa_'+hex;
   const password=randomBytes(18).toString('hex');
   const adminUrl=new URL(root);adminUrl.pathname='/postgres';
-  const ownerUrl=new URL(root);ownerUrl.pathname='/'+name;
-  const appUrl=new URL(appRoot);appUrl.pathname='/'+name;
+  const ownerUrl=new URL(root);if(!reuse)ownerUrl.pathname='/'+name;
+  const appUrl=new URL(appRoot);if(!reuse)appUrl.pathname='/'+name;
   const executorUrl=new URL(appUrl);executorUrl.username=login;executorUrl.password=password;
   const admin=new pg.Client({connectionString:adminUrl.toString()});
   let owner:pg.Client|undefined;
@@ -39,18 +55,31 @@ test('A00 commerce 101: restricted owner-only, RLS, immutable audit, CAS and los
     if(roleCreated)await admin.query('DROP ROLE "'+login+'"').catch(()=>undefined);
     await admin.end().catch(()=>undefined);
   });
-  await admin.query('CREATE DATABASE "'+name+'"');created=true;
+  if(!reuse){await admin.query('CREATE DATABASE "'+name+'"');created=true;}
   const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl.toString(),
     DATABASE_URL:appUrl.toString(),DATABASE_APP_PASSWORD:appUrl.password,
     CASH_REFUND_DATABASE_URL:'',AUTH_CONTROL_DATABASE_URL:'',
     AUTH_SESSION_DATABASE_URL:'',COMMERCE_CAPABILITY_DATABASE_URL:executorUrl.toString(),
     OZZYL_SHOWROOM_EMI_ENABLED:'false',OZZYL_ELECTRONICS_SERIAL_ENABLED:'0',
     OZZYL_POS_SMS_OUTBOX_ENABLED:'false',POS_SMS_LIVE_ENABLED:'false'};
-  const migrate=spawnSync(process.execPath,['--import','tsx','src/migrate.ts'],{
-    cwd:process.cwd(),env,encoding:'utf8',timeout:80_000,maxBuffer:4*1024*1024});
-  assert.equal(migrate.status,0,'Migration rejected: '+String(migrate.stderr).slice(-1500));
-  assert.match(migrate.stdout,/"MIGRATION_PASS"/);
-  assert.match(migrate.stdout,/"ledgerEntries":87/);
+  if(!reuse){
+    const migrate=spawnSync(process.execPath,['--import','tsx','src/migrate.ts'],{
+      cwd:process.cwd(),env,encoding:'utf8',timeout:80_000,maxBuffer:4*1024*1024});
+    assert.equal(migrate.status,0,'Migration rejected: '+String(migrate.stderr).slice(-1500));
+    assert.match(migrate.stdout,/"MIGRATION_PASS"/);
+    assert.match(migrate.stdout,new RegExp('"ledgerEntries":'+MIGRATION_FILES.length+'(?:,|})'));
+  }else{
+    // The existing fresh-cluster runner already applied and replayed the
+    // canonical manifest. Do not run it twice on a global role namespace.
+    const probe=new pg.Client({connectionString:ownerUrl.toString()});
+    await probe.connect();
+    try{
+      const installed=await probe.query<{total:number}>(
+        'SELECT count(*)::int AS total FROM schema_migrations');
+      assert.equal(installed.rows[0].total,MIGRATION_FILES.length);
+    }finally{await probe.end();}
+  }
+  assert.equal(MIGRATION_FILES.at(-1),'251_shop_business_focus.sql');
   owner=new pg.Client({connectionString:ownerUrl.toString()});await owner.connect();
   const expected=['commerce_shop_capabilities','commerce_capability_events','commerce_capability_commands'];
   const rls=await owner.query(`SELECT relname,relrowsecurity,relforcerowsecurity FROM pg_class
@@ -116,6 +145,28 @@ test('A00 commerce 101: restricted owner-only, RLS, immutable audit, CAS and los
   assert.equal(first.json().capabilities.length,5);
   assert.ok(first.json().capabilities.every((p:{enabled:boolean;version:number})=>
     !p.enabled&&p.version===0),'every module is default OFF');
+  // The server-synced business type is advisory and MUST NEVER switch on
+  // installment, serial, warranty, SMS or customer invoice authorization.
+  const focusUrl='/api/shops/'+shopA+'/onboarding/business-focus';
+  const beforeFocus=await request('GET',focusUrl,'ownerA');
+  assert.equal(beforeFocus.statusCode,200,beforeFocus.body);
+  assert.deepEqual(beforeFocus.json(),{focus:'GENERAL',version:0,advisoryOnly:true});
+  const pharmacyFocus=await request('PUT',focusUrl,'ownerA',{
+    focus:'PHARMACY',expectedVersion:0
+  });
+  assert.equal(pharmacyFocus.statusCode,200,pharmacyFocus.body);
+  assert.deepEqual(pharmacyFocus.json(),
+    {focus:'PHARMACY',version:1,changed:true,advisoryOnly:true});
+  const afterFocus=await request('GET',url,'ownerA');
+  assert.equal(afterFocus.statusCode,200,afterFocus.body);
+  assert.ok(afterFocus.json().capabilities.every((p:{enabled:boolean;version:number})=>
+    !p.enabled&&p.version===0),'business focus cannot auto activate a feature');
+  const otherFocus=await request('GET','/api/shops/'+shopB+'/onboarding/business-focus','ownerB');
+  assert.deepEqual(otherFocus.json(),{focus:'GENERAL',version:0,advisoryOnly:true});
+  assert.equal((await request('PUT',focusUrl,'cashier',{focus:'ONLINE',expectedVersion:1})).statusCode,403);
+  assert.equal((await request('PUT',focusUrl,'ownerB',{focus:'ONLINE',expectedVersion:1})).statusCode,403);
+  const noAuto=await owner.query('SELECT count(*)::int AS n FROM commerce_shop_capabilities');
+  assert.equal(noAuto.rows[0].n,0);
   assert.equal((await request('GET',url,'ownerB')).statusCode,403);
   assert.equal((await request('GET',url,'cashier')).statusCode,403);
   assert.equal((await request('PUT',url+'/INSTALLMENTS','cashier',

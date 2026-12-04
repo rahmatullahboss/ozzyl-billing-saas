@@ -153,6 +153,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - Live migration `251_shop_business_focus.sql` applied **236→237** by canonical migrator; exact source-ledger SHA parity 237/237, no pending/unknown/mismatched. New App healthy, PostgreSQL container unchanged, 401 anonymous Owner-only endpoint; existing 2/2 published public products still visible and disabled storefront 404. Compose other settings unchanged, only app+migrate image override.
 - [Actual verified release](POS-V11-04-SERVER-SYNC-LIVE-RELEASE-20261204-BN.md). Live authenticated Owner UI cross-device walkthrough not claimed; external/regulated capabilities remain excluded.
 
+## ৪.৬ V11-01 restricted feature activation acceptance — ২০২৬-১২-০৪
+- **VERIFIED_LOCAL**: reused five-item `commerce-capability-policy` registry, existing Owner Settings UI and audited restricted PostgreSQL shop authority. No new feature system. Business Type PHARMACY/ONLINE/ELECTRONICS does NOT activate license, SMS, installments, serials, customer invoice, VAT or payments automatically. All gates remain Owner + current shop/session + provider/flag + CAS + idempotency.
+- Existing capability PG test extended for current canonical 237 migrations and the verified disposable PostgreSQL 18 runner. Fresh apply/replay 237/237, integration 7/7 PASS (including different Owner vs Cashier, two tenants, revocation, concurrent CAS, audit and Business Type non-activation), mobile Settings 2/2 PASS, TypeScript PASS. No merchant production writes. [Exact acceptance and activation matrix](POS-V11-01-ACTIVATION-ACCEPTANCE-20261204-BN.md).
+- V11-01 canonical settings acceptance is locally verified; real Owner/merchant adoption, external payment/provider certification and broader vertical acceptance remain OPEN.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
