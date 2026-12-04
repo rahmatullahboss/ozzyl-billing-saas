@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {saleQuantityToBase,baseToSaleQuantity,dhakaWindow,classifyProduct,
+  reorderForScenario,REORDER_ASSUMPTIONS,
   type RawProductVelocity} from '../shared/product-intelligence-contract.js';
 const row=(changes:Partial<RawProductVelocity>={}):RawProductVelocity=>({
   id:'00000000-0000-4000-8000-000000000001',name:'নমুনা',sku:'A1',
@@ -93,6 +94,47 @@ test('90-day dead stock requires aged on-hand inventory and no physical exits',(
   assert.equal(classifyProduct(row({age_days:120,gross_quantity:'0'}),30).classification,'UNSOLD');
   assert.equal(classifyProduct(row({age_days:60,gross_quantity:'0'}),90).classification,'UNSOLD');
 });
+test('owner reorder planning matches the original server default and recalculates exact base units',()=>{
+  const item=classifyProduct(row(),30);
+  assert.deepEqual(reorderForScenario(item,REORDER_ASSUMPTIONS),item.reorder);
+  assert.deepEqual(reorderForScenario(item,{coverageDays:30,leadTimeDays:14,safetyDays:7}),{
+    targetBase:'34',suggestedBase:'26',targetQuantity:'34',suggestedQuantity:'26'
+  });
+  assert.deepEqual(reorderForScenario(item,{coverageDays:30,leadTimeDays:0,safetyDays:0}),{
+    targetBase:'20',suggestedBase:'12',targetQuantity:'20',suggestedQuantity:'12'
+  });
+});
+
+test('owner reorder scenario respects exact KG base quantity and reserved stock',()=>{
+  const item=classifyProduct(row({unit_code:'KG',gross_quantity:'0.250',
+    returned_quantity:'0.050',on_hand_base:'1000',reserved_base:'200',
+    available_base:'800'}),30);
+  const projected=reorderForScenario(item,{coverageDays:30,leadTimeDays:20,safetyDays:10});
+  assert.deepEqual(projected,{
+    targetBase:'400',suggestedBase:'0',targetQuantity:'0.4',suggestedQuantity:'0'
+  });
+});
+
+test('owner reorder scenario fails closed for tampered, new, uncertain or excessive inputs',()=>{
+  const valid=classifyProduct(row(),30);
+  for(const altered of [
+    {ageDays:10},{observedDays:1},{dataQuality:'UNIT_OR_RETURN_MISMATCH' as const},
+    {netSoldBase:null},{netSoldBase:'0'},{netSoldBase:'1000000000000'},
+    {netSoldBase:'5.25'},{availableBase:'-1'}, {availableBase:'invalid'}
+  ]){
+    assert.equal(reorderForScenario({...valid,...altered},REORDER_ASSUMPTIONS),null);
+  }
+  for(const scenario of [
+    {coverageDays:0,leadTimeDays:7,safetyDays:3},
+    {coverageDays:91,leadTimeDays:7,safetyDays:3},
+    {coverageDays:30,leadTimeDays:-1,safetyDays:3},
+    {coverageDays:30,leadTimeDays:91,safetyDays:3},
+    {coverageDays:30,leadTimeDays:7,safetyDays:31},
+    {coverageDays:30,leadTimeDays:1.5,safetyDays:3},
+    {coverageDays:30,leadTimeDays:Number.NaN,safetyDays:3}
+  ])assert.equal(reorderForScenario(valid,scenario),null);
+});
+
 test('no available stock and zero demand => ZERO_SALES, not UNSOLD',()=>{
   assert.equal(classifyProduct(row({on_hand_base:'0',reserved_base:'0',
     available_base:'0',gross_quantity:'0'}),30).classification,'ZERO_SALES');

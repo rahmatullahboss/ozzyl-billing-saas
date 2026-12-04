@@ -1,7 +1,8 @@
 import React,{useEffect,useState} from 'react';
 import {UNIT_LABEL,type UnitCode} from '../../shared/quantity-units.js';
-import {baseToSaleQuantity,type ProductIntelligenceResponse,
- type MovementFilter,type ProductVelocityRow,type VelocityWindow
+import {baseToSaleQuantity,reorderForScenario,REORDER_ASSUMPTIONS,
+  type ProductIntelligenceResponse,type MovementFilter,type ProductVelocityRow,
+  type VelocityWindow,type ReorderScenario
 } from '../../shared/product-intelligence-contract.js';
 import './ProductIntelligencePanel.css';
 import {useLanguage,getStoredLanguage,translate} from '../i18n.js';
@@ -17,8 +18,11 @@ function BaseQuantity({value,unit}:{value:string;unit:UnitCode}){
     {unit!=='PCS'&&<small className="pi-base">({value} {baseLabel(unit)})</small>}
   </span>;
 }
-function ProductCard({item,report}:{item:ProductVelocityRow;report:ProductIntelligenceResponse}){
+function ProductCard({item,scenario}:{
+  item:ProductVelocityRow;scenario:ReorderScenario
+}){
   const {t,number,language}=useLanguage();
+  const reorder=reorderForScenario(item,scenario);
   return <article className="pi-product">
     <header>
       <div><strong>{item.name}</strong><small>{item.sku||t('pi.skuNone')} · {UNIT_LABEL[item.unitCode]} · {t('pi.catalogDays')} {number(item.ageDays)} {t('pi.days')}</small></div>
@@ -38,10 +42,10 @@ function ProductCard({item,report}:{item:ProductVelocityRow;report:ProductIntell
     </details>
     <div className="pi-reorder">
       <strong>{t('pi.reorder')}</strong>
-      {item.reorder?<>
-        <p>{t('pi.suggested')}: <b>{item.reorder.suggestedQuantity} {UNIT_LABEL[item.unitCode]}</b>
-          <small> ({item.reorder.suggestedBase} {baseLabel(item.unitCode)})</small></p>
-        <small>{t('pi.target')} {item.reorder.targetQuantity} {UNIT_LABEL[item.unitCode]} · {t('pi.assumption')} ({report.assumptions.coverageDays}/{report.assumptions.leadTimeDays}/{report.assumptions.safetyDays})</small>
+      {reorder?<>
+        <p>{t('pi.suggested')}: <b>{reorder.suggestedQuantity} {UNIT_LABEL[item.unitCode]}</b>
+          <small> ({reorder.suggestedBase} {baseLabel(item.unitCode)})</small></p>
+        <small>{t('pi.target')} {reorder.targetQuantity} {UNIT_LABEL[item.unitCode]} · {t('pi.assumption')} ({scenario.coverageDays}/{scenario.leadTimeDays}/{scenario.safetyDays})</small>
       </>:<p className="pi-muted">{t('pi.noSuggested')}</p>}
     </div>
   </article>;
@@ -54,7 +58,11 @@ export function ProductIntelligencePanel({shopId}:{shopId:string}){
   const [searchText,setSearchText]=useState('');
   const [search,setSearch]=useState('');
   const [revision,setRevision]=useState(0);
+  const [leadDays,setLeadDays]=useState(REORDER_ASSUMPTIONS.leadTimeDays as number);
+  const [safetyDays,setSafetyDays]=useState(REORDER_ASSUMPTIONS.safetyDays as number);
   const [report,setReport]=useState<ProductIntelligenceResponse|null>(null);
+  const scenario:ReorderScenario={coverageDays:REORDER_ASSUMPTIONS.coverageDays,
+    leadTimeDays:leadDays,safetyDays};
   const [loading,setLoading]=useState(true);
   const [error,setError]=useState('');
   useEffect(()=>{
@@ -95,13 +103,28 @@ export function ProductIntelligencePanel({shopId}:{shopId:string}){
         <button type="submit">{t('pi.search')}</button>
       </form>
     </div>
+    <fieldset className="pi-plan-controls">
+      <legend>{t('pi.scenarioTitle')}</legend>
+      <p>{t('pi.scenarioHelp')}</p>
+      <div className="pi-plan-inputs">
+        <label>{t('pi.leadDays')} <input type="number" min={0} max={90} step={1}
+          value={leadDays} onChange={e=>setLeadDays(Number(e.target.value))}/></label>
+        <label>{t('pi.safetyDays')} <input type="number" min={0} max={30} step={1}
+          value={safetyDays} onChange={e=>setSafetyDays(Number(e.target.value))}/></label>
+        <button type="button" onClick={()=>{setLeadDays(REORDER_ASSUMPTIONS.leadTimeDays);
+          setSafetyDays(REORDER_ASSUMPTIONS.safetyDays);}}>{t('pi.resetScenario')}</button>
+      </div>
+      {(!Number.isInteger(leadDays)||leadDays<0||leadDays>90||
+        !Number.isInteger(safetyDays)||safetyDays<0||safetyDays>30)&&
+        <p role="alert">{t('pi.invalidScenario')}</p>}
+    </fieldset>
     <div role="status" aria-live="polite">{loading?t('pi.loading'):error}</div>
     {!loading&&!error&&report&&<>
       <p className="pi-caption">{report.from} – {report.to}, {t('pi.dhaka')} · {t('pi.serverTime')} {new Date(report.asOf).toLocaleString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</p>
       <p className="pi-muted">{t('pi.explainer')} {language==='bn'?'চাহিদা ও পুনরায় অর্ডার করার পরামর্শ প্রকৃত SALE/RETURN/REFUND/VOID স্টক মুভমেন্টের তারিখ অনুযায়ী; পুরোনো মুভমেন্ট প্রমাণ না থাকলে পরামর্শ বন্ধ।':'Demand and reorder suggestions use dated physical stock movements; missing historical movement evidence disables suggestions.'}</p>
       {report.products.length===0?<div className="pi-empty">{t('pi.empty')}</div>:
         <div className="pi-grid">{report.products.map(item=>
-          <ProductCard key={item.productId} item={item} report={report}/>)}</div>}
+          <ProductCard key={item.productId} item={item} scenario={scenario}/>)}</div>}
       <nav aria-label={t('pi.page')} className="pi-pages">
         <span>{t('pi.total')} {number(report.total)} · {t('pi.page')} {number(report.page)}/{number(Math.max(report.pages,1))}</span>
         <button type="button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>{t('pi.prev')}</button>

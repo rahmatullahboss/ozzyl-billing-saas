@@ -37,6 +37,18 @@ test('RI02 owner panel: Dhaka 30/60/90, reorder, pagination and 390px width',asy
   await expect(page.getByText('প্রথম পণ্য')).toBeVisible();
   await expect(page.getByText('সম্ভাব্য প্রয়োজন:')).toBeVisible();
   await expect(page.getByText('0.75 কেজি')).toBeVisible();
+  await expect(page.getByText('1.25 কেজি')).toBeVisible();
+  const beforeScenarioRequests=queries.length;
+  await page.getByLabel('আনুমানিক সরবরাহ সময় (দিন)').fill('14');
+  await page.getByLabel('সুরক্ষা সময় (দিন)').fill('7');
+  await expect(page.getByText('1.8 কেজি')).toBeVisible();
+  expect(queries.length).toBe(beforeScenarioRequests,
+    'Scenario must be local read-only arithmetic, not a server write');
+  await page.getByLabel('আনুমানিক সরবরাহ সময় (দিন)').fill('91');
+  await expect(page.getByRole('alert')).toContainText('সরবরাহ ০–৯০');
+  await expect(page.getByText('1.8 কেজি')).toHaveCount(0);
+  await page.getByRole('button',{name:'ডিফল্টে ফিরুন'}).click();
+  await expect(page.getByText('1.25 কেজি')).toBeVisible();
   await page.getByLabel('বিক্রির সময়').selectOption('60');
   await expect.poll(()=>queries.some(q=>new URLSearchParams(q).get('windowDays')==='60')).toBe(true);
   await page.getByLabel('বিক্রির সময়').selectOption('90');

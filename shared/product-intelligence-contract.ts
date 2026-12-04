@@ -53,6 +53,39 @@ function ratioDecimal(numerator:bigint,denominator:bigint,places:number):string{
   const rounded=(numerator*factor*2n+denominator)/(denominator*2n);
   return (rounded/factor).toString()+'.'+(rounded%factor).toString().padStart(places,'0');
 }
+/** Advisory demand scenario. No supplier lead time, future sales or PO is asserted verified. */
+export type ReorderScenario={coverageDays:number;leadTimeDays:number;safetyDays:number};
+export function reorderForScenario(
+  row:Pick<ProductVelocityRow,'unitCode'|'ageDays'|'observedDays'|
+    'netSoldBase'|'availableBase'|'dataQuality'>,
+  scenario:ReorderScenario
+):ProductVelocityRow['reorder']{
+  // Fail closed on invalid operator inputs rather than giving an invented PO.
+  if(!Number.isSafeInteger(scenario.coverageDays)||scenario.coverageDays<1||
+     scenario.coverageDays>90||
+     !Number.isSafeInteger(scenario.leadTimeDays)||scenario.leadTimeDays<0||
+     scenario.leadTimeDays>90||
+     !Number.isSafeInteger(scenario.safetyDays)||scenario.safetyDays<0||
+     scenario.safetyDays>30||
+     !Number.isSafeInteger(row.ageDays)||row.ageDays<30||
+     !Number.isSafeInteger(row.observedDays)||row.observedDays<30||
+     row.dataQuality!=='VERIFIED'||row.netSoldBase===null)return null;
+  try{
+    const netBase=nonNegativeInteger(row.netSoldBase);
+    const available=nonNegativeInteger(row.availableBase);
+    if(netBase===0n||netBase>BASE_MAX*BigInt(row.observedDays))return null;
+    const days=scenario.coverageDays+scenario.leadTimeDays+scenario.safetyDays;
+    const target=(netBase*BigInt(days)+BigInt(row.observedDays)-1n)/
+      BigInt(row.observedDays);
+    if(target>BASE_MAX)return null;
+    const suggested=target>available?target-available:0n;
+    return {
+      targetBase:target.toString(),suggestedBase:suggested.toString(),
+      targetQuantity:baseToSaleQuantity(target,row.unitCode),
+      suggestedQuantity:baseToSaleQuantity(suggested,row.unitCode)
+    };
+  }catch{return null;}
+}
 export function dhakaWindow(asOf:Date,windowDays:VelocityWindow){
   if(!Number.isFinite(asOf.getTime()))throw Error('INVALID_AS_OF');
   const localDay=new Date(asOf.getTime()+6*3600_000).toISOString().slice(0,10);
@@ -93,19 +126,15 @@ export function classifyProduct(raw:RawProductVelocity,windowDays:VelocityWindow
     quantity===0n?(available>0n?(ageDays>=90&&windowDays===90?'DEAD_STOCK':'UNSOLD'):'ZERO_SALES'):
     quantity>=BigInt(observedDays)*1000n?'FAST':
     quantity*30n<=BigInt(observedDays)*2000n?'SLOW':'NORMAL';
-  const canPreview=valid && ageDays>=30 && observedDays>=30 &&
-    netBase>0n && netBase<=BASE_MAX*BigInt(observedDays);
   const cover=valid&&netBase>0n?
     ratioDecimal(available*BigInt(observedDays),netBase,2):null;
-  const totalDays=REORDER_ASSUMPTIONS.coverageDays+
-    REORDER_ASSUMPTIONS.leadTimeDays+REORDER_ASSUMPTIONS.safetyDays;
-  const target=canPreview?
-    (netBase*BigInt(totalDays)+BigInt(observedDays)-1n)/BigInt(observedDays):null;
-  const reorder=target!==null&&target<=BASE_MAX?{
-    targetBase:target.toString(),suggestedBase:(target>available?target-available:0n).toString(),
-    targetQuantity:baseToSaleQuantity(target,raw.unit_code),
-    suggestedQuantity:baseToSaleQuantity(target>available?target-available:0n,raw.unit_code)
-  }:null;
+  // Reuse this exact base-unit formula for server defaults and Owner's
+  // adjustable read-only scenario; never introduce a second financial writer.
+  const reorder=reorderForScenario({
+    unitCode:raw.unit_code,ageDays,observedDays,
+    netSoldBase:valid?netBase.toString():null,availableBase:available.toString(),
+    dataQuality:valid?'VERIFIED':'UNIT_OR_RETURN_MISMATCH'
+  },REORDER_ASSUMPTIONS);
   return {
     productId:raw.id,name:raw.name,sku:raw.sku??'',unitCode:raw.unit_code,
     createdAt:new Date(raw.created_at).toISOString(),ageDays,observedDays,
