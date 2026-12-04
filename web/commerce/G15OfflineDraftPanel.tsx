@@ -159,12 +159,12 @@ export function G15OfflineDraftPanel(props:{
       <label><input type="checkbox" checked={confirmed} onChange={e=>setConfirmed(e.target.checked)}/>
         {bn?'আমি এই খসড়া যাচাই করেছি; শুধু Hold হিসেবে সেভ করব':
           'I reviewed this cart; save as server Hold only'}</label>
-      {review.issues.includes('PRICE_CHANGED')&&<label>
+      {review.issues.some(issue=>issue==='PRICE_CHANGED'||issue==='PRICE_RECHECK_REQUIRED')&&<label>
         <input type="checkbox" checked={acceptedPrice} onChange={e=>setAcceptedPrice(e.target.checked)}/>
-        {bn?'পরিবর্তিত মূল্য দেখেছি; নতুন মূল্য গ্রহণ করছি':
-          'I reviewed and accept the updated list price'}</label>}
+        {bn?'সার্ভার থেকে সদ্য পাওয়া মূল্য দেখেছি এবং এই Hold-এর জন্য গ্রহণ করছি; লোকালে আগের মূল্য সংরক্ষিত নেই।':
+          'I reviewed and accept the fresh server price for this Hold; prior prices are not stored offline.'}</label>}
       <button type="button" disabled={!online||loading||!confirmed||review.blocking||
-        (review.issues.includes('PRICE_CHANGED')&&!acceptedPrice)}
+        (review.issues.some(issue=>issue==='PRICE_CHANGED'||issue==='PRICE_RECHECK_REQUIRED')&&!acceptedPrice)}
         onClick={()=>void call(async()=>{
           await coordinator.confirmServerDraft(review.operationId,review.reviewToken,{
             operatorConfirmed:true,priceChangeAcknowledged:acceptedPrice});

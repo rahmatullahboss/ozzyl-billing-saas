@@ -126,6 +126,50 @@ test('catalog snapshots show staleness and reject injected cross-shop product',a
   assert.equal((await repo.catalog(identity)).stale,true);
 });
 
+test('G15 persistent catalog omits list prices and still retains nonfinancial item hints',async()=>{
+  const storage=new G15MemoryStore(),repo=new G15LocalRepository(storage);
+  const cached=await repo.cacheCatalog(identity,[initialProduct]);
+  assert.equal(Object.hasOwn(cached.products[0],'unitPriceMinor'),false);
+  const key='scope/'+shop+'/'+actor+'/catalog';
+  const stored=await storage.get(key);
+  assert.equal(JSON.stringify(stored).includes('12500'),false);
+  assert.equal(JSON.stringify(stored).includes('Rice'),true);
+  assert.equal(Object.hasOwn((await repo.catalog(identity)).catalog!.products[0],'unitPriceMinor'),false);
+});
+
+test('G15 legacy catalog price is scrubbed atomically during first authenticated read',async()=>{
+  const storage=new G15MemoryStore(),repo=new G15LocalRepository(storage);
+  const key='scope/'+shop+'/'+actor+'/catalog';
+  const legacy={version:1,shopId:shop,fetchedAt:new Date().toISOString(),
+    products:[initialProduct],revision:1};
+  assert.equal(await storage.compareAndSet(key,null,legacy),true);
+  assert.equal(JSON.stringify(await storage.get(key)).includes('12500'),true);
+  const result=await repo.catalog(identity);
+  assert.equal(result.catalog?.products[0].name,'Rice');
+  const scrubbed=await storage.get(key) as {revision:number;products:object[]};
+  assert.equal(scrubbed.revision,2);
+  assert.equal(Object.hasOwn(scrubbed.products[0],'unitPriceMinor'),false);
+  assert.equal(JSON.stringify(scrubbed).includes('12500'),false);
+  assert.equal((await repo.catalog(identity)).catalog?.products[0].name,'Rice');
+});
+
+test('G15 cached price is intentionally unavailable: fresh server quote requires opt-in even when unchanged',async()=>{
+  const x=setup();
+  await x.repo.cacheCatalog(identity,[initialProduct]);
+  const draft=await x.bridge.createOffline([seedLine]);
+  const review=await x.bridge.prepareReview(draft.operationId);
+  assert.ok(review.issues.includes('PRICE_RECHECK_REQUIRED'));
+  assert.equal(review.editor.rows[0].price,'125.00');
+  const denied=await x.bridge.confirmServerDraft(draft.operationId,review.reviewToken,
+    {operatorConfirmed:true,priceChangeAcknowledged:false});
+  assert.equal(denied.status,'REVIEW_REQUIRED');
+  assert.equal(x.createCount,0);
+  const fresh=await x.bridge.prepareReview(draft.operationId);
+  const permitted=await x.bridge.confirmServerDraft(draft.operationId,fresh.reviewToken,confirm);
+  assert.equal(permitted.status,'CONFIRMED_SERVER_DRAFT');
+  assert.equal(x.createCount,1);
+});
+
 test('local revision CAS rejects stale edits and preserves original draft',async()=>{
   const x=setup(),draft=await x.bridge.createOffline([seedLine]);
   const edited=await x.bridge.edit(draft.operationId,1,[{...seedLine,quantity:'3'}]);
@@ -162,7 +206,7 @@ test('price change is explicitly reviewed, never silently rewritten into a sale'
   x.setPrice(13000);
   const draft=await x.bridge.createOffline([seedLine]);
   const review=await x.bridge.prepareReview(draft.operationId);
-  assert.equal(review.issues.includes('PRICE_CHANGED'),true);
+  assert.equal(review.issues.includes('PRICE_RECHECK_REQUIRED'),true);
   const denied=await x.bridge.confirmServerDraft(draft.operationId,review.reviewToken,
     {operatorConfirmed:true,priceChangeAcknowledged:false});
   assert.equal(denied.status,'REVIEW_REQUIRED');

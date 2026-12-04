@@ -18,7 +18,7 @@ export type G15Authority={
   loadProducts:(shopId:string,productIds:string[])=>Promise<G15Product[]>;
 };
 export type G15Issue='SESSION_RECHECK'|'PRODUCT_MISSING'|'PRODUCT_INACTIVE'|
-  'UNIT_CHANGED'|'PRICE_CHANGED'|'STOCK_SHORTAGE'|'QUANTITY_INVALID'|
+  'UNIT_CHANGED'|'PRICE_CHANGED'|'PRICE_RECHECK_REQUIRED'|'STOCK_SHORTAGE'|'QUANTITY_INVALID'|
   'CATALOG_CHANGED'|'EDITOR_INVALID'|'MUS_UNIT_UNSUPPORTED'|'CUSTOMER_REENTRY'|'PRICE_REVIEW'|'SERVER_QUOTE_REQUIRED';
 export type G15Review={
   operationId:string;localRevision:number;reviewToken:string;
@@ -63,7 +63,7 @@ function buildEditor(lines:readonly G15Line[],products:G15Product[]):HeldCartEdi
     discountMode:'NONE',discountValue:'',method:'CASH'});
 }
 function reviewIssues(lines:readonly G15Line[],fresh:G15Product[],
-  cached:G15Product[]):G15Issue[]{
+  cached:readonly {id:string;unitCode:G15Product['unitCode'];active:boolean}[]):G15Issue[]{
   const issues=new Set<G15Issue>(['CUSTOMER_REENTRY','PRICE_REVIEW','SERVER_QUOTE_REQUIRED']);
   const current=new Map(fresh.map(p=>[p.id,p]));
   const old=new Map(cached.map(p=>[p.id,p]));
@@ -74,9 +74,13 @@ function reviewIssues(lines:readonly G15Line[],fresh:G15Product[],
     const product=current.get(line.productId);
     if(!product){issues.add('PRODUCT_MISSING');continue;}
     if(!product.active){issues.add('PRODUCT_INACTIVE');continue;}
-    if(product.unitCode!==line.unitCode){issues.add('UNIT_CHANGED');continue;}
-    if(old.get(product.id)?.unitPriceMinor!==product.unitPriceMinor)
-      issues.add('PRICE_CHANGED');
+    if(product.unitCode!==line.unitCode||
+       (old.has(product.id)&&old.get(product.id)?.unitCode!==product.unitCode)){
+      issues.add('UNIT_CHANGED');continue;
+    }
+    // There is intentionally no persisted price baseline. The operator must
+    // affirm the fresh server quote even when the product identity is stable.
+    issues.add('PRICE_RECHECK_REQUIRED');
     try{
       const base=quantityToBaseUnits(line.quantity,product.unitCode);
       if(base<=0)throw Error('INVALID_QUANTITY');
@@ -199,7 +203,8 @@ export class G15DraftSyncCoordinator{
         return {status:'REVIEW_REQUIRED',draft:next};
       }
       if(review.issues.some(issue=>hardIssues.has(issue))||
-         (review.issues.includes('PRICE_CHANGED')&&!options.priceChangeAcknowledged)){
+         (review.issues.some(issue=>issue==='PRICE_CHANGED'||issue==='PRICE_RECHECK_REQUIRED')&&
+          !options.priceChangeAcknowledged)){
         const next=await this.local.change(identity,existing,{state:'REVIEW_REQUIRED'});
         return {status:'REVIEW_REQUIRED',draft:next};
       }

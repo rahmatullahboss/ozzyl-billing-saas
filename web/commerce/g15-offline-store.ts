@@ -23,6 +23,10 @@ const productSchema=z.strictObject({
   unitCode:unit,unitPriceMinor:z.number().int().safe().nonnegative(),
   trackStock:z.boolean(),availableBaseUnits:z.number().int().safe()
 });
+// Catalog price is a merchant financial quote, not a safe offline hint.
+// Fresh server product responses retain prices only in volatile memory.
+const safeCatalogProductSchema=productSchema.omit({unitPriceMinor:true});
+const legacyCatalogProductSchema=productSchema;
 const stateSchema=z.enum(['UNSYNCED','REVIEW_REQUIRED','SYNC_OUTCOME_UNKNOWN',
   'FAILED','CONFIRMED_SERVER_DRAFT','TERMINALLY_RETIRED']);
 const draftSchema=z.strictObject({
@@ -35,7 +39,12 @@ const draftSchema=z.strictObject({
 });
 const catalogSchema=z.strictObject({
   version:z.literal(1),shopId:uuid,fetchedAt:z.string().datetime({offset:true}),
-  products:z.array(productSchema).max(200)
+  products:z.array(safeCatalogProductSchema).max(200)
+});
+// Legacy v1 IndexedDB stored list price; on next authenticated read, scrub
+// it via the same revision CAS rather than leaving historical pricing at rest.
+const legacyCatalogSchema=catalogSchema.extend({
+  products:z.array(legacyCatalogProductSchema).max(200)
 });
 export const parseG15Lines=(raw:unknown):G15Line[]=>z.array(lineSchema).min(1).max(50).parse(raw);
 export const parseG15Products=(raw:unknown):G15Product[]=>z.array(productSchema).max(200).parse(raw);
@@ -233,8 +242,10 @@ export class G15LocalRepository{
     if(!discarded)throw Error('G15_REVISION_CONFLICT');
   }
   async cacheCatalog(identity:G15Identity,raw:unknown):Promise<G15Catalog>{
-    const products=z.array(productSchema).max(200).parse(raw);
-    if(products.some(p=>p.shopId!==identity.shopId))throw Error('G15_CROSS_SHOP_CACHE');
+    const live=z.array(productSchema).max(200).parse(raw);
+    if(live.some(p=>p.shopId!==identity.shopId))throw Error('G15_CROSS_SHOP_CACHE');
+    const products=live.map(({unitPriceMinor: _quotedPrice,...safe})=>safe);
+    // No price, even of publicly listed stock, is persisted in IndexedDB.
     const next:G15Catalog={version:1,shopId:identity.shopId,
       fetchedAt:new Date(this.now()).toISOString(),products};
     // Catalog has no revision; create independent timestamp-keyed CAS with a fixed revision marker.
@@ -251,7 +262,19 @@ export class G15LocalRepository{
     const stored=z.object({revision:z.number().int().positive()}).passthrough().parse(raw);
     const {revision: _revision,...body}=stored;
     void _revision;
-    const result=catalogSchema.parse(body);
+    const current=catalogSchema.safeParse(body);
+    let result:G15Catalog;
+    if(current.success)result=current.data;
+    else{
+      const legacy=legacyCatalogSchema.parse(body);
+      if(legacy.shopId!==identity.shopId)throw Error('G15_SCOPE_MISMATCH');
+      result={...legacy,products:legacy.products.map(({unitPriceMinor: _price,...safe})=>safe)};
+      // Do not return the legacy price-bearing copy until the persisted
+      // representation has been scrubbed. A competing tab wins CAS.
+      if(!await this.storage.compareAndSet(catalogKey(identity),stored.revision,
+        {...result,revision:stored.revision+1}))
+        throw Error('G15_CACHE_CONFLICT');
+    }
     if(result.shopId!==identity.shopId)throw Error('G15_SCOPE_MISMATCH');
     return {catalog:result,stale:this.now()-Date.parse(result.fetchedAt)>G15_CATALOG_FRESH_MS};
   }
