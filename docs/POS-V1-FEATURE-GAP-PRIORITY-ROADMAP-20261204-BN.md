@@ -226,6 +226,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - **WEB LIVE VERIFIED:** source `6290e06` deployed as healthy `ozzyl-billing:v11-11-opening-6290e06-20261204`, guarded 20-overlay app-image-only `V11_OPENING_EVIDENCE_IMAGE_RELEASE_PASS` and no-op repeat `V11_OPENING_EVIDENCE_IMAGE_ALREADY_LIVE_PASS`; PG container unchanged, migration ledger 239/239, Storefront 2/2, anonymous Owner denied 401. [Live release and rollback evidence](POS-V11-11-OPENING-BALANCE-EVIDENCE-20261204-BN.md).
 - **OPEN:** signed opening documents and authorized exact double-entry/canonical source posting, physical/provider statements and real account-period close.
 
+## ৪.১৯ V11-12 Opening Balance Draft Preflight — ২০২৬-১২-০৪
+- Existing Owner Chart of Accounts with ephemeral, nonposting source-to-account mapping; exact poisha totals and explicit unresolved source references, no persistence or approval.
+- **VERIFIED_LOCAL:** 16/16 focused tests, 3/3 Chromium chart/draft tests (390px), TypeScript and Vite build PASS. [Implementation and QA](POS-V11-12-OPENING-DRAFT-PREFLIGHT-20261204-BN.md).
+- **OPEN:** persistent tenant-scoped draft, authentic evidence reconciliation, balanced opening journal, fiscal lock and GL reports.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

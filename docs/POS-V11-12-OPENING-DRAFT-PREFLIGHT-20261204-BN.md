@@ -26,14 +26,15 @@ migration, ledger, opening import, or posting authorization.
 ## Local QA on pcare
 - `node --import tsx --test tests/gl-opening-draft.test.ts tests/gl-opening-evidence.test.ts`:
   16/16 PASS (9 new tests, 7 existing evidence tests).
-- `npm run typecheck`: PASS.
+- `npm run typecheck`: PASS. `npx vite build`: PASS.
 - `npx playwright test --config browser-tests/gl-chart.config.ts`: 3/3 PASS,
   390px, zero financial writes in draft, precise mismatch, shop isolation,
   existing chart create/edit and conflict denial.
 - First attempted dependency path in archived checkout was unavailable; clean
   task checkout `npm ci --offline --ignore-scripts --no-audit --no-fund` PASS.
+- Capacitor sync and portable-settings verification PASS; package preflight `PACKAGE_CONFIG_PASS`.
+  Android debug QA versionCode 22, versionName `1.2.19-opening-draft-qa.20261204`, offline `:app:assembleDebug` BUILD SUCCESSFUL; SHA256 `c37a875f718e028178871cb0f05a2ca36c1b458d25f7a16fe07e04c629bc58a1`. Not an on-device, production-signed or Play release.
 - No new migration, database mutation or production evidence in this checkpoint.
-  No Android release claim. Native package will need versioned build for publication.
 - Local worktree exception: exact source and isolated runnable QA; the existing
   local primary checkout is archived Hono branch and shared worktrees are in use.
 - Next: persistent tenant-authorized draft and independent evidence reconciliation,
