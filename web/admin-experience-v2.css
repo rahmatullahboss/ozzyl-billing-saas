@@ -112,6 +112,31 @@
   .app.oz-admin-v2 .ri06-margin-scroll thead th:nth-child(n+2):nth-child(-n+5) {text-align:end}
   .app.oz-admin-v2 .page > .filters {padding:16px;border:1px solid var(--admin-border);border-radius:var(--admin-radius);background:var(--admin-surface);margin-bottom:12px;align-items:end}
   .app.oz-admin-v2 .page > .insight-shortcuts {gap:8px;margin-bottom:20px;flex-wrap:wrap}
+  .app.oz-admin-v2 .saas-kpi-grid {grid-template-columns:repeat(auto-fit,minmax(min(100%,155px),1fr));gap:12px}
+  .app.oz-admin-v2 .saas-dashboard .saas-recent {margin-block:20px}
+  .app.oz-admin-v2 .saas-recent .table-scroll {overflow-x:auto}
+  .app.oz-admin-v2 .saas-recent :is(th,td) {padding:12px 14px}
+  .app.oz-admin-v2 .dashboard-actions > div {min-width:0}
+  .app.oz-admin-v2 .dashboard-actions button {min-height:40px}
+  .app.oz-admin-v2 .retail-insights {padding:clamp(14px,2vw,24px);border-radius:var(--admin-radius)}
+  .app.oz-admin-v2 .retail-insights-heading {flex-wrap:wrap}
+  .app.oz-admin-v2 .retail-insights-panel {padding:clamp(14px,2vw,20px)}
+  .app.oz-admin-v2 .admin-report-summary {margin-block:16px;grid-template-columns:repeat(auto-fit,minmax(min(100%,170px),1fr))}
+  .app.oz-admin-v2 .admin-report-bills {min-width:0;margin-block:24px}
+  .app.oz-admin-v2 .admin-report-charts {margin-block:24px;min-width:0;border:1px solid var(--admin-border);border-radius:var(--admin-radius);padding:16px}
+  .app.oz-admin-v2 .admin-report-charts > summary {font-size:1.05rem;font-weight:650;cursor:pointer;line-height:1.5;padding:4px}
+  .app.oz-admin-v2 .admin-report-charts[open] > summary {margin-bottom:16px}
+  .app.oz-admin-v2 .admin-settings-index {display:flex;flex-wrap:wrap;gap:8px;padding:12px;margin-bottom:20px;border:1px solid var(--admin-border);border-radius:var(--admin-radius);background:var(--admin-surface)}
+  .app.oz-admin-v2 .admin-settings-index a {display:inline-flex;align-items:center;min-height:40px;padding:8px 12px;border-radius:8px;background:var(--admin-subtle);color:var(--admin-ink);text-decoration:none;font-size:14px}
+  .app.oz-admin-v2 .admin-settings-index a:hover {text-decoration:underline}
+  .app.oz-admin-v2 .account-settings-section[id] {scroll-margin-top:112px}
+  @media(max-width:680px) {
+    .app.oz-admin-v2 .saas-kpi-grid {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .app.oz-admin-v2 .dashboard-actions > div {flex-basis:100%}
+    .app.oz-admin-v2 .dashboard-actions button {flex:1 1 120px}
+    .app.oz-admin-v2 .admin-report-summary {grid-template-columns:repeat(2,minmax(0,1fr))}
+    .app.oz-admin-v2 .admin-report-charts {padding:12px}
+  }
   .app.oz-admin-v2 .page :where(.tracked-page,.warranty-workspace,.instant-print-workspace,.catalog-workspace,.platform-workspace,.od-root) {min-width:0;line-height:1.55}
   .app.oz-admin-v2 .page :where(.tracked-kpis,.tracked-extra-kpis,.tracked-layout,.warranty-cards,.instant-print-grid,.catalog-main-grid,.platform-metric-grid,.od-metrics) {gap:16px}
   .app.oz-admin-v2 .page :is(.tracked-kpi,.warranty-card,.instant-print-section,.instant-print-preview,.catalog-overview-card,.platform-metric,.od-section) {padding:clamp(16px,2vw,24px);border-radius:var(--admin-radius);min-width:0}

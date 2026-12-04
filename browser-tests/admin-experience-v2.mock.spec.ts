@@ -1,5 +1,53 @@
 import {test,expect} from '@playwright/test';
 
+test('dashboard prioritizes recent bills, reports prioritize totals, settings index navigates without overflow',async({page})=>{
+  test.setTimeout(90000);
+  const bill={id:'fixture-bill',number:'1001',issuedAt:'2026-12-04T01:00:00Z',totalMinor:12000,status:'POSTED'};
+  await page.route('**/api/**',async route=>{
+    const path=new URL(route.request().url()).pathname;
+    const fulfill=(json:unknown)=>route.fulfill({json});
+    if(route.request().method()!=='GET')return route.fulfill({status:405,json:{message:'Read-only UI fixture'}});
+    if(path==='/api/me')return fulfill(session);
+    if(path.endsWith('/walk-in-policy'))return fulfill({enabled:false});
+    if(path.endsWith('/reports'))return fulfill({from:'2026-11-28',to:'2026-12-04',count:1,totalMinor:12000,voidCount:0,refundCount:0,grossIssuedMinor:12000,collectedMinor:10000,outstandingMinor:2000,byDay:[{date:'2026-12-04',count:1,totalMinor:12000}],byCashier:[{name:'Fixture Owner',count:1,totalMinor:12000}],byPayment:[{method:'CASH',totalMinor:10000}],bills:[bill]});
+    if(path.endsWith('/onboarding'))return fulfill({profileReady:true,productsReady:true,firstInvoiceReady:true,cashierReady:true});
+    if(path.endsWith('/retail/categories'))return fulfill({categories:[]});
+    if(path.endsWith('/commerce/capabilities'))return fulfill({schemaReady:true,capabilities:[]});
+    if(path.endsWith('/commerce/capabilities/history'))return fulfill({events:[]});
+    return route.fulfill({status:404,json:{message:'No synthetic data for this endpoint'}});
+  });
+  const errors:string[]=[];
+  page.on('pageerror',e=>errors.push(e.message));
+  for(const language of ['bn','en']){
+    for(const mode of ['light','dark']){
+      await page.setViewportSize({width:language==='bn'?390:1366,height:840});
+      await page.goto('/app/dashboard');
+      await page.evaluate(({language,mode})=>{localStorage.setItem('ozzyl.billing.ui.language',language);localStorage.setItem('ozzyl.pos.theme.v1',mode);},{language,mode});
+      await page.reload();
+      await expect(page.locator('.saas-recent')).toContainText('#1001');
+      expect(await page.locator('.saas-recent').evaluate(el=>el.compareDocumentPosition(document.querySelector('.insight-dashboard')!)&Node.DOCUMENT_POSITION_FOLLOWING)).toBeTruthy();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({path:'test-results/admin-v2-dashboard-'+language+'-'+mode+'.png',animations:'disabled'});
+      await page.goto('/app/reports');
+      await expect(page.locator('.admin-report-summary')).toBeVisible();
+      await expect(page.locator('.admin-report-bills')).toContainText('#1001');
+      const charts=page.locator('.admin-report-charts');
+      await expect(charts.locator('.insight-dashboard')).toBeVisible();
+      await charts.locator('summary').click();
+      await expect(charts.locator('.insight-dashboard')).toBeHidden();
+      await expect(page.locator('.admin-report-bills')).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      await page.goto('/app/settings');
+      const index=page.locator('.admin-settings-index');
+      await expect(index).toBeVisible();
+      await index.locator('a[href="#settings-login"]').click();
+      await expect(page.locator('#settings-login')).toBeInViewport();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 test('online store uses focused sections, preserves settings draft and keeps controls within viewport',async({page})=>{
   await page.route('**/api/**',async route=>{
     const path=new URL(route.request().url()).pathname;

@@ -1562,8 +1562,7 @@ function App(){
           <div className="filters"><label>{t('app.from')}<input type="date" value={from} onChange={e=>setFrom(e.target.value)}/></label><label>{t('app.to')}<input type="date" value={to} onChange={e=>setTo(e.target.value)}/></label><button className="primary" disabled={reportLoading} onClick={()=>void refreshReport()}>{t('app.viewReports')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"export",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/export.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportBills')}</button><button className="secondary" onClick={()=>{if(nativeReportExportAvailable())void shareNativeReportCsv(shop.id,"events",report?.from??from,report?.to??to).catch(e=>setError((e as Error).message));else window.location.href="/api/shops/"+shop.id+"/reports/events.csv?from="+encodeURIComponent(report?.from??from)+"&to="+encodeURIComponent(report?.to??to);}}>{t('app.exportEvents')}</button></div>
           <div className="insight-shortcuts" aria-label={t('app.viewReports')}><button onClick={()=>quickReport(1)}>{t('app.today')}</button><button onClick={()=>quickReport(7)}>{t('app.last7')}</button><button onClick={()=>quickReport(30)}>{t('app.last30')}</button></div>
           {reportLoading&&<p className="insight-loading" role="status">{t('app.chartLoading')}</p>}
-          <React.Suspense fallback={<p role="status">{t('app.loadingReports')}</p>}><ReportInsights report={report} loading={reportLoading}/></React.Suspense>
-          {report&&<div className="metrics" aria-label={t('app.reportSummary')}>
+          {report&&<div className="metrics admin-report-summary" aria-label={t('app.reportSummary')}>
             <Stat title={t('app.gross')} value={formatBDT(report.grossIssuedMinor??0)}/>
             <Stat title={t('app.collected')} value={formatBDT(report.collectedMinor??0)}/>
             <Stat title={t('app.refundRecorded')} value={formatBDT(report.refundRecordedMinor??0)}/>
@@ -1572,7 +1571,10 @@ function App(){
             <Stat title={t('app.refundCount')} value={String(report.refundRecordedCount??0)}/>
           </div>}
           {report&&<p className="tool-muted" role="status">নির্বাচিত সময়ের বিক্রি {formatBDT(report.totalMinor)} (বিল তৈরির তারিখে); টাকা আদায় {formatBDT(report.collectedMinor??0)} (আদায়ের তারিখে); রিফান্ডের রেকর্ড {formatBDT(report.refundRecordedMinor??0)} (রেকর্ড করার তারিখে)। {report.byRefundMethod?.map(p=>(p.method==='CASH'?'নগদ':p.method==='MANUAL_BANK'?'ব্যাংক':'মোবাইল')+' '+formatBDT(p.totalMinor)).join(' · ')}। রিফান্ড রেকর্ড করা মানেই ব্যাংক/মোবাইলে স্বয়ংক্রিয়ভাবে টাকা ফেরত নয়।</p>}
-          <h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}
+          <section className="admin-report-bills" aria-label={t('app.bills')}><h2 className="sectiontitle">{t('app.bills')}</h2><BillTable bills={report?.bills||[]} open={openBill}/>{report?.truncated&&<p>{t('app.first500')}</p>}</section>
+          <details className="admin-report-charts" open><summary>{language==='bn'?'বিক্রয় ও আদায়ের বিশ্লেষণ':'Sales & collection analysis'}</summary>
+            <React.Suspense fallback={<p role="status">{t('app.loadingReports')}</p>}><ReportInsights report={report} loading={reportLoading}/></React.Suspense>
+          </details>
         </>}
         {view==='shifts'&&<React.Suspense fallback={<p role="status">{t('app.cashShiftLoading')}</p>}><CashShifts key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} owner={!!owner}/></React.Suspense>}
         {view==='branches'&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><G16BranchWorkspace key={shop.id} shopId={shop.id} owner={!!owner} products={products} staff={staff}/></React.Suspense>}

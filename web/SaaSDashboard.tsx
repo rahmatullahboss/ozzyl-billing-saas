@@ -39,14 +39,14 @@ export function OwnerDashboard({shopId,shopName,subscription,report,loading,open
       <button onClick={openBilling}><Plus size={17}/>{t('nav.billing')}</button><button onClick={openReports}><BarChart3 size={17}/>{t('dashboard.fullReport')}</button><button onClick={openExpenses}><Wallet size={17}/>{t('dashboard.viewExpenses')}</button><button onClick={openSettings}><Settings2 size={17}/>{t('dashboard.billDesign')}</button>
     </div>
     {loading&&<p className="insight-loading" role="status">{t('dashboard.updating')}</p>}
-    {report&&<ReportInsights report={report} loading={loading}/>}
-    <RetailInsights shopId={shopId}/>
     <section className="panel saas-recent">
       <div className="saas-recent-heading"><div><h2>{t('dashboard.recent')}</h2><p>{t('dashboard.previewHelp')}</p></div><button onClick={openReports}>{t('dashboard.allReports')} <ArrowRight size={15}/></button></div>
       <div className="table-scroll"><table><thead><tr><th>{t('receipt.invoice')}</th><th>{t('app.date')}</th><th>{t('bill.total')}</th><th>{t('app.status')}</th><th></th></tr></thead>
         <tbody>{(report?.bills||[]).slice(0,5).map(b=><tr key={b.id}><td><b>#{b.number}</b></td><td>{new Date(b.issuedAt).toLocaleDateString(language==='bn'?'bn-BD':'en-BD',{timeZone:'Asia/Dhaka'})}</td><td>{formatBDT(b.totalMinor)}</td><td><span className={'status '+(b.status==='POSTED'?'posted':b.status==='REFUNDED'?'refunded':'voided')}>{t(b.status==='POSTED'?'app.billPosted':b.status==='REFUNDED'?'app.billRefund':'app.billVoid')}</span></td><td><button className="text-btn" onClick={()=>openBill(b.id)}>{t('dashboard.preview')} <ArrowRight size={14}/></button></td></tr>)}
           {!report?.bills?.length&&<tr><td colSpan={5} className="nothing">{t('dashboard.noBills')}</td></tr>}</tbody></table></div>
     </section>
+    {report&&<ReportInsights report={report} loading={loading}/>}
+    <RetailInsights shopId={shopId}/>
     <p className="dashboard-disclaimer"><ShieldCheck size={14}/> {t('dashboard.ownerOnly')}</p>
   </div>;
 }

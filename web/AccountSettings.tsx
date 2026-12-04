@@ -20,19 +20,25 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
         <p>{t('settings.description')}</p>
       </div>
     </div>
+    <nav className="admin-settings-index" aria-label={t('settings.title')}>
+      <a href="#settings-language">{t('common.language')}</a>
+      <a href="#settings-subscription">{t('settings.subscription')}</a>
+      <a href="#settings-login">{t('settings.login')}</a>
+      {owner&&<><a href="#settings-walkin">{t('settings.walkin')}</a><a href="#settings-capabilities">{t('settings.permissions')}</a><a href="#settings-design">{t('settings.invoiceDesign')}</a></>}
+    </nav>
     <div className="account-settings-sections">
-      <section className="panel account-settings-section" aria-label={t('common.language')}>
+      <section id="settings-language" className="panel account-settings-section" aria-label={t('common.language')}>
         <div className="account-settings-section-head"><div><h2>{t('common.language')}</h2><p>{t('settings.languageDetail')}</p></div></div>
         <LanguageSwitcher/>
       </section>
-      <section className="panel account-settings-section account-settings-subscription" aria-label={t('settings.subscription')}>
+      <section id="settings-subscription" className="panel account-settings-section account-settings-subscription" aria-label={t('settings.subscription')}>
         <div className="account-settings-section-head">
           <span className="account-settings-icon"><CalendarClock size={19}/></span>
           <div><h2>{t('settings.subscription')}</h2><p>{t('settings.subscriptionDetail')}</p></div>
         </div>
         <SubscriptionNotice shop={shop}/>
       </section>
-      <section className="panel account-settings-section account-settings-login" aria-label={t('settings.login')}>
+      <section id="settings-login" className="panel account-settings-section account-settings-login" aria-label={t('settings.login')}>
         <div className="account-settings-section-head">
           <span className="account-settings-icon"><KeyRound size={19}/></span>
           <div><h2>{t('settings.login')}</h2><p>{t('settings.loginDetail')}</p></div>
@@ -40,7 +46,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
         <AccountSecurity user={user} onChanged={onIdentityChanged}/>
         <p className="account-settings-footnote"><ShieldCheck size={15}/> {t('settings.passwordNote')}</p>
       </section>
-      {owner&&<section className="panel account-settings-section account-settings-walkin" aria-label={t('settings.walkin')}>
+      {owner&&<section id="settings-walkin" className="panel account-settings-section account-settings-walkin" aria-label={t('settings.walkin')}>
         <div className="account-settings-section-head">
           <span className="account-settings-icon"><ShoppingBag size={19}/></span>
           <div><h2>{t('settings.walkin')}</h2><p>{t('settings.walkinDetail')}</p></div>
@@ -53,13 +59,13 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
         <p className="account-walkin-note">{t('settings.walkinNote')}</p>
       </section>}
       {owner&&<CommerceCapabilitiesSettings shopId={shop.id}/>}
-      {owner&&<section className="panel account-settings-section account-settings-permissions" aria-label={t('settings.permissions')}>
+      {owner&&<section id="settings-capabilities" className="panel account-settings-section account-settings-permissions" aria-label={t('settings.permissions')}>
         <details className="account-permission-details">
           <summary><ShieldCheck size={18}/> {t('settings.permissions')} <span>{t('settings.permissionsDetail')}</span></summary>
           <RefundPolicySettings shopId={shop.id}/>
         </details>
       </section>}
-      {owner&&<section className="panel account-settings-section account-settings-shortcut">
+      {owner&&<section id="settings-design" className="panel account-settings-section account-settings-shortcut">
         <div className="account-settings-section-head">
           <span className="account-settings-icon"><Palette size={19}/></span>
           <div><h2>{t('settings.invoiceDesign')}</h2><p>{t('settings.invoiceDesignDetail')}</p></div>
