@@ -220,6 +220,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - **WEB LIVE VERIFIED:** source `614c287` deployed as healthy `ozzyl-billing:v11-10-fiscal-614c287-20261204`. Guarded GL253 migration **`GL253_ADMISSION_PASS`** advances exact 238→239 receipts with empty default policy/forced RLS/no app SQL table grants; guarded **`V11_FISCAL_IMAGE_RELEASE_PASS`** and no-op **`V11_FISCAL_IMAGE_ALREADY_LIVE_PASS`** preserve 19 Compose overlays and PG container. Anonymous calendar GET 401, Storefront 2/2, source ledger 239/239. [Exact evidence and rollback instructions](POS-V11-10-FISCAL-CALENDAR-20261204-BN.md).
 - **OPEN:** actual accounting periods, journal effective date, opening balances, double-entry/GL reconciliation, period close and Trial Balance.
 
+## ৪.১৮ V11-11 Opening Balance Evidence Checklist — ২০২৬-১২-০৪
+- Existing G16 Owner Finance snapshot reuse; explicit shop-level source provenance, Dhaka **recorded-time opening cutoff**, complete-day boundary and unknown-invoice verification. Only confirmed POS-recorded customer due may be shown as a **partial historical A/R checkpoint**, never as an official opening balance. Old off-system debt, physical cash, provider bank/mobile, stock asset cost, supplier A/P, tax liabilities and owner equity are always unverified until independent source reconciliation.
+- **VERIFIED_LOCAL:** no new DB/API/writer/migration, 21/21 combined targeted evidence/accounting/migration tests, 2/2 Chromium opening evidence plus 2/2 preexisting GL Chromium at 390px, TypeScript/Web/Capacitor PASS, Android QA v21 debug signed (not production). `canImportOpeningBalances=false`, `canPostJournal=false`, period Open/Close OFF. [Exact proof and gaps](POS-V11-11-OPENING-BALANCE-EVIDENCE-20261204-BN.md).
+- **OPEN:** signed opening documents and authorized exact double-entry/canonical source posting, physical/provider statements and real account-period close.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

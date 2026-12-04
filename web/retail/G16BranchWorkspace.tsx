@@ -10,6 +10,7 @@ import {G16HistoricalSerialRelease} from './G16HistoricalSerialRelease.js';
 import {G16SealedShortage} from './G16SealedShortage.js';
 import {G16TransferSerialPicker} from './G16TransferSerialPicker.js';
 import {G16AccountingReadiness} from './G16AccountingReadiness.js';
+import {G16OpeningBalanceEvidence} from './G16OpeningBalanceEvidence.js';
 import {GLChartAccounts} from './GLChartAccounts.js';
 import {GLFiscalCalendarSettings} from './GLFiscalCalendarSettings.js';
 
@@ -584,6 +585,7 @@ export function G16BranchWorkspace({shopId,owner,products,staff}:{
       {report?.financePeriod&&<div style={{overflowX:'auto'}}>
         <p>{report.financePeriod.from} — {report.financePeriod.to} (Asia/Dhaka)</p>
         <G16AccountingReadiness report={report.financePeriod}/>
+        <G16OpeningBalanceEvidence report={report.financePeriod}/>
         <table aria-label="Branch finance event reconciliation" style={{width:'100%',textAlign:'left'}}>
           <thead><tr><th>লেনদেন</th><th>এই শাখা</th><th>শাখা অজ্ঞাত (দোকান)</th><th>সম্পূর্ণ দোকান</th></tr></thead>
           <tbody>{report.financePeriod.events.map(event=><tr key={event.kind}>
