@@ -1,0 +1,4 @@
+# Exact V11-04 web release; append after existing production Compose overlays.
+services:
+  app:
+    image: ozzyl-billing:v11-04-a71beaf-20261204

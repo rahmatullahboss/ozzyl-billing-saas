@@ -42,4 +42,8 @@ Real setup must be validated per merchant, role, server flag, schema and device.
 ## Unfinished
 V11-01 per-tenant authenticated activation/UAT, V11-04 server-synced owner business profiles, V11-05 complete cash/credit/return/stock business regression, V11-06 physical printer/scanner/Android field matrix, V11-07 safe offline committed-sale contract and implementation, and P1/P2/P3 items. No evidence here establishes their completion. Existing owners and module guards must be reused.
 
+## Live release of this limited first slice
+- Runtime source `a71beafddd7ac34dc9e98c300dfcd1e6c8256534` deployed as App-only image on 2026-12-04. No migration executed; existing DB and service overlays preserved. Readiness/health PASS, public Storefront 2/2 PASS; new Guide text verified inside deployed Web bundle.
+- [Exact release receipt](POS-V11-04-LIVE-RELEASE-20261204-BN.md). Authenticated owner UAT and physical hardware UAT remain explicitly unverified.
+
 Do not claim that this first slice finishes the 17-task master roadmap.
