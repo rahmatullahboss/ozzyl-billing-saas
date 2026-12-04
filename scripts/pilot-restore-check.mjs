@@ -55,7 +55,16 @@ try{
     'ozzyl_auth_control_writer','ozzyl_consent_writer',
     'ozzyl_coupon_writer','ozzyl_domain_control_writer',
     'ozzyl_cash_refund_login','ozzyl_dealer_platform_login',
-    'ozzyl_auth_session_login','ozzyl_auth_control_login','ozzyl_consent_login'
+    'ozzyl_auth_session_login','ozzyl_auth_control_login','ozzyl_consent_login',
+    // Roles introduced by newer commerce/G16/SMS migrations. Only NOLOGIN
+    // placeholders in this isolated PostgreSQL; never production grants.
+    'ozzyl_commerce_capability_writer','ozzyl_exchange_writer',
+    'ozzyl_g16_authority_reader','ozzyl_g16_bill_poster',
+    'ozzyl_g16_correction_writer','ozzyl_g16_executor',
+    'ozzyl_g16_expiry_executor','ozzyl_g16_pharmacy_claim_attr_writer',
+    'ozzyl_g16_pharmacy_verifier','ozzyl_g16_refund_allocation_writer',
+    'ozzyl_g16_shift_handover_writer','ozzyl_g16_supplier_cash_writer',
+    'ozzyl_marketing_writer','ozzyl_pos_sms_admin','ozzyl_pos_sms_dispatcher'
   ]){
     run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
       '-v','ON_ERROR_STOP=1','-c',
