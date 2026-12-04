@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
 import {UNIT_LABEL,type UnitCode} from '../../shared/quantity-units.js';
+import {planReorderPurchaseHandoff,type ReorderPurchasePrefill} from '../../shared/reorder-purchase-handoff.js';
 import {baseToSaleQuantity,reorderForScenario,REORDER_ASSUMPTIONS,
   type ProductIntelligenceResponse,type MovementFilter,type ProductVelocityRow,
   type VelocityWindow,type ReorderScenario
@@ -18,11 +19,13 @@ function BaseQuantity({value,unit}:{value:string;unit:UnitCode}){
     {unit!=='PCS'&&<small className="pi-base">({value} {baseLabel(unit)})</small>}
   </span>;
 }
-function ProductCard({item,scenario}:{
-  item:ProductVelocityRow;scenario:ReorderScenario
+function ProductCard({item,scenario,shopId,onPlanPurchase}:{
+  item:ProductVelocityRow;scenario:ReorderScenario;shopId:string;
+  onPlanPurchase?:(selection:ReorderPurchasePrefill)=>void
 }){
   const {t,number,language}=useLanguage();
   const reorder=reorderForScenario(item,scenario);
+  const selection=onPlanPurchase?planReorderPurchaseHandoff(shopId,item,scenario):null;
   return <article className="pi-product">
     <header>
       <div><strong>{item.name}</strong><small>{item.sku||t('pi.skuNone')} · {UNIT_LABEL[item.unitCode]} · {t('pi.catalogDays')} {number(item.ageDays)} {t('pi.days')}</small></div>
@@ -46,11 +49,14 @@ function ProductCard({item,scenario}:{
         <p>{t('pi.suggested')}: <b>{reorder.suggestedQuantity} {UNIT_LABEL[item.unitCode]}</b>
           <small> ({reorder.suggestedBase} {baseLabel(item.unitCode)})</small></p>
         <small>{t('pi.target')} {reorder.targetQuantity} {UNIT_LABEL[item.unitCode]} · {t('pi.assumption')} ({scenario.coverageDays}/{scenario.leadTimeDays}/{scenario.safetyDays})</small>
+        {selection&&<button type="button" onClick={()=>onPlanPurchase?.(selection)}>{t('pi.openPurchasePlan')}</button>}
       </>:<p className="pi-muted">{t('pi.noSuggested')}</p>}
     </div>
   </article>;
 }
-export function ProductIntelligencePanel({shopId}:{shopId:string}){
+export function ProductIntelligencePanel({shopId,onPlanPurchase}:{
+  shopId:string;onPlanPurchase?:(selection:ReorderPurchasePrefill)=>void
+}){
   const {t,language,number}=useLanguage();
   const [windowDays,setWindowDays]=useState<VelocityWindow>(30);
   const [view,setView]=useState<MovementFilter>('ALL');
@@ -124,7 +130,8 @@ export function ProductIntelligencePanel({shopId}:{shopId:string}){
       <p className="pi-muted">{t('pi.explainer')} {language==='bn'?'চাহিদা ও পুনরায় অর্ডার করার পরামর্শ প্রকৃত SALE/RETURN/REFUND/VOID স্টক মুভমেন্টের তারিখ অনুযায়ী; পুরোনো মুভমেন্ট প্রমাণ না থাকলে পরামর্শ বন্ধ।':'Demand and reorder suggestions use dated physical stock movements; missing historical movement evidence disables suggestions.'}</p>
       {report.products.length===0?<div className="pi-empty">{t('pi.empty')}</div>:
         <div className="pi-grid">{report.products.map(item=>
-          <ProductCard key={item.productId} item={item} scenario={scenario}/>)}</div>}
+          <ProductCard key={item.productId} item={item} scenario={scenario}
+            shopId={shopId} onPlanPurchase={onPlanPurchase}/>)}</div>}
       <nav aria-label={t('pi.page')} className="pi-pages">
         <span>{t('pi.total')} {number(report.total)} · {t('pi.page')} {number(report.page)}/{number(Math.max(report.pages,1))}</span>
         <button type="button" disabled={page<=1} onClick={()=>setPage(p=>p-1)}>{t('pi.prev')}</button>

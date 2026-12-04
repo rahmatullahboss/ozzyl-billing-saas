@@ -8,6 +8,7 @@ import {useLanguage} from '../i18n.js';
 import {SerialPackReceiptEditor,emptySerialPackReceipt,type SerialPackReceiptDraft} from './SerialPackReceiptEditor.js';
 import {buildPurchaseReceiptDraft,type PharmacyReceiptBatch,type ReceiptPayload,type ReceivingAuthority} from './purchase-receipt-draft.js';
 import {verifySupplierReturnReply,type SupplierReturnRequest} from './supplier-return-evidence.js';
+import type {ReorderPurchasePrefill} from '../../shared/reorder-purchase-handoff.js';
 import {verifySupplierSettlementReply} from './supplier-settlement-evidence.js';
 import {DocumentScanAssist} from '../DocumentScanAssist.js';
 
@@ -92,14 +93,19 @@ function PurchaseLineEditor({line,update,remove,products}:{line:PurchaseLine;upd
       <button type="button" className="secondary" onClick={remove}>{t('purchase.removeLine')}</button></div>
   </div>;
 }
-export default function SupplierPurchases({shopId,active}:{shopId:string;active:boolean}){
+export default function SupplierPurchases({shopId,active,prefill}:{
+  shopId:string;active:boolean;prefill?:ReorderPurchasePrefill
+}){
   const {t,number,language}=useLanguage();
   const base='/shops/'+shopId;
   const [tab,setTab]=useState<'suppliers'|'purchases'>('purchases');
   const [suppliers,setSuppliers]=useState<Supplier[]>([]),[orders,setOrders]=useState<Order[]>([]);
   const [products,setProducts]=useState<Product[]>([]);
   const [supplierName,setSupplierName]=useState(''),[supplierPhone,setSupplierPhone]=useState('');
-  const [search,setSearch]=useState('');
+  const planning=prefill?.shopId===shopId&&prefill.source==='REORDER_ADVISORY'?prefill:null;
+  const [search,setSearch]=useState(planning?.productName??'');
+  const handoffApplied=useRef(false);
+  const [productsLoaded,setProductsLoaded]=useState(false);
   const [supplierId,setSupplierId]=useState(''),[reference,setReference]=useState('');
   const [lines,setLines]=useState<PurchaseLine[]>([emptyLine()]);
   const [details,setDetails]=useState<OrderDetails|null>(null);
@@ -148,7 +154,7 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
         request<{orders:Order[]}>(base+'/purchases?limit=100')
       ]);
       setSuppliers(s.suppliers);setOrders(p.orders);
-      setSupplierId(current=>current||s.suppliers.find(x=>x.active)?.id||'');
+      setSupplierId(current=>current||(planning?'':s.suppliers.find(x=>x.active)?.id||''));
     }catch(e){setError((e as Error).message);}
     finally{setLoading(false);}
   }
@@ -161,13 +167,25 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
   },[shopId]);
   useEffect(()=>{
     let cancelled=false;
+    setProductsLoaded(false);
     const timer=setTimeout(()=>{
       void request<{products:Product[]}>(base+'/products?status=active&limit=100&search='+encodeURIComponent(search))
-        .then(r=>{if(!cancelled)setProducts(r.products.filter(x=>x.active&&x.trackStock));})
-        .catch(e=>{if(!cancelled)setError((e as Error).message);});
+        .then(r=>{if(!cancelled){setProducts(r.products.filter(x=>x.active&&x.trackStock));setProductsLoaded(true);}})
+        .catch(e=>{if(!cancelled){setError((e as Error).message);setProductsLoaded(true);}});
     },search?250:0);
     return()=>{cancelled=true;clearTimeout(timer);};
   },[shopId,search]);
+  useEffect(()=>{
+    if(!planning||!productsLoaded||handoffApplied.current)return;
+    const match=products.find(p=>p.id===planning.productId&&p.active&&p.trackStock&&
+      p.unitCode===planning.unitCode);
+    if(!match)return; // A missing/mismatched current product must not be silently substituted.
+    handoffApplied.current=true;
+    // Do not clear an explicit supplier choice while the catalog request resolves.
+    setLines(existing=>existing.length===1&&existing[0].productId===''&&
+      existing[0].unitCostText===''? [{...emptyLine(),productId:match.id,
+        packageLabel:'',packQuantity:'',contentQuantity:'',unitCostText:''}]:existing);
+  },[planning,products,productsLoaded]);
   async function run(action:()=>Promise<void>,allowReceiptRetry=false,allowReturnRetry=false){
     if(inFlight.current)return;
     if(receiptRetry.current&&!allowReceiptRetry){setError(language==='bn'?'আগের Receipt একই অনুরোধে আগে সম্পন্ন করুন।':'Resolve the uncertain receipt using the same request first.');return;}
@@ -479,6 +497,13 @@ export default function SupplierPurchases({shopId,active}:{shopId:string;active:
           }}/>
 
         <h2>{t('purchase.newDraft')}</h2>
+        {planning&&<div className="purchase-plan-handoff" role="status">
+          <strong>{t('purchase.planHeading')}</strong>
+          <p>{planning.productName} · {t('purchase.planSuggested')} <b>{planning.suggestedQuantity} {UNIT_LABEL[planning.unitCode]}</b></p>
+          <p>{t('purchase.planVerify')}</p>
+          {productsLoaded&&!handoffApplied.current&&
+            <p role="alert">{t('purchase.planMismatch')}</p>}
+        </div>}
         <p className="purchase-hint">{t('purchase.draftHelp')}</p>
         <label>{t('purchase.chooseSupplier')}
           <select aria-label="Purchase Supplier" required value={supplierId} disabled={editingLocked}

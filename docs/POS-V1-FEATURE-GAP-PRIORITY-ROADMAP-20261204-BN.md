@@ -186,6 +186,11 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - **Web LIVE VERIFIED:** source Main `d54290f` deployed as healthy image `ozzyl-billing:v11-15-reorder-d54290f-20261204`, guarded 13-overlay app-image-only cutover `V11_REORDER_IMAGE_RELEASE_PASS`, already-live `V11_REORDER_IMAGE_ALREADY_LIVE_PASS`, PostgreSQL container unchanged, 237/237 ledger, public storefront 2/2 and anonymous Owner denial 401. No customer/stock data changed by the deployment. [Exact release evidence](POS-V11-15-REORDER-SCENARIO-WEB-ANDROID-20261204-BN.md).
 - V11-15 overall status **PARTIAL** despite Web release; supplier lead-time evidence and reviewed purchase draft remain OPEN, and Android v14 is local debug-only, not installed/signed Play/physical-device verified.
 
+## ৪.১২ V11-15 Reorder → canonical Purchase Draft manual handoff — ২০২৬-১২-০৪
+- Existing Owner Product Intelligence now offers a **Review in purchase draft** action only when a current verified, positive reorder suggestion exists. The single existing Supplier Purchase form is reused; exact shop/product ID & sales unit are rechecked against current active catalog before preselecting the product. No supplier/pack count/pack contents/unit cost is inferred. Owner manually verifies required fields and explicitly submits a standard Purchase **DRAFT**; this is never an automatic order, payment, GRN, invoice or stock post.
+- **VERIFIED_LOCAL:** pure 3/3 handoff and combined Product Intelligence/i18n 33/33 unit tests, Chrome 390px matching/mismatching product navigation 1/1 (0 API POST), RI02 scenario regression 1/1, TypeScript/build & Capacitor sync PASS; Android debug package versionCode 15 signed with debug key (not customer/Play). Canonical PG18 Purchase/Cash 28/28 evidence from prior Main reused because no financial writer changed. [Source and test detail](POS-V11-15-REORDER-PURCHASE-MANUAL-HANDOFF-20261204-BN.md).
+- Real supplier lead-time performance and validated quote/cost remain OPEN; manual reviewed PO functionality only. No declaration that V1.1 is complete.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.

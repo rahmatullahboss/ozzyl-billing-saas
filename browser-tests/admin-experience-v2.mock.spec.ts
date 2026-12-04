@@ -275,3 +275,90 @@ test('non-billing shell, separated catalog analysis, gross margin inset and POS 
     }
   }
 });
+
+test('Owner reorder advice opens canonical Purchase form without a write or inferred supplier/pack/price',async({page})=>{
+  const productId='10000000-0000-4000-8000-000000000009';
+  const writes:string[]=[];
+  let mode:'MATCH'|'ID_MISMATCH'|'UNIT_MISMATCH'='MATCH';
+  await page.route('**/api/**',async route=>{
+    const request=route.request(),url=new URL(request.url()),path=url.pathname;
+    const send=(data:unknown)=>route.fulfill({status:200,json:data});
+    if(request.method()!=='GET'){
+      writes.push(request.method()+' '+path);
+      return route.fulfill({status:405,json:{message:'No financial writes in the planning fixture'}});
+    }
+    if(path==='/api/me')return send(session);
+    if(path.endsWith('/walk-in-policy')||path.endsWith('/tax-policy'))return send({enabled:false});
+    if(path.endsWith('/retail/product-intelligence'))return send({
+      asOf:'2026-12-04T03:00:00Z',timezone:'Asia/Dhaka',from:'2026-11-05',to:'2026-12-04',
+      windowDays:30,observedWindow:'CURRENT_DAY_INCLUSIVE',
+      demandBasis:'PHYSICAL_STOCK_MOVEMENTS_NET_OF_RESTOCK',
+      scope:'ACTIVE_TRACKED_ONLY',page:1,pageSize:20,total:1,pages:1,
+      assumptions:{minimumHistoryDays:30,coverageDays:30,leadTimeDays:7,
+        safetyDays:3,verifiedSupplierLeadTime:false},
+      products:[{
+        productId,name:'Synthetic Inventory',sku:'QA',unitCode:'PCS',
+        createdAt:'2026-09-01T00:00:00Z',ageDays:65,observedDays:30,
+        onHandBase:'10',reservedBase:'2',availableBase:'8',
+        grossDemandQuantity:'20.000',returnedQuantity:'0.000',
+        netSoldQuantity:'20',netSoldBase:'20',avgDailyDemand:'0.6667',daysOfCover:'12.00',
+        classification:'NORMAL',dataQuality:'VERIFIED',
+        reorder:{targetBase:'27',suggestedBase:'19',targetQuantity:'27',suggestedQuantity:'19'}
+      }]
+    });
+    if(path.endsWith('/products'))return send({products:[{
+      id:mode==='ID_MISMATCH'?'10000000-0000-4000-8000-000000000010':productId,
+      name:'Synthetic Inventory',sku:'QA',active:true,trackStock:true,
+      unitCode:mode==='UNIT_MISMATCH'?'KG':'PCS',
+      stockOnHand:10,unitPriceMinor:500
+    }]});
+    if(path.endsWith('/suppliers'))return send({suppliers:[{
+      id:'10000000-0000-4000-8000-000000000011',
+      name:'Supplier QA',phone:null,contact:null,address:null,active:true
+    }]});
+    if(path.endsWith('/purchases'))return send({orders:[]});
+    if(path.endsWith('/warranty/serial-capability'))return send({enabled:false});
+    if(path.endsWith('/staff'))return send({staff:[]});
+    return route.fulfill({status:404,json:{message:'No fixture read'}});
+  });
+  for(const scenario of ['MATCH','ID_MISMATCH','UNIT_MISMATCH'] as const){
+    mode=scenario;
+    const valid=scenario==='MATCH';
+    await page.setViewportSize({width:390,height:844});
+    await page.goto('/app/catalog');
+    await page.locator('.catalog-workspace-tabs').getByRole('button',
+      {name:'পণ্য ও লাভের বিশ্লেষণ'}).click();
+    await expect(page.getByText('Synthetic Inventory').first()).toBeVisible();
+    await page.getByRole('button',{name:'ক্রয়ের খসড়ায় নিন'}).click();
+    await expect(page).toHaveURL(/\/app\/purchases$/);
+    await expect(page.locator('.purchase-plan-handoff')).toContainText('19');
+    const productSelect=page.getByLabel('পণ্য নির্বাচন');
+    if(valid){
+      await expect(productSelect).toHaveValue(productId);
+    }else{
+      await expect(productSelect).toHaveValue('');
+      await expect(page.locator('.purchase-plan-handoff [role="alert"]')).toBeVisible();
+    }
+    await expect(page.getByLabel('Purchase Supplier')).toHaveValue('');
+    if(valid){
+      await expect(page.getByLabel('প্যাকেটের নাম')).toHaveValue('');
+      await expect(page.getByLabel('প্যাকেটের ভেতর পরিমাণ')).toHaveValue('');
+    }else{
+      // No catalog match means the untouched canonical form retains its
+      // historical generic pack defaults; no suggested product was inserted.
+      await expect(page.getByLabel('প্যাকেটের নাম')).toHaveValue('কার্টন');
+    }
+    await expect(page.locator('.purchase-line input[inputmode="decimal"]')).toHaveValue('');
+    expect(await page.evaluate(()=>
+      document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+    expect(writes).toEqual([]);
+    if(valid){
+      await page.goBack();
+      await expect(page).toHaveURL(/\/app\/catalog$/);
+      await page.goForward();
+      await expect(page).toHaveURL(/\/app\/purchases$/);
+      await expect(page.locator('.purchase-plan-handoff')).toHaveCount(0);
+      expect(writes).toEqual([]);
+    }
+  }
+});

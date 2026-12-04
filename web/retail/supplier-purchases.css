@@ -9,6 +9,10 @@
 .purchase-form label{display:grid;gap:5px;font-size:.9rem;font-weight:600}
 .purchase-form input,.purchase-form select{font:inherit;min-width:0;width:100%;border-radius:9px;border:1px solid #bfc6d4;padding:10px;background:var(--surface,#fff);color:inherit}
 .purchase-hint{font-size:.87rem;line-height:1.6;color:var(--text-muted,#657087);margin:0}
+.purchase-plan-handoff{min-width:0;border:1px solid var(--line,#dce1e9);background:var(--surface-soft,#f4f6fb);border-radius:12px;padding:12px;display:grid;gap:6px}
+.purchase-plan-handoff strong{font-size:.9rem}
+.purchase-plan-handoff p{margin:0;font-size:.84rem;line-height:1.5;overflow-wrap:anywhere}
+.purchase-plan-handoff [role="alert"]{color:#b42318}
 .purchase-line{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:10px;border:1px solid var(--line,#dce1e9);padding:12px;border-radius:12px}
 .purchase-line>label:first-child{grid-column:1/-1}
 .purchase-line-bottom{grid-column:1/-1;display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}

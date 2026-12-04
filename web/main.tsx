@@ -23,6 +23,7 @@ import type {SecurityUser} from './AccountSecurity.js';
 import {AccountSettings} from './AccountSettings.js';
 import {LandingPage} from './LandingPage.js';
 import type {ShopProduct,PrintPaper,ReceiptTemplate} from './StoreTools.js';
+import type {ReorderPurchasePrefill} from '../shared/reorder-purchase-handoff.js';
 const ProductCatalog=React.lazy(async()=>({default:(await import('./StoreTools.js')).ProductCatalog}));
 const PublicStorefront=React.lazy(async()=>({default:(await import('./PublicStorefront.js')).PublicStorefront}));
 const OnlineStoreSettings=React.lazy(async()=>({default:(await import('./OnlineStoreSettings.js')).OnlineStoreSettings}));
@@ -186,11 +187,14 @@ function App(){
     if(session&&window.location.pathname!==appPath(next)){
       window.history.pushState(null,'',appPath(next));
     }
+    if(next!=='purchases')setPurchasePlan(null);
     setViewState(next);
   }
   const [shopId,setShopId]=useState('');
   const [catalogTab,setCatalogTab]=useState<'products'|'categories'|'medicines'|'insights'>('products');
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
+  // Session-only Owner planning handoff: never post a PO or persist a supplier/price.
+  const [purchasePlan,setPurchasePlan]=useState<ReorderPurchasePrefill|null>(null);
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
   const [bundleRecipes,setBundleRecipes]=useState<BundleSummary[]>([]);
@@ -363,7 +367,7 @@ function App(){
       return {summary:calculateBillDiscount(total,selected),input:selected,error:''};
     }catch(e){return {summary:null,input:undefined,error:(e as Error).message};}
   },[total,discountMode,discountValue]);
-  async function identify(){setCouponCode('');setCouponQuote(null);try{const me=await api<Session>('/me');setPlatformScope(crypto.randomUUID());setSession(me);setShopId(me.shops[0]?.id||'');setViewState((()=>{
+  async function identify(){setCouponCode('');setCouponQuote(null);setPurchasePlan(null);try{const me=await api<Session>('/me');setPlatformScope(crypto.randomUUID());setSession(me);setShopId(me.shops[0]?.id||'');setViewState((()=>{
     const defaultView:AppView=me.isPlatformAdmin&&!me.shops.length?'platform':'billing';
     const requested=appViewFromPath(window.location.pathname);
     return requested&&canOpenAppView(requested,me.shops[0]?.role??null,me.isPlatformAdmin)
@@ -386,6 +390,8 @@ function App(){
         if(authorityChanged){
           // A revoked/new platform grant must never reuse private Dealer UI state.
           setPlatformScope(crypto.randomUUID());
+          // Never carry a planning intent into another shop or downgraded actor.
+          setPurchasePlan(null);
           // Never let an incoming account or downgraded role inherit private cashier drafts.
           setHeldSales([]);setRows([mkRow()]);setCustomer(emptyCustomer());
           setReceipt(null);setCommittedBill(null);setReport(null);setToday(null);setProducts([]);setStaff([]);setNotice('');
@@ -460,6 +466,9 @@ function App(){
       const target=appViewFromPath(window.location.pathname);
       const activeShop=session.shops.find(s=>s.id===shopId)??session.shops[0];
       if(target&&canOpenAppView(target,activeShop?.role??null,session.isPlatformAdmin)){
+        // Browser back/forward has the same one-time planning-intent boundary
+        // as menu navigation; a later forward must not reuse old PO hints.
+        if(target!=='purchases')setPurchasePlan(null);
         setViewState(target);
       }else{
         window.history.replaceState(null,'',appPath(view));
@@ -1584,7 +1593,7 @@ function App(){
         {view==='branch-pickup'&&!owner&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><G16CashierPickup key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='orders'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDues')}</p>}><TrackedOrders key={shop.id} shopId={shop.id} shopName={shop.name} active={subscriptionCanBill(shop)}/></React.Suspense>}
         {view==='expenses'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingExpenses')}</p>}><ExpenseManagement key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)} shopName={shop.name}/></React.Suspense>}
-        {view==='purchases'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingPurchases')}</p>}><SupplierPurchases key={shop.id} shopId={shop.id} active={subscriptionCanBill(shop)}/></React.Suspense>}
+        {view==='purchases'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingPurchases')}</p>}><SupplierPurchases key={shop.id+':'+(purchasePlan?.productId??'normal')} shopId={shop.id} active={subscriptionCanBill(shop)} prefill={purchasePlan?.shopId===shop.id?purchasePlan:undefined}/></React.Suspense>}
         {view==='staff'&&owner&&<><div className="heading"><div><div className="eyebrow">TEAM</div><h1>{t('app.team')}</h1><p>{t('app.staffIntro')}</p></div><button className="primary" onClick={()=>setAddStaff(true)}><Plus size={16}/>{t('app.add')}</button></div>
           <StaffRestoreAction key={shop.id} shopId={shop.id} refreshKey={staffRefreshVersion} onChanged={()=>void refreshStaff()}/>
           {addStaff&&<AddStaff key={shop.id} shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
@@ -1596,7 +1605,7 @@ function App(){
             <button type="button" className={catalogTab==='medicines'?'primary':'secondary'} aria-pressed={catalogTab==='medicines'} onClick={()=>setCatalogTab('medicines')}>{language==='bn'?'ওষুধের ডাটাবেজ':'Medicine Master'}</button>
             <button type="button" className={catalogTab==='insights'?'primary':'secondary'} aria-pressed={catalogTab==='insights'} onClick={()=>setCatalogTab('insights')}>{language==='bn'?'পণ্য ও লাভের বিশ্লেষণ':'Product & margin insights'}</button>
           </div>
-          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog key={shop.id} shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense></>:catalogTab==='insights'?<><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:catalogTab==='categories'?<CategoriesPanel key={shop.id} shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>:<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><MedicineMasterLookup key={shop.id} shopId={shop.id}/></React.Suspense>}</>}
+          {catalogTab==='products'?<><React.Suspense fallback={<p role="status">{t('app.catalogLoading')}</p>}><ProductCatalog key={shop.id} shopId={shop.id} onSaved={()=>{void loadProducts();setInsightsRevision(v=>v+1);}} stockAdjustProductId={stockAdjustTarget} onStockAdjustmentOpened={()=>setStockAdjustTarget(null)}/></React.Suspense></>:catalogTab==='insights'?<><React.Suspense fallback={<p role="status">{t('app.intelligenceLoading')}</p>}><ProductIntelligencePanel key={shop.id+'-'+insightsRevision} shopId={shop.id} onPlanPurchase={selection=>{if(selection.shopId!==shop.id)return;setPurchasePlan(selection);setView('purchases');}}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.cogsLoading')}</p>}><COGSCoveragePanel key={'cost-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense><React.Suspense fallback={<p role="status">{t('app.marginLoading')}</p>}><VerifiedGrossMarginPanel key={'margin-'+shop.id+'-'+insightsRevision} shopId={shop.id}/></React.Suspense></>:catalogTab==='categories'?<CategoriesPanel key={shop.id} shopId={shop.id} isOwner={owner} onChanged={()=>void loadProducts()}/>:<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><MedicineMasterLookup key={shop.id} shopId={shop.id}/></React.Suspense>}</>}
         {view==='online-store'&&owner&&<React.Suspense fallback={<p role="status">লোড হচ্ছে...</p>}><OnlineStoreSettings key={shop.id} shopId={shop.id}/></React.Suspense>}
         {view==='stock'&&owner&&<StockAlertsPanel key={shop.id} shopId={shop.id} onStockChange={()=>void loadProducts()} onOpenStockAdjustment={productId=>{setStockAdjustTarget(productId);setCatalogTab('products');setView('catalog');}}/>}
         {view==='warranty'&&owner&&<React.Suspense fallback={<p role="status">{t('common.loading')}</p>}><WarrantyManagement key={shop.id} shopId={shop.id}/></React.Suspense>}
