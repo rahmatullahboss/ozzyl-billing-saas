@@ -1,6 +1,73 @@
 import {test,expect} from '@playwright/test';
 import {categories as expenseCategories,list as expenseList,report as expenseReport} from './fixtures/expense-responses.js';
 
+
+test('stock, warranty, staff and audit are readable, operable and scoped away from billing',async({page})=>{
+  test.setTimeout(110000);
+  const stock={id:'stock-fixture',name:'Sample product',sku:'QA-01',barcodeCode:'QA-01',active:true,unitCode:'PCS',stockOnHand:2,minStockPieces:5,trackStock:true,lowStockEnabled:true};
+  await page.route('**/api/**',async route=>{
+    const url=new URL(route.request().url()),path=url.pathname;
+    const send=(json:unknown)=>route.fulfill({json});
+    if(route.request().method()!=='GET')return route.fulfill({status:405,json:{message:'Read-only synthetic QA fixture'}});
+    if(path==='/api/me')return send(session);
+    if(path.endsWith('/walk-in-policy'))return send({enabled:false});
+    if(path.endsWith('/stock-alerts'))return send({count:1,alerts:[stock]});
+    if(path.endsWith('/stock-alert-settings'))return send({total:1,products:[stock]});
+    if(path.endsWith('/warranty/serial-capability'))return send({enabled:false});
+    if(path.includes('/warranty/policies'))return send({policies:[]});
+    if(path.includes('/warranty/coverages'))return send({coverages:[]});
+    if(path.endsWith('/warranty/claims'))return send({claims:[]});
+    if(path.endsWith('/audit-events/filters'))return send({actors:[{id:'qa-actor',name:'Fixture Owner'}],actions:['BILL_POSTED']});
+    if(path.endsWith('/audit-events'))return send({events:[{id:'qa-event',createdAt:'2026-12-04T01:05:00Z',actor:{id:'qa-actor',name:'Fixture Owner'},action:'BILL_POSTED',targetId:'qa-invoice',summary:'Test transaction audit',reason:null,ipAddress:null}],total:1,hasNext:false});
+    if(path.endsWith('/staff-lifecycle'))return send({staff:[{id:'qa-user',displayName:'Synthetic Cashier',email:'qa@example.invalid',status:'ACTIVE',role:'CASHIER',googleConnected:false}]});
+    if(path.endsWith('/staff'))return send({staff:[]});
+    return route.fulfill({status:404,json:{message:'No fixture for this read'}});
+  });
+  const errors:string[]=[];page.on('pageerror',err=>errors.push(err.message));
+  for(const width of [1366,390]){
+    for(const mode of ['light','dark']){
+      await page.setViewportSize({width,height:850});
+      await page.goto('/app/stock');
+      await page.evaluate(m=>localStorage.setItem('ozzyl.pos.theme.v1',m),mode);
+      await page.reload();
+      const stockPage=page.locator('.stock-intelligence');
+      await expect(stockPage.locator('.stock-intelligence-item')).toContainText('Sample product');
+      const stockTabs=stockPage.locator('.stock-intelligence-tabs button');
+      await stockTabs.nth(1).click();
+      await expect(stockPage.locator('.stock-intelligence-search')).toBeVisible();
+      await stockTabs.nth(2).click();
+      await expect(stockPage.locator('.stock-intelligence-form')).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      await page.goto('/app/warranty');
+      const warranty=page.locator('.warranty-workspace');
+      await expect(warranty.locator('.warranty-tabs button').first()).toBeVisible();
+      await warranty.locator('.warranty-tabs button').nth(1).click();
+      await expect(warranty.locator('.warranty-search')).toBeVisible();
+      await warranty.locator('.warranty-tabs button').nth(2).click();
+      await expect(warranty.locator('.warranty-actions')).toBeVisible();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      await page.goto('/app/staff');
+      await expect(page.locator('.retail-staff-row')).toContainText('Synthetic Cashier');
+      const staffTabs=page.locator('.retail-staff-tabs button');
+      await staffTabs.nth(2).click();
+      await expect(page.locator('.retail-staff-muted')).toBeVisible();
+      await staffTabs.first().click();
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      await page.goto('/app/audit');
+      const audit=page.locator('.oz-audit');
+      await expect(audit.locator('tbody tr')).toContainText('Test transaction audit');
+      await expect(audit.locator('.oz-audit-filters')).toBeVisible();
+      const table=audit.locator('.oz-audit-scroll');
+      if(width===390)expect(await table.evaluate(el=>getComputedStyle(el).overflowX)).toBe('visible');
+      expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+      await page.screenshot({path:'test-results/admin-v2-audit-'+mode+'-'+width+'.png',animations:'disabled'});
+      await page.goto('/app/billing');
+      await expect(page.locator('.app.oz-admin-v2')).toHaveCount(0);
+    }
+  }
+  expect(errors).toEqual([]);
+});
+
 test('management workspaces retain customer editing, expense navigation and supplier lists on narrow and wide screens',async({page})=>{
   test.setTimeout(90000);
   const customer={id:'qa-customer',name:'Fixture Customer',phone:'01700000000',address:'Synthetic address',active:true,createdAt:'2026-12-01T00:00:00Z',updatedAt:'2026-12-01T00:00:00Z'};

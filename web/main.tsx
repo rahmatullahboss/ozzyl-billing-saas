@@ -114,6 +114,7 @@ import './retail/dark-catalog-cash-spacing.css';
 import './photo-thermal-receipts.css';
 import './receipt-raster-parity.css';
 import './admin-experience-v2.css';
+import './admin-experience-v2-modules.css';
 
 const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billing:'nav.billing',
   orders:'nav.orders','branch-pickup':'nav.branchPickup',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
