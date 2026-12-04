@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {assertV11FreshStorefrontQa} from './v11-fresh-storefront-qa-identity.js';
 
 test('G03 physical CASH refund: owner-only immutable source payout and drawer reconciliation',{
   skip:process.env.OZZYL_INTEGRATION_QA!=='1'
@@ -11,10 +12,19 @@ test('G03 physical CASH refund: owner-only immutable source payout and drawer re
   const ownerUrl=new URL(config.ownerUrl),appUrl=new URL(config.databaseUrl);
   assert.ok(config.cashRefundDatabaseUrl,'Dedicated executor login is required for integration QA');
   const executorUrl=new URL(config.cashRefundDatabaseUrl);
-  for(const u of [ownerUrl,appUrl,executorUrl]){
-    assert.equal(u.hostname,'127.0.0.1');
-    assert.equal(u.port,'55492');
-    assert.match(u.pathname,/^\/ozzyl_r08_qa_[a-f0-9]{16}$/);
+  if(process.env.OZZYL_V11_CORE_CONNECTED_FRESH_QA==='YES'){
+    assertV11FreshStorefrontQa(ownerUrl,appUrl);
+    assert.equal(executorUrl.hostname,ownerUrl.hostname);
+    assert.equal(executorUrl.port,ownerUrl.port);
+    assert.equal(executorUrl.pathname,ownerUrl.pathname);
+    assert.match(executorUrl.username,/^ozzyl_cash_refund_qa_[a-f0-9]{10}$/);
+    assert.ok(executorUrl.password);
+  }else{
+    for(const u of [ownerUrl,appUrl,executorUrl]){
+      assert.equal(u.hostname,'127.0.0.1');
+      assert.equal(u.port,'55492');
+      assert.match(u.pathname,/^\/ozzyl_r08_qa_[a-f0-9]{16}$/);
+    }
   }
   const {buildApp}=await import('../src/app.js');
   const {sessionTokenHash,cookieName}=await import('../src/auth.js');

@@ -35,7 +35,9 @@ const isolatedApp=new URL(appService);isolatedApp.pathname='/'+database;
 const admin=new pg.Client({connectionString:adminUrl.toString()});
 const controlLogin='ozzyl_domain_qa_'+randomBytes(5).toString('hex');
 const controlSecret=randomBytes(24).toString('hex');
-let created=false,controlLoginCreated=false;
+const refundLogin='ozzyl_cash_refund_qa_'+randomBytes(5).toString('hex');
+const refundSecret=randomBytes(24).toString('hex');
+let created=false,controlLoginCreated=false,refundLoginCreated=false;
 try{
   await admin.connect();
   await admin.query('CREATE DATABASE "'+database+'"');
@@ -55,6 +57,19 @@ try{
   const isolatedControl=new URL(isolatedApp);
   isolatedControl.username=controlLogin;
   isolatedControl.password=controlSecret;
+  let isolatedRefund:URL|null=null;
+  if(fresh&&process.env.OZZYL_V11_CORE_CONNECTED_FRESH_QA==='YES'){
+    // Existing NOLOGIN privilege group only. Random disposable LOGIN is neither
+    // the app nor owner. Never publish or log its synthetic password.
+    await admin.query(`CREATE ROLE "${refundLogin}" LOGIN INHERIT
+      PASSWORD '${refundSecret}' NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE NOREPLICATION`);
+    refundLoginCreated=true;
+    await admin.query('GRANT ozzyl_cash_refund_executor TO "'+refundLogin+
+      '" WITH INHERIT TRUE, SET FALSE');
+    isolatedRefund=new URL(isolatedApp);
+    isolatedRefund.username=refundLogin;
+    isolatedRefund.password=refundSecret;
+  }
   const result=spawnSync(process.execPath,
     ['--import','tsx','--test','--test-concurrency=1',
       'tests/storefront-policy.test.ts',
@@ -62,13 +77,21 @@ try{
       'tests/storefront-publication-controls.integration.test.ts',
       ...(process.env.OZZYL_BUSINESS_FOCUS_QA==='YES'?['tests/business-focus-pg.integration.test.ts']:[]),
       ...(fresh&&process.env.OZZYL_CAPABILITY_FRESH_QA==='YES'?
-        ['tests/a00-commerce-shop-capability-pg.test.ts']:[])],
+        ['tests/a00-commerce-shop-capability-pg.test.ts']:[]),
+      ...(fresh&&process.env.OZZYL_V11_CORE_CONNECTED_FRESH_QA==='YES'?
+        ['tests/cash-shift-api.test.ts','tests/cash-refund-payout-api.test.ts',
+         'tests/supplier-purchase-api.test.ts',
+         'tests/v11-current-financial-report-pg.integration.test.ts']:[])],
     {cwd:process.cwd(),env:{...process.env,
       DATABASE_URL:isolatedApp.toString(),DATABASE_OWNER_URL:isolatedOwner.toString(),
       DOMAIN_CONTROL_DATABASE_URL:isolatedControl.toString(),DOMAIN_CONTROL_LOCAL_QA:'YES',
+      CASH_REFUND_DATABASE_URL:isolatedRefund?.toString()??'',
       NODE_ENV:'test',
       ...(fresh&&process.env.OZZYL_CAPABILITY_FRESH_QA==='YES'?{
         OZZYL_A00_CAPABILITY_PG_QA:'YES',OZZYL_CAPABILITY_USE_EXISTING_ISOLATED_DB:'YES'
+      }:{}),
+      ...(fresh&&process.env.OZZYL_V11_CORE_CONNECTED_FRESH_QA==='YES'?{
+        OZZYL_INTEGRATION_QA:'1'
       }:{})},stdio:'inherit',timeout:100000});
   if(result.error)throw result.error;
   if(result.status!==0)throw Error('STOREFRONT_INTEGRATION_FAIL: exit '+result.status);
@@ -76,6 +99,10 @@ try{
 }finally{
   if(created)await admin.query('DROP DATABASE "'+database+'" WITH (FORCE)').catch(e=>{
     process.stderr.write('CLEANUP_FAILED_FOR_DISPOSABLE_STOREFRONT_DB: '+String(e)+'\n');
+    process.exitCode=1;
+  });
+  if(refundLoginCreated)await admin.query('DROP ROLE "'+refundLogin+'"').catch(e=>{
+    process.stderr.write('CLEANUP_FAILED_FOR_DISPOSABLE_REFUND_LOGIN: '+String(e)+'\\n');
     process.exitCode=1;
   });
   if(controlLoginCreated)await admin.query('DROP ROLE "'+controlLogin+'"').catch(e=>{

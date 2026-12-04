@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {assertV11FreshStorefrontQa} from './v11-fresh-storefront-qa-identity.js';
 
 test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snapshot, idempotency and RLS',{
   skip:process.env.OZZYL_INTEGRATION_QA!=='1'
@@ -9,9 +10,13 @@ test('G03 cash shifts: isolated cashier attribution, drawer paid-out, close snap
   const {config}=await import('../src/config.js');
   const ownerURL=new URL(config.ownerUrl),appURL=new URL(config.databaseUrl);
   assert.equal(config.production,false);
-  for(const url of [ownerURL,appURL]){
-    assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'55492');
-    assert.match(url.pathname,/^\/ozzyl_r08_qa_[a-f0-9]{16}$/);
+  if(process.env.OZZYL_V11_CORE_CONNECTED_FRESH_QA==='YES'){
+    assertV11FreshStorefrontQa(ownerURL,appURL);
+  }else{
+    for(const url of [ownerURL,appURL]){
+      assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'55492');
+      assert.match(url.pathname,/^\/ozzyl_r08_qa_[a-f0-9]{16}$/);
+    }
   }
   const {sessionTokenHash,cookieName}=await import('../src/auth.js');
   const {buildApp}=await import('../src/app.js');

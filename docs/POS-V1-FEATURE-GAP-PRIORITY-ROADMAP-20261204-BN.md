@@ -174,6 +174,12 @@ Recommended sequence: V11-01/02/03/04/05/06 and V11-07 design first. Parallel no
 - `mobile:android:sync`, `PACKAGE_CONFIG_PASS`, portable Gradle tests 3/3, Gradle `assembleDebug` PASS; `aapt` identity and `apksigner` APK v2 signature PASS. QA SHA-256 `cee00d4387f10e0737d17d9b7fd6cb08d7ef5a0545d690a81d51e8fca32f90af`. No attached ADB devices. [Android QA evidence and explicit signed/physical release gates](POS-V11-14-ANDROID-DEBUG-READINESS-20261204-BN.md).
 - No Production-signed APK/AAB, Owner key, Play publication or physical printer/scanner claim. No production POS merchant data changed.
 
+## ৪.১০ V11-05 connected Cash Shift, GRN, physical Cash Refund & monthly reporting — ২০২৬-১২-০৪
+- **VERIFIED_LOCAL (expanded P0 connected suite, not full V1.1 release):** Reused preexisting canonical Cash Shift, physical refund payout and Supplier/GRN tests on the same fresh isolated PostgreSQL 18 runner with a named-container/loopback/random-database identity check. New QA-only restricted random refund executor login used; no Production credential.
+- Same executable current 237 migration manifest: 237 apply, 237 no-op replay; **28/28 PASS, 0 FAIL, 0 SKIP** (including 18 nested physical-cash-refund cases). Tested Owner/Cashier drawer attribution, cash-close and paid-out, insufficient drawer balance, forged refunds, immutable physical payout; supplier partial/final GRN, payable settlement, two-tenant authorization; daily and month-to-date cash/refund/expense reporting and both CSV exports.
+- Old A06 cross-day fixture attempted direct privileged invoice timestamp alteration and correctly got `G16_FIN_ISSUED_AT_IMMUTABLE`; it was left unchanged. New current-contract report test uses canonical API and real event-date recording. No weakening of historical financial/stock security, no second reporting engine, no live writes. [Exact commands and source-backed evidence](POS-V11-05-FINANCE-GRN-CASH-REFUND-PG18-20261204-BN.md).
+- Remaining: real authenticated merchant E2E, physical hardware, offline financial posting, GL/provider payments/VAT/Play release and specialized branch/serial/expiry variations are OPEN.
+
 ## ৫. Acceptance and evidence tracking
 For each task use status OPEN / DISCOVERY / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / BLOCKED / DEFERRED. Do not equate merged with live. Capture:
 - Existing paths/routes/schema/tests to reuse; actual gap vs historical document.
