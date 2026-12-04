@@ -1,0 +1,4 @@
+# GL-04B recorded POS receivables comparison; application image only.
+services:
+  app:
+    image: ozzyl-billing:gl04b-source-b12e4796-20261204
