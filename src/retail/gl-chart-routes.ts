@@ -128,18 +128,25 @@ const legacyMappingSlots=z.strictObject({
 });
 const mappingSlots=legacyMappingSlots.extend({SALES_REVENUE:mappingAccount.optional(),SALES_TAX_PAYABLE:mappingAccount.optional()});
 const mappingInput=z.strictObject({requestId:uuid,expectedRevision:z.number().int().safe().min(0).max(9007199254740990),slots:mappingSlots});
+const allMappingSlots=mappingSlots.extend({INVENTORY_ASSET:mappingAccount.optional(),COGS_EXPENSE:mappingAccount.optional()});
+const allMappingInput=mappingInput.extend({slots:allMappingSlots});
 const legacyMappingInput=mappingInput.extend({slots:legacyMappingSlots});
-type MappingRow={requestId:string;revision:string;slots:z.infer<typeof mappingSlots>;configuredAt:string};
+type MappingRow={requestId:string;revision:string;slots:z.infer<typeof allMappingSlots>;configuredAt:string};
 function legacyMapping(row:MappingRow|null):MappingRow|null{
   if(!row)return null;
-  const {SALES_REVENUE,SALES_TAX_PAYABLE,...slots}=row.slots;
+  const {SALES_REVENUE,SALES_TAX_PAYABLE,INVENTORY_ASSET,COGS_EXPENSE,...slots}=row.slots;
+  return {...row,slots};
+}
+function sixSlotMapping(row:MappingRow|null):MappingRow|null{
+  if(!row)return null;
+  const {INVENTORY_ASSET,COGS_EXPENSE,...slots}=row.slots;
   return {...row,slots};
 }
 const mappingSelected='request_id AS "requestId",revision::text AS revision,slots,configured_at AS "configuredAt"';
 async function mappingReply(tx:PoolClient,shopId:string,mapping:MappingRow|null){
   const rows=await tx.query<OpeningAccount>(`SELECT ${selected} FROM public.g17_chart_accounts_list($1::uuid)`,[shopId]);
   const staleSlots=Object.entries(mapping?.slots??{}).filter(([key,slot])=>!slot||
-    !rows.rows.some(a=>a.id===slot.accountId&&a.active&&a.kind===(key==='SALES_REVENUE'?'REVENUE':key==='SALES_TAX_PAYABLE'?'LIABILITY':'ASSET')&&a.revision===slot.accountRevision)).map(([key])=>key);
+    !rows.rows.some(a=>a.id===slot.accountId&&a.active&&a.kind===(key==='SALES_REVENUE'?'REVENUE':key==='SALES_TAX_PAYABLE'?'LIABILITY':key==='COGS_EXPENSE'?'EXPENSE':'ASSET')&&a.revision===slot.accountRevision)).map(([key])=>key);
   return {mode:'PAYMENT_MAPPING_CONFIG_ONLY' as const,mapping,staleSlots,
     canPostJournal:false as const,settlementVerified:false as const};
 }
@@ -258,7 +265,7 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
     const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
     try{return await authTransaction(request,shopId,async tx=>{
       const r=await tx.query<MappingRow>(`SELECT ${mappingSelected} FROM public.g17_payment_mapping_get($1::uuid)`,[shopId]);
-      return mappingReply(tx,shopId,r.rows[0]??null);
+      return mappingReply(tx,shopId,sixSlotMapping(r.rows[0]??null));
     },true);}catch(error){return errorMapping(error);}
   });
   app.put('/api/shops/:shopId/accounting/account-mapping',
@@ -270,6 +277,29 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
       const r=await tx.query<MappingRow>(`SELECT ${mappingSelected} FROM public.g17_account_mapping_put($1::uuid,$2::uuid,$3::bigint,$4::jsonb)`,
         [shopId,input.requestId,input.expectedRevision,JSON.stringify(input.slots)]);
       if(r.rowCount!==1)throw Error('G17_PAYMENT_MAPPING_INCONSISTENT');
+      return mappingReply(tx,shopId,sixSlotMapping(r.rows[0]));
+    });}catch(error){return errorMapping(error);}
+  });
+  // GL265 full 8-slot Owner configuration. Existing 4- and 6-slot routes
+  // remain compatibility views and cannot erase newer mapping categories.
+  app.get('/api/shops/:shopId/accounting/all-account-mapping',
+    {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const r=await tx.query<MappingRow>(`SELECT ${mappingSelected} FROM public.g17_payment_mapping_get($1::uuid)`,[shopId]);
+      return mappingReply(tx,shopId,r.rows[0]??null);
+    },true);}catch(error){return errorMapping(error);}
+  });
+  app.put('/api/shops/:shopId/accounting/all-account-mapping',
+    {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const input=allMappingInput.parse(request.body);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const r=await tx.query<MappingRow>(`SELECT ${mappingSelected} FROM public.g17_all_account_mapping_put($1::uuid,$2::uuid,$3::bigint,$4::jsonb)`,
+        [shopId,input.requestId,input.expectedRevision,JSON.stringify(input.slots)]);
+      if(r.rowCount!==1)throw Error('G17_MAPPING_RECEIPT_MISSING');
       return mappingReply(tx,shopId,r.rows[0]);
     });}catch(error){return errorMapping(error);}
   });

@@ -253,6 +253,8 @@ export const MIGRATION_FILES=[
   '262_gl_immediate_invoice_post_engine_restricted.sql',
   '263_gl_recorded_payment_post_engine_restricted.sql',
   '264_gl_full_immediate_refund_post_engine_restricted.sql',
+  '265_gl_opening_document_custody.sql',
+  '266_gl_inventory_cogs_mapping_config_only.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

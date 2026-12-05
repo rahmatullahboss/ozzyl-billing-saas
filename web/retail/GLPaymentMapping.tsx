@@ -2,14 +2,15 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {OpeningAccount} from '../../shared/gl-opening-draft.js';
 import type {PaymentSlot} from '../../src/retail/gl-payment-source.js';
 
-type MappingSlot=PaymentSlot|'SALES_REVENUE'|'SALES_TAX_PAYABLE';
+type MappingSlot=PaymentSlot|'SALES_REVENUE'|'SALES_TAX_PAYABLE'|'INVENTORY_ASSET'|'COGS_EXPENSE';
 const labels:Record<MappingSlot,string>={
  RECEIVABLE:'গ্রাহক বকেয়া (Receivable)',CASH_RECORDED_CLEARING:'রেকর্ডকৃত নগদ Clearing',
  MANUAL_BANK_CLEARING:'ম্যানুয়াল ব্যাংক Clearing',MANUAL_MOBILE_CLEARING:'মোবাইল ব্যাংকিং Clearing',
- SALES_REVENUE:'বিক্রয় আয় (Revenue)',SALES_TAX_PAYABLE:'বিক্রয় কর প্রদেয় (Tax Payable)'
+ SALES_REVENUE:'বিক্রয় আয় (Revenue)',SALES_TAX_PAYABLE:'বিক্রয় কর প্রদেয় (Tax Payable)',
+ INVENTORY_ASSET:'পণ্যের মজুত সম্পদ (Inventory Asset)',COGS_EXPENSE:'বিক্রীত পণ্যের খরচ (COGS Expense)'
 };
 const keys=Object.keys(labels) as MappingSlot[];
-const category=(k:MappingSlot)=>k==='SALES_REVENUE'?'REVENUE':k==='SALES_TAX_PAYABLE'?'LIABILITY':'ASSET';
+const category=(k:MappingSlot)=>k==='SALES_REVENUE'?'REVENUE':k==='SALES_TAX_PAYABLE'?'LIABILITY':k==='COGS_EXPENSE'?'EXPENSE':'ASSET';
 type Slots=Partial<Record<MappingSlot,{accountId:string;accountRevision:string}>>;
 type Mapping={requestId:string;revision:string;slots:Slots};
 type Reply={mode:'PAYMENT_MAPPING_CONFIG_ONLY';mapping:Mapping|null;staleSlots:MappingSlot[];
@@ -31,7 +32,7 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  const ids=Object.values(slots).map(s=>s!.accountId);
  const dirty=stable(slots)!==stable(saved);
  async function call(method:'GET'|'PUT',body?:unknown,signal?:AbortSignal){
-  const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/account-mapping',{
+  const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/all-account-mapping',{
     method,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},
     body:body===undefined?undefined:JSON.stringify(body),signal});
   if(!r.ok)throw Error(r.status===409?'Mapping বা Account revision পরিবর্তিত হয়েছে। আবার লোড করুন।':'Mapping লোড বা সেভ করা যায়নি (HTTP '+r.status+')');
@@ -63,8 +64,8 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  }
  return <section className="g17-opening-draft" aria-label="Payment Account Mapping settings">
   <details onToggle={e=>{if(e.currentTarget.open)setOpened(true);}}>
-   <summary>Payment & Sales Account Mapping — Settings</summary>
-   <p className="g17-note">পেমেন্ট, বিক্রয় আয় ও করের জন্য সঠিক শ্রেণির সক্রিয় Account বেছে নিন। গ্রাহক বকেয়ার Account একই থাকবে। খালি রাখলে সেটি অনির্ধারিত। Clearing মানে রেকর্ডকৃত পেমেন্ট, ব্যাংক বা হাতে নগদ যাচাই নয়।</p>
+   <summary>Payment, Sales & Inventory Account Mapping — Settings</summary>
+   <p className="g17-note">পেমেন্ট, বিক্রয় আয়, কর, Inventory ও COGS-এর জন্য সঠিক শ্রেণির সক্রিয় Account বেছে নিন। গ্রাহক বকেয়ার Account একই থাকবে। খালি রাখলে সেটি অনির্ধারিত। Clearing মানে রেকর্ডকৃত পেমেন্ট, ব্যাংক বা হাতে নগদ যাচাই নয়।</p>
    {error&&<p role="alert">{error}</p>}
    {notice&&<p role="status">{notice}</p>}
    {opened&&!loaded&&!error&&<p>Mapping লোড হচ্ছে…</p>}

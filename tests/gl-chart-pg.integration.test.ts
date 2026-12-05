@@ -101,7 +101,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-13),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-14),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_inventory_cogs_mapping_config_only.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -117,6 +117,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/262_gl_immediate_invoice_post_engine_restricted.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/263_gl_recorded_payment_post_engine_restricted.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/264_gl_full_immediate_refund_post_engine_restricted.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/265_gl_inventory_cogs_mapping_config_only.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -714,6 +715,66 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   const clearAll=await accountMapping(shopA,'ownerA','PUT',{requestId:randomUUID(),expectedRevision:4,slots:{}});
   assert.equal(clearAll.statusCode,200,clearAll.body);assert.deepEqual(clearAll.json().mapping.slots,{});
   assert.equal((await accountMapping(shopB,'ownerB')).json().mapping,null);
+  // GL265 8-slot extension: old 4/6-slot native clients cannot erase COGS.
+  const fullMapping=(shop:string,key:string,method:'GET'|'PUT'='GET',payload?:unknown)=>
+    server!.inject({method,url:'/api/shops/'+shop+'/accounting/all-account-mapping',
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},payload});
+  assert.equal((await fullMapping(shopA,'anonymous')).statusCode,401);
+  assert.equal((await fullMapping(shopA,'cashierA')).statusCode,403);
+  assert.equal((await fullMapping(shopB,'ownerA')).statusCode,403);
+  const inventoryAsset=randomUUID(),cogsExpense=randomUUID();
+  for(const [id,code,kind] of [[inventoryAsset,'MAP-INVENTORY','ASSET'],[cogsExpense,'MAP-COGS','EXPENSE']]){
+    const created=await request(shopA,'ownerA','POST',{id,code,name:code,kind,active:true,expectedRevision:0});
+    assert.equal(created.statusCode,201,created.body);
+  }
+  const fullExisting=(await fullMapping(shopA,'ownerA')).json().mapping;
+  assert.deepEqual(fullExisting.slots,{});
+  const inventorySlots={
+    INVENTORY_ASSET:{accountId:inventoryAsset,accountRevision:'1'},
+    COGS_EXPENSE:{accountId:cogsExpense,accountRevision:'1'}
+  };
+  const firstInventory={requestId:randomUUID(),expectedRevision:Number(fullExisting.revision),slots:inventorySlots};
+  assert.equal((await fullMapping(shopA,'ownerA','PUT',{...firstInventory,slots:{
+    INVENTORY_ASSET:inventorySlots.COGS_EXPENSE}})).statusCode,409);
+  assert.equal((await fullMapping(shopA,'ownerA','PUT',{...firstInventory,slots:{
+    COGS_EXPENSE:inventorySlots.INVENTORY_ASSET}})).statusCode,409);
+  assert.equal((await fullMapping(shopA,'ownerA','PUT',{...firstInventory,slots:{
+    INVENTORY_ASSET:{accountId:ownB.json().account.id,accountRevision:'1'}}})).statusCode,409);
+  assert.equal((await accountMapping(shopA,'ownerA','PUT',firstInventory)).statusCode,422);
+  assert.equal((await mapping(shopA,'ownerA','PUT',firstInventory)).statusCode,422);
+  const inventorySet=await fullMapping(shopA,'ownerA','PUT',firstInventory);
+  assert.equal(inventorySet.statusCode,200,inventorySet.body);
+  assert.equal(inventorySet.json().mapping.revision,String(BigInt(fullExisting.revision)+1n));
+  assert.deepEqual(inventorySet.json().mapping.slots,inventorySlots);
+  assert.equal((await fullMapping(shopA,'ownerA','PUT',firstInventory)).statusCode,200);
+  assert.deepEqual((await accountMapping(shopA,'ownerA')).json().mapping.slots,{});
+  assert.deepEqual((await mapping(shopA,'ownerA')).json().mapping.slots,{});
+  const legacySixPut={requestId:randomUUID(),expectedRevision:Number(inventorySet.json().mapping.revision),
+    slots:{RECEIVABLE:{accountId:arId,accountRevision:'2'},
+      SALES_REVENUE:{accountId:incomeId,accountRevision:'2'}}};
+  const legacySixSaved=await accountMapping(shopA,'ownerA','PUT',legacySixPut);
+  assert.equal(legacySixSaved.statusCode,200,legacySixSaved.body);
+  assert.deepEqual(legacySixSaved.json().mapping.slots,legacySixPut.slots);
+  const fullAfterSix=(await fullMapping(shopA,'ownerA')).json().mapping;
+  assert.deepEqual(fullAfterSix.slots,{...legacySixPut.slots,...inventorySlots});
+  const legacyFourPut={requestId:randomUUID(),expectedRevision:Number(fullAfterSix.revision),slots:{}};
+  const oldPaymentSaved=await mapping(shopA,'ownerA','PUT',legacyFourPut);
+  assert.equal(oldPaymentSaved.statusCode,200,oldPaymentSaved.body);
+  assert.deepEqual(oldPaymentSaved.json().mapping.slots,{});
+  const preservedAfterFour=(await fullMapping(shopA,'ownerA')).json().mapping;
+  assert.deepEqual(preservedAfterFour.slots,{SALES_REVENUE:legacySixPut.slots.SALES_REVENUE,...inventorySlots});
+  const expenseChanged=await request(shopA,'ownerA','POST',{
+    id:cogsExpense,code:'MAP-COGS',name:'Updated COGS expense',kind:'EXPENSE',
+    active:true,expectedRevision:1});
+  assert.equal(expenseChanged.statusCode,200,expenseChanged.body);
+  assert.deepEqual((await fullMapping(shopA,'ownerA')).json().staleSlots,['COGS_EXPENSE']);
+  const newSlots={...preservedAfterFour.slots,COGS_EXPENSE:{accountId:cogsExpense,accountRevision:'2'}};
+  const corrected=await fullMapping(shopA,'ownerA','PUT',{
+    requestId:randomUUID(),expectedRevision:Number(preservedAfterFour.revision),slots:newSlots});
+  assert.equal(corrected.statusCode,200,corrected.body);
+  assert.deepEqual(corrected.json().staleSlots,[]);
+  assert.equal((await fullMapping(shopB,'ownerB')).json().mapping,null);
+  assert.equal((await fullMapping(shopA,'ownerA','PUT',firstInventory)).statusCode,409);
   const mapAcl=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
     has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','SELECT') sel,
     has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','INSERT') ins,
