@@ -30,10 +30,16 @@ export type BookedOriginal={
  cogsJournalId:string|null;cogsDebitMinor:string|null;cogsCreditMinor:string|null;
  cogsAuditCount:string|null;cogsSourceKind:string|null;cogsSourceId:string|null;
 };
+/** Source-owned document classes. A recorded refund is not physical restock. */
+export type ReturnCoverage={
+ fullDocuments:string;partialDocuments:string;refundRecords:string;
+ nonRestockReceivedLines:string;undeliveredPartialLines:string;
+ fullWithoutRestockLines:string;
+};
 export type ReturnSource={
  invoiceId:string;invoiceFound:boolean;documentCount:string;
  saleEvents:readonly SaleProof[];returns:readonly ReturnProof[];
- original:BookedOriginal|null;
+ original:BookedOriginal|null;coverage:ReturnCoverage|null;
  salesOverflow:boolean;returnsOverflow:boolean;
 };
 const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
@@ -43,6 +49,24 @@ export function assessReturnCogsSource(source:ReturnSource){
  if(!uuid.test(source.invoiceId)||!source.invoiceFound)blockers.add('INVOICE_NOT_FOUND');
  const documents=parse(source.documentCount);
  if(documents===null||documents>500n)blockers.add('RETURN_DOCUMENT_COVERAGE_UNVERIFIED');
+ const coverage=source.coverage;
+ const classes=coverage?([
+  coverage.fullDocuments,coverage.partialDocuments,coverage.refundRecords,
+  coverage.nonRestockReceivedLines,coverage.undeliveredPartialLines,
+  coverage.fullWithoutRestockLines
+ ].map(x=>parse(x))):[];
+ if(classes.length!==6||classes.some(n=>n===null||n>500n)||
+    (documents!==null&&classes.length===6&&
+     classes.reduce((sum,n)=>sum+(n??0n),0n)-classes.slice(3).reduce((sum,n)=>sum+(n??0n),0n)!==documents))
+  blockers.add('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED');
+ else{
+  // Full tracked custody has not been matched to immutable original SALE
+  // and location/serial evidence; do not promote cost to an accounting write.
+  if(classes[0]!>0n)blockers.add('FULL_TRACKED_RETURN_COST_CUSTODY_UNVERIFIED');
+  if(classes[3]!>0n)blockers.add('NONRESTOCKABLE_RETURN_COST_NOT_REVERSIBLE');
+  if(classes[4]!>0n)blockers.add('UNDELIVERED_CANCELLATION_NOT_SALE_COGS');
+  if(classes[5]!>0n)blockers.add('FULL_RETURN_WITHOUT_PHYSICAL_RESTOCK');
+ }
  if(source.salesOverflow||source.returnsOverflow||
    source.saleEvents.length>500||source.returns.length>500)
   blockers.add('RETURN_SOURCE_SCAN_BOUNDED');
@@ -122,6 +146,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
   invoiceId:source.invoiceId,originalSaleEvents:source.saleEvents.length,
   returnEvents:source.returns.length,returnDocuments:source.documentCount,
+  documentCoverage:source.coverage,
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
@@ -130,18 +155,27 @@ export function assessReturnCogsSource(source:ReturnSource){
   postedReversalJournal:false as const,canPostJournal:false as const
  };
 }
-type Header={id:string;documentCount:string};
+type Header={id:string;documentCount:string}&ReturnCoverage;
 export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoiceId:string){
  if(!uuid.test(shopId)||!uuid.test(invoiceId))throw Error('GL05Q_INVALID_ID');
- const head=await tx.query<Header>(`SELECT i.id,(
-  (SELECT count(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
- +(SELECT count(*) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
- +(SELECT count(*) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+ const head=await tx.query<Header>(`SELECT i.id,
+ (SELECT count(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "refundRecords",
+ (SELECT count(*) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "fullDocuments",
+ (SELECT count(*) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "partialDocuments",
+ (SELECT count(*) FROM invoice_order_partial_return_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id
+   AND l.received_quantity>0 AND (NOT l.restockable OR l.restocked_pieces=0))::text AS "nonRestockReceivedLines",
+ (SELECT count(*) FROM invoice_order_partial_return_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id
+   AND l.unhanded_quantity>0)::text AS "undeliveredPartialLines",
+ (SELECT count(*) FROM invoice_order_return_lines l WHERE l.shop_id=i.shop_id AND l.invoice_id=i.id
+   AND l.physical_restocked_pieces=0)::text AS "fullWithoutRestockLines",
+ ( (SELECT count(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+  +(SELECT count(*) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+  +(SELECT count(*) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
  )::text AS "documentCount"
  FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shopId,invoiceId]);
  if(!head.rows[0])return assessReturnCogsSource({
   invoiceId,invoiceFound:false,documentCount:'0',saleEvents:[],returns:[],
-  original:null,salesOverflow:false,returnsOverflow:false});
+  original:null,coverage:null,salesOverflow:false,returnsOverflow:false});
  const booked=await tx.query<BookedOriginal>(`SELECT
   cogs_journal_id AS "cogsJournalId",
   cogs_debit_minor AS "cogsDebitMinor",
@@ -215,6 +249,14 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  ORDER BY r.id LIMIT 501`,[shopId,invoiceId]);
  return assessReturnCogsSource({invoiceId,invoiceFound:true,
   documentCount:head.rows[0].documentCount,
+  coverage:{
+   fullDocuments:head.rows[0].fullDocuments,
+   partialDocuments:head.rows[0].partialDocuments,
+   refundRecords:head.rows[0].refundRecords,
+   nonRestockReceivedLines:head.rows[0].nonRestockReceivedLines,
+   undeliveredPartialLines:head.rows[0].undeliveredPartialLines,
+   fullWithoutRestockLines:head.rows[0].fullWithoutRestockLines
+  },
   original:booked.rows[0]??null,saleEvents:sales.rows.slice(0,500),
   returns:refunds.rows.slice(0,500),salesOverflow:sales.rows.length>500,
   returnsOverflow:refunds.rows.length>500});
