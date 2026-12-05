@@ -20,6 +20,15 @@ The existing database already has return and original-sale source evidence, the 
 - Mobile Chromium Fiscal suite **8/8 PASS**, 390px, shop change clears previous invoice evidence and no financial write requests.
 - TypeScript, Vite, Capacitor sync and debug Android preflight **PASS**; Android v42 `1.2.39-return-cogs-source-qa.20261205` offline debug built, SHA256 `166bff50545a31970c3a60e4aa324642aa494ae05983470cd1caedf247604785`. No physical-device install, production Android signing or scanner/printer acceptance.
 
+## Verified Production release — December 5, 2026
+
+- **Source:** exact Main feature commit `f21f20dfa20b06f7501cd3e80765b197e818bc3b`; Docker image `ozzyl-billing:gl05q-return-f21f20df-20261205` built with matching `org.opencontainers.image.revision` and deployed image-only. Running app inspected **Healthy**.
+- **No migration or hidden policy switch:** SQL ledger remains **259/259**, last SQL273. SQL274 unclaimed. Existing source validation, POS Return tables and immutable Journal reader reused; no new schema, financial posting permissions, approval gates, database role, owner credential or changed secrets.
+- **Production guards:** `GL05Q_RETURN_IMAGE_DRY_RUN_PASS` then `GL05Q_RETURN_IMAGE_RELEASE_PASS`; idempotent `GL05Q_RETURN_IMAGE_ALREADY_LIVE_PASS`. Guard accepted fresh paired encrypted backup/recovery material, **48 Compose overlays** preserved, database container unchanged, Storefront public-read parity and anonymous Owner return-source route HTTP401 PASS.
+- **Financial nonmutation:** Live ledger: **259 migration receipts, 0 GL journal rows, 0 source audit rows**. The ordinary `ozzyl_app` role still has no GL262 original-Invoice or GL269 COGS financial posting EXECUTE. Source candidates are **not** posted immutable reversals and the Owner UI cannot initiate any journal mutation.
+- **Canonical guarded deploy:** `scripts/gl05q-return-image-only-release.mjs`, `ops/releases/gl05q-return-f21f20df.image.yml` and protected VPS overlay `/data/pos/ozzyl-gl05q-return-f21f20df-release.yml`. Previous GL05P image retained for rollback. Source tests and Android artifact checksum are in the acceptance section above.
+- Actual merchant return sources/journals were not available in this release (journal count zero); the confirmed 40-minor-unit source example is **isolated synthetic PostgreSQL18**, not a real merchant posting or live financial acceptance.
+
 ## Remaining
 
 Implement actual source-specific **immutable and idempotent reversal journal** once all forms are covered: fully/partially received, damaged or nonstock salvage, tracked returns, prescription batch, cross-branch locations and serial custody, prior stock disposal/transfer, refunds and accounting period policy; preserve accounting journal balance and exact replay/rollback semantics. Full Inventory Asset reconciliation and merchant source acceptance are still missing. Ordinary POS app execution of financial posting remains disabled.
