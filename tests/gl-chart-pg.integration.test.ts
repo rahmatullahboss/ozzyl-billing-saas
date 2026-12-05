@@ -93,7 +93,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-5),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-6),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -101,6 +101,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/254_gl_opening_draft_persistence_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/255_gl_opening_reference_review_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/256_gl_payment_mapping_config_only.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/257_gl_immutable_journal_storage_only.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -630,6 +631,89 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",['forged']);
     await assert.rejects(sqlApp.query('SELECT * FROM public.g17_payment_mapping_get($1::uuid)',[shopA]),{code:'42501'});
   }finally{await sqlApp.query('ROLLBACK');}
+  // GL257: privileged isolated storage fixture only; no runtime journal writer.
+  const fiscalRevision=Number((await fiscal(shopA,'ownerA')).json().policy.revision);
+  const glId=randomUUID(),glSource=randomUUID(),amount='9007199254740993';
+  const glLines=[
+    {lineId:'cash',accountId:clearId,accountRevision:'1',side:'DEBIT',amountMinor:amount},
+    {lineId:'ar',accountId:arId,accountRevision:'2',side:'CREDIT',amountMinor:amount}
+  ];
+  type JournalInput={shopId:string;id:string;sourceKind:string;sourceId:string;sourceDigest:string;fiscalRevision:number;mappingRevision:number|null;reversesId:string|null;effectiveDay:string;lines:unknown[]};
+  const glBase:JournalInput={shopId:shopA,id:glId,sourceKind:'TEST_SOURCE',sourceId:glSource,
+    sourceDigest:'a'.repeat(64),fiscalRevision,mappingRevision:null,reversesId:null,effectiveDay:'2020-04-01',lines:glLines};
+  const insertJournal=(j:JournalInput,client=isolated!)=>client.query(`INSERT INTO gl_journal_entries
+    (shop_id,id,source_kind,source_id,source_digest,fiscal_revision,mapping_revision,reverses_id,effective_day,lines,debit_minor,credit_minor,receipt_digest)
+    VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9,$10::jsonb,1,1,$11)
+    RETURNING *,debit_minor::text AS debit,credit_minor::text AS credit`,
+    [j.shopId,j.id,j.sourceKind,j.sourceId,j.sourceDigest,j.fiscalRevision,j.mappingRevision,j.reversesId,j.effectiveDay,JSON.stringify(j.lines),'0'.repeat(64)]);
+  const newJournal=(patch:Partial<JournalInput>={})=>({...glBase,id:randomUUID(),sourceId:randomUUID(),...patch});
+  const journalAcl=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','gl_journal_entries','SELECT') sel,
+    has_table_privilege('ozzyl_app','gl_journal_entries','INSERT') ins,
+    has_table_privilege('ozzyl_app','gl_journal_entries','UPDATE') upd,
+    has_table_privilege('ozzyl_app','gl_journal_entries','DELETE') del,
+    has_table_privilege('ozzyl_app','gl_journal_entries','TRUNCATE') trunc
+    FROM pg_class WHERE oid='public.gl_journal_entries'::regclass`);
+  assert.deepEqual(journalAcl.rows[0],{relrowsecurity:true,relforcerowsecurity:true,sel:false,ins:false,upd:false,del:false,trunc:false});
+  assert.equal((await isolated.query('SELECT count(*)::int n FROM gl_journal_entries')).rows[0].n,0);
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(insertJournal(glBase,sqlApp),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+  await isolated.query("SELECT set_config('app.shop_id',$1,false)",[shopA]);
+  await isolated.query("SELECT set_config('app.g17_bearer_token',$1,false)",[tokens.ownerA]);
+  const stored=(await insertJournal(glBase)).rows[0];
+  assert.equal(stored.debit,amount);assert.equal(stored.credit,amount);
+  assert.match(stored.receipt_digest,/^[0-9a-f]{64}$/);
+  assert.notEqual(stored.receipt_digest,'0'.repeat(64));
+  assert.equal(stored.lines[0].lineId,'ar');assert.equal(stored.lines[0].accountName,'Renamed AR');
+  assert.equal(stored.lines[0].accountKind,'ASSET');
+  await assert.rejects(insertJournal(newJournal({sourceId:glSource})),{code:'23505'});
+  await assert.rejects(insertJournal(newJournal({lines:[glLines[0],{...glLines[1],amountMinor:'9007199254740992'}]})),{code:'23514'});
+  await assert.rejects(insertJournal(newJournal({lines:[glLines[0],{...glLines[1],lineId:'cash'}]})),{code:'23514'});
+  await assert.rejects(insertJournal(newJournal({lines:[glLines[0],{...glLines[1],amountMinor:1}]})),{code:'23514'});
+  await assert.rejects(insertJournal(newJournal({lines:[glLines[0],{...glLines[1],accountRevision:'1'}]})),{code:'40001'});
+  await assert.rejects(insertJournal(newJournal({lines:[glLines[0],{...glLines[1],accountId:ownB.json().account.id,accountRevision:'1'}]})),{code:'40001'});
+  await assert.rejects(insertJournal(newJournal({fiscalRevision:fiscalRevision+1})),{code:'40001'});
+  await assert.rejects(insertJournal(newJournal({effectiveDay:'9998-01-01'})),{code:'23514'});
+  await assert.rejects(insertJournal(newJournal({sourceKind:'INVOICE_PAYMENT_RECORDED'})),{code:'23514'});
+  const overflow='9223372036854775807';
+  await assert.rejects(insertJournal(newJournal({lines:[
+    {...glLines[0],amountMinor:overflow},{...glLines[1],amountMinor:overflow},
+    {...glLines[0],lineId:'cash2',amountMinor:'1'},{...glLines[1],lineId:'ar2',amountMinor:'1'}
+  ]})),{code:'23514'});
+  // Unique canonical source identity remains under simultaneous transactions.
+  const concurrentSource=randomUUID(),peer=new pg.Client({connectionString:isolatedOwner.toString()});
+  await peer.connect();
+  try{
+    await peer.query("SELECT set_config('app.shop_id',$1,false)",[shopA]);
+    await peer.query("SELECT set_config('app.g17_bearer_token',$1,false)",[tokens.ownerA]);
+    const results=await Promise.allSettled([insertJournal(newJournal({sourceId:concurrentSource})),insertJournal(newJournal({sourceId:concurrentSource}),peer)]);
+    assert.equal(results.filter(x=>x.status==='fulfilled').length,1);
+    assert.equal((results.find(x=>x.status==='rejected') as PromiseRejectedResult).reason.code,'23505');
+  }finally{await peer.end();}
+  const disabled=await request(shopA,'ownerA','POST',{id:arId,code:'MAP-AR',name:'Later name',kind:'ASSET',active:false,expectedRevision:2});
+  assert.equal(disabled.statusCode,200,disabled.body);
+  const reversedLines=glLines.map(l=>({...l,side:l.side==='DEBIT'?'CREDIT':'DEBIT'}));
+  const reverseInput=newJournal({sourceKind:'JOURNAL_REVERSAL',sourceId:glId,sourceDigest:stored.receipt_digest,
+    reversesId:glId,effectiveDay:'2020-04-02',lines:reversedLines});
+  await assert.rejects(insertJournal({...reverseInput,sourceDigest:'b'.repeat(64)}),{code:'23514'});
+  await assert.rejects(insertJournal({...reverseInput,lines:glLines}),{code:'23514'});
+  await assert.rejects(insertJournal({...reverseInput,effectiveDay:'2020-03-31'}),{code:'23514'});
+  await assert.rejects(insertJournal({...reverseInput,shopId:shopB,fiscalRevision:1}),{code:'23514'});
+  const reversal=(await insertJournal(reverseInput)).rows[0];
+  assert.equal(reversal.debit,amount);assert.equal(reversal.lines[0].accountName,'Renamed AR');
+  assert.equal(reversal.lines[0].side,'DEBIT');
+  await assert.rejects(insertJournal({...reverseInput,id:randomUUID()}),{code:'23505'});
+  await assert.rejects(insertJournal(newJournal({sourceKind:'JOURNAL_REVERSAL',sourceId:reversal.id,
+    sourceDigest:reversal.receipt_digest,reversesId:reversal.id,lines:glLines})),{code:'23514'});
+  await assert.rejects(isolated.query('UPDATE gl_journal_entries SET source_digest=$1 WHERE shop_id=$2',['f'.repeat(64),shopA]),{code:'23514'});
+  await assert.rejects(isolated.query('DELETE FROM gl_journal_entries WHERE shop_id=$1',[shopA]),{code:'23514'});
+  await assert.rejects(isolated.query('TRUNCATE gl_journal_entries'),{code:'23514'});
+  await isolated.query("SELECT set_config('app.shop_id','',false)");
+  await isolated.query("SELECT set_config('app.g17_bearer_token','',false)");
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
     WHERE shop_id=$1 AND user_id=$2`,[shopA,ownerA]);
   assert.equal((await request(shopA,'ownerA')).statusCode,403);
