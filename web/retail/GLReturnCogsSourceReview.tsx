@@ -6,6 +6,11 @@ type Report={
  invoiceId:string;originalSaleEvents:number;returnEvents:number;returnDocuments:string;
  sourceCostMinor:string|null;originalBookedCogsMinor:string|null;
  blockers:string[];originalSaleCostProven:boolean;
+ documentCoverage?:{
+  fullDocuments:string;partialDocuments:string;refundRecords:string;
+  nonRestockReceivedLines:string;undeliveredPartialLines:string;
+  fullWithoutRestockLines:string;
+ }|null;
  refundMoneyReconciled:false;allReturnsCovered:boolean;
  journalReceiptDigestReplayed:false;inventoryAssetBalanceReconciled:false;
  postedReversalJournal:false;canPostJournal:false
@@ -26,6 +31,8 @@ function valid(r:Report,id:string){
   r.refundMoneyReconciled===false&&r.journalReceiptDigestReplayed===false&&
   r.inventoryAssetBalanceReconciled===false&&
   r.postedReversalJournal===false&&r.canPostJournal===false&&
+  (!r.documentCoverage||Object.values(r.documentCoverage).every(v=>
+   typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
   Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
   (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
@@ -72,6 +79,12 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
     <p>Original Sale Events: {report.originalSaleEvents} ·
      Return/Restock Events: {report.returnEvents} ·
      Return Documents: {report.returnDocuments}</p>
+    {report.documentCoverage&&<p>Full tracked docs: {report.documentCoverage.fullDocuments} ·
+     Partial docs: {report.documentCoverage.partialDocuments} ·
+     Refund-money records: {report.documentCoverage.refundRecords} ·
+     Non-restocked received lines: {report.documentCoverage.nonRestockReceivedLines} ·
+     Undelivered cancellations: {report.documentCoverage.undeliveredPartialLines} ·
+     Full return without restock: {report.documentCoverage.fullWithoutRestockLines}</p>}
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
     {!!report.blockers.length&&<p>কারণ: {report.blockers.join(', ')}</p>}
