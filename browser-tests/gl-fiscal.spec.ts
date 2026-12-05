@@ -119,6 +119,58 @@ test('Owner period Open/Close retry, immutable audit and mobile shop isolation',
  await expect(page.getByRole('region',{name:'Accounting period control'})).toContainText('Period এখনো তৈরি হয়নি');
  expect(rows[b]).toHaveLength(0);
 });
+test('390px Owner posted-journal report is bounded, exact and never claims source coverage',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const journalCalls:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(url.pathname.endsWith('/accounting/fiscal-calendar')){
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:true,
+    policy:{fiscalYearStartMonth:4,timezone:'Asia/Dhaka',cadence:'MONTHLY',revision:'1'},
+    todayDhaka:'2026-12-05',...flags}});
+  }
+  if(url.pathname.endsWith('/accounting/journal-reports')){
+   journalCalls.push(url.search);
+   const second=url.searchParams.has('beforeDay');
+   return route.fulfill({json:{
+    mode:'JOURNAL_POSTED_ONLY',from:'2026-12-01',to:'2026-12-05',accountCount:2,
+    trialBalance:{accounts:[
+     {accountId:'a',accountCode:'ASSET',accountName:'Receivable',accountKind:'ASSET',
+       trialDebitMinor:'9007199254740993',trialCreditMinor:'0',balanceMinor:'9007199254740993'},
+     {accountId:'b',accountCode:'REV',accountName:'Revenue',accountKind:'REVENUE',
+       trialDebitMinor:'0',trialCreditMinor:'9007199254740993',balanceMinor:'-9007199254740993'}],
+      debitMinor:'9007199254740993',creditMinor:'9007199254740993',balanced:true},
+    profitLoss:{revenueMinor:'9007199254740993',expenseMinor:'0',netMinor:'9007199254740993'},
+    balanceSheet:{assetsMinor:'9007199254740993',liabilitiesMinor:'0',equityMinor:'0',
+      unclosedLifetimeProfitMinor:'9007199254740993',differenceMinor:'0',balances:true},
+    entries:[{journalId:second?'22222222-2222-4222-8222-222222222222':'11111111-1111-4111-8111-111111111111',
+      effectiveDay:second?'2026-12-01':'2026-12-05',sourceKind:'INVOICE_ISSUED',
+      sourceId:second?'second':'first',debitMinor:'9007199254740993',creditMinor:'9007199254740993',
+      receiptDigest:'a'.repeat(64),lines:[]}],
+    nextCursor:second?null:{beforeDay:'2026-12-05',beforeId:'11111111-1111-4111-8111-111111111111'},
+    journalOnly:true,sourceCoverageVerified:false,openingEvidenceVerified:false,
+    statementsCertified:false,canPostJournal:false
+   }});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const region=await mount(page);
+ await region.getByText('General Ledger, Trial Balance ও Statement Preview').click();
+ const panel=region.getByRole('region',{name:'Posted journal reports'});
+ await expect(panel).toContainText('পূর্ণ/অডিটেড');
+ await panel.getByRole('button',{name:'Load Posted Journal'}).click();
+ await expect(panel.getByRole('table',{name:'Journal-only trial balance'})).toContainText('৳90,071,992,547,409.93');
+ await expect(panel).toContainText('Unverified source coverage / opening balances');
+ await expect(panel.getByLabel('Journal-only profit and loss')).toContainText('Journal-only P&L');
+ await expect(panel.getByLabel('Journal-only balance sheet')).toContainText('Journal-only Balance Sheet');
+ await expect(panel.getByRole('table',{name:'Immutable journal entries'})).toContainText('first');
+ await panel.getByRole('button',{name:'More journal entries'}).click();
+ await expect(panel.getByRole('table',{name:'Immutable journal entries'})).toContainText('second');
+ expect(journalCalls).toHaveLength(2);
+ expect(journalCalls[0]).not.toContain('beforeDay');
+ expect(journalCalls[1]).toContain('beforeDay=2026-12-05');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
 test('HTTP 200 without canonical version proof cannot report Saved; 409 conflict also blocked',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let step=0;

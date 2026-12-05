@@ -1,6 +1,7 @@
 import React,{useEffect,useState} from 'react';
 import {fiscalPeriodPreview} from '../../shared/gl-fiscal-calendar-preview.js';
 import {GLAccountingPeriods} from './GLAccountingPeriods.js';
+import {GLJournalReports} from './GLJournalReports.js';
 import './gl-fiscal-calendar.css';
 
 type Policy={
@@ -126,6 +127,7 @@ export function GLFiscalCalendarSettings({shopId}:{shopId:string}){
           <p>বর্তমান তারিখ (Dhaka): {referenceDay}</p>
         </div>}
         <GLAccountingPeriods key={shopId} shopId={shopId} configured={!!policy}/>
+        {referenceDay&&<GLJournalReports shopId={shopId} todayDhaka={referenceDay}/> }
         <p className="g17-fiscal-note">Journal Posting: এখনও সংযুক্ত নয়। Period state আর Calendar Setting আলাদা; Calendar পরিবর্তনে কোনো পুরোনো Journal বদলাবে না।</p>
       </>}
     </details>

@@ -249,6 +249,7 @@ export const MIGRATION_FILES=[
   '258_gl_revenue_tax_mapping_config_only.sql',
   '259_gl_opening_external_document_fingerprint_only.sql',
   '260_gl_accounting_period_control.sql',
+  '261_gl_journal_readonly_reporting.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

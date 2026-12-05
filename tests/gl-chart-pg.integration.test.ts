@@ -93,7 +93,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-9),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-10),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -105,6 +105,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/258_gl_revenue_tax_mapping_config_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/259_gl_opening_external_document_fingerprint_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/260_gl_accounting_period_control.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/261_gl_journal_readonly_reporting.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -857,6 +858,61 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal((await isolated.query('SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1',[shopA])).rows[0].n,3);
   assert.equal((await server!.inject({method:'GET',url:'/api/shops/'+shopA+'/accounting/periods/'+month+'/events',
     headers:{cookie:'ozzyl_session='+tokens.cashierA}})).statusCode,403);
+  // GL261 read-only reports: immutable journal snapshots only, never
+  // operational sales, unverified external sources or fabricated opening.
+  const report=(shop:string,key:string,query='from=2020-04-01&to=2020-04-30')=>
+    server!.inject({method:'GET',url:'/api/shops/'+shop+'/accounting/journal-reports?'+query,
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{}});
+  assert.equal((await report(shopA,'anonymous')).statusCode,401);
+  assert.equal((await report(shopA,'cashierA')).statusCode,403);
+  assert.equal((await report(shopB,'ownerA')).statusCode,403);
+  assert.equal((await report(shopA,'ownerA','from=2020-04-30&to=2020-04-01')).statusCode,422);
+  assert.equal((await report(shopA,'ownerA','from=2020-04-01&to=2030-04-01')).statusCode,422);
+  assert.equal((await report(shopA,'ownerA','from=2020-04-01&to=2020-04-30&beforeDay=2020-04-01')).statusCode,422);
+  const postedReport=await report(shopA,'ownerA');
+  assert.equal(postedReport.statusCode,200,postedReport.body);
+  const journalOnly=postedReport.json();
+  assert.equal(journalOnly.mode,'JOURNAL_POSTED_ONLY');
+  for(const flag of ['sourceCoverageVerified','openingEvidenceVerified','statementsCertified','canPostJournal'])
+    assert.equal(journalOnly[flag],false);
+  assert.equal(journalOnly.journalOnly,true);
+  assert.equal(journalOnly.trialBalance.balanced,true);
+  assert.equal(journalOnly.trialBalance.debitMinor,amount);
+  assert.equal(journalOnly.trialBalance.creditMinor,amount);
+  assert.equal(journalOnly.profitLoss.netMinor,'0');
+  assert.equal(journalOnly.balanceSheet.assetsMinor,'0');
+  assert.equal(journalOnly.balanceSheet.differenceMinor,'0');
+  assert.equal(journalOnly.entries.length,3);
+  assert.equal(journalOnly.nextCursor,null);
+  const directEntries=await isolated.query(`SELECT journal_id,effective_day,source_kind
+    FROM g17_journal_entries_list($1::uuid,$2::date,$3::date,NULL,NULL,2)`,
+    [shopA,'2020-04-01','2020-04-30']);
+  assert.equal(directEntries.rows.length,2);
+  const cursorEntry=directEntries.rows[1];
+  const nextEntries=await isolated.query(`SELECT journal_id,effective_day
+    FROM g17_journal_entries_list($1::uuid,$2::date,$3::date,$4::date,$5::uuid,2)`,
+    [shopA,'2020-04-01','2020-04-30',cursorEntry.effective_day,cursorEntry.journal_id]);
+  assert.equal(nextEntries.rows.length,1);
+  assert.equal(new Set([...directEntries.rows,...nextEntries.rows].map(r=>r.journal_id)).size,3);
+  await assert.rejects(isolated.query(`SELECT * FROM g17_journal_entries_list(
+    $1::uuid,$2::date,$3::date,NULL,NULL,32)`,
+    [shopA,'2020-04-01','2020-04-30']),{code:'23514'});
+  const foreignPosted=await report(shopB,'ownerB');
+  assert.equal(foreignPosted.statusCode,200,foreignPosted.body);
+  assert.equal(foreignPosted.json().trialBalance.accounts.length,0);
+  assert.deepEqual(foreignPosted.json().entries,[]);
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",['forged']);
+    await assert.rejects(sqlApp.query('SELECT * FROM g17_journal_account_summary($1::uuid,$2::date,$3::date)',
+      [shopA,'2020-04-01','2020-04-30']),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+  const readRights=await isolated.query(`SELECT
+   has_table_privilege('ozzyl_app','public.gl_journal_entries','SELECT') AS journalSelect,
+   has_function_privilege('ozzyl_app','public.g17_journal_account_summary(uuid,date,date)','EXECUTE') AS summaryFn,
+   has_function_privilege('ozzyl_app','public.g17_journal_entries_list(uuid,date,date,date,uuid,int)','EXECUTE') AS listFn`);
+  assert.deepEqual(readRights.rows[0],{journalselect:false,summaryfn:true,listfn:true});
   await isolated.query("SELECT set_config('app.shop_id','',false)");
   await isolated.query("SELECT set_config('app.g17_bearer_token','',false)");
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()

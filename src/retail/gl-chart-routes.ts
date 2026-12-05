@@ -9,6 +9,7 @@ import {compareOpeningSources} from '../../shared/gl-opening-source-comparison.j
 import {g16HistoricalDueTx} from '../branch/g16-finance-period.js';
 import {loadHistoricalOpeningInventory} from './cogs-historical-valuation.js';
 import {loadOpeningSupplierPayables} from './gl-opening-supplier-payables.js';
+import {projectPostedJournalAccounts,type JournalAccountRow} from './gl-journal-report.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
  * mandatory cryptographic Owner proof and revocation check a second time. */
@@ -153,7 +154,55 @@ const periodInput=z.strictObject({
 type PeriodRow={periodStart:string;status:'OPEN'|'CLOSED';revision:string;changedAt:string;lastRequestId:string};
 const periodColumns=`to_char(period_start,'YYYY-MM-DD') AS "periodStart",
   status,revision::text AS revision,changed_at AS "changedAt",last_request_id AS "lastRequestId"`;
+const journalDay=z.string().regex(/^\d{4}-\d{2}-\d{2}$/).refine(v=>{
+ const t=Date.parse(v+'T00:00:00Z');return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===v;
+});
+const journalReportQuery=z.strictObject({
+ from:journalDay,to:journalDay,beforeDay:journalDay.optional(),beforeId:uuid.optional()
+}).superRefine((v,ctx)=>{
+ if(v.from>v.to||Date.parse(v.to)-Date.parse(v.from)>366*86400000||
+   Boolean(v.beforeDay)!==Boolean(v.beforeId))
+   ctx.addIssue({code:'custom',message:'INVALID_JOURNAL_DATE_OR_CURSOR'});
+});
+type JournalEntryView={
+ journalId:string;effectiveDay:string;sourceKind:string;sourceId:string;
+ debitMinor:string;creditMinor:string;receiptDigest:string;lines:unknown;recordedAt:string
+};
 export function registerGlChartRoutes(app:FastifyInstance):void{
+  // GL-06A: read ONLY immutable posted journals. Not operational finance,
+  // not an audited opening statement, and does not enable financial posting.
+  app.get('/api/shops/:shopId/accounting/journal-reports',
+   {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const q=journalReportQuery.parse(request.query);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const summary=await tx.query<JournalAccountRow>(`SELECT
+        account_id AS "accountId",account_code AS "accountCode",
+        account_name AS "accountName",account_kind AS "accountKind",
+        debit_minor AS "debitMinor",credit_minor AS "creditMinor",
+        period_debit_minor AS "periodDebitMinor",period_credit_minor AS "periodCreditMinor"
+        FROM public.g17_journal_account_summary($1::uuid,$2::date,$3::date)`,
+        [shopId,q.from,q.to]);
+      const projection=projectPostedJournalAccounts(summary.rows);
+      const result=await tx.query<JournalEntryView>(`SELECT
+        journal_id AS "journalId",effective_day AS "effectiveDay",
+        source_kind AS "sourceKind",source_id AS "sourceId",
+        debit_minor AS "debitMinor",credit_minor AS "creditMinor",
+        receipt_digest AS "receiptDigest",lines,recorded_at AS "recordedAt"
+        FROM public.g17_journal_entries_list(
+          $1::uuid,$2::date,$3::date,$4::date,$5::uuid,31)`,
+        [shopId,q.from,q.to,q.beforeDay??null,q.beforeId??null]);
+      const items=result.rows.slice(0,30);
+      const last=items[items.length-1];
+      return {mode:'JOURNAL_POSTED_ONLY' as const,from:q.from,to:q.to,
+        ...projection,entries:items,
+        nextCursor:result.rows.length>30&&last?{beforeDay:last.effectiveDay,beforeId:last.journalId}:null,
+        journalOnly:true as const,sourceCoverageVerified:false as const,
+        openingEvidenceVerified:false as const,statementsCertified:false as const,
+        canPostJournal:false as const};
+    },true);}catch(error){return errorMapping(error);}
+   });
   app.get('/api/shops/:shopId/accounting/opening-draft/document-fingerprints',
     {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
     reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
