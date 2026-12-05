@@ -18,5 +18,14 @@ GL05M already compared booked COGS amount, two balanced accounts, stored journal
 - Mobile Chromium Fiscal+Owner tests **6/6 PASS**, scoped shop lookup and digest status, mobile no horizontal overflow.
 - Web Vite & Capacitor sync PASS; Android v39 `1.2.36-cogs-source-digest-qa.20261205` offline debug Gradle PASS. APK SHA256 `db6555d2611b5af03317ba6c64ad4443f2534d59902a4fad13a5d76ffed65a84`; this is **not** a physically installed/production-signed release.
 
+## Verified Production release — December 5, 2026
+
+- Source commit `c3cd4ee1432df9d1398d639f4ed27861c67e529d` atomically pushed non-force to Main; existing GL05M and GL04J preserved. Production image `ozzyl-billing:gl05n-digest-c3cd4ee1-20261205` built from exact source SHA, deployed image-only and inspected **Healthy**. Paired encrypted recovery evidence accepted.
+- SQL271 file checksum `be02ca793166e8ef4bc34a8dc96995d9814f91de35ce5bd04fef36ab32ab48fe`. Admission dry-run, checksum-locked `--apply`, immutable ledger readback `--verify` all **PASS**: prior 256 → **257/257** migration receipts, all historical SHA intact. No changes to PostgreSQL container or merchant financial data.
+- `ozzyl_app` EXECUTE allowed only for Owner-authorized read-only SQL271; PUBLIC EXECUTE denied; GL269 posting EXECUTE still denied; generic journal/audit direct access still denied. `gl_journal_entries` and `gl_journal_source_audit`: **0 records** in live Production, not an actual merchant financial acceptance.
+- Image-only release: `GL05N_DIGEST_IMAGE_RELEASE_PASS`; idempotent recheck `GL05N_DIGEST_IMAGE_ALREADY_LIVE_PASS`. Storefront parity and anonymous Owner endpoint HTTP401 verified, 44 previous Compose overrides, previous `gl05m` image retained for rollback.
+- Canonical guarded scripts: `scripts/gl05n-gl271-owner-socket-admission.mjs`, `scripts/gl05n-digest-image-only-release.mjs`; canonical overlay `ops/releases/gl05n-digest-c3cd4ee1.image.yml`; VPS runtime override `/data/pos/ozzyl-gl05n-digest-c3cd4ee1-release.yml`.
+- Production digest lookup is currently available, but with no posted merchant COGS journals the posted-evidence reconciliation will show unposted/blocked, not an invented matched record. Offline Android debug v39 only; no physical-device or production-signing claim.
+
 ## Follow-on work
 Actual Inventory Asset opening and current balance reconciliation across all products; complete original Invoice GL262 independent replay in a verified read-only helper; tracked/partial returns, exchanges and COGS reversal; exactly-once operational app journaling only after complete source coverage. Do not certify P&L or enable automatic posting based solely on this digest verification.

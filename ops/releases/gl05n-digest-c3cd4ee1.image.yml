@@ -1,0 +1,4 @@
+# GL05N Owner-only original COGS digest recomputation. No financial posting.
+services:
+  app:
+    image: ozzyl-billing:gl05n-digest-c3cd4ee1-20261205
