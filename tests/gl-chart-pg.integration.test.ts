@@ -102,7 +102,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-16),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql','267_gl_opening_evidence_integrity_readonly.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-17),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql','267_gl_opening_evidence_integrity_readonly.sql','268_gl_owner_source_amount_attestation_only.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -121,6 +121,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/265_gl_opening_document_custody.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/266_gl_inventory_cogs_mapping_config_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/267_gl_opening_evidence_integrity_readonly.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/268_gl_owner_source_amount_attestation_only.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -174,6 +175,8 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   registerGlChartRoutes(server);
   const {registerGlOpeningCustodyRoutes}=await import('../src/retail/gl-opening-custody-routes.js');
   registerGlOpeningCustodyRoutes(server);
+  const {registerGlOwnerSourceRoutes}=await import('../src/retail/gl-owner-source-routes.js');
+  registerGlOwnerSourceRoutes(server);
   await server.ready();
   const path=(id:string)=>'/api/shops/'+id+'/accounting/chart';
   const request=(id:string,key:string,method:'GET'|'POST'='GET',payload?:unknown)=>
@@ -661,6 +664,86 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     await assert.rejects(isolated.query('DELETE FROM gl_opening_document_custody WHERE shop_id=$1 AND id=$2',
       [shopA,custodyId]),{code:'23514'});
   }finally{await isolated.query('ROLLBACK');}
+  // GL268: Owner self-attested document-linked amount, not third-party truth.
+  const ownerSource=(shop:string,key:string,method:'GET'|'POST'='GET',payload?:unknown,
+    suffix='?revision=4')=>server!.inject({method,
+      url:'/api/shops/'+shop+'/accounting/opening-draft/owner-source-assertions'+
+       (method==='GET'?suffix:''),
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},
+      payload:payload===undefined?undefined:payload});
+  assert.equal((await ownerSource(shopA,'anonymous')).statusCode,401);
+  assert.equal((await ownerSource(shopA,'cashierA')).statusCode,403);
+  assert.equal((await ownerSource(shopB,'ownerA')).statusCode,403);
+  assert.equal((await ownerSource(shopB,'ownerB')).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','GET',undefined,'?revision=3')).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','GET',undefined,'?revision=0')).statusCode,422);
+  const docs=await ownerSource(shopA,'ownerA','GET',undefined,
+    '?revision=4&lineIndex=1'); // strict query rejects extra arguments
+  assert.equal(docs.statusCode,422);
+  const docsAvailable=await ownerSource(shopA,'ownerA','GET',undefined,
+    '/documents?revision=4&lineIndex=1');
+  assert.equal(docsAvailable.statusCode,200,docsAvailable.body);
+  assert.deepEqual(docsAvailable.json().originalDocuments.map((d:any)=>d.id),[custodyId]);
+  assert.equal(docsAvailable.json().independentBankOrSupplierVerified,false);
+  assert.equal((await ownerSource(shopA,'cashierA','GET',undefined,
+    '/documents?revision=4&lineIndex=1')).statusCode,403);
+  const ownerAmountMinor=assetLines[1].amountMinor;
+  const assertion={id:randomUUID(),draftRevision:'4',lineIndex:1,documentId:custodyId,
+    amountMinor:ownerAmountMinor,sourceCutoffDate:'2020-03-31',
+    decision:'OWNER_CONFIRMED',note:'QA owner self declaration'};
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,amountMinor:'1'})).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,sourceCutoffDate:'2020-04-01'})).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,draftRevision:'3'})).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,lineIndex:0})).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,documentId:fpBody.id})).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,documentId:randomUUID()})).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,decision:'BANK_VERIFIED'})).statusCode,422);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,independentBankOrSupplierVerified:true})).statusCode,422);
+  assert.equal((await ownerSource(shopA,'cashierA','POST',assertion)).statusCode,403);
+  assert.equal((await ownerSource(shopB,'ownerA','POST',assertion)).statusCode,403);
+  const ownerReceipts=await Promise.all([
+    ownerSource(shopA,'ownerA','POST',assertion),
+    ownerSource(shopA,'ownerA','POST',assertion)]);
+  for(const saved of ownerReceipts){
+    assert.equal(saved.statusCode,200,saved.body);
+    assert.equal(saved.json().event.id,assertion.id);
+    assert.equal(saved.json().event.documentId,custodyId);
+    assert.equal(saved.json().event.amountMinor,ownerAmountMinor);
+    assert.deepEqual(saved.json().event.line,assetLines[1]);
+    assert.equal(saved.json().event.sourceCutoffDate,'2020-03-31');
+    assert.equal(saved.json().event.recordedBy,ownerA);
+    assert.equal(saved.json().ownerAttestationOnly,true);
+    assert.equal(saved.json().independentBankOrSupplierVerified,false);
+    assert.equal(saved.json().sourceEligibleForPosting,false);
+    assert.equal(saved.json().canPostJournal,false);
+  }
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,note:'reused ID with changed content'})).statusCode,409);
+  const initialOwner=await ownerSource(shopA,'ownerA');
+  assert.equal(initialOwner.statusCode,200,initialOwner.body);
+  assert.equal(initialOwner.json().latest.length,1);
+  assert.equal(initialOwner.json().latest[0].decision,'OWNER_CONFIRMED');
+  assert.equal((await ownerSource(shopA,'ownerA','GET',undefined,
+    '/history?revision=4&lineIndex=1&offset=0')).json().events.length,1);
+  const withdrawal={...assertion,id:randomUUID(),decision:'OWNER_WITHDRAWN',note:'QA owner rescinds claim'};
+  assert.equal((await ownerSource(shopA,'ownerA','POST',withdrawal)).statusCode,200);
+  assert.equal((await ownerSource(shopA,'ownerA')).json().latest[0].decision,'OWNER_WITHDRAWN');
+  assert.equal((await ownerSource(shopA,'ownerA','GET',undefined,
+    '/history?revision=4&lineIndex=1&offset=0')).json().events.length,2);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',assertion)).json().event.decision,'OWNER_CONFIRMED');
+  const ownerPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','gl_opening_owner_source_assertions','SELECT') sel,
+    has_table_privilege('ozzyl_app','gl_opening_owner_source_assertions','INSERT') ins,
+    has_table_privilege('ozzyl_app','gl_opening_owner_source_assertions','UPDATE') upd,
+    has_table_privilege('ozzyl_app','gl_opening_owner_source_assertions','DELETE') del
+    FROM pg_class WHERE oid='public.gl_opening_owner_source_assertions'::regclass`);
+  assert.deepEqual(ownerPerm.rows[0],{relrowsecurity:true,relforcerowsecurity:true,sel:false,ins:false,upd:false,del:false});
+  await isolated.query('BEGIN');
+  try{
+    await isolated.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(isolated.query(
+      'DELETE FROM gl_opening_owner_source_assertions WHERE shop_id=$1 AND id=$2',[shopA,assertion.id]),{code:'23514'});
+  }finally{await isolated.query('ROLLBACK');}
   // GL267 current-revision Owner-only audit: no bank/counterparty confirmation,
   // no evidence approval or journal authority. Includes every saved draft line.
   const audit=(shop:string,key:string,revision='4')=>server!.inject({method:'GET',
@@ -730,6 +813,12 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   }finally{await admin.query('DROP DATABASE "'+restoreName+'" WITH (FORCE)');}
   const revise=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:4,lines:assetLines});
   assert.equal(revise.statusCode,200,revise.body);
+  assert.equal((await ownerSource(shopA,'ownerA','GET',undefined,'?revision=4')).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','GET',undefined,'?revision=5')).json().latest.length,0);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',{...assertion,id:randomUUID()})).statusCode,409);
+  assert.equal((await ownerSource(shopA,'ownerA','POST',assertion)).json().event.id,assertion.id);
+  assert.equal((await ownerSource(shopA,'ownerA','GET',undefined,
+    '/history?revision=4&lineIndex=1&offset=0')).json().events.length,2);
   assert.equal((await audit(shopA,'ownerA','4')).statusCode,409);
   const newAudit=await audit(shopA,'ownerA','5');
   assert.equal(newAudit.statusCode,200,newAudit.body);

@@ -457,6 +457,87 @@ test('GL04H mobile evidence audit rejects forged source and lists byte integrity
   await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
   await expect(audit).toHaveCount(0);
 });
+test('GL04I Owner-only document amount declaration is explicit, retry-safe and nonposting at 390px',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const accountId='33333333-3333-4333-8333-333333333333';
+ const documentId='44444444-4444-4444-8444-444444444444';
+ const draftLine={source:'BANK',accountId,accountRevision:'1',amountMinor:'34500',
+   evidenceRef:'BANK-QA-REF',side:'DEBIT'};
+ const docHash=createHash('sha256').update('synthetic-fixture').digest('hex');
+ const boundary={mode:'OPENING_OWNER_SOURCE_ASSERTION_ONLY',ownerAttestationOnly:true,
+   independentBankOrSupplierVerified:false,sourceAmountsIndependentlyVerified:false,
+   evidenceVerified:false,sourceEligibleForPosting:false,canImportOpeningBalances:false,canPostJournal:false};
+ let latest:any=null,attempts=0,posted:any[]=[];
+ await page.route('**/api/**',async route=>{
+   const req=route.request(),url=req.url();
+   if(url.endsWith('/accounting/chart'))return route.fulfill({json:{
+     mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,
+     accounts:[{id:accountId,code:'BANK-01',name:'Bank',kind:'ASSET',active:true,revision:'1'}]}});
+   if(url.endsWith('/accounting/opening-draft'))return route.fulfill({json:{
+     mode:'OPENING_DRAFT_ONLY',draft:{openingDate:'2026-04-01',
+       fiscalPolicyRevision:'2',revision:'7',lines:[draftLine]},
+     policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-05',
+     fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+   if(url.includes('/opening-draft/reviews?'))return route.fulfill({json:{
+     mode:'OPENING_REFERENCE_REVIEW_ONLY',draftRevision:'7',events:[],nextOffset:null,
+     evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+   if(url.includes('/opening-draft/document-fingerprints?'))return route.fulfill({json:{
+     mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY',draftRevision:'7',events:[],nextOffset:null,
+     originalFileStored:false,serverHashVerified:false,evidenceVerified:false,
+     canImportOpeningBalances:false,canPostJournal:false}});
+   if(url.includes('/owner-source-assertions/documents?')){
+     return route.fulfill({json:{...boundary,draftRevision:'7',lineIndex:0,
+       originalDocuments:[{id:documentId,sha256:docHash,byteSize:'17',
+         mimeType:'application/pdf',recordedAt:'2026-12-05T04:00:00Z'}]}});
+   }
+   if(url.includes('/owner-source-assertions/history?'))return route.fulfill({json:{
+     ...boundary,draftRevision:'7',lineIndex:0,events:latest?[latest]:[],nextOffset:null}});
+   if(url.includes('/owner-source-assertions?'))return route.fulfill({json:{
+     ...boundary,draftRevision:'7',latest:latest?[latest]:[]}});
+   if(url.endsWith('/owner-source-assertions')&&req.method()==='POST'){
+     attempts++;const body=req.postDataJSON();posted.push(body);
+     expect(body.draftRevision).toBe('7');
+     expect(body.lineIndex).toBe(0);
+     expect(body.amountMinor).toBe('34500');
+     expect(body.sourceCutoffDate).toBe('2026-03-31');
+     expect(body.documentId).toBe(documentId);
+     expect(Object.keys(body).sort()).toEqual(['amountMinor','decision','documentId','draftRevision',
+       'id','lineIndex','note','sourceCutoffDate']);
+     if(attempts===1)return route.fulfill({json:{...boundary,event:null}});
+     latest={...body,openingDate:'2026-04-01',fiscalRevision:'2',
+       line:draftLine,recordedBy:'QA-OWNER',recordedAt:'2026-12-05T04:02:00Z'};
+     return route.fulfill({json:{...boundary,event:latest}});
+   }
+   return route.fulfill({status:404,json:{code:'UNEXPECTED_TEST_URL'}});
+ });
+ const region=await mount(page);
+ await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+ const panel=region.getByRole('region',{name:'Owner source amount confirmation'});
+ await expect(panel).toContainText('Owner-confirmed');
+ await expect(panel).toContainText('Source posting eligibility: NO');
+ expect(posted).toHaveLength(0);
+ await panel.getByRole('button',{name:'মূল দলিল ও Owner history লোড করুন'}).click();
+ await expect(panel.getByLabel('Owner original document')).toContainText(docHash.slice(0,12));
+ await panel.getByLabel('Owner original document').selectOption(documentId);
+ await panel.getByLabel('Owner source note').fill('QA checked amount in original');
+ await panel.getByLabel('Owner document acknowledgement').check();
+ await panel.getByRole('button',{name:'Owner-এর সিদ্ধান্ত সংরক্ষণ করুন'}).click();
+ await expect(panel).toContainText('server receipt অনির্ভরযোগ্য');
+ await panel.getByRole('button',{name:'একই Owner receipt পুনরায় চেষ্টা করুন'}).click();
+ await expect(panel).toContainText('Owner-এর নিজস্ব নিশ্চিতকরণ সংরক্ষিত');
+ await expect(panel).toContainText('OWNER CONFIRMED ONLY (external unverified)');
+ expect(attempts).toBe(2);
+ expect(posted[0].id).toBe(posted[1].id);
+ await panel.getByLabel('Owner confirmation decision').selectOption('OWNER_WITHDRAWN');
+ await panel.getByLabel('Owner source note').fill('QA withdraw owner declaration');
+ await panel.getByLabel('Owner document acknowledgement').check();
+ await panel.getByRole('button',{name:'Owner-এর সিদ্ধান্ত সংরক্ষণ করুন'}).click();
+ await expect(panel).toContainText('OWNER WITHDRAWN');
+ expect(attempts).toBe(3);
+ expect(posted[2].id).not.toBe(posted[1].id);
+ await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
+ await expect(panel).toHaveCount(0);
+});
 test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let writes=0;
