@@ -1,0 +1,4 @@
+# GL04H: read-only local document integrity audit; only app image changes.
+services:
+  app:
+    image: ozzyl-billing:gl04h-audit-be88a8da-20261205
