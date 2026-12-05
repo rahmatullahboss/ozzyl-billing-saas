@@ -1,8 +1,10 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {GLOpeningDocumentFingerprint} from './GLOpeningDocumentFingerprint.js';
 import {GLOpeningEvidenceAudit} from './GLOpeningEvidenceAudit.js';
 import {GLOpeningOwnerSource} from './GLOpeningOwnerSource.js';
 import {GLOpeningEvidenceReadiness} from './GLOpeningEvidenceReadiness.js';
+import {GLOpeningStartGuide} from './GLOpeningStartGuide.js';
+import {openingSetupGuide} from '../../shared/gl-opening-setup-guide.js';
 import {fiscalPeriodPreview} from '../../shared/gl-fiscal-calendar-preview.js';
 import {checkOpeningDraft,openingAccountCandidates,openingSourceKinds,openingSources,parseOpeningTaka,
   type OpeningAccount,type OpeningDraftLine,type OpeningSource} from '../../shared/gl-opening-draft.js';
@@ -141,6 +143,7 @@ function OpeningReview({shopId,draft}:{shopId:string;draft:SavedDraft}){
   </section>;
 }
 export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shopId:string}){
+  const panelRef=useRef<HTMLElement|null>(null);
   const [rows,setRows]=useState(()=>openingSources.map((source,i)=>blank(source,i)));
   const [nextKey,setNextKey]=useState(openingSources.length);
   const [saved,setSaved]=useState<DraftReply|null>(null);
@@ -186,6 +189,16 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
   }
   const ordered=(lines:OpeningDraftLine[])=>openingSources.flatMap(source=>lines.filter(line=>line.source===source));
   const matchesSaved=!!saved?.draft&&date===saved.draft.openingDate&&sameLines(ordered(proposed),ordered(saved.draft.lines));
+  const guide=openingSetupGuide({loaded:saved!==null,hasFiscalPolicy:!!saved?.policy,
+    validDate,accounts,rows,canSaveDraft:validLines,matchesSaved,
+    savedRevision:saved?.draft?.revision??null});
+  function focusGuideField(source:OpeningSource,field:'account'|'amount'|'evidence',key:number){
+    const input=panelRef.current?.querySelector<HTMLInputElement|HTMLSelectElement>(
+      '[aria-label="'+source+' '+field+' '+key+'"]');
+    if(!input)return;
+    input.scrollIntoView({behavior:'smooth',block:'center'});
+    input.focus();
+  }
   async function compareSaved(){
     if(busy||!saved?.draft||!matchesSaved)return;
     setBusy(true);setComparison(null);setComparisonMessage('');
@@ -223,12 +236,13 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
   }
   function clear(){setRows(openingSources.map((s,i)=>blank(s,i)));setNextKey(openingSources.length);
     setMessage('শুধু বর্তমান এন্ট্রি পরিষ্কার হয়েছে; সংরক্ষিত খসড়া মুছে যায়নি।');}
-  return <section className="g17-opening-draft" aria-label="Opening Balance draft preview">
+  return <section ref={panelRef} className="g17-opening-draft" aria-label="Opening Balance draft preview">
     <details>
       <summary>Opening Balance — Account Mapping ও খসড়া</summary>
       <p className="g17-note">সক্রিয় Account বেছে নিয়ে অঙ্ক ও প্রমাণের রেফারেন্স মিলিয়ে দেখুন।
         বৈধ লাইনগুলো দোকানভিত্তিক খসড়া হিসেবে সেভ করুন; অসম্পূর্ণ গ্রুপ পরেও পূরণ করা যাবে।
         ব্যক্তিগত তথ্য নয়, শুধু প্রমাণের রেফারেন্স দিন। কোনো তথ্য Ledger-এ পোস্ট হয় না।</p>
+      <GLOpeningStartGuide guide={guide} onGo={focusGuideField}/>
       {saved?.policy?<label>Opening Date (Fiscal বছরের প্রথম দিন)
         <input type="date" aria-label="Opening Date" value={date} max={saved.todayDhaka}
           disabled={busy} onChange={e=>setDate(e.target.value)}/></label>:
