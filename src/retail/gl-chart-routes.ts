@@ -11,6 +11,7 @@ import {g16HistoricalDueTx} from '../branch/g16-finance-period.js';
 import {loadHistoricalOpeningInventory} from './cogs-historical-valuation.js';
 import {loadOpeningSupplierPayables} from './gl-opening-supplier-payables.js';
 import {projectPostedJournalAccounts,type JournalAccountRow} from './gl-journal-report.js';
+import {loadCogsSourceAdmissionTx} from './gl-cogs-source-admission.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
  * mandatory cryptographic Owner proof and revocation check a second time. */
@@ -177,6 +178,18 @@ type JournalEntryView={
  debitMinor:string;creditMinor:string;receiptDigest:string;lines:unknown;recordedAt:string
 };
 export function registerGlChartRoutes(app:FastifyInstance):void{
+  // GL-05K source evidence admission ONLY. Never writes a ledger entry.
+  // Do not treat the SQL055 source predicate as financial posting approval.
+  app.get('/api/shops/:shopId/accounting/cogs-source/:invoiceId',
+    {config:{rateLimit:{max:12,timeWindow:'1 minute'}}},async(request,reply)=>{
+      reply.header('Cache-Control','private, no-store');
+      const {shopId,invoiceId}=z.strictObject({shopId:uuid,invoiceId:uuid}).parse(request.params);
+      await assertOwner(request,shopId);
+      try{
+        return await authTransaction(request,shopId,
+          async tx=>loadCogsSourceAdmissionTx(tx,shopId,invoiceId),true);
+      }catch(error){return errorMapping(error);}
+    });
   // GL-06A: read ONLY immutable posted journals. Not operational finance,
   // not an audited opening statement, and does not enable financial posting.
   app.get('/api/shops/:shopId/accounting/journal-reports',

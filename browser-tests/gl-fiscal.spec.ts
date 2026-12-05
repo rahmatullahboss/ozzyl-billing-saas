@@ -171,6 +171,58 @@ test('390px Owner posted-journal report is bounded, exact and never claims sourc
  expect(journalCalls[1]).toContain('beforeDay=2026-12-05');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
+test('GL05K mobile Owner original COGS proof is read-only and shop isolated',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const invoice='33333333-3333-4333-8333-333333333333';
+ const requests:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  const shop=url.pathname.split('/')[3];
+  if(url.pathname.endsWith('/accounting/fiscal-calendar')){
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:true,todayDhaka:'2026-12-05',
+     policy:{fiscalYearStartMonth:1,revision:'1',timezone:'Asia/Dhaka',cadence:'MONTHLY'},...flags}});
+  }
+  if(url.pathname.endsWith('/accounting/cogs-source/'+invoice)){
+    requests.push(req.method()+' '+url.pathname);
+    expect(req.method()).toBe('GET');
+    return route.fulfill({json:{mode:'COGS_SOURCE_ADMISSION_ONLY',
+      invoiceId:invoice,status:shop===a?'SOURCE_VERIFIED':'BLOCKED',
+      sourceCostMinor:shop===a?'12345':null,lineCount:shop===a?1:0,
+      eventCount:shop===a?1:0,blockers:shop===a?[]:['INVOICE_LIFECYCLE_OR_CORRECTION_UNSUPPORTED','SALE_EVENTS_INCOMPLETE'],
+      invoiceJournalConfirmed:false,canPostJournal:false,
+      inventoryLedgerReconciled:false,returnsCovered:false}});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const parent=await mount(page);
+ await parent.getByText('Inventory COGS — Original Source Check').click();
+ const region=parent.getByRole('region',{name:'Original COGS source check'});
+ await expect(region.getByRole('button',{name:'Verify Original COGS Source'})).toBeDisabled();
+ await region.getByLabel('COGS invoice ID').fill(invoice);
+ await region.getByRole('button',{name:'Verify Original COGS Source'}).click();
+ await expect(region.getByRole('status')).toContainText('Original source evidence মিলেছে');
+ await expect(region.getByLabel('COGS proof result')).toContainText('৳123.45');
+ await expect(region.getByLabel('COGS proof result')).toContainText('Journal Posting: OFF');
+ await expect(region).toContainText('শূন্য Cost বসানো হবে না');
+ await expect(region).not.toContainText('Journal Posting: ON');
+ expect(requests).toHaveLength(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async shop=>{
+   const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+   mountFiscal(shop);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ await page.getByText('Inventory COGS — Original Source Check').click();
+ const other=page.getByRole('region',{name:'Original COGS source check'});
+ await expect(other.getByLabel('COGS invoice ID')).toHaveValue('');
+ await other.getByLabel('COGS invoice ID').fill(invoice);
+ await other.getByRole('button',{name:'Verify Original COGS Source'}).click();
+ await expect(other.getByRole('status')).toContainText('Original source evidence অসম্পূর্ণ');
+ await expect(other.getByLabel('COGS proof result')).toContainText('SALE_EVENTS_INCOMPLETE');
+ await expect(other.getByLabel('COGS proof result')).not.toContainText('৳123.45');
+ expect(requests).toHaveLength(2);
+});
 test('HTTP 200 without canonical version proof cannot report Saved; 409 conflict also blocked',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let step=0;
