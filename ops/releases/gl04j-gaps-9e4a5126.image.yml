@@ -1,0 +1,4 @@
+# GL04J consolidated read-only Opening Evidence Gaps; only app image changes.
+services:
+  app:
+    image: ozzyl-billing:gl04j-gaps-9e4a5126-20261205
