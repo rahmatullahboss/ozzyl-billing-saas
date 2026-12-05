@@ -78,7 +78,15 @@ export function assessReturnCogsSource(source:ReturnSource){
   blockers.add('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED');
  const aggregate=new Map<string,{returned:bigint;cost:bigint;original:bigint;sold:bigint}>();
  const documentIds=new Set<string>();let proposed=0n;
+ const returnMovementIds=new Set<string>(),returnEvidenceIds=new Set<string>();
  for(const r of source.returns){
+  // A duplicated JOIN/source row is not a second physical restock. Fail closed
+  // even when it is associated with a distinct document identifier.
+  if(returnMovementIds.has(r.id)||(r.evidenceId!==null&&returnEvidenceIds.has(r.evidenceId))){
+   blockers.add('RETURN_SOURCE_EVIDENCE_DUPLICATED');continue;
+  }
+  returnMovementIds.add(r.id);
+  if(r.evidenceId)returnEvidenceIds.add(r.evidenceId);
   const origin=r.originSaleId?sales.get(r.originSaleId):null;
   const qty=parse(r.deltaPieces,true),before=parse(r.beforePieces),
    after=parse(r.afterPieces),cost=parse(r.costMinor),ab=parse(r.assetBefore),
