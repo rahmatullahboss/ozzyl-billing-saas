@@ -66,3 +66,16 @@ test('GL05Q known missing return source is NOT zero-cost reversal',()=>{
  assert.equal(x.sourceCostMinor,null);
  assert.ok(x.blockers.includes('NO_PHYSICAL_RETURN_SOURCE'));
 });
+
+test('GL05Q duplicated stock movement or cost evidence never doubles a reversal candidate',()=>{
+ const first=ret();
+ const repeatedMovement={...first,documentId:randomUUID()};
+ const repeatedEvidence={...ret(),evidenceId:first.evidenceId};
+ for(const second of [repeatedMovement,repeatedEvidence]){
+  const result=assessReturnCogsSource(state([first,second]));
+  assert.equal(result.status,'BLOCKED');
+  assert.ok(result.blockers.includes('RETURN_SOURCE_EVIDENCE_DUPLICATED'));
+  assert.equal(result.sourceCostMinor,null);
+  assert.equal(result.canPostJournal,false);
+ }
+});
