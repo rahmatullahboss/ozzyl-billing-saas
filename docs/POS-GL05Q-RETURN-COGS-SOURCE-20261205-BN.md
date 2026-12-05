@@ -33,7 +33,14 @@ The existing database already has return and original-sale source evidence, the 
 
 - A repeated original Return stock-movement ID or repeated Return COGS evidence ID must produce `RETURN_SOURCE_EVIDENCE_DUPLICATED` and `BLOCKED` instead of counting that same physical cost twice. Unique genuine returns remain eligible for the existing uncertified read-only candidate result.
 - Exact-branch local isolated unit run (Node 22 + tsx): **5/5 PASS**. Red baseline using GL05Q deployed source + new regression test: **4/5 PASS, 1 expected FAIL** (duplicate source incorrectly produced candidate). Only `gl-return-cogs-source.ts` and its focused unit test changed; no SQL, no financial posting, no new privileges, and no frontend change.
-- This follow-up is **source-only until a separate verified image rollout**. The previously documented Production GL05Q image remains a historical live release record, not evidence that this hardening has deployed.
+- This follow-up was initially **source-only until the independent, guarded image rollout below**. The original GL05Q image remains the previous Production release and rollback source.
+
+## Verified Production duplicate-source hardening — December 5, 2026
+
+- **Exact merged Main source:** `b857a866a7911edb9a735037408e6ae11f55463b`, image `ozzyl-billing:gl05q-hardening-b857a866-20261205` with matching immutable OCI revision label; fresh `Dockerfile.pilot` build **PASS** (TypeScript, Vite and API esbuild). App image inspected **healthy** after rollout.
+- **Regression:** isolated original deployed source + new test **4/5 PASS, 1 intentionally FAIL**; corrected source **5/5 PASS**. Duplicate Return movement or cost evidence must fail closed. No new SQL, GL journal posting, access grant, role, secret, schema or Android runtime change.
+- **Guard:** `GL05Q_DUPLICATE_IMAGE_DRY_RUN_PASS` followed by `GL05Q_DUPLICATE_IMAGE_RELEASE_PASS`, 259/259 immutable migration checksum receipts, fresh paired backup check, **49 existing Compose config overlays** preserved with app-image-only change, same PostgreSQL container, Storefront public-read parity and unauthorized Owner endpoint **HTTP401 PASS**.
+- **Reproducibility:** `scripts/gl05q-duplicate-hardening-image-only-release.mjs`, canonical `ops/releases/gl05q-hardening-b857a866.image.yml`, VPS-protected `/data/pos/ozzyl-gl05q-hardening-b857a866-release.yml`; previous image `ozzyl-billing:gl05q-return-f21f20df-20261205` kept for rollback. A source-pinned image rollout does not mean merchant financial acceptance: original live journal and source audit counts were zero in previous release, no new merchant posting was attempted.
 
 ## Remaining
 
