@@ -17,4 +17,11 @@ One immutable journal plus one immutable `gl_journal_source_audit` receipt is in
 - Native isolated PostgreSQL 18 GL252–GL263 and manifest: **6/6 PASS**. Synthetic original invoice posting + payment journal + audit + exact replay, separate clearing and original AR account; cross-tenant and generic-app denial; changed payment method conflict; original AR mapping alias rejection; refund and absent original invoice journal rejected; missing/closed period rejected; original restricted invoice engine remains covered.
 - Payment and invoice source validators, isolated PostgreSQL reader, posted-journal projections: **20/20 PASS**, **0 skipped**.
 - `npm run typecheck`: PASS.
-- No actual merchant financial data modified, no production app role executable function created. Add live release evidence only after checksum-verified admission and independent app inspection.
+- No actual merchant financial data modified, no production app role executable function created.
+
+## Production release evidence
+- Feature source `f203f7a1a789c3704e9e86596be835ad9ae8f7bf` merged nonforce to Main. Docker Web/API build PASS, image `ozzyl-billing:gl05h-payment-f203f7a1-20261205`. Independently inspected exact revision and healthy state.
+- Owner-socket `GL263_ADMISSION_DRY_RUN_PASS` and `GL263_ADMISSION_PASS`: SQL SHA256 `45266b2d899fd2e33e976c27b6c5d9389ea04d910e46e6a317d22c5f25b6d38e`, prefix receipts **248/248** unchanged and **249/249** after, old source audit empty, FORCE RLS, generic app DML and both invoice/payment engine EXECUTE denied, PostgreSQL container unchanged.
+- Image `GL05H_PAYMENT_IMAGE_DRY_RUN_PASS`, `GL05H_PAYMENT_IMAGE_RELEASE_PASS`, `GL05H_PAYMENT_IMAGE_ALREADY_LIVE_PASS`: 34 prior Compose overlays retained, app image only changed, recovery evidence reused, public Storefront parity and anonymous owner report HTTP401. Live app healthy. No merchant posting performed.
+- Canonical `ops/releases/gl05h-payment-f203f7a1.image.yml`, stable byte-identical `/data/pos/ozzyl-gl05h-payment-f203f7a1-release.yml`, guarded `scripts/gl05h-gl263-owner-socket-admission.mjs` and `scripts/gl05h-payment-image-only-release.mjs`. Prior release image preserved for rollback.
+- Android shared UI/native source unchanged since debug v32; no new APK required. **This restricted function is installed but unavailable to the normal POS app.**

@@ -1,0 +1,4 @@
+# GL05H restricted recorded payment engine; no app journal EXECUTE or auto posting.
+services:
+  app:
+    image: ozzyl-billing:gl05h-payment-f203f7a1-20261205
