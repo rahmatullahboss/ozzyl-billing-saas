@@ -50,7 +50,7 @@ test('390px fiscal calendar config saves by canonical version only, no financial
   expect(rows[a]?.revision).toBe('2');
   expect(writes).toHaveLength(2);
   expect(writes.every(s=>s.includes('/accounting/fiscal-calendar'))).toBe(true);
-  await expect(region).toContainText('Period Close: OFF');
+  await expect(region).toContainText('Journal Posting: এখনও সংযুক্ত নয়');
   expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
     .toBeLessThanOrEqual(1);
   await page.evaluate(async shop=>{
@@ -59,6 +59,65 @@ test('390px fiscal calendar config saves by canonical version only, no financial
   },b);
   await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
   await expect(page.getByText('এখনো কনফিগার করা হয়নি।',{exact:false})).toBeVisible();
+});
+test('Owner period Open/Close retry, immutable audit and mobile shop isolation',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const rows:Record<string,any[]>={[a]:[],[b]:[]};const events:Record<string,any[]>={[a]:[],[b]:[]};
+ const savedRequests:any[]=[];let first=true;
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  const shop=url.pathname.split('/')[3];if(!rows[shop])return route.fulfill({status:404});
+  if(url.pathname.endsWith('/accounting/fiscal-calendar')){
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:true,todayDhaka:'2026-12-05',
+     policy:{fiscalYearStartMonth:1,revision:'1',timezone:'Asia/Dhaka',cadence:'MONTHLY'},...flags}});
+  }
+  if(url.pathname.endsWith('/accounting/periods')&&req.method()==='GET'){
+   return route.fulfill({json:{mode:'PERIOD_CONTROL',periods:rows[shop],todayDhaka:'2026-12-05',
+     nextBefore:null,canPostJournal:false}});
+  }
+  if(url.pathname.includes('/events'))return route.fulfill({json:{mode:'PERIOD_AUDIT_ONLY',events:events[shop]}});
+  if(url.pathname.endsWith('/accounting/periods')&&req.method()==='PUT'){
+   const body=req.postDataJSON();savedRequests.push(body);
+   let record=rows[shop].find(p=>p.periodStart===body.periodStart);
+   if(record&&record.lastRequestId===body.requestId){
+    if(record.status!==body.status||record.revision!==String(body.expectedRevision+1))
+      return route.fulfill({status:409,json:{code:'CONFLICT'}});
+   }else{
+    if(Number(record?.revision??'0')!==body.expectedRevision)
+     return route.fulfill({status:409,json:{code:'STALE'}});
+    record={periodStart:body.periodStart,status:body.status,
+     revision:String(body.expectedRevision+1),lastRequestId:body.requestId,changedAt:'2026-12-05T00:00:00Z'};
+    rows[shop]=[record];events[shop].unshift({...record,reason:body.reason,requestId:body.requestId});
+   }
+   if(first){first=false;return route.fulfill({json:{mode:'PERIOD_CONTROL',
+     period:{...record,revision:'99'},canPostJournal:false}});}
+   return route.fulfill({json:{mode:'PERIOD_CONTROL',period:record,canPostJournal:false}});
+  }
+  return route.fulfill({status:404});
+ });
+ const outer=await mount(page);
+ await outer.getByText('Accounting Period — Open / Close (Owner)').click();
+ const region=outer.getByRole('region',{name:'Accounting period control'});
+ await expect(region.getByLabel('Accounting period month')).toHaveValue('2026-12');
+ await region.getByLabel('Accounting period reason').fill('Open December ledger for QA');
+ await region.getByRole('button',{name:'Open Accounting Period'}).click();
+ await expect(region.getByRole('alert')).toContainText('সুনির্দিষ্ট প্রমাণ');
+ await region.getByRole('button',{name:'Open Accounting Period'}).click();
+ await expect(region.getByRole('status')).toContainText('খোলা হয়েছে');
+ expect(savedRequests[0]).toEqual(savedRequests[1]);
+ await region.getByLabel('Accounting period reason').fill('Close December after review');
+ await region.getByRole('button',{name:'Close Accounting Period'}).click();
+ await expect(region.getByRole('status')).toContainText('বন্ধ হয়েছে');
+ await region.getByRole('button',{name:'Audit History'}).click();
+ await expect(region.getByRole('table',{name:'Period audit history'})).toContainText('Close December after review');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ await page.getByText('Accounting Period — Open / Close (Owner)').click();
+ await expect(page.getByRole('region',{name:'Accounting period control'})).toContainText('Period এখনো তৈরি হয়নি');
+ expect(rows[b]).toHaveLength(0);
 });
 test('HTTP 200 without canonical version proof cannot report Saved; 409 conflict also blocked',async({page})=>{
   await page.setViewportSize({width:390,height:844});

@@ -129,6 +129,17 @@ async function mappingReply(tx:PoolClient,shopId:string,mapping:MappingRow|null)
   return {mode:'PAYMENT_MAPPING_CONFIG_ONLY' as const,mapping,staleSlots,
     canPostJournal:false as const,settlementVerified:false as const};
 }
+const periodMonth=z.string().regex(/^\d{4}-\d{2}-01$/).refine(v=>{
+  const t=Date.parse(v+'T00:00:00Z');return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===v;
+});
+const periodInput=z.strictObject({
+  periodStart:periodMonth,status:z.enum(['OPEN','CLOSED']),
+  expectedRevision:z.number().int().safe().min(0).max(9007199254740990),
+  requestId:uuid,reason:z.string().trim().min(8).max(300)
+});
+type PeriodRow={periodStart:string;status:'OPEN'|'CLOSED';revision:string;changedAt:string;lastRequestId:string};
+const periodColumns=`to_char(period_start,'YYYY-MM-DD') AS "periodStart",
+  status,revision::text AS revision,changed_at AS "changedAt",last_request_id AS "lastRequestId"`;
 export function registerGlChartRoutes(app:FastifyInstance):void{
   // Compatibility for existing native clients. Legacy reads never reveal the
   // new slots; legacy writes preserve them under the same revision CAS.
@@ -364,5 +375,50 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
         canOpenPeriod:false as const,canClosePeriod:false as const,
         canPostJournal:false as const,financeReportsChanged:false as const};
     }catch(error){return errorMapping(error);}
+  });
+  // Actual monthly accounting period state; no external certification/activation.
+  // The journal DB trigger rejects a missing/closed period, including privileged
+  // direct insert. A period being OPEN does not itself authorize source posting.
+  app.get('/api/shops/:shopId/accounting/periods',
+    {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const {before}=z.strictObject({before:periodMonth.optional()}).parse(request.query);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const rows=await tx.query<PeriodRow>(`SELECT ${periodColumns}
+        FROM public.g17_period_list($1::uuid,$2::date)`,[shopId,before??null]);
+      const today=await tx.query<{todayDhaka:string}>(`SELECT to_char(
+        clock_timestamp() AT TIME ZONE 'Asia/Dhaka','YYYY-MM-DD') AS "todayDhaka"`);
+      return {mode:'PERIOD_CONTROL' as const,periods:rows.rows,todayDhaka:today.rows[0].todayDhaka,
+        nextBefore:rows.rows.length===60?rows.rows[59].periodStart:null,
+        canPostJournal:false as const};
+    },true);}catch(error){return errorMapping(error);}
+  });
+  app.get('/api/shops/:shopId/accounting/periods/:periodStart/events',
+    {config:{rateLimit:{max:12,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId,periodStart}=z.strictObject({shopId:uuid,periodStart:periodMonth}).parse(request.params);
+    await assertOwner(request,shopId);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const rows=await tx.query(`SELECT to_char(period_start,'YYYY-MM-DD') AS "periodStart",
+        revision::text AS revision,request_id AS "requestId",status,reason,
+        actor_id AS "actorId",changed_at AS "changedAt"
+        FROM public.g17_period_events_list($1::uuid,$2::date)`,[shopId,periodStart]);
+      return {mode:'PERIOD_AUDIT_ONLY' as const,events:rows.rows};
+    },true);}catch(error){return errorMapping(error);}
+  });
+  app.put('/api/shops/:shopId/accounting/periods',
+    {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const input=periodInput.parse(request.body);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const rows=await tx.query<PeriodRow>(`SELECT ${periodColumns}
+        FROM public.g17_period_set($1::uuid,$2::date,$3::bigint,$4::text,$5::uuid,$6::text)`,
+        [shopId,input.periodStart,input.expectedRevision,input.status,input.requestId,input.reason]);
+      if(rows.rowCount!==1)throw Error('G17_PERIOD_RECEIPT_MISSING');
+      return {mode:'PERIOD_CONTROL' as const,period:rows.rows[0],
+        canPostJournal:false as const};
+    });}catch(error){return errorMapping(error);}
   });
 }

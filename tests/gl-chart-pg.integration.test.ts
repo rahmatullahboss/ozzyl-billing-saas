@@ -93,7 +93,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-7),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-8),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_accounting_period_control.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -103,6 +103,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/256_gl_payment_mapping_config_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/257_gl_immutable_journal_storage_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/258_gl_revenue_tax_mapping_config_only.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/259_gl_accounting_period_control.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -670,6 +671,53 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",['forged']);
     await assert.rejects(sqlApp.query('SELECT * FROM public.g17_payment_mapping_get($1::uuid)',[shopA]),{code:'42501'});
   }finally{await sqlApp.query('ROLLBACK');}
+  // GL259: real Owner-controlled periods, audited CAS and DB journal guard.
+  const periodApi=(shop:string,key:string,method:'GET'|'PUT'='GET',input?:unknown)=>
+    server!.inject({method,url:'/api/shops/'+shop+'/accounting/periods',
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},payload:input});
+  assert.equal((await periodApi(shopA,'anonymous')).statusCode,401);
+  assert.equal((await periodApi(shopA,'cashierA')).statusCode,403);
+  assert.equal((await periodApi(shopB,'ownerA')).statusCode,403);
+  const noPeriods=await periodApi(shopA,'ownerA');
+  assert.equal(noPeriods.statusCode,200,noPeriods.body);
+  assert.deepEqual(noPeriods.json().periods,[]);
+  assert.equal(noPeriods.json().canPostJournal,false);
+  const month='2020-04-01',reasonOpen='Open historical period for isolated journal QA';
+  const periodOpen={periodStart:month,status:'OPEN',expectedRevision:0,
+    requestId:randomUUID(),reason:reasonOpen};
+  assert.equal((await periodApi(shopA,'ownerA','PUT',{...periodOpen,periodStart:'2020-04-02'})).statusCode,422);
+  assert.equal((await periodApi(shopA,'ownerA','PUT',{...periodOpen,reason:'short'})).statusCode,422);
+  assert.equal((await periodApi(shopA,'cashierA','PUT',periodOpen)).statusCode,403);
+  const opened=await periodApi(shopA,'ownerA','PUT',periodOpen);
+  assert.equal(opened.statusCode,200,opened.body);
+  assert.equal(opened.json().period.status,'OPEN');assert.equal(opened.json().period.revision,'1');
+  assert.equal(opened.json().period.lastRequestId,periodOpen.requestId);
+  const replayOpen=await periodApi(shopA,'ownerA','PUT',periodOpen);
+  assert.equal(replayOpen.statusCode,200,replayOpen.body);
+  assert.equal((await periodApi(shopA,'ownerA','PUT',{...periodOpen,status:'CLOSED'})).statusCode,409);
+  const oldMonthClosed={periodStart:month,status:'CLOSED',expectedRevision:1,
+    requestId:randomUUID(),reason:'Closing historical period for guarded write QA'};
+  assert.equal((await periodApi(shopA,'ownerA','PUT',oldMonthClosed)).statusCode,200);
+  assert.equal((await periodApi(shopA,'ownerA','PUT',oldMonthClosed)).statusCode,200);
+  assert.equal((await periodApi(shopA,'ownerA','PUT',{...oldMonthClosed,reason:'Changed closing reason for QA'})).statusCode,409);
+  const periodEvents=await server!.inject({method:'GET',url:'/api/shops/'+shopA+
+    '/accounting/periods/'+month+'/events',headers:{cookie:'ozzyl_session='+tokens.ownerA}});
+  assert.equal(periodEvents.statusCode,200,periodEvents.body);
+  assert.deepEqual(periodEvents.json().events.map((e:{status:string})=>e.status),['CLOSED','OPEN']);
+  assert.equal((await periodApi(shopB,'ownerB')).json().periods.length,0);
+  const periodAcl=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','public.gl_accounting_periods','INSERT') ins,
+    has_table_privilege('ozzyl_app','public.gl_accounting_periods','UPDATE') upd,
+    has_table_privilege('ozzyl_app','public.gl_accounting_period_events','INSERT') eventIns
+    FROM pg_class WHERE oid='public.gl_accounting_periods'::regclass`);
+  assert.deepEqual(periodAcl.rows[0],{relrowsecurity:true,relforcerowsecurity:true,ins:false,upd:false,eventins:false});
+  await assert.rejects(isolated.query('UPDATE gl_accounting_period_events SET reason=$1',
+    ['tamper']),{code:'23514'});
+  const periodReopen={periodStart:month,status:'OPEN',expectedRevision:2,
+    requestId:randomUUID(),reason:'Reopen historical period for checked journal QA'};
+  const reopen=await periodApi(shopA,'ownerA','PUT',periodReopen);
+  assert.equal(reopen.statusCode,200,reopen.body);
+  assert.equal(reopen.json().period.revision,'3');
   // GL257: privileged isolated storage fixture only; no runtime journal writer.
   const fiscalRevision=Number((await fiscal(shopA,'ownerA')).json().policy.revision);
   const glId=randomUUID(),glSource=randomUUID(),amount='9007199254740993';
@@ -716,7 +764,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await assert.rejects(insertJournal(newJournal({lines:[glLines[0],{...glLines[1],accountRevision:'1'}]})),{code:'40001'});
   await assert.rejects(insertJournal(newJournal({lines:[glLines[0],{...glLines[1],accountId:ownB.json().account.id,accountRevision:'1'}]})),{code:'40001'});
   await assert.rejects(insertJournal(newJournal({fiscalRevision:fiscalRevision+1})),{code:'40001'});
-  await assert.rejects(insertJournal(newJournal({effectiveDay:'9998-01-01'})),{code:'23514'});
+  await assert.rejects(insertJournal(newJournal({effectiveDay:'9998-01-01'})),{code:'40001'});
   await assert.rejects(insertJournal(newJournal({sourceKind:'INVOICE_PAYMENT_RECORDED'})),{code:'23514'});
   const overflow='9223372036854775807';
   await assert.rejects(insertJournal(newJournal({lines:[
@@ -740,8 +788,8 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     reversesId:glId,effectiveDay:'2020-04-02',lines:reversedLines});
   await assert.rejects(insertJournal({...reverseInput,sourceDigest:'b'.repeat(64)}),{code:'23514'});
   await assert.rejects(insertJournal({...reverseInput,lines:glLines}),{code:'23514'});
-  await assert.rejects(insertJournal({...reverseInput,effectiveDay:'2020-03-31'}),{code:'23514'});
-  await assert.rejects(insertJournal({...reverseInput,shopId:shopB,fiscalRevision:1}),{code:'23514'});
+  await assert.rejects(insertJournal({...reverseInput,effectiveDay:'2020-03-31'}),{code:'40001'});
+  await assert.rejects(insertJournal({...reverseInput,shopId:shopB,fiscalRevision:1}),{code:'40001'});
   const reversal=(await insertJournal(reverseInput)).rows[0];
   assert.equal(reversal.debit,amount);assert.equal(reversal.lines[0].accountName,'Renamed AR');
   assert.equal(reversal.lines[0].side,'DEBIT');
@@ -751,6 +799,14 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await assert.rejects(isolated.query('UPDATE gl_journal_entries SET source_digest=$1 WHERE shop_id=$2',['f'.repeat(64),shopA]),{code:'23514'});
   await assert.rejects(isolated.query('DELETE FROM gl_journal_entries WHERE shop_id=$1',[shopA]),{code:'23514'});
   await assert.rejects(isolated.query('TRUNCATE gl_journal_entries'),{code:'23514'});
+  const lastClose=await periodApi(shopA,'ownerA','PUT',{
+    periodStart:month,status:'CLOSED',expectedRevision:3,
+    requestId:randomUUID(),reason:'Close verified journal period after fixture tests'});
+  assert.equal(lastClose.statusCode,200,lastClose.body);
+  await assert.rejects(insertJournal(newJournal()),{code:'40001'});
+  assert.equal((await isolated.query('SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1',[shopA])).rows[0].n,3);
+  assert.equal((await server!.inject({method:'GET',url:'/api/shops/'+shopA+'/accounting/periods/'+month+'/events',
+    headers:{cookie:'ozzyl_session='+tokens.cashierA}})).statusCode,403);
   await isolated.query("SELECT set_config('app.shop_id','',false)");
   await isolated.query("SELECT set_config('app.g17_bearer_token','',false)");
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
