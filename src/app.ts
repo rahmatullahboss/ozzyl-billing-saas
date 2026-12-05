@@ -97,6 +97,7 @@ import {SMART_SCAN_CODE} from '../shared/smart-pack-contract.js';
 import {registerCashShiftRoutes} from './retail/cash-shift-routes.js';
 import {registerG13ReconciliationRoutes} from './retail/g13-reconciliation-routes.js';
 import {registerGlChartRoutes} from './retail/gl-chart-routes.js';
+import {registerGlOpeningCustodyRoutes} from './retail/gl-opening-custody-routes.js';
 import {registerG16BranchRoutes} from './branch/g16-routes.js';
 import {assertG16OriginalStockFlowSupportedTx} from './branch/g16-stock-compatibility.js';
 import {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx,prepareG16ImmediateFinanceSourceTx} from './branch/g16-immediate-sale.js';
@@ -570,6 +571,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   if(process.env.OZZYL_G13_EVIDENCE_ENABLED==='1')registerG13ReconciliationRoutes(app);
   // G17 configuration only: cryptographic OWNER proof and no ledger posting.
   registerGlChartRoutes(app);
+  registerGlOpeningCustodyRoutes(app);
   // G16's unnumbered schema and dedicated executor remain A00-owned.
   // This flag only mounts routes; it never promotes shop inventory authority.
   if(process.env.OZZYL_G16_RUNTIME_ENABLED==='true')registerG16BranchRoutes(app);

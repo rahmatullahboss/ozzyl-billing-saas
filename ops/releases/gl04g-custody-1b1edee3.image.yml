@@ -1,0 +1,4 @@
+# GL04G original document custody, image-only overlay after immutable GL265.
+services:
+  app:
+    image: ozzyl-billing:gl04g-custody-1b1edee3-20261205
