@@ -1,0 +1,4 @@
+# GL05G restricted internal source engine, no app posting grant.
+services:
+  app:
+    image: ozzyl-billing:gl05g-invoice-25ad698e-20261205
