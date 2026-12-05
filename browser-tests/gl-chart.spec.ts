@@ -1,4 +1,5 @@
 import {test,expect,type Page} from '@playwright/test';
+import {createHash} from 'node:crypto';
 const a='11111111-1111-4111-8111-111111111111';
 const b='22222222-2222-4222-8222-222222222222';
 type Account={id:string;code:string;name:string;kind:string;active:boolean;revision:string};
@@ -238,6 +239,7 @@ test('saved opening source comparison is revision-bound, read-only and hidden af
       openingDate:'2026-04-01',fiscalPolicyRevision:'2',lines,revision:'7',updatedAt:'2026-12-04'}:null,
       policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-04',fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
     if(url.includes('/opening-draft/reviews?'))return route.fulfill({json:{mode:'OPENING_REFERENCE_REVIEW_ONLY',draftRevision:'7',events:[],nextOffset:null,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    if(url.includes('/opening-draft/document-fingerprints?'))return route.fulfill({json:{mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY',draftRevision:'7',events:[],nextOffset:null,originalFileStored:false,serverHashVerified:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
     expect(shop).toBe(a);expect(url).toContain('/source-comparison?revision=7');reads++;
     return route.fulfill({json:{mode:'OPENING_SOURCE_COMPARISON_ONLY',scope:'SHOP_ONLY',openingDate:'2026-04-01',
       draftRevision:invalid?'6':'7',fiscalStale:false,cutoffAt:'2026-03-31T18:00:00.000Z',recordedInvoiceCount:'1',
@@ -288,6 +290,7 @@ test('opening reference review saves exact receipt, retries same ID and hides on
     expect(shop).toBe(a);
     if(req.method()==='GET'){
       const revision=new URL(url).searchParams.get('revision');
+      if(url.includes('document-fingerprints'))return route.fulfill({json:{mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY',draftRevision:revision,events:[],nextOffset:null,originalFileStored:false,serverHashVerified:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
       return route.fulfill({json:{...boundary,draftRevision:revision,events:revision==='7'&&event?[event]:[],nextOffset:null}});
     }
     expect(req.method()).toBe('POST');expect(url).toContain('/opening-draft/reviews');
@@ -310,6 +313,63 @@ test('opening reference review saves exact receipt, retries same ID and hides on
   expect(writes).toBe(2);
   await region.getByLabel('CASH amount 2',{exact:true}).fill('125.00');
   await expect(review).toHaveCount(0);
+});
+test('GL259 local file is hashed without uploading bytes; exact receipt retry and shop isolation at 390px',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const accountId='33333333-3333-4333-8333-333333333333';
+  const chart=[{id:accountId,code:'BANK-01',name:'Opening bank',kind:'ASSET',active:true,revision:'1'}];
+  const lines=[{source:'BANK',accountId,accountRevision:'1',amountMinor:'34500',evidenceRef:'BANK-REF-2026',side:'DEBIT'}];
+  const content=Buffer.from('%PDF-1.4\nTEST USER DOCUMENT\n%%EOF');
+  const expectedHash=createHash('sha256').update(content).digest('hex');
+  const boundary={mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY',originalFileStored:false,serverHashVerified:false,
+    evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false};
+  let receipt:any=null,count=0,firstId='';
+  await page.route('**/api/**',async route=>{
+    const req=route.request(),url=req.url(),shop=url.includes(a)?a:b;
+    if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,
+      noJournalPosting:true,accounts:shop===a?chart:[]}});
+    if(url.endsWith('/accounting/opening-draft'))return route.fulfill({json:{mode:'OPENING_DRAFT_ONLY',
+      draft:shop===a?{openingDate:'2026-04-01',fiscalPolicyRevision:'2',revision:'7',lines}:null,
+      policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-05',
+      fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    if(url.includes('/opening-draft/reviews?'))return route.fulfill({json:{mode:'OPENING_REFERENCE_REVIEW_ONLY',
+      draftRevision:'7',events:[],nextOffset:null,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    expect(url).toContain('/opening-draft/document-fingerprints');
+    expect(shop).toBe(a);
+    if(req.method()==='GET')return route.fulfill({json:{...boundary,draftRevision:'7',events:receipt?[receipt]:[],nextOffset:null}});
+    expect(req.method()).toBe('POST');
+    expect(req.headers()['content-type']).toContain('application/json');
+    const body=req.postDataJSON();count++;
+    expect(Object.keys(body).sort()).toEqual(['byteSize','draftRevision','id','lineIndex','mimeType','sha256']);
+    expect(body.sha256).toBe(expectedHash);
+    expect(body.byteSize).toBe(content.length);
+    expect(body.mimeType).toBe('application/pdf');
+    expect(body.draftRevision).toBe('7');expect(body.lineIndex).toBe(0);
+    if(count===1){firstId=body.id;return route.fulfill({json:{...boundary,event:null}});}
+    expect(body.id).toBe(firstId);
+    receipt={...body,byteSize:String(body.byteSize),line:lines[0],openingDate:'2026-04-01',
+      fiscalRevision:'2',recordedBy:'QA-OWNER',recordedAt:'2026-12-05T04:00:00Z'};
+    return route.fulfill({json:{...boundary,event:receipt}});
+  });
+  const region=await mount(page);
+  await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  const panel=region.getByRole('region',{name:'External opening document fingerprints'});
+  await panel.getByLabel('Choose local evidence document').setInputFiles({name:'private-bank.pdf',mimeType:'application/pdf',buffer:content});
+  await panel.getByRole('button',{name:'Fingerprint সংরক্ষণ করুন'}).click();
+  await expect(panel).toContainText('server proof পাওয়া যায়নি');
+  await panel.getByRole('button',{name:'একই Fingerprint পুনরায় চেষ্টা করুন'}).click();
+  await expect(panel).toContainText('শুধু file fingerprint সংরক্ষিত');
+  await expect(panel).toContainText(expectedHash);
+  await expect(panel).not.toContainText('private-bank.pdf'); // No filename retained in history.
+  await panel.getByLabel('Choose local evidence document').setInputFiles({name:'again.pdf',mimeType:'application/pdf',buffer:content});
+  await panel.getByRole('button',{name:'নিজের ফাইলের Hash মিলিয়ে দেখুন'}).click();
+  await expect(panel).toContainText('LOCAL MATCH');
+  await panel.getByLabel('Choose local evidence document').setInputFiles({name:'changed.pdf',mimeType:'application/pdf',buffer:Buffer.from('not-the-same-pdf')});
+  await panel.getByRole('button',{name:'নিজের ফাইলের Hash মিলিয়ে দেখুন'}).click();
+  await expect(panel).toContainText('LOCAL MISMATCH');
+  expect(count).toBe(2);
+  await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
+  await expect(panel).toHaveCount(0);
 });
 test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
   await page.setViewportSize({width:390,height:844});

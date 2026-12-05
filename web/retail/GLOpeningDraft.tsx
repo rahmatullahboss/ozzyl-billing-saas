@@ -1,4 +1,5 @@
 import React,{useEffect,useState} from 'react';
+import {GLOpeningDocumentFingerprint} from './GLOpeningDocumentFingerprint.js';
 import {fiscalPeriodPreview} from '../../shared/gl-fiscal-calendar-preview.js';
 import {checkOpeningDraft,openingAccountCandidates,openingSourceKinds,openingSources,parseOpeningTaka,
   type OpeningAccount,type OpeningDraftLine,type OpeningSource} from '../../shared/gl-opening-draft.js';
@@ -302,7 +303,10 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
           <p>Evidence Verified: NO · Journal Posting: OFF</p>
         </>}
       </section>
-      {matchesSaved&&saved?.draft&&!saved.fiscalStale&&<OpeningReview key={shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>}
+      {matchesSaved&&saved?.draft&&!saved.fiscalStale&&<>
+        <OpeningReview key={'review:'+shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>
+        <GLOpeningDocumentFingerprint key={'document:'+shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>
+      </>}
     </details>
   </section>;
 }

@@ -246,6 +246,7 @@ export const MIGRATION_FILES=[
   '255_gl_opening_reference_review_only.sql',
   '256_gl_payment_mapping_config_only.sql',
   '257_gl_immutable_journal_storage_only.sql',
+  '259_gl_opening_external_document_fingerprint_only.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
