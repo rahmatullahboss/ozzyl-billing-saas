@@ -1,0 +1,4 @@
+# GL06A read-only posted-journal reporting only; no financial posting writer.
+services:
+  app:
+    image: ozzyl-billing:gl06a-reports-eb3f7d5f-20261205
