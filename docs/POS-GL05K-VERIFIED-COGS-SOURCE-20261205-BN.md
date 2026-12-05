@@ -18,3 +18,10 @@
 - Existing PostgreSQL GL252–267 and migrator regression **6/6 PASS** before moving new GL05K checks to a noncompeting file.
 - Mobile Chromium fiscal/report/calendar **5/5 PASS**, includes COGS check, blocked response, cross-shop isolation and no horizontal scroll.
 - TypeScript **PASS**. **No actual COGS postings** or automatic source writer; no claimed full P&L or Profit.
+
+## Production release (verified)
+- Source **`da774ae71f46a518cd6f5b3462cbf87a15515016`** merged nonforce into Main, including concurrent GL04I SQL268 at `201abeea`. No GL05K migration or competing SQL268. Worktree preflight PASS, zero overlapping dirty paths, all previously reserved migrations retained.
+- Docker `ozzyl-billing:gl05k-cogs-da774ae7-20261205` image exact source SHA, healthy. Image-only deployment from prior `ozzyl-billing:gl04i-owner-201abeea-20261205` PASS. PostgreSQL container unchanged, existing migrations **254/254**, checksum ledger match, 40 previous Compose overlays present, only app image changed, verified paired recovery evidence, Storefront public read parity and anonymous Owner COGS endpoint HTTP 401 PASS. Previous image retained.
+- Guarded release scripts: `scripts/gl05k-cogs-source-image-only-release.mjs`, `ops/releases/gl05k-cogs-da774ae7.image.yml`; active Compose override `/data/pos/ozzyl-gl05k-cogs-da774ae7-release.yml`. No app migration executed or financial transactions modified by release.
+- Android debug **v37** (`1.2.34-cogs-source-readonly-qa.20261205`): Vite, Capacitor sync, portable settings, package preflight and offline Gradle `assembleDebug` PASS. APK SHA256 `45d4dfa90ab2e0544ecfc1e745670b6b3f3e80e4dfb71dd0ed1d05c7c804549e`. This does **not** certify actual device install, physical printer or production-signed distribution.
+- Source valuation status remains **source evidence only**; invoice journal source linkage, current Inventory Asset balance and Return/COGS posting are explicitly not verified. A successful source check never means full P&L has been completed.
