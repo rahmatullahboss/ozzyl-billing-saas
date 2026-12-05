@@ -15,6 +15,14 @@
 - Mobile Chromium Fiscal/Owner suite **6/6 PASS**, including 390px shop isolation, limited claim and no HTTP POST.
 - TypeScript **PASS**, Vite/Capacitor sync/preflight and Android offline Gradle debug **v38 PASS**, APK SHA256 `56cf60286312ac4af77a28d5bed6e54bd26c36924acc1ade6465dc296ccf08f0`. Android physical install, scanner/printer and signed distribution **not** claimed.
 
+## Production release — verified 2026-12-05
+
+- Feature source Main `6bcb96997cf4bd95add8f2e93edfd42a6eec3469`, non-force pushed with agent coordination guard PASS. Docker image `ozzyl-billing:gl05m-reconcile-6bcb9699-20261205` built with matching exact source label; app inspected **Healthy** after image-only deployment.
+- SQL270 checksum `833ef0c686727e163de3fd1bf0cf5ed21063461188847f37db656c00ddec631b`, guarded Owner-socket admission dry-run and apply **PASS**, **255→256/256** immutable checksum receipts; previous 255 receipts unchanged. PostgreSQL container unchanged. Read-only stored journal lookup only: ordinary `ozzyl_app` can EXECUTE only the new read function, **cannot** SELECT/INSERT journal or audit tables or execute GL269 posting. PUBLIC cannot execute. Pre- and post-release finance count inspection confirmed **0 new merchant journal/audit entries**.
+- Image-only release `GL05M_RECON_IMAGE_RELEASE_PASS` and idempotent `GL05M_RECON_IMAGE_ALREADY_LIVE_PASS`, 43 preexisting Compose overlays retained, only app image changed, existing paired backup/recovery evidence checked, storefront parity and anonymous Owner-only endpoint HTTP401 PASS. Predecessor `gl04j-gaps` image retained for rollback.
+- Admission postflight `GL270_POSTFLIGHT_READBACK_PASS` proved all receipts, privilege checks and zero new merchant journals. Scripts: `scripts/gl05m-gl270-owner-socket-admission.mjs`, `scripts/gl05m-reconcile-image-only-release.mjs`; canonical overlay `ops/releases/gl05m-reconcile-6bcb9699.image.yml`; stable runtime override `/data/pos/ozzyl-gl05m-reconcile-6bcb9699-release.yml`.
+- No actual financial posting or complete source digest/Inventory Asset reconciliation. Android debug v38 was built offline with SHA256 `56cf60286312ac4af77a28d5bed6e54bd26c36924acc1ade6465dc296ccf08f0`, but not installed on physical hardware.
+
 ## Limitations and next tasks
 
 **GL05M does not close the account-level Inventory Asset/physical stock valuation difference.** It cannot promote “source proof present” to “financial source booked” or infer unrecorded opening balances. Source digest byte-for-byte recomputation would require a separate read-only source digest checker matching GL269's database canonicalization. Source-side return/partial return, exchange, cost reversal, historical valuation continuity and normal transaction-time exactly-once app posting remain open.

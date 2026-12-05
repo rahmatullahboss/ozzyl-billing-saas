@@ -1,0 +1,4 @@
+# GL05M Owner-only read-only COGS Journal & Audit reconciliation. No posting privilege.
+services:
+  app:
+    image: ozzyl-billing:gl05m-reconcile-6bcb9699-20261205
