@@ -93,7 +93,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-6),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-7),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -102,6 +102,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/255_gl_opening_reference_review_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/256_gl_payment_mapping_config_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/257_gl_immutable_journal_storage_only.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/258_gl_revenue_tax_mapping_config_only.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -612,6 +613,44 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal(clearedResult.json().mapping.revision,'2');
   assert.deepEqual(clearedResult.json().mapping.slots,{});
   assert.equal((await mapping(shopA,'ownerA','PUT',mp)).statusCode,409);
+  // GL258 uses the same mapping revision, including shared Receivable.
+  const accountMapping=(shop:string,key:string,method:'GET'|'PUT'='GET',payload?:unknown)=>
+    server!.inject({method,url:'/api/shops/'+shop+'/accounting/account-mapping',
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},payload});
+  assert.equal((await accountMapping(shopA,'anonymous')).statusCode,401);
+  assert.equal((await accountMapping(shopA,'cashierA')).statusCode,403);
+  assert.equal((await accountMapping(shopB,'ownerA')).statusCode,403);
+  const taxAccountId=randomUUID();
+  const taxAccount=await request(shopA,'ownerA','POST',{id:taxAccountId,code:'MAP-TAX',name:'Tax payable',kind:'LIABILITY',active:true,expectedRevision:0});
+  assert.equal(taxAccount.statusCode,201,taxAccount.body);
+  const salesSlots={RECEIVABLE:{accountId:arId,accountRevision:'2'},CASH_RECORDED_CLEARING:{accountId:clearId,accountRevision:'1'},
+    SALES_REVENUE:{accountId:incomeId,accountRevision:'1'},SALES_TAX_PAYABLE:{accountId:taxAccountId,accountRevision:'1'}};
+  const salesInput={requestId:randomUUID(),expectedRevision:2,slots:salesSlots};
+  assert.equal((await accountMapping(shopA,'ownerA','PUT',{...salesInput,slots:{...salesSlots,SALES_REVENUE:salesSlots.RECEIVABLE}})).statusCode,422);
+  assert.equal((await accountMapping(shopA,'ownerA','PUT',{...salesInput,slots:{SALES_REVENUE:salesSlots.SALES_TAX_PAYABLE}})).statusCode,409);
+  assert.equal((await accountMapping(shopA,'ownerA','PUT',{...salesInput,slots:{SALES_TAX_PAYABLE:salesSlots.SALES_REVENUE}})).statusCode,409);
+  assert.equal((await mapping(shopA,'ownerA','PUT',salesInput)).statusCode,422);
+  const sales=await accountMapping(shopA,'ownerA','PUT',salesInput);
+  assert.equal(sales.statusCode,200,sales.body);
+  assert.deepEqual(sales.json().mapping.slots,salesSlots);assert.equal(sales.json().mapping.revision,'3');
+  assert.deepEqual(sales.json().staleSlots,[]);assert.equal(sales.json().canPostJournal,false);
+  assert.equal((await accountMapping(shopA,'ownerA','PUT',salesInput)).statusCode,200);
+  const legacyView=await mapping(shopA,'ownerA');
+  assert.equal(legacyView.json().mapping.slots.SALES_REVENUE,undefined);
+  const legacyClear={requestId:randomUUID(),expectedRevision:3,slots:{}};
+  const legacySaved=await mapping(shopA,'ownerA','PUT',legacyClear);
+  assert.equal(legacySaved.statusCode,200,legacySaved.body);assert.deepEqual(legacySaved.json().mapping.slots,{});
+  const preservedSales=(await accountMapping(shopA,'ownerA')).json().mapping;
+  assert.deepEqual(preservedSales.slots,{SALES_REVENUE:salesSlots.SALES_REVENUE,SALES_TAX_PAYABLE:salesSlots.SALES_TAX_PAYABLE});
+  assert.equal(preservedSales.revision,'4');
+  assert.equal((await mapping(shopA,'ownerA','PUT',legacyClear)).statusCode,200);
+  assert.equal((await accountMapping(shopA,'ownerA','PUT',salesInput)).statusCode,409);
+  const changedRevenue=await request(shopA,'ownerA','POST',{id:incomeId,code:'MAP-INCOME',name:'Sales renamed',kind:'REVENUE',active:true,expectedRevision:1});
+  assert.equal(changedRevenue.statusCode,200,changedRevenue.body);
+  assert.deepEqual((await accountMapping(shopA,'ownerA')).json().staleSlots,['SALES_REVENUE']);
+  const clearAll=await accountMapping(shopA,'ownerA','PUT',{requestId:randomUUID(),expectedRevision:4,slots:{}});
+  assert.equal(clearAll.statusCode,200,clearAll.body);assert.deepEqual(clearAll.json().mapping.slots,{});
+  assert.equal((await accountMapping(shopB,'ownerB')).json().mapping,null);
   const mapAcl=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
     has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','SELECT') sel,
     has_table_privilege('ozzyl_app','gl_payment_mapping_revisions','INSERT') ins,

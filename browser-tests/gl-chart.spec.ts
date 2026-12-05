@@ -17,12 +17,13 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  {id:'ar',code:'AR-01',name:'Receivable',kind:'ASSET',active:true,revision:'1'},
  {id:'cash',code:'CASH-01',name:'Cash clearing',kind:'ASSET',active:true,revision:'2'},
  {id:'inactive',code:'OLD-01',name:'Inactive',kind:'ASSET',active:false,revision:'1'},
- {id:'income',code:'INC-01',name:'Revenue',kind:'REVENUE',active:true,revision:'1'}];
+ {id:'income',code:'INC-01',name:'Revenue',kind:'REVENUE',active:true,revision:'1'},
+ {id:'tax',code:'TAX-01',name:'Tax payable',kind:'LIABILITY',active:true,revision:'3'}];
  let persisted:any=null,requests:any[]=[];
  await page.route('**/api/**',async route=>{
   const req=route.request(),url=req.url(),isShopA=url.includes(a);
   if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,accounts:isShopA?chart:[]}});
-  if(!url.endsWith('/accounting/payment-mapping'))return route.fulfill({status:404});
+  if(!url.endsWith('/accounting/account-mapping'))return route.fulfill({status:404});
   const boundary={mode:'PAYMENT_MAPPING_CONFIG_ONLY',canPostJournal:false,settlementVerified:false,staleSlots:[]};
   if(req.method()==='GET')return route.fulfill({json:{...boundary,mapping:isShopA?persisted:null}});
   const body=req.postDataJSON();requests.push(body);
@@ -32,7 +33,7 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
   return route.fulfill({json:{...boundary,mapping:persisted}});
  });
  const region=await mount(page);
- await region.getByText('Payment Account Mapping — Settings').click();
+ await region.getByText('Payment & Sales Account Mapping — Settings').click();
  const panel=region.getByRole('region',{name:'Payment Account Mapping settings'});
  const ar=panel.getByLabel('Payment mapping RECEIVABLE',{exact:true});
  await expect(ar).not.toContainText('Inactive');
@@ -41,20 +42,24 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  const cash=panel.getByLabel('Payment mapping CASH_RECORDED_CLEARING',{exact:true});
  await expect(cash.locator('option[value="ar"]')).toHaveAttribute('disabled','');
  await cash.selectOption('cash');
+ const income=panel.getByLabel('Payment mapping SALES_REVENUE',{exact:true});
+ const tax=panel.getByLabel('Payment mapping SALES_TAX_PAYABLE',{exact:true});
+ await expect(income.locator('option')).toHaveCount(2);await expect(tax.locator('option')).toHaveCount(2);
+ await income.selectOption('income');await tax.selectOption('tax');
  await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
  await expect(panel.getByRole('alert')).toContainText('প্রমাণ');
  await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
  await expect(panel.getByRole('status')).toContainText('Mapping সেভ হয়েছে');
  expect(requests).toHaveLength(2);
  expect(requests[0]).toEqual(requests[1]);
- expect(requests[0].slots).toEqual({RECEIVABLE:{accountId:'ar',accountRevision:'1'},CASH_RECORDED_CLEARING:{accountId:'cash',accountRevision:'2'}});
+ expect(requests[0].slots).toEqual({RECEIVABLE:{accountId:'ar',accountRevision:'1'},CASH_RECORDED_CLEARING:{accountId:'cash',accountRevision:'2'},SALES_REVENUE:{accountId:'income',accountRevision:'1'},SALES_TAX_PAYABLE:{accountId:'tax',accountRevision:'3'}});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
  await panel.getByRole('button',{name:'Reload Mapping'}).click();
  await expect(ar).toHaveValue('ar');
- await expect(cash).toHaveValue('cash');
+ await expect(cash).toHaveValue('cash');await expect(income).toHaveValue('income');await expect(tax).toHaveValue('tax');
  await page.evaluate(async id=>{const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');mountChart(id);},b);
  await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
- await page.getByText('Payment Account Mapping — Settings').click();
+ await page.getByText('Payment & Sales Account Mapping — Settings').click();
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).toHaveValue('');
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).not.toContainText('AR-01');
 });

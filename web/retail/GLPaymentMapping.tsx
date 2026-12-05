@@ -2,14 +2,17 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {OpeningAccount} from '../../shared/gl-opening-draft.js';
 import type {PaymentSlot} from '../../src/retail/gl-payment-source.js';
 
-const labels:Record<PaymentSlot,string>={
+type MappingSlot=PaymentSlot|'SALES_REVENUE'|'SALES_TAX_PAYABLE';
+const labels:Record<MappingSlot,string>={
  RECEIVABLE:'গ্রাহক বকেয়া (Receivable)',CASH_RECORDED_CLEARING:'রেকর্ডকৃত নগদ Clearing',
- MANUAL_BANK_CLEARING:'ম্যানুয়াল ব্যাংক Clearing',MANUAL_MOBILE_CLEARING:'মোবাইল ব্যাংকিং Clearing'
+ MANUAL_BANK_CLEARING:'ম্যানুয়াল ব্যাংক Clearing',MANUAL_MOBILE_CLEARING:'মোবাইল ব্যাংকিং Clearing',
+ SALES_REVENUE:'বিক্রয় আয় (Revenue)',SALES_TAX_PAYABLE:'বিক্রয় কর প্রদেয় (Tax Payable)'
 };
-const keys=Object.keys(labels) as PaymentSlot[];
-type Slots=Partial<Record<PaymentSlot,{accountId:string;accountRevision:string}>>;
+const keys=Object.keys(labels) as MappingSlot[];
+const category=(k:MappingSlot)=>k==='SALES_REVENUE'?'REVENUE':k==='SALES_TAX_PAYABLE'?'LIABILITY':'ASSET';
+type Slots=Partial<Record<MappingSlot,{accountId:string;accountRevision:string}>>;
 type Mapping={requestId:string;revision:string;slots:Slots};
-type Reply={mode:'PAYMENT_MAPPING_CONFIG_ONLY';mapping:Mapping|null;staleSlots:PaymentSlot[];
+type Reply={mode:'PAYMENT_MAPPING_CONFIG_ONLY';mapping:Mapping|null;staleSlots:MappingSlot[];
  canPostJournal:false;settlementVerified:false};
 const stable=(slots:Slots)=>JSON.stringify(keys.map(k=>[k,slots[k]?.accountId??null,slots[k]?.accountRevision??null]));
 function proof(r:Reply){
@@ -23,12 +26,12 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  const [revision,setRevision]=useState('0'),[slots,setSlots]=useState<Slots>({}),[saved,setSaved]=useState<Slots>({});
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0);
  const retry=useRef<{requestId:string;key:string}|null>(null);
- const candidates=accounts.filter(a=>a.kind==='ASSET'&&a.active);
- const stale=keys.filter(k=>slots[k]&&!candidates.some(a=>a.id===slots[k]!.accountId&&a.revision===slots[k]!.accountRevision));
+ const candidates=(k:MappingSlot)=>accounts.filter(a=>a.kind===category(k)&&a.active);
+ const stale=keys.filter(k=>slots[k]&&!candidates(k).some(a=>a.id===slots[k]!.accountId&&a.revision===slots[k]!.accountRevision));
  const ids=Object.values(slots).map(s=>s!.accountId);
  const dirty=stable(slots)!==stable(saved);
  async function call(method:'GET'|'PUT',body?:unknown,signal?:AbortSignal){
-  const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/payment-mapping',{
+  const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/account-mapping',{
     method,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},
     body:body===undefined?undefined:JSON.stringify(body),signal});
   if(!r.ok)throw Error(r.status===409?'Mapping বা Account revision পরিবর্তিত হয়েছে। আবার লোড করুন।':'Mapping লোড বা সেভ করা যায়নি (HTTP '+r.status+')');
@@ -60,24 +63,24 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  }
  return <section className="g17-opening-draft" aria-label="Payment Account Mapping settings">
   <details onToggle={e=>{if(e.currentTarget.open)setOpened(true);}}>
-   <summary>Payment Account Mapping — Settings</summary>
-   <p className="g17-note">প্রতিটি পেমেন্টের জন্য আলাদা সক্রিয় Asset Account বেছে নিন। খালি রাখলে সেটি অনির্ধারিত থাকবে। Clearing মানে রেকর্ডকৃত পেমেন্ট, ব্যাংক বা হাতে নগদ যাচাই নয়।</p>
+   <summary>Payment & Sales Account Mapping — Settings</summary>
+   <p className="g17-note">পেমেন্ট, বিক্রয় আয় ও করের জন্য সঠিক শ্রেণির সক্রিয় Account বেছে নিন। গ্রাহক বকেয়ার Account একই থাকবে। খালি রাখলে সেটি অনির্ধারিত। Clearing মানে রেকর্ডকৃত পেমেন্ট, ব্যাংক বা হাতে নগদ যাচাই নয়।</p>
    {error&&<p role="alert">{error}</p>}
    {notice&&<p role="status">{notice}</p>}
    {opened&&!loaded&&!error&&<p>Mapping লোড হচ্ছে…</p>}
    {loaded&&<div className="g17-form">
     {keys.map(k=><label key={k}>{labels[k]}
      <select aria-label={'Payment mapping '+k} value={slots[k]?.accountId??''} disabled={busy}
-      onChange={e=>{const a=candidates.find(a=>a.id===e.target.value);setSlots(old=>{
+      onChange={e=>{const a=candidates(k).find(a=>a.id===e.target.value);setSlots(old=>{
        const next={...old};if(a)next[k]={accountId:a.id,accountRevision:a.revision};else delete next[k];return next;});
        setNotice('');}}>
       <option value="">অনির্ধারিত</option>
-      {slots[k]&&!candidates.some(a=>a.id===slots[k]!.accountId)&&<option value={slots[k]!.accountId}>নিষ্ক্রিয় বা অনুপস্থিত Account</option>}
-      {candidates.map(a=><option key={a.id} value={a.id} disabled={keys.some(other=>other!==k&&slots[other]?.accountId===a.id)}>{a.code} — {a.name}</option>)}
+      {slots[k]&&!candidates(k).some(a=>a.id===slots[k]!.accountId)&&<option value={slots[k]!.accountId}>নিষ্ক্রিয় বা অনুপস্থিত Account</option>}
+      {candidates(k).map(a=><option key={a.id} value={a.id} disabled={keys.some(other=>other!==k&&slots[other]?.accountId===a.id)}>{a.code} — {a.name}</option>)}
      </select>
-     {stale.includes(k)&&<button type="button" className="secondary" disabled={busy} onClick={()=>{const a=candidates.find(a=>a.id===slots[k]?.accountId);setSlots(old=>{const next={...old};if(a)next[k]={accountId:a.id,accountRevision:a.revision};else delete next[k];return next;});}}>Account revision পুনরায় নির্বাচন</button>}
+     {stale.includes(k)&&<button type="button" className="secondary" disabled={busy} onClick={()=>{const a=candidates(k).find(a=>a.id===slots[k]?.accountId);setSlots(old=>{const next={...old};if(a)next[k]={accountId:a.id,accountRevision:a.revision};else delete next[k];return next;});}}>Account revision পুনরায় নির্বাচন</button>}
     </label>)}
-    <p className="g17-note">নির্ধারিত: {ids.length}/4 · Revision: {revision} · Journal Posting: OFF</p>
+    <p className="g17-note">নির্ধারিত: {ids.length}/{keys.length} · Revision: {revision} · Journal Posting: OFF</p>
     <div className="g17-actions"><button type="button" disabled={!dirty||busy||stale.length>0||new Set(ids).size!==ids.length} onClick={()=>void save()}>Mapping Save</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>{setSlots({});setNotice('');}}>Clear mapping</button></div>
    </div>}
