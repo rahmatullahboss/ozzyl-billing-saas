@@ -1,0 +1,4 @@
+# GL05J inventory asset and COGS expense mapping settings; no posting authorization.
+services:
+  app:
+    image: ozzyl-billing:gl05j-cogs-2d744e54-20261205
