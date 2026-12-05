@@ -62,7 +62,8 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       total_minor bigint,paid_minor bigint,status text,voided_at timestamptz,tracked_order boolean,
        discount_minor bigint NOT NULL DEFAULT 0);
     CREATE TABLE invoice_payments(shop_id uuid,invoice_id uuid,amount_minor bigint,received_at timestamptz,
-       g16_correction_source_payment_id uuid,g16_correction_paired_payment_id uuid);
+       g16_correction_source_payment_id uuid,g16_correction_paired_payment_id uuid,
+       id uuid,method text,received_on date);
     CREATE TABLE invoice_lines(id uuid PRIMARY KEY,shop_id uuid,invoice_id uuid,total_minor bigint);
      CREATE TABLE invoice_tax_snapshots(shop_id uuid,invoice_id uuid,subtotal_minor bigint,
        tax_minor bigint,total_minor bigint,policy_version bigint,rate_bps integer,calculation_mode text,
@@ -99,7 +100,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-11),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-12),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -113,6 +114,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/260_gl_accounting_period_control.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/261_gl_journal_readonly_reporting.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/262_gl_immediate_invoice_post_engine_restricted.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/263_gl_recorded_payment_post_engine_restricted.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -1023,6 +1025,100 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await assert.rejects(post(anotherInvoice),{code:'40001'});
   assert.equal((await isolated.query(`SELECT count(*)::int n FROM gl_journal_entries
     WHERE shop_id=$1 AND source_kind='INVOICE_ISSUED'`,[shopA])).rows[0].n,1);
+  // GL263: narrow canonical payment -> recorded clearing, not settlement/cash.
+  const payAcl=await isolated.query(`SELECT
+    has_function_privilege('ozzyl_app','public.g17_post_recorded_payment_engine(uuid,uuid)','EXECUTE') AS exec,
+    (SELECT count(*)::int n FROM public.gl_journal_source_audit
+      WHERE shop_id=$1 AND source_kind='INVOICE_PAYMENT_RECORDED') AS existing`,[shopA]);
+  assert.deepEqual(payAcl.rows[0],{exec:false,existing:0});
+  const clearingAccount=randomUUID();
+  const clearingAccountResp=await request(shopA,'ownerA','POST',{
+    id:clearingAccount,code:'GL-PAY-CLEAR',name:'Recorded cash clearing',
+    kind:'ASSET',active:true,expectedRevision:0});
+  assert.equal(clearingAccountResp.statusCode,201,clearingAccountResp.body);
+  const currentPaymentMap={...sourceSlots,CASH_RECORDED_CLEARING:{
+    accountId:clearingAccount,accountRevision:'1'}};
+  const newMapping=await accountMapping(shopA,'ownerA','PUT',{
+    requestId:randomUUID(),expectedRevision:Number(sourceMap.json().mapping.revision),
+    slots:currentPaymentMap});
+  assert.equal(newMapping.statusCode,200,newMapping.body);
+  const paymentReopen=await periodApi(shopA,'ownerA','PUT',{
+    periodStart:month,status:'OPEN',expectedRevision:6,requestId:randomUUID(),
+    reason:'Reopen April for synthetic recorded payment journal QA'});
+  assert.equal(paymentReopen.statusCode,200,paymentReopen.body);
+  const payId=randomUUID(),foreignPay=randomUUID();
+  await isolated.query('UPDATE invoices SET paid_minor=200 WHERE id=$1',[sourceInvoice]);
+  await isolated.query(`INSERT INTO invoice_payments
+    (id,shop_id,invoice_id,amount_minor,received_at,method,received_on)
+    VALUES($1,$2,$3,200,'2020-04-10T12:00:00Z','CASH','2020-04-10'),
+          ($4,$5,$6,10,'2020-04-10T12:00:00Z','CASH','2020-04-10')`,
+    [payId,shopA,sourceInvoice,foreignPay,shopB,foreignInvoice]);
+  const postPayment=(id:string,client=isolated!)=>client.query(
+    `SELECT journal_id,receipt_digest,exact_replay
+      FROM public.g17_post_recorded_payment_engine($1::uuid,$2::uuid)`,[shopA,id]);
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(postPayment(payId,sqlApp),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+  await assert.rejects(postPayment(foreignPay),{code:'23514'});
+  const alternativeAr=randomUUID();
+  const alternativeArCreate=await request(shopA,'ownerA','POST',{
+    id:alternativeAr,code:'GL-PAY-WRONG-AR',name:'Another receivable',
+    kind:'ASSET',active:true,expectedRevision:0});
+  assert.equal(alternativeArCreate.statusCode,201,alternativeArCreate.body);
+  const wrongArMapping=await accountMapping(shopA,'ownerA','PUT',{
+    requestId:randomUUID(),expectedRevision:Number(newMapping.json().mapping.revision),
+    slots:{...currentPaymentMap,RECEIVABLE:{accountId:alternativeAr,accountRevision:'1'}}});
+  assert.equal(wrongArMapping.statusCode,200,wrongArMapping.body);
+  await assert.rejects(postPayment(payId),{code:'40001'});
+  const restoredArMapping=await accountMapping(shopA,'ownerA','PUT',{
+    requestId:randomUUID(),expectedRevision:Number(wrongArMapping.json().mapping.revision),
+    slots:currentPaymentMap});
+  assert.equal(restoredArMapping.statusCode,200,restoredArMapping.body);
+  const paymentFirst=await postPayment(payId);
+  assert.equal(paymentFirst.rowCount,1);
+  assert.equal(paymentFirst.rows[0].exact_replay,false);
+  const paymentRepeat=await postPayment(payId);
+  assert.equal(paymentRepeat.rows[0].exact_replay,true);
+  assert.equal(paymentRepeat.rows[0].journal_id,paymentFirst.rows[0].journal_id);
+  const paymentLines=(await isolated.query(`SELECT lines, debit_minor::text debit,credit_minor::text credit
+    FROM gl_journal_entries WHERE shop_id=$1 AND id=$2`,[shopA,paymentFirst.rows[0].journal_id])).rows[0];
+  assert.equal(paymentLines.debit,'200');assert.equal(paymentLines.credit,'200');
+  const receivableSnapshot=paymentLines.lines.find((l:{lineId:string})=>l.lineId==='receivable');
+  const clearingSnapshot=paymentLines.lines.find((l:{lineId:string})=>l.lineId==='recorded-clearing');
+  assert.equal(receivableSnapshot.side,'CREDIT');assert.equal(receivableSnapshot.accountId,accountIds[0]);
+  assert.equal(clearingSnapshot.side,'DEBIT');assert.equal(clearingSnapshot.accountId,clearingAccount);
+  assert.equal((await isolated.query(`SELECT count(*)::int n FROM gl_journal_source_audit
+    WHERE shop_id=$1 AND journal_id=$2`,[shopA,paymentFirst.rows[0].journal_id])).rows[0].n,1);
+  await isolated.query("UPDATE invoice_payments SET method='MANUAL_BANK' WHERE id=$1",[payId]);
+  await assert.rejects(postPayment(payId),{code:'40001'});
+  await isolated.query("UPDATE invoice_payments SET method='CASH' WHERE id=$1",[payId]);
+  await isolated.query(`INSERT INTO refund_records(id,shop_id,invoice_id,amount_minor,recorded_at)
+    VALUES($1,$2,$3,1,'2020-04-10T00:00:00Z')`,[randomUUID(),shopA,sourceInvoice]);
+  await assert.rejects(postPayment(payId),{code:'23514'});
+  await isolated.query('DELETE FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',[shopA,sourceInvoice]);
+  const missingOriginalPay=randomUUID();
+  await isolated.query('UPDATE invoices SET paid_minor=10 WHERE id=$1',[anotherInvoice]);
+  await isolated.query(`INSERT INTO invoice_payments
+    (id,shop_id,invoice_id,amount_minor,received_at,method,received_on)
+    VALUES($1,$2,$3,10,'2020-04-10T12:00:00Z','CASH','2020-04-10')`,
+    [missingOriginalPay,shopA,anotherInvoice]);
+  await assert.rejects(postPayment(missingOriginalPay),{code:'40001'});
+  const payClose=await periodApi(shopA,'ownerA','PUT',{
+    periodStart:month,status:'CLOSED',expectedRevision:7,requestId:randomUUID(),
+    reason:'Close April synthetic recorded payment QA'});
+  assert.equal(payClose.statusCode,200,payClose.body);
+  const secondPayment=randomUUID();
+  await isolated.query('UPDATE invoices SET paid_minor=300 WHERE id=$1',[sourceInvoice]);
+  await isolated.query(`INSERT INTO invoice_payments
+    (id,shop_id,invoice_id,amount_minor,received_at,method,received_on)
+    VALUES($1,$2,$3,100,'2020-04-11T12:00:00Z','CASH','2020-04-11')`,
+    [secondPayment,shopA,sourceInvoice]);
+  await assert.rejects(postPayment(secondPayment),{code:'40001'});
+  assert.equal((await isolated.query(`SELECT count(*)::int n FROM gl_journal_entries
+    WHERE shop_id=$1 AND source_kind='INVOICE_PAYMENT_RECORDED'`,[shopA])).rows[0].n,1);
   await isolated.query("SELECT set_config('app.shop_id','',false)");
   await isolated.query("SELECT set_config('app.g17_bearer_token','',false)");
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
