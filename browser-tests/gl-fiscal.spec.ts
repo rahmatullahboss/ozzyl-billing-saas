@@ -223,6 +223,63 @@ test('GL05K mobile Owner original COGS proof is read-only and shop isolated',asy
  await expect(other.getByLabel('COGS proof result')).not.toContainText('৳123.45');
  expect(requests).toHaveLength(2);
 });
+test('GL05M 390px Owner COGS Journal reconciliation shows limited booked proof and never posts',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const invoice='33333333-3333-4333-8333-333333333333';
+ const journal='44444444-4444-4444-8444-444444444444';
+ const reads:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url()),shop=url.pathname.split('/')[3];
+  if(url.pathname.endsWith('/accounting/fiscal-calendar')){
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:true,
+    policy:{fiscalYearStartMonth:1,revision:'1',timezone:'Asia/Dhaka',cadence:'MONTHLY'},
+    todayDhaka:'2026-12-05',...flags}});
+  }
+  if(url.pathname.endsWith('/accounting/cogs-reconciliation/'+invoice)){
+   reads.push(req.method()+' '+shop);
+   expect(req.method()).toBe('GET');
+   return route.fulfill({json:{
+    mode:'COGS_JOURNAL_RECONCILIATION_ONLY',
+    status:shop===a?'POSTED_AMOUNT_AND_AUDIT_MATCH_DIGEST_UNCHECKED':'SOURCE_UNVERIFIED',
+    source:{mode:'COGS_SOURCE_ADMISSION_ONLY',
+     status:shop===a?'SOURCE_VERIFIED':'BLOCKED',
+     invoiceId:invoice,sourceCostMinor:shop===a?'12345':null,
+     lineCount:shop===a?1:0,eventCount:shop===a?1:0,
+     blockers:shop===a?[]:['SALE_EVENTS_INCOMPLETE'],canPostJournal:false},
+    originalInvoiceAudited:shop===a,bookedAmountAndAuditMatch:shop===a,
+    journal:shop===a?{journalId:journal,effectiveDay:'2026-12-05',
+     amountMinor:'12345',receiptDigest:'a'.repeat(64)}:null,
+    originalJournalDigestRecomputed:false,inventoryAssetBalanceReconciled:false,
+    returnsCovered:false,financialStatementsCertified:false,canPostJournal:false}});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ await outer.getByText('COGS Journal — Source ও Audit Reconciliation').click();
+ const region=outer.getByRole('region',{name:'COGS journal reconciliation'});
+ await expect(region.getByRole('button',{name:'Check COGS Journal & Audit'})).toBeDisabled();
+ await region.getByLabel('COGS reconciliation invoice ID').fill(invoice);
+ await region.getByRole('button',{name:'Check COGS Journal & Audit'}).click();
+ await expect(region.getByRole('status')).toContainText('immutable audit মিলেছে');
+ await expect(region.getByLabel('COGS journal reconciliation result')).toContainText('৳123.45');
+ await expect(region).toContainText('Journal Posting: OFF');
+ await expect(region).toContainText('Digest পুনর্গণনা হয়নি');
+ expect(reads).toEqual(['GET '+a]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ await page.getByText('COGS Journal — Source ও Audit Reconciliation').click();
+ const other=page.getByRole('region',{name:'COGS journal reconciliation'});
+ await expect(other.getByLabel('COGS reconciliation invoice ID')).toHaveValue('');
+ await other.getByLabel('COGS reconciliation invoice ID').fill(invoice);
+ await other.getByRole('button',{name:'Check COGS Journal & Audit'}).click();
+ await expect(other.getByRole('status')).toContainText('অসম্পূর্ণ');
+ await expect(other.getByLabel('COGS journal reconciliation result')).not.toContainText('৳123.45');
+ expect(reads).toEqual(['GET '+a,'GET '+b]);
+});
 test('HTTP 200 without canonical version proof cannot report Saved; 409 conflict also blocked',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let step=0;
