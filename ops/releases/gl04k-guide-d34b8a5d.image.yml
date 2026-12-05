@@ -1,0 +1,4 @@
+# GL04K Smart Setup Guide: existing Owner Opening Balance UI; app image only.
+services:
+  app:
+    image: ozzyl-billing:gl04k-guide-d34b8a5d-20261205
