@@ -1,0 +1,178 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {randomUUID,createHash} from 'node:crypto';
+import {readFile} from 'node:fs/promises';
+import pg from 'pg';
+import {MIGRATION_FILES} from '../src/migration-manifest.js';
+
+test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {timeout:120000},async t=>{
+ const {config}=await import('../src/config.js');
+ const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
+ if(config.production||owner.hostname!=='127.0.0.1'||app.hostname!=='127.0.0.1'||
+  owner.port!=='55492'||app.port!=='55492'||
+  owner.username!=='ozzyl_owner'||app.username!=='ozzyl_app'){
+  t.skip('Pinned isolated local PostgreSQL18 only');return;
+ }
+ const name='ozzyl_gl05l_qa_'+randomUUID().replaceAll('-','').slice(0,12);
+ const adminUrl=new URL(owner);adminUrl.pathname='/postgres';
+ owner.pathname='/'+name;app.pathname='/'+name;
+ const admin=new pg.Client({connectionString:adminUrl.toString()});
+ let db:pg.Client|undefined,runtime:pg.Client|undefined,created=false,connected=false;
+ t.after(async()=>{
+  await runtime?.end().catch(()=>undefined);await db?.end().catch(()=>undefined);
+  if(created)await admin.query('DROP DATABASE "'+name+'" WITH (FORCE)');
+  if(connected)await admin.end();
+ });
+ await admin.connect();connected=true;
+ await admin.query('CREATE DATABASE "'+name+'"');created=true;
+ db=new pg.Client({connectionString:owner.toString()});await db.connect();
+ assert.match((await db.query('SHOW server_version_num')).rows[0].server_version_num,/^18/);
+ await db.query("\n    CREATE TABLE users(id uuid PRIMARY KEY,email text,display_name text,\n      password_hash text,email_verified_at timestamptz);\n    CREATE TABLE sessions(token_hash text PRIMARY KEY,user_id uuid NOT NULL REFERENCES users(id),\n      expires_at timestamptz NOT NULL);\n    CREATE TABLE shops(id uuid PRIMARY KEY,slug text,name text,owner_user_id uuid REFERENCES users(id),\n      active_until timestamptz NOT NULL,subscription_mode text NOT NULL DEFAULT 'FIXED',\n      subscription_disabled_at timestamptz);\n    CREATE TABLE memberships(shop_id uuid NOT NULL REFERENCES shops(id),\n      user_id uuid NOT NULL REFERENCES users(id),role text NOT NULL,\n      active boolean NOT NULL DEFAULT true,invite_revoked_at timestamptz,\n      PRIMARY KEY(shop_id,user_id));\n    GRANT SELECT ON users,sessions,shops,memberships TO ozzyl_app;\n    -- Minimal historical-reader table interfaces; exact G16 reader SQL runs below.\n    CREATE TABLE invoices(id uuid PRIMARY KEY,shop_id uuid,created_at timestamptz,issue_branch_id uuid,\n      total_minor bigint,paid_minor bigint,status text,voided_at timestamptz,tracked_order boolean,\n       discount_minor bigint NOT NULL DEFAULT 0);\n    CREATE TABLE invoice_payments(shop_id uuid,invoice_id uuid,amount_minor bigint,received_at timestamptz,\n       g16_correction_source_payment_id uuid,g16_correction_paired_payment_id uuid,\n       id uuid,method text,received_on date);\n    CREATE TABLE invoice_lines(id uuid PRIMARY KEY,shop_id uuid,invoice_id uuid,total_minor bigint);\n     CREATE TABLE invoice_tax_snapshots(shop_id uuid,invoice_id uuid,subtotal_minor bigint,\n       tax_minor bigint,total_minor bigint,policy_version bigint,rate_bps integer,calculation_mode text,\n       PRIMARY KEY(shop_id,invoice_id));\n     CREATE TABLE invoice_order_returns(shop_id uuid,invoice_id uuid,credit_minor bigint,refund_minor bigint,recorded_at timestamptz);\n    CREATE TABLE invoice_order_partial_returns(LIKE invoice_order_returns);\n    CREATE TABLE refund_records(id uuid,shop_id uuid,invoice_id uuid,amount_minor bigint,recorded_at timestamptz,\n       method text NOT NULL DEFAULT 'CASH',partial_return_id uuid,recorded_only boolean NOT NULL DEFAULT true);\n    CREATE TABLE g16_refund_payment_allocations(shop_id uuid,refund_id uuid,amount_minor bigint,recorded_at timestamptz);\n    GRANT SELECT ON invoices,invoice_payments,invoice_order_returns,invoice_order_partial_returns,\n      refund_records,g16_refund_payment_allocations TO ozzyl_app;\n    CREATE TABLE purchase_receipts(id uuid PRIMARY KEY,shop_id uuid,order_id uuid,total_minor bigint,created_at timestamptz);\n    CREATE TABLE purchase_receipt_lines(id uuid PRIMARY KEY,shop_id uuid,receipt_id uuid,order_id uuid,received_cost_minor bigint);\n    CREATE TABLE purchase_payables(id uuid PRIMARY KEY,shop_id uuid,receipt_id uuid,order_id uuid,original_amount_minor bigint,created_at timestamptz);\n    CREATE TABLE purchase_supplier_payments(id uuid PRIMARY KEY,shop_id uuid,payable_id uuid,amount_minor bigint,recorded_at timestamptz);\n    CREATE TABLE purchase_supplier_returns(id uuid PRIMARY KEY,shop_id uuid,payable_id uuid,credit_minor bigint,recorded_at timestamptz);\n    CREATE TABLE purchase_supplier_return_allocations(id uuid PRIMARY KEY,shop_id uuid,return_id uuid,payable_id uuid,ap_offset_minor bigint,receivable_minor bigint,created_at timestamptz);\n    CREATE TABLE catalog_products(id uuid PRIMARY KEY,shop_id uuid,created_at timestamptz,track_stock boolean,stock_on_hand bigint,name text DEFAULT 'QA',unit_code text DEFAULT 'PCS');\n    CREATE TABLE stock_movements(id uuid PRIMARY KEY,shop_id uuid,product_id uuid,created_at timestamptz,\n      kind text,before_pieces bigint,after_pieces bigint,delta_pieces bigint,invoice_line_id uuid,purchase_receipt_line_id uuid,reverses_id uuid);\n    CREATE TABLE cogs_opening_evidence(id uuid PRIMARY KEY,shop_id uuid,product_id uuid,recorded_at timestamptz,physical_base bigint,approved_asset_minor bigint);\n    CREATE TABLE cogs_stock_events(id uuid PRIMARY KEY,shop_id uuid,product_id uuid,stock_movement_id uuid,kind text,invoice_line_id uuid,\n      recorded_at timestamptz,valuation_version bigint,on_hand_before bigint,on_hand_after bigint,physical_base bigint,\n      asset_before bigint,asset_after bigint,unknown_before bigint,unknown_after bigint,cost_minor bigint,unknown_reason text,\n      source_evidence jsonb,source_purchase_receipt_line_id uuid);\n    CREATE TABLE purchase_order_lines(id uuid PRIMARY KEY,shop_id uuid,purchase_order_id uuid,product_id uuid,base_units_per_pack bigint,unit_cost_minor bigint);\n    ALTER TABLE purchase_receipt_lines ADD COLUMN product_id uuid, ADD COLUMN purchase_order_line_id uuid,\n      ADD COLUMN received_base_units bigint, ADD COLUMN received_pack_quantity numeric, ADD COLUMN stock_before bigint, ADD COLUMN stock_after bigint;\n    -- Mirror relevant existing migration 006/055 lookup indexes for scale QA.\n    CREATE INDEX ON stock_movements(shop_id,product_id,created_at DESC);\n    CREATE UNIQUE INDEX ON cogs_opening_evidence(shop_id,product_id);\n    CREATE INDEX ON cogs_stock_events(shop_id,product_id,valuation_version);\n    CREATE UNIQUE INDEX ON cogs_stock_events(shop_id,stock_movement_id);\n    GRANT SELECT ON cogs_stock_events,purchase_order_lines TO ozzyl_app;\n    GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,\n      purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;\n  ");
+ await db.query(`ALTER TABLE invoice_lines ADD COLUMN product_id uuid,
+   ADD COLUMN quantity numeric,ADD COLUMN unit_code text,
+   ADD COLUMN requires_delivery boolean DEFAULT false,
+   ADD COLUMN delivered_quantity numeric`);
+ assert.equal(MIGRATION_FILES.at(-1),'269_gl_verified_original_cogs_post_engine_restricted.sql');
+ for(let n=252;n<=269;n++){
+  const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
+  assert.ok(file,'Missing migration '+n);
+  const sql=await readFile(new URL('../sql/'+file,import.meta.url),'utf8');
+  await db.query(sql);
+ }
+ const shop=randomUUID(),other=randomUUID(),actor=randomUUID(),
+  inv=randomUUID(),product=randomUUID(),line=randomUUID(),
+  movement=randomUUID(),event=randomUUID(),opening=randomUUID(),
+  token=randomUUID()+randomUUID();
+ await db.query("INSERT INTO users(id,email,email_verified_at) VALUES($1,'qa@example.invalid',now())",[actor]);
+ await db.query("INSERT INTO shops(id,slug,owner_user_id,active_until) VALUES($1,'gl05l',$2,now()+interval '1 year')",[shop,actor]);
+ await db.query("INSERT INTO shops(id,slug,owner_user_id,active_until) VALUES($1,'gl05l-foreign',$2,now()+interval '1 year')",[other,actor]);
+ await db.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER'),($3,$2,'OWNER')",[shop,actor,other]);
+ await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 year')",
+  [createHash('sha256').update(token).digest('hex'),actor]);
+ await db.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+ await db.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
+ assert.equal((await db.query('SELECT g17_chart_owner_authorized($1) ok',[shop])).rows[0].ok,true);
+ const ids=Array.from({length:4},()=>randomUUID());
+ const accounts=[['AR-01','ASSET'],['REV-01','REVENUE'],['INV-01','ASSET'],['COGS-01','EXPENSE']];
+ for(let i=0;i<accounts.length;i++){
+  const [code,kind]=accounts[i];
+  await db.query("INSERT INTO gl_chart_accounts(shop_id,id,code,name,kind,active,created_by) VALUES($1,$2,$3,$4,$5,true,$6)",
+   [shop,ids[i],code,code+' account',kind,actor]);
+ }
+ await db.query("INSERT INTO gl_fiscal_policies(shop_id,fiscal_year_start_month,configured_by) VALUES($1,1,$2)",[shop,actor]);
+ const slots={
+  RECEIVABLE:{accountId:ids[0],accountRevision:'1'},
+  SALES_REVENUE:{accountId:ids[1],accountRevision:'1'},
+  INVENTORY_ASSET:{accountId:ids[2],accountRevision:'1'},
+  COGS_EXPENSE:{accountId:ids[3],accountRevision:'1'}
+ };
+ await db.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,1,$2,$3,$4)",
+  [shop,randomUUID(),JSON.stringify(slots),actor]);
+ await db.query("INSERT INTO gl_accounting_periods(shop_id,period_start,status,revision,last_request_id,changed_by) VALUES($1,'2020-05-01','OPEN',1,$2,$3)",
+  [shop,randomUUID(),actor]);
+ await db.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor)
+  VALUES($1,$2,'2020-05-04T05:00:00Z',1000,0,'POSTED',NULL,false,0)`,[inv,shop]);
+ await db.query("INSERT INTO catalog_products(id,shop_id,track_stock) VALUES($1,$2,true)",[product,shop]);
+ await db.query(`INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity)
+  VALUES($1,$2,$3,1000,$4,2,'PCS',false,2)`,[line,shop,inv,product]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]),{code:'40001'});
+ const issue=await db.query('SELECT * FROM g17_post_immediate_invoice_engine($1,$2)',[shop,inv]);
+ assert.equal(issue.rows[0].exact_replay,false);
+ const post=()=>db!.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]);
+ await assert.rejects(post(),{code:'23514'});
+ await db.query(`INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,kind,before_pieces,after_pieces,delta_pieces,created_at)
+  VALUES($1,$2,$3,$4,'SALE',10,8,-2,'2020-05-04T05:00:01Z')`,
+  [movement,shop,product,line]);
+ await db.query(`INSERT INTO cogs_opening_evidence(id,shop_id,product_id,recorded_at,physical_base,approved_asset_minor)
+  VALUES($1,$2,$3,'2020-05-01T05:00:00Z',10,300)`,[opening,shop,product]);
+ await db.query(`INSERT INTO cogs_stock_events
+  (id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,
+   recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,
+   asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence)
+ SELECT $1,$2,$3,$4,'SALE',$5,'2020-05-04T05:00:01Z',2,10,8,-2,
+  300,220,0,0,80,NULL,jsonb_build_array(jsonb_build_object('kind','APPROVED_OPENING',
+   'referenceId',o.id::text,'sourceVersion',o.recorded_at::text))
+ FROM cogs_opening_evidence o WHERE o.shop_id=$2 AND o.id=$6`,
+  [event,shop,product,movement,line,opening]);
+ const first=await post();assert.equal(first.rows[0].exact_replay,false);
+ const replay=await post();assert.equal(replay.rows[0].exact_replay,true);
+ assert.equal(first.rows[0].journal_id,replay.rows[0].journal_id);
+ const entries=await db.query("SELECT * FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='SALE_COGS_VERIFIED'",[shop]);
+ assert.equal(entries.rowCount,1);assert.equal(entries.rows[0].debit_minor,'80');
+ assert.equal(entries.rows[0].credit_minor,'80');
+ assert.equal(entries.rows[0].lines.length,2);
+ assert.deepEqual(new Set(entries.rows[0].lines.map((x:any)=>x.accountKind)),new Set(['ASSET','EXPENSE']));
+ const audit=await db.query("SELECT count(*)::int AS n FROM gl_journal_source_audit WHERE shop_id=$1 AND journal_id=$2",[shop,first.rows[0].journal_id]);
+ assert.equal(audit.rows[0].n,1);
+ assert.equal((await db.query("SELECT has_function_privilege('ozzyl_app','public.g17_post_verified_cogs_engine(uuid,uuid)','EXECUTE') yes")).rows[0].yes,false);
+ const invoice2=randomUUID(),line2=randomUUID(),movement2=randomUUID(),event2=randomUUID();
+ await db.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor)
+ VALUES($1,$2,'2020-05-04T05:00:00Z',500,0,'POSTED',NULL,false,0)`,[invoice2,shop]);
+ await db.query(`INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity)
+ VALUES($1,$2,$3,500,$4,1,'PCS',false,1)`,[line2,shop,invoice2,product]);
+ assert.equal((await db.query('SELECT * FROM g17_post_immediate_invoice_engine($1,$2)',[shop,invoice2])).rows[0].exact_replay,false);
+ await db.query(`INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,kind,before_pieces,after_pieces,delta_pieces,created_at)
+ VALUES($1,$2,$3,$4,'SALE',8,7,-1,'2020-05-04T05:00:03Z')`,[movement2,shop,product,line2]);
+ await db.query(`INSERT INTO cogs_stock_events
+  (id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,
+   recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,
+   asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence)
+ SELECT $1,$2,$3,$4,'SALE',$5,'2020-05-04T05:00:03Z',3,8,7,-1,
+  220,180,0,0,40,NULL,jsonb_build_array(jsonb_build_object('kind','APPROVED_OPENING',
+   'referenceId',o.id::text,'sourceVersion',o.recorded_at::text))
+ FROM cogs_opening_evidence o WHERE o.shop_id=$2 AND o.id=$6`,
+ [event2,shop,product,movement2,line2,opening]);
+ const purchaseOrder=randomUUID(),purchaseLine=randomUUID(),purchaseReceiptLine=randomUUID();
+ const purchaseMovement=randomUUID(),purchaseEvent=randomUUID();
+ await db.query("INSERT INTO purchase_order_lines(id,shop_id,purchase_order_id,product_id,base_units_per_pack,unit_cost_minor) VALUES($1,$2,$3,$4,5,30)",
+   [purchaseLine,shop,purchaseOrder,product]);
+ await db.query(`INSERT INTO purchase_receipt_lines(id,shop_id,order_id,product_id,
+  purchase_order_line_id,received_pack_quantity,received_base_units,received_cost_minor,
+  stock_before,stock_after) VALUES($1,$2,$3,$4,$5,2,10,60,0,10)`,
+  [purchaseReceiptLine,shop,purchaseOrder,product,purchaseLine]);
+ await db.query(`INSERT INTO stock_movements(id,shop_id,product_id,purchase_receipt_line_id,
+  kind,before_pieces,after_pieces,delta_pieces,created_at)
+  VALUES($1,$2,$3,$4,'PURCHASE',0,10,10,'2020-05-02T05:00:00Z')`,
+  [purchaseMovement,shop,product,purchaseReceiptLine]);
+ await db.query(`INSERT INTO cogs_stock_events
+  (id,shop_id,product_id,stock_movement_id,kind,recorded_at,
+   valuation_version,on_hand_before,on_hand_after,physical_base,
+   asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,
+   source_evidence,source_purchase_receipt_line_id)
+  VALUES($1,$2,$3,$4,'PURCHASE','2020-05-02T05:00:00Z',2,0,10,10,
+   0,60,0,0,NULL,'NON_SALE_PURCHASE_ASSET','[]'::jsonb,$5)`,
+   [purchaseEvent,shop,product,purchaseMovement,purchaseReceiptLine]);
+ await db.query(`UPDATE cogs_stock_events SET source_evidence=
+  jsonb_build_array(jsonb_build_object('kind','VERIFIED_RECEIPT',
+    'referenceId',$1::text,'sourceVersion','2')) WHERE id=$2`,
+  [purchaseReceiptLine,event2]);
+ await db.query('UPDATE purchase_receipt_lines SET received_cost_minor=59 WHERE id=$1',[purchaseReceiptLine]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,invoice2]),{code:'23514'});
+ await db.query('UPDATE purchase_receipt_lines SET received_cost_minor=60 WHERE id=$1',[purchaseReceiptLine]);
+ await db.query("UPDATE gl_accounting_periods SET status='CLOSED' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,invoice2]),{code:'40001'});
+ assert.equal((await post()).rows[0].exact_replay,true); // unchanged replay does not insert in a closed month
+ await db.query("UPDATE gl_accounting_periods SET status='OPEN' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
+ const issueTwoCogs=await db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,invoice2]);
+ assert.equal(issueTwoCogs.rows[0].exact_replay,false);
+ assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='SALE_COGS_VERIFIED'",[shop])).rows[0].n,2);
+ runtime=new pg.Client({connectionString:app.toString()});await runtime.connect();
+ await runtime.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+ await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
+ await assert.rejects(runtime.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]),{code:'42501'});
+ await db.query("UPDATE cogs_stock_events SET source_evidence='[]'::jsonb WHERE id=$1",[event]);
+ await assert.rejects(post(),{code:'23514'});
+ await db.query(`UPDATE cogs_stock_events e SET source_evidence=jsonb_build_array(
+  jsonb_build_object('kind','APPROVED_OPENING','referenceId',o.id::text,
+  'sourceVersion',o.recorded_at::text)) FROM cogs_opening_evidence o
+  WHERE e.id=$1 AND o.id=$2`,[event,opening]);
+ assert.equal((await post()).rows[0].exact_replay,true);
+ await db.query("UPDATE cogs_stock_events SET cost_minor=81 WHERE id=$1",[event]);
+ await assert.rejects(post(),{code:'23514'});
+ await db.query("UPDATE cogs_stock_events SET cost_minor=80 WHERE id=$1",[event]);
+ await db.query("SELECT set_config('app.shop_id',$1,false)",[other]);
+ await assert.rejects(post(),{code:'42501'});
+ await db.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+ await db.query("UPDATE invoices SET status='REFUNDED' WHERE id=$1",[inv]);
+ await assert.rejects(post(),{code:'23514'});
+});

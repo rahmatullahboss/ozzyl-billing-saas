@@ -257,6 +257,7 @@ export const MIGRATION_FILES=[
   '266_gl_inventory_cogs_mapping_config_only.sql',
   '267_gl_opening_evidence_integrity_readonly.sql',
   '268_gl_owner_source_amount_attestation_only.sql',
+  '269_gl_verified_original_cogs_post_engine_restricted.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
