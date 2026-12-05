@@ -1,6 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
+import {spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import Fastify,{type FastifyError,type FastifyRequest,type FastifyReply} from 'fastify';
@@ -101,7 +102,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-15),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-16),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql','267_gl_opening_evidence_integrity_readonly.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -119,6 +120,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/264_gl_full_immediate_refund_post_engine_restricted.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/265_gl_opening_document_custody.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/266_gl_inventory_cogs_mapping_config_only.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/267_gl_opening_evidence_integrity_readonly.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -659,8 +661,80 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     await assert.rejects(isolated.query('DELETE FROM gl_opening_document_custody WHERE shop_id=$1 AND id=$2',
       [shopA,custodyId]),{code:'23514'});
   }finally{await isolated.query('ROLLBACK');}
+  // GL267 current-revision Owner-only audit: no bank/counterparty confirmation,
+  // no evidence approval or journal authority. Includes every saved draft line.
+  const audit=(shop:string,key:string,revision='4')=>server!.inject({method:'GET',
+    url:'/api/shops/'+shop+'/accounting/opening-draft/evidence-audit?revision='+revision,
+    headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{}});
+  assert.equal((await audit(shopA,'anonymous')).statusCode,401);
+  assert.equal((await audit(shopA,'cashierA')).statusCode,403);
+  assert.equal((await audit(shopB,'ownerA')).statusCode,403);
+  assert.equal((await audit(shopB,'ownerB')).statusCode,409);
+  assert.equal((await audit(shopA,'ownerA','3')).statusCode,409);
+  assert.equal((await audit(shopA,'ownerA','0')).statusCode,422);
+  const inspected=await audit(shopA,'ownerA');
+  assert.equal(inspected.statusCode,200,inspected.body);
+  assert.equal(inspected.json().mode,'OPENING_EVIDENCE_INTEGRITY_ONLY');
+  assert.equal(inspected.json().totalLines,assetLines.length);
+  assert.equal(inspected.json().draftRevision,'4');
+  assert.equal(inspected.json().rows[1].fingerprintCount,'2');
+  assert.equal(inspected.json().rows[1].custodyCount,'1');
+  assert.equal(inspected.json().rows[1].bytesIntegrityCount,'1');
+  assert.equal(inspected.json().rows[1].bytesFailedCount,'0');
+  assert.equal(inspected.json().rows[1].status,'CORRECTION_REQUESTED');
+  assert.equal(inspected.json().fullyStoredLines,0);
+  assert.equal(inspected.json().sourceAmountsIndependentlyVerified,false);
+  assert.equal(inspected.json().thirdPartyAuthenticityVerified,false);
+  assert.equal(inspected.json().openingSourceEligible,false);
+  assert.equal(inspected.json().canPostJournal,false);
+  assert.equal(inspected.headers['cache-control'],'private, no-store');
+  // GL04H: fresh DISPOSABLE PG18 binary custom dump/restore of actual
+  // synthetic original bytes, not a replay of a live merchant document.
+  // The existing encrypted production backup chain remains untouched.
+  const restoreName='ozzyl_gl04h_restore_'+randomUUID().replaceAll('-','').slice(0,12);
+  const pgEnv={...process.env,PGPASSWORD:decodeURIComponent(ownerUrl.password)};
+  const dump=spawnSync('docker',['run','--rm','--network','host','-e','PGPASSWORD',
+    'postgres:18','pg_dump','-Fc','--no-owner','--no-acl','-d',
+    'postgresql://ozzyl_owner@127.0.0.1:55492/'+qaName],
+    {env:pgEnv,timeout:45000,maxBuffer:32*1024*1024});
+  assert.equal(dump.status,0,'GL04H_DISPOSABLE_PG_DUMP_FAILED');
+  assert.ok((dump.stdout?.length??0)>1000,'GL04H_EMPTY_DB_ARCHIVE');
+  await admin.query('CREATE DATABASE "'+restoreName+'"');
+  try{
+    const restore=spawnSync('docker',['run','--rm','--network','host','-i','-e','PGPASSWORD',
+      'postgres:18','pg_restore','--no-owner','--no-acl','--exit-on-error','-d',
+      'postgresql://ozzyl_owner@127.0.0.1:55492/'+restoreName],
+      {env:pgEnv,input:dump.stdout,timeout:60000,maxBuffer:1024*1024});
+    assert.equal(restore.status,0,'GL04H_DISPOSABLE_PG_RESTORE_FAILED');
+    const restoredUrl=new URL(ownerUrl);restoredUrl.pathname='/'+restoreName;
+    const restored=new pg.Client({connectionString:restoredUrl.toString()});await restored.connect();
+    try{
+      const originals=await restored.query<{id:string;sha:string;digest:string;original:Buffer}>(
+        `SELECT c.id, c.sha256 AS sha, encode(sha256(c.body),'hex') AS digest,
+          c.body AS original FROM public.gl_opening_document_custody c
+          WHERE c.shop_id=$1`,[shopA]);
+      assert.equal(originals.rowCount,1);
+      assert.equal(originals.rows[0].id,custodyId);
+      assert.equal(originals.rows[0].sha,digest);
+      assert.equal(originals.rows[0].digest,digest);
+      assert.deepEqual(originals.rows[0].original,pdf);
+      const references=await restored.query<{digest:string;size:string}>(
+        `SELECT f.document_sha256 AS digest,f.byte_size::text AS size
+           FROM public.gl_opening_document_fingerprints f
+           WHERE f.shop_id=$1 AND f.id=$2`,[shopA,custodyId]);
+      assert.equal(references.rowCount,1);
+      assert.equal(references.rows[0].digest,digest);
+      assert.equal(references.rows[0].size,String(pdf.length));
+      console.log('GL04H_SYNTHETIC_ORIGINAL_FRESH_PG18_RESTORE_PASS');
+    }finally{await restored.end();}
+  }finally{await admin.query('DROP DATABASE "'+restoreName+'" WITH (FORCE)');}
   const revise=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:4,lines:assetLines});
   assert.equal(revise.statusCode,200,revise.body);
+  assert.equal((await audit(shopA,'ownerA','4')).statusCode,409);
+  const newAudit=await audit(shopA,'ownerA','5');
+  assert.equal(newAudit.statusCode,200,newAudit.body);
+  assert.equal(newAudit.json().referenceLines,0);
+  assert.equal(newAudit.json().rows[1].status,'REFERENCE_MISSING');
   assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,id:randomUUID()})).statusCode,409);
   assert.equal((await review(shopA,'ownerA','GET',undefined,'5')).json().events.length,0);
   assert.equal((await review(shopA,'ownerA','GET',undefined,'4')).json().events.length,2);

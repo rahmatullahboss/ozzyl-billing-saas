@@ -414,6 +414,49 @@ test('GL259 local file is hashed without uploading bytes; exact receipt retry an
   await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
   await expect(panel).toHaveCount(0);
 });
+test('GL04H mobile evidence audit rejects forged source and lists byte integrity without approval',async({page})=>{
+  await page.setViewportSize({width:390,height:844});
+  const accountId='33333333-3333-4333-8333-333333333333';
+  const lines=[{source:'BANK',accountId,accountRevision:'1',amountMinor:'34500',evidenceRef:'BANK-REF-2026',side:'DEBIT'}];
+  let requests=0,writes=0;
+  await page.route('**/api/**',async route=>{
+    const req=route.request(),url=req.url();
+    if(req.method()!=='GET')writes++;
+    if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,
+      noJournalPosting:true,accounts:[{id:accountId,code:'BANK-01',name:'Bank',kind:'ASSET',active:true,revision:'1'}]}});
+    if(url.endsWith('/accounting/opening-draft'))return route.fulfill({json:{mode:'OPENING_DRAFT_ONLY',
+      draft:{openingDate:'2026-04-01',fiscalPolicyRevision:'2',revision:'7',lines},
+      policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-05',
+      fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    if(url.includes('/opening-draft/reviews?'))return route.fulfill({json:{mode:'OPENING_REFERENCE_REVIEW_ONLY',
+      draftRevision:'7',events:[],nextOffset:null,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    if(url.includes('/opening-draft/document-fingerprints?'))return route.fulfill({json:{mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY',
+      draftRevision:'7',events:[],nextOffset:null,originalFileStored:false,serverHashVerified:false,
+      evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+    expect(url).toContain('/opening-draft/evidence-audit?revision=7');requests++;
+    const row={lineIndex:0,line:requests===1?{...lines[0],amountMinor:'999'}:lines[0],
+      fingerprintCount:'1',custodyCount:'1',bytesIntegrityCount:'1',bytesFailedCount:'0',
+      latestReviewDecision:'REFERENCE_REVIEWED',latestReviewAt:'2026-12-05T04:00:00Z',
+      status:'LOCAL_BYTES_INTACT_EXTERNAL_UNVERIFIED'};
+    return route.fulfill({json:{mode:'OPENING_EVIDENCE_INTEGRITY_ONLY',scope:'CURRENT_SAVED_REVISION',
+      draftRevision:'7',rows:[row],totalLines:1,referenceLines:1,verifiedByteLines:1,fullyStoredLines:1,attentionLines:0,
+      sourceAmountsIndependentlyVerified:false,thirdPartyAuthenticityVerified:false,
+      evidenceVerified:false,openingSourceEligible:false,canImportOpeningBalances:false,canPostJournal:false}});
+  });
+  const region=await mount(page);
+  await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+  const audit=region.getByRole('region',{name:'Opening evidence integrity audit'});
+  await expect(audit).toContainText('GL-04H');
+  await audit.getByRole('button',{name:'দলিল ও প্রমাণের অবস্থা যাচাই'}).click();
+  await expect(audit).toContainText('server proof মেলেনি');
+  await audit.getByRole('button',{name:'দলিল ও প্রমাণের অবস্থা যাচাই'}).click();
+  await expect(audit).toContainText('মূল ফাইলের bytes অক্ষত; বাহ্যিক সত্যতা অযাচাইকৃত');
+  await expect(audit).toContainText('Independent source confirmation: NO');
+  await expect(audit).toContainText('Journal Posting: OFF');
+  expect(requests).toBe(2);expect(writes).toBe(0);
+  await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
+  await expect(audit).toHaveCount(0);
+});
 test('invalid account code cannot submit, 409 conflict does not fabricate a successful save',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let writes=0;

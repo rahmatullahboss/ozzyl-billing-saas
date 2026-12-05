@@ -6,6 +6,7 @@ import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
 import {checkOpeningDraft,openingSourceKinds, type OpeningDraftLine, type OpeningAccount} from '../../shared/gl-opening-draft.js';
 import {compareOpeningSources} from '../../shared/gl-opening-source-comparison.js';
+import {projectOpeningEvidenceAudit,type OpeningEvidenceAuditSource} from '../../shared/gl-opening-evidence-audit.js';
 import {g16HistoricalDueTx} from '../branch/g16-finance-period.js';
 import {loadHistoricalOpeningInventory} from './cogs-historical-valuation.js';
 import {loadOpeningSupplierPayables} from './gl-opening-supplier-payables.js';
@@ -210,6 +211,28 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
         canPostJournal:false as const};
     },true);}catch(error){return errorMapping(error);}
    });
+  // GL-04H: exact current-revision local document custody/integrity.
+  // Never confuses byte-identity, Owner reference notes or recorded POS totals
+  // with independent provider verification or authorization to post.
+  app.get('/api/shops/:shopId/accounting/opening-draft/evidence-audit',
+    {config:{rateLimit:{max:4,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const {revision}=z.strictObject({revision:reviewRevision}).parse(request.query);
+    try{return await authTransaction(request,shopId,async tx=>{
+      await tx.query("SELECT set_config('statement_timeout','7000',true)");
+      const result=await tx.query<OpeningEvidenceAuditSource>(`SELECT
+        line_index AS "lineIndex",line_snapshot AS line,
+        fingerprint_count::text AS "fingerprintCount",
+        custody_count::text AS "custodyCount",
+        bytes_integrity_count::text AS "bytesIntegrityCount",
+        bytes_failed_count::text AS "bytesFailedCount",
+        latest_review_decision AS "latestReviewDecision",
+        latest_review_at AS "latestReviewAt"
+        FROM public.g17_opening_evidence_audit($1::uuid,$2::bigint)`,[shopId,revision]);
+      return {...projectOpeningEvidenceAudit(result.rows),draftRevision:revision};
+    },true);}catch(error){return errorMapping(error);}
+  });
   app.get('/api/shops/:shopId/accounting/opening-draft/document-fingerprints',
     {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
     reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
