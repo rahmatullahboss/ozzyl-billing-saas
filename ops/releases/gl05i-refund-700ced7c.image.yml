@@ -1,0 +1,4 @@
+# GL05I restricted full immediate refund compensation; no app journal grant.
+services:
+  app:
+    image: ozzyl-billing:gl05i-refund-700ced7c-20261205
