@@ -107,6 +107,19 @@ const reviewInput=z.strictObject({
   note:z.string().min(1).max(300).refine(v=>v.trim()===v&&Array.from(v).every(c=>c.charCodeAt(0)>=32&&c.charCodeAt(0)!==127))
 });
 const reviewBoundary={mode:'OPENING_REFERENCE_REVIEW_ONLY' as const,evidenceVerified:false as const,canImportOpeningBalances:false as const,canPostJournal:false as const};
+const documentInput=z.strictObject({
+  id:uuid,draftRevision:reviewRevision,lineIndex:z.number().int().min(0).max(999),
+  sha256:z.string().regex(/^[0-9a-f]{64}$/),
+  byteSize:z.number().int().min(1).max(10*1024*1024),
+  mimeType:z.enum(['application/pdf','image/png','image/jpeg','text/csv','application/vnd.openxmlformats-officedocument.spreadsheetml.sheet'])
+});
+const documentSelected=`id,draft_revision::text AS "draftRevision",to_char(opening_date,'YYYY-MM-DD') AS "openingDate",
+ fiscal_revision::text AS "fiscalRevision",line_index AS "lineIndex",line_snapshot AS line,
+ document_sha256 AS sha256,byte_size::text AS "byteSize",mime_type AS "mimeType",
+ recorded_by AS "recordedBy",recorded_at AS "recordedAt"`;
+const documentBoundary={mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY' as const,
+  originalFileStored:false as const,serverHashVerified:false as const,evidenceVerified:false as const,
+  canImportOpeningBalances:false as const,canPostJournal:false as const};
 const mappingAccount=z.strictObject({accountId:uuid,accountRevision:reviewRevision});
 const legacyMappingSlots=z.strictObject({
   RECEIVABLE:mappingAccount.optional(),CASH_RECORDED_CLEARING:mappingAccount.optional(),
@@ -141,6 +154,32 @@ type PeriodRow={periodStart:string;status:'OPEN'|'CLOSED';revision:string;change
 const periodColumns=`to_char(period_start,'YYYY-MM-DD') AS "periodStart",
   status,revision::text AS revision,changed_at AS "changedAt",last_request_id AS "lastRequestId"`;
 export function registerGlChartRoutes(app:FastifyInstance):void{
+  app.get('/api/shops/:shopId/accounting/opening-draft/document-fingerprints',
+    {config:{rateLimit:{max:16,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const {revision,offset}=z.strictObject({revision:reviewRevision,
+      offset:z.string().regex(/^(0|[1-9][0-9]{0,5})$/).default('0')}).parse(request.query);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const rows=await tx.query(`SELECT ${documentSelected}
+        FROM public.g17_opening_document_list($1::uuid,$2::bigint,$3::integer)`,[shopId,revision,offset]);
+      return {...documentBoundary,draftRevision:revision,events:rows.rows.slice(0,50),
+        nextOffset:rows.rows.length>50?Number(offset)+50:null};
+    },true);}catch(error){return errorMapping(error);}
+  });
+  app.post('/api/shops/:shopId/accounting/opening-draft/document-fingerprints',
+    {config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+    const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+    const input=documentInput.parse(request.body);
+    try{return await authTransaction(request,shopId,async tx=>{
+      const rows=await tx.query(`SELECT ${documentSelected}
+        FROM public.g17_opening_document_add($1::uuid,$2::uuid,$3::bigint,$4::integer,$5::text,$6::bigint,$7::text)`,
+        [shopId,input.id,input.draftRevision,input.lineIndex,input.sha256,input.byteSize,input.mimeType]);
+      if(rows.rowCount!==1)throw Error('G17_DOCUMENT_RECEIPT_INCONSISTENT');
+      return {...documentBoundary,event:rows.rows[0]};
+    });}catch(error){return errorMapping(error);}
+  });
   // Compatibility for existing native clients. Legacy reads never reveal the
   // new slots; legacy writes preserve them under the same revision CAS.
   app.get('/api/shops/:shopId/accounting/payment-mapping',

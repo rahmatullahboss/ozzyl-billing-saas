@@ -247,7 +247,8 @@ export const MIGRATION_FILES=[
   '256_gl_payment_mapping_config_only.sql',
   '257_gl_immutable_journal_storage_only.sql',
   '258_gl_revenue_tax_mapping_config_only.sql',
-  '259_gl_accounting_period_control.sql',
+  '259_gl_opening_external_document_fingerprint_only.sql',
+  '260_gl_accounting_period_control.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
@@ -361,4 +362,3 @@ export function legacyBaselineEnd(m:LegacyMarkers):number{
   if(m.discount)return MIGRATION_FILES.indexOf('021_invoice_discount.sql');
   return MIGRATION_FILES.indexOf('020_print_profile.sql');
 }
-

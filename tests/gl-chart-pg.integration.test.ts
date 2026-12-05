@@ -93,7 +93,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-8),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_accounting_period_control.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-9),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -103,7 +103,8 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/256_gl_payment_mapping_config_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/257_gl_immutable_journal_storage_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/258_gl_revenue_tax_mapping_config_only.sql',import.meta.url),'utf8'));
-  await isolated.query(await readFile(new URL('../sql/259_gl_accounting_period_control.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/259_gl_opening_external_document_fingerprint_only.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/260_gl_accounting_period_control.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -544,11 +545,60 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   const correction=await review(shopA,'ownerA','POST',{...reviewBody,id:randomUUID(),decision:'NEEDS_CORRECTION',note:'Correct reference'});
   assert.equal(correction.statusCode,200,correction.body);
   assert.equal((await review(shopA,'ownerA')).json().events.length,2);
+  // GL258: Owner-local file hash receipt, not server file intake or approval.
+  const fingerprint=(shop:string,key:string,method:'GET'|'POST'='GET',payload?:unknown,revision='4')=>
+    server!.inject({method,url:'/api/shops/'+shop+'/accounting/opening-draft/document-fingerprints'+
+      (method==='GET'?'?revision='+revision:''),
+      headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{},
+      payload:payload===undefined?undefined:payload});
+  assert.equal((await fingerprint(shopA,'anonymous')).statusCode,401);
+  assert.equal((await fingerprint(shopA,'cashierA')).statusCode,403);
+  assert.equal((await fingerprint(shopB,'ownerA')).statusCode,403);
+  const fpBody={id:randomUUID(),draftRevision:'4',lineIndex:1,sha256:createHash('sha256').update('synthetic-bank-proof').digest('hex'),
+    byteSize:34,mimeType:'application/pdf'};
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,draftRevision:'3'})).statusCode,409);
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,lineIndex:99})).statusCode,422);
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,sha256:'ZZ'})).statusCode,422);
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,byteSize:10485761})).statusCode,422);
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,mimeType:'application/x-msdownload'})).statusCode,422);
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,originalFileStored:true})).statusCode,422);
+  const stamped=await Promise.all([fingerprint(shopA,'ownerA','POST',fpBody),fingerprint(shopA,'ownerA','POST',fpBody)]);
+  for(const res of stamped){
+    assert.equal(res.statusCode,200,res.body);
+    assert.equal(res.json().event.id,fpBody.id);
+    assert.equal(res.json().event.recordedBy,ownerA);
+    assert.equal(res.json().event.sha256,fpBody.sha256);
+    assert.deepEqual(res.json().event.line,assetLines[1]);
+    assert.equal(res.json().event.byteSize,'34');
+    assert.equal(res.json().originalFileStored,false);
+    assert.equal(res.json().serverHashVerified,false);
+    assert.equal(res.json().canPostJournal,false);
+  }
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,sha256:'a'.repeat(64)})).statusCode,409);
+  assert.equal((await fingerprint(shopA,'ownerA')).json().events.length,1);
+  assert.equal((await fingerprint(shopB,'ownerB')).json().events.length,0);
+  const fpPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','gl_opening_document_fingerprints','SELECT') sel,
+    has_table_privilege('ozzyl_app','gl_opening_document_fingerprints','INSERT') ins,
+    has_table_privilege('ozzyl_app','gl_opening_document_fingerprints','UPDATE') upd,
+    has_table_privilege('ozzyl_app','gl_opening_document_fingerprints','DELETE') del
+    FROM pg_class WHERE oid='public.gl_opening_document_fingerprints'::regclass`);
+  assert.deepEqual(fpPerm.rows[0],{relrowsecurity:true,relforcerowsecurity:true,sel:false,ins:false,upd:false,del:false});
+  await isolated.query('BEGIN');
+  try{
+    await isolated.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(isolated.query('DELETE FROM gl_opening_document_fingerprints WHERE shop_id=$1 AND id=$2',[shopA,fpBody.id]),{code:'23514'});
+  }finally{await isolated.query('ROLLBACK');}
   const revise=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:4,lines:assetLines});
   assert.equal(revise.statusCode,200,revise.body);
   assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,id:randomUUID()})).statusCode,409);
   assert.equal((await review(shopA,'ownerA','GET',undefined,'5')).json().events.length,0);
   assert.equal((await review(shopA,'ownerA','GET',undefined,'4')).json().events.length,2);
+  assert.equal((await fingerprint(shopA,'ownerA','GET',undefined,'4')).json().events.length,1);
+  assert.equal((await fingerprint(shopA,'ownerA','GET',undefined,'5')).json().events.length,0);
+  assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,id:randomUUID()})).statusCode,409);
+  assert.equal((await fingerprint(shopA,'ownerA','POST',fpBody)).json().event.draftRevision,'4');
   assert.equal((await review(shopA,'ownerA','POST',reviewBody)).json().event.draftRevision,'4');
   const reviewPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
     has_table_privilege('ozzyl_app','gl_opening_review_events','SELECT') sel,
