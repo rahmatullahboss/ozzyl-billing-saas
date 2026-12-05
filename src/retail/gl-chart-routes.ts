@@ -14,6 +14,7 @@ import {projectPostedJournalAccounts,type JournalAccountRow} from './gl-journal-
 import {loadCogsSourceAdmissionTx} from './gl-cogs-source-admission.js';
 import {loadCogsJournalReconciliationTx} from './gl-cogs-journal-reconciliation.js';
 import {loadInventoryAssetParityTx} from './gl-inventory-asset-parity.js';
+import {loadReturnCogsSourceTx} from './gl-return-cogs-source.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
  * mandatory cryptographic Owner proof and revocation check a second time. */
@@ -214,6 +215,17 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
         async tx=>loadInventoryAssetParityTx(tx,shopId),true);
       }catch(error){return errorMapping(error);}
     });
+  // GL05Q: physically returned original COGS source only; no reversal write.
+  // Original SALE cost and linked RESTOCK both must have immutable provenance.
+  app.get('/api/shops/:shopId/accounting/return-cogs-source/:invoiceId',
+   {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+    const {shopId,invoiceId}=z.strictObject({shopId:uuid,invoiceId:uuid}).parse(request.params);
+    await assertOwner(request,shopId);
+    try{return await authTransaction(request,shopId,
+      async tx=>loadReturnCogsSourceTx(tx,shopId,invoiceId),true);
+    }catch(error){return errorMapping(error);}
+   });
   // GL-06A: read ONLY immutable posted journals. Not operational finance,
   // not an audited opening statement, and does not enable financial posting.
   app.get('/api/shops/:shopId/accounting/journal-reports',

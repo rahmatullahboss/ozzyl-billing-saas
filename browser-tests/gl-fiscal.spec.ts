@@ -341,6 +341,56 @@ test('GL05P 390px Owner inventory asset numeric parity never certifies or posts'
  await expect(second.getByLabel('inventory asset parity result')).not.toContainText('৳5.00');
  expect(reads).toEqual([a,b]);
 });
+test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result reuse',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const inv='33333333-3333-4333-8333-333333333333',writes:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url()),shop=url.pathname.split('/')[3];
+  if(req.method()!=='GET'){writes.push(req.method());return route.fulfill({status:405});}
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-05',...flags}});
+  if(url.pathname.includes('/accounting/return-cogs-source/')){
+   const ready=shop===a;
+   return route.fulfill({json:{
+    mode:'RETURN_COGS_SOURCE_REVIEW_ONLY',
+    status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED':'BLOCKED',
+    invoiceId:inv,originalSaleEvents:1,returnEvents:ready?1:0,
+    returnDocuments:'1',sourceCostMinor:ready?'40':null,
+    originalBookedCogsMinor:ready?'80':null,
+    blockers:ready?[]:['NO_PHYSICAL_RETURN_SOURCE'],
+    originalSaleCostProven:ready,
+    refundMoneyReconciled:false,allReturnsCovered:ready,
+    journalReceiptDigestReplayed:false,inventoryAssetBalanceReconciled:false,
+    postedReversalJournal:false,canPostJournal:false}});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ await outer.getByText('Return / Partial Return — Original COGS Source').click();
+ let widget=outer.getByRole('region',{name:'return cogs source review'});
+ await widget.getByLabel('Return COGS invoice ID').fill(inv);
+ await widget.getByRole('button',{name:'Check Return COGS Source'}).click();
+ await expect(widget.getByRole('status')).toContainText('unposted candidate');
+ await expect(widget.getByLabel('return cogs source result')).toContainText('Candidate Return Cost: ৳0.40');
+ await expect(widget).toContainText('COGS Reversal Journal Posted: NO');
+ await expect(widget).toContainText('Journal Posting: OFF');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ await page.getByText('Return / Partial Return — Original COGS Source').click();
+ widget=page.getByRole('region',{name:'return cogs source review'});
+ await expect(widget.getByLabel('return cogs source result')).toHaveCount(0);
+ await widget.getByLabel('Return COGS invoice ID').fill(inv);
+ await widget.getByRole('button',{name:'Check Return COGS Source'}).click();
+ await expect(widget.getByRole('status')).toContainText('reversal candidate বন্ধ');
+ await expect(widget.getByLabel('return cogs source result')).toContainText('Candidate Return Cost: যাচাই হয়নি');
+ expect(writes).toEqual([]);
+});
 test('HTTP 200 without canonical version proof cannot report Saved; 409 conflict also blocked',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let step=0;

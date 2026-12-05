@@ -203,7 +203,24 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal((await digestGet(shopA,'anonymous')).statusCode,401);
   assert.equal((await digestGet(shopA,'cashierA')).statusCode,403);
   assert.equal((await digestGet(shopB,'ownerA')).statusCode,403);
-  const noDigest=await digestGet(shopA,'ownerA');
+  const returnURL=(shop:string)=>'/api/shops/'+shop+
+    '/accounting/return-cogs-source/'+missingInvoice;
+  const returnGet=(shop:string,key:string)=>server!.inject({
+    method:'GET',url:returnURL(shop),
+    headers:tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{}
+  });
+  assert.equal((await returnGet(shopA,'anonymous')).statusCode,401);
+  assert.equal((await returnGet(shopA,'cashierA')).statusCode,403);
+  assert.equal((await returnGet(shopB,'ownerA')).statusCode,403);
+  const missingReturn=await returnGet(shopA,'ownerA');
+  assert.equal(missingReturn.statusCode,200,missingReturn.body);
+  assert.equal(missingReturn.json().mode,'RETURN_COGS_SOURCE_REVIEW_ONLY');
+  assert.equal(missingReturn.json().status,'BLOCKED');
+  assert.equal(missingReturn.json().sourceCostMinor,null);
+  assert.equal(missingReturn.json().postedReversalJournal,false);
+  assert.equal(missingReturn.json().canPostJournal,false);
+  assert.equal((await returnGet(shopB,'ownerB')).statusCode,200);
+    const noDigest=await digestGet(shopA,'ownerA');
   assert.equal(noDigest.statusCode,200,noDigest.body);
   assert.equal(noDigest.json().status,'SOURCE_UNVERIFIED');
   assert.equal(noDigest.json().cogsSourceDigestMatches,false);

@@ -46,7 +46,8 @@ export function originalCogsProductHasSourceSql(productAlias:'p'):string{
  )`;
 }
 
-export function originalCogsSourceProofSql(stockAlias:'m'|'s',costAlias:'e'|'c'):string{
+export function originalCogsSourceProofSql(
+  stockAlias:'m'|'s'|'r',costAlias:'e'|'c'|'se'|'re'):string{
  const m=stockAlias,c=costAlias;
  return `COALESCE(
   jsonb_typeof(${c}.source_evidence)='array'

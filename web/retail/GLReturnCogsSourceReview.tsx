@@ -1,0 +1,84 @@
+import React,{useState} from 'react';
+import './gl-fiscal-calendar.css';
+type Report={
+ mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
+ status:'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED';
+ invoiceId:string;originalSaleEvents:number;returnEvents:number;returnDocuments:string;
+ sourceCostMinor:string|null;originalBookedCogsMinor:string|null;
+ blockers:string[];originalSaleCostProven:boolean;
+ refundMoneyReconciled:false;allReturnsCovered:boolean;
+ journalReceiptDigestReplayed:false;inventoryAssetBalanceReconciled:false;
+ postedReversalJournal:false;canPostJournal:false
+};
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+function money(minor:string|null){
+ if(minor===null||!/^(0|[1-9]\d*)$/.test(minor))return 'যাচাই হয়নি';
+ const n=BigInt(minor);
+ return '৳'+(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
+}
+function valid(r:Report,id:string){
+ const pass=r.status==='COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED';
+ return r.mode==='RETURN_COGS_SOURCE_REVIEW_ONLY'&&
+  r.invoiceId===id&&['COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED','BLOCKED'].includes(r.status)&&
+  Number.isInteger(r.originalSaleEvents)&&r.originalSaleEvents>=0&&r.originalSaleEvents<=500&&
+  Number.isInteger(r.returnEvents)&&r.returnEvents>=0&&r.returnEvents<=500&&
+  /^(0|[1-9]\d*)$/.test(r.returnDocuments)&&
+  r.refundMoneyReconciled===false&&r.journalReceiptDigestReplayed===false&&
+  r.inventoryAssetBalanceReconciled===false&&
+  r.postedReversalJournal===false&&r.canPostJournal===false&&
+  r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
+  Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
+  (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
+    /^(0|[1-9]\d*)$/.test(r.sourceCostMinor)&&
+    /^(0|[1-9]\d*)$/.test(r.originalBookedCogsMinor):
+    r.blockers.length>0&&r.sourceCostMinor===null&&r.originalBookedCogsMinor===null);
+}
+export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
+ const [invoiceId,setInvoiceId]=useState(''),[busy,setBusy]=useState(false),
+  [error,setError]=useState(''),[report,setReport]=useState<Report|null>(null);
+ async function check(){
+  if(busy||!uuid.test(invoiceId))return;
+  setBusy(true);setError('');setReport(null);
+  try{
+   const res=await fetch('/api/shops/'+encodeURIComponent(shopId)+
+    '/accounting/return-cogs-source/'+encodeURIComponent(invoiceId),
+    {credentials:'same-origin'});
+   if(!res.ok)throw Error(res.status===403?'Owner permission নেই।':
+    'Return COGS Source পাওয়া যায়নি (HTTP '+res.status+')');
+   const r=await res.json() as Report;
+   if(!valid(r,invoiceId))throw Error('Return COGS Source proof অসম্পূর্ণ।');
+   setReport(r);
+  }catch(e){setError((e as Error).message);}finally{setBusy(false);}
+ }
+ return <section className="g17-fiscal-preview" aria-label="return cogs source review">
+  <details><summary>Return / Partial Return — Original COGS Source</summary>
+   <p className="g17-fiscal-note">Original SALE, physical restock, Opening/GRN source ও
+    booked COGS Journal যাচাই করুন। শুধু Source Candidate; financial refund,
+    partial return reversal journal বা Inventory Asset-এর পূর্ণ reconciliation নয়।</p>
+   <label>Invoice ID (UUID)
+    <input aria-label="Return COGS invoice ID" maxLength={36}
+     placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx" value={invoiceId}
+     onChange={e=>{setInvoiceId(e.target.value.trim().toLowerCase());setReport(null);setError('');}}/>
+   </label>
+   <div className="g17-fiscal-actions">
+    <button type="button" disabled={busy||!uuid.test(invoiceId)}
+     onClick={()=>void check()}>{busy?'যাচাই হচ্ছে…':'Check Return COGS Source'}</button>
+   </div>
+   {error&&<p role="alert">{error}</p>}
+   {report&&<div aria-label="return cogs source result">
+    <p role="status">{report.status==='BLOCKED'?
+     'Return COGS Source যাচাই অসম্পূর্ণ — reversal candidate বন্ধ':
+     'মূল Return Cost Source মেলেছে; এটি এখনো unposted candidate'}</p>
+    <p>Original Sale Events: {report.originalSaleEvents} ·
+     Return/Restock Events: {report.returnEvents} ·
+     Return Documents: {report.returnDocuments}</p>
+    <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
+    <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
+    {!!report.blockers.length&&<p>কারণ: {report.blockers.join(', ')}</p>}
+    <p className="g17-fiscal-note">Financial Refund Reconciled: NO ·
+     COGS Reversal Journal Posted: NO ·
+     Inventory Asset Balance Reconciled: NO · Journal Posting: OFF</p>
+   </div>}
+  </details>
+ </section>;
+}

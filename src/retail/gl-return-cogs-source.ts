@@ -1,0 +1,213 @@
+/** GL05Q. Existing immutable sale, original cost and physical return source
+ * check. No new migration: reuses GL05M stored COGS journal Owner reader,
+ * originalCogsSourceProofSql, and existing return/stock evidence tables.
+ * A positive result is a READ-ONLY COST CANDIDATE, NOT a posting admission.
+ */
+import type {PoolClient} from 'pg';
+import {originalCogsSourceProofSql} from './original-cogs-source-proof.js';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
+const MAX=9007199254740991n;
+const parse=(x:unknown,negative=false):bigint|null=>{
+ if(typeof x!=='string'||!(negative?signed:unsigned).test(x))return null;
+ const n=BigInt(x);return n<=MAX&&n>=-MAX?n:null;
+};
+export type SaleProof={
+ id:string;invoiceLineId:string;productId:string;deltaPieces:string;beforePieces:string;
+ afterPieces:string;costMinor:string|null;assetBefore:string|null;assetAfter:string|null;
+ unknownBefore:string|null;unknownAfter:string|null;sourceProven:boolean;
+ evidenceId:string|null;sourceEvidence:unknown;
+};
+export type ReturnProof={
+ id:string;invoiceLineId:string;productId:string;kind:string;deltaPieces:string;
+ beforePieces:string;afterPieces:string;originSaleId:string|null;
+ documentId:string|null;documentProven:boolean;
+ costMinor:string|null;assetBefore:string|null;assetAfter:string|null;
+ unknownBefore:string|null;unknownAfter:string|null;sourceProven:boolean;
+ evidenceId:string|null;sourceEvidence:unknown;
+};
+export type BookedOriginal={
+ cogsJournalId:string|null;cogsDebitMinor:string|null;cogsCreditMinor:string|null;
+ cogsAuditCount:string|null;cogsSourceKind:string|null;cogsSourceId:string|null;
+};
+export type ReturnSource={
+ invoiceId:string;invoiceFound:boolean;documentCount:string;
+ saleEvents:readonly SaleProof[];returns:readonly ReturnProof[];
+ original:BookedOriginal|null;
+ salesOverflow:boolean;returnsOverflow:boolean;
+};
+const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
+ (2n*cost*quantity+sold)/(2n*sold);
+export function assessReturnCogsSource(source:ReturnSource){
+ const blockers=new Set<string>();
+ if(!uuid.test(source.invoiceId)||!source.invoiceFound)blockers.add('INVOICE_NOT_FOUND');
+ const documents=parse(source.documentCount);
+ if(documents===null||documents>500n)blockers.add('RETURN_DOCUMENT_COVERAGE_UNVERIFIED');
+ if(source.salesOverflow||source.returnsOverflow||
+   source.saleEvents.length>500||source.returns.length>500)
+  blockers.add('RETURN_SOURCE_SCAN_BOUNDED');
+ if(source.returns.length===0)blockers.add('NO_PHYSICAL_RETURN_SOURCE');
+ if(source.saleEvents.length===0)blockers.add('ORIGINAL_SALE_SOURCE_MISSING');
+ if(documents===0n&&source.returns.length)blockers.add('RETURN_DOCUMENT_COVERAGE_UNVERIFIED');
+ const sales=new Map<string,{qty:bigint;cost:bigint;lineId:string;productId:string}>();
+ let originalTotal=0n;
+ for(const s of source.saleEvents){
+  const delta=parse(s.deltaPieces,true),before=parse(s.beforePieces),
+   after=parse(s.afterPieces),cost=parse(s.costMinor),assetBefore=parse(s.assetBefore),
+   assetAfter=parse(s.assetAfter),unknownBefore=parse(s.unknownBefore),
+   unknownAfter=parse(s.unknownAfter);
+  if(!uuid.test(s.id)||!uuid.test(s.invoiceLineId)||!uuid.test(s.productId)||
+   sales.has(s.id)||!s.evidenceId||!s.sourceProven||
+   delta===null||delta>=0n||before===null||after===null||
+   before+delta!==after||cost===null||cost===0n||
+   assetBefore===null||assetAfter===null||assetBefore-assetAfter!==cost||
+   unknownBefore!==0n||unknownAfter!==0n||
+   !Array.isArray(s.sourceEvidence)||s.sourceEvidence.length<1)
+   {blockers.add('ORIGINAL_SALE_COST_UNVERIFIED');continue;}
+  sales.set(s.id,{qty:-delta,cost,lineId:s.invoiceLineId,productId:s.productId});
+  originalTotal+=cost;
+  if(originalTotal>MAX)blockers.add('ORIGINAL_COST_OVERFLOW');
+ }
+ const booked=source.original;
+ const bookedCost=parse(booked?.cogsDebitMinor);
+ if(!booked?.cogsJournalId||booked.cogsSourceKind!=='SALE_COGS_VERIFIED'||
+  booked.cogsSourceId!==source.invoiceId||booked.cogsAuditCount!=='1'||
+  bookedCost===null||bookedCost===0n||
+  booked.cogsCreditMinor!==booked.cogsDebitMinor||
+  bookedCost!==originalTotal||sales.size!==source.saleEvents.length)
+  blockers.add('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED');
+ const aggregate=new Map<string,{returned:bigint;cost:bigint;original:bigint;sold:bigint}>();
+ const documentIds=new Set<string>();let proposed=0n;
+ for(const r of source.returns){
+  const origin=r.originSaleId?sales.get(r.originSaleId):null;
+  const qty=parse(r.deltaPieces,true),before=parse(r.beforePieces),
+   after=parse(r.afterPieces),cost=parse(r.costMinor),ab=parse(r.assetBefore),
+   aa=parse(r.assetAfter),ub=parse(r.unknownBefore),ua=parse(r.unknownAfter);
+  if(!uuid.test(r.id)||!uuid.test(r.invoiceLineId)||!uuid.test(r.productId)||
+   !['REFUND','RETURN'].includes(r.kind)||!origin||
+   origin.lineId!==r.invoiceLineId||origin.productId!==r.productId)
+   {blockers.add('ORIGINAL_SALE_RETURN_LINK_MISSING');continue;}
+  if(!r.documentProven||!r.documentId||!uuid.test(r.documentId))
+   blockers.add('RETURN_DOCUMENT_NOT_PROVEN');
+  else documentIds.add(r.kind+':'+r.documentId);
+  if(!r.evidenceId||!r.sourceProven||qty===null||qty<=0n||
+    before===null||after===null||before+qty!==after||
+    cost===null||ab===null||aa===null||aa-ab!==cost||
+    ub!==0n||ua!==0n||!Array.isArray(r.sourceEvidence)||
+    r.sourceEvidence.length<1)
+   {blockers.add('RETURN_PHYSICAL_RESTOCK_COST_UNVERIFIED');continue;}
+  if(qty>origin.qty||cost!==divRound(origin.cost,qty,origin.qty))
+   {blockers.add('RETURN_COST_ALLOCATION_MISMATCH');continue;}
+  const previous=aggregate.get(r.originSaleId!)??{
+   returned:0n,cost:0n,original:origin.cost,sold:origin.qty};
+  previous.returned+=qty;previous.cost+=cost;
+  aggregate.set(r.originSaleId!,previous);proposed+=cost;
+  if(proposed>MAX)blockers.add('RETURN_COST_OVERFLOW');
+ }
+ for(const a of aggregate.values())if(a.returned>a.sold||
+   a.cost!==divRound(a.original,a.returned,a.sold)||
+   a.cost>a.original)blockers.add('RETURN_CUMULATIVE_COST_OVER_CEILING');
+ if(documents!==null&&BigInt(documentIds.size)!==documents)
+  blockers.add('RETURN_DOCUMENT_COVERAGE_UNVERIFIED');
+ const ready=blockers.size===0;
+ return {mode:'RETURN_COGS_SOURCE_REVIEW_ONLY' as const,
+  status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
+  invoiceId:source.invoiceId,originalSaleEvents:source.saleEvents.length,
+  returnEvents:source.returns.length,returnDocuments:source.documentCount,
+  sourceCostMinor:ready?proposed.toString():null,
+  originalBookedCogsMinor:ready?bookedCost!.toString():null,
+  blockers:[...blockers],originalSaleCostProven:ready,
+  refundMoneyReconciled:false as const,allReturnsCovered:ready,
+  journalReceiptDigestReplayed:false as const,inventoryAssetBalanceReconciled:false as const,
+  postedReversalJournal:false as const,canPostJournal:false as const
+ };
+}
+type Header={id:string;documentCount:string};
+export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoiceId:string){
+ if(!uuid.test(shopId)||!uuid.test(invoiceId))throw Error('GL05Q_INVALID_ID');
+ const head=await tx.query<Header>(`SELECT i.id,(
+  (SELECT count(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+ +(SELECT count(*) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+ +(SELECT count(*) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)
+ )::text AS "documentCount"
+ FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shopId,invoiceId]);
+ if(!head.rows[0])return assessReturnCogsSource({
+  invoiceId,invoiceFound:false,documentCount:'0',saleEvents:[],returns:[],
+  original:null,salesOverflow:false,returnsOverflow:false});
+ const booked=await tx.query<BookedOriginal>(`SELECT
+  cogs_journal_id AS "cogsJournalId",
+  cogs_debit_minor AS "cogsDebitMinor",
+  cogs_credit_minor AS "cogsCreditMinor",
+  cogs_audit_count AS "cogsAuditCount",
+  cogs_source_kind AS "cogsSourceKind",cogs_source_id AS "cogsSourceId"
+  FROM public.g17_cogs_journal_reconciliation($1::uuid,$2::uuid)`,[shopId,invoiceId]);
+ const sales=await tx.query<SaleProof>(`SELECT
+  s.id,s.invoice_line_id AS "invoiceLineId",s.product_id AS "productId",
+  s.delta_pieces::text AS "deltaPieces",s.before_pieces::text AS "beforePieces",
+  s.after_pieces::text AS "afterPieces",se.cost_minor::text AS "costMinor",
+  se.asset_before::text AS "assetBefore",se.asset_after::text AS "assetAfter",
+  se.unknown_before::text AS "unknownBefore",se.unknown_after::text AS "unknownAfter",
+  se.id AS "evidenceId",se.source_evidence AS "sourceEvidence",
+  COALESCE(se.kind='SALE' AND se.product_id=s.product_id AND
+   se.invoice_line_id=s.invoice_line_id AND
+   se.physical_base=s.delta_pieces AND
+   se.on_hand_before=s.before_pieces AND se.on_hand_after=s.after_pieces AND
+   se.unknown_reason IS NULL AND
+   ${originalCogsSourceProofSql('s','se')},false) AS "sourceProven"
+  FROM stock_movements s
+  JOIN invoice_lines l ON l.shop_id=s.shop_id AND l.id=s.invoice_line_id
+  LEFT JOIN cogs_stock_events se ON se.shop_id=s.shop_id AND se.stock_movement_id=s.id
+  WHERE s.shop_id=$1 AND l.invoice_id=$2 AND s.kind='SALE'
+  ORDER BY s.id LIMIT 501`,[shopId,invoiceId]);
+ const refunds=await tx.query<ReturnProof>(`SELECT
+  r.id,r.invoice_line_id AS "invoiceLineId",r.product_id AS "productId",
+  r.kind,r.delta_pieces::text AS "deltaPieces",
+  r.before_pieces::text AS "beforePieces",r.after_pieces::text AS "afterPieces",
+  original.id AS "originSaleId",re.id AS "evidenceId",
+  re.cost_minor::text AS "costMinor",
+  re.asset_before::text AS "assetBefore",re.asset_after::text AS "assetAfter",
+  re.unknown_before::text AS "unknownBefore",re.unknown_after::text AS "unknownAfter",
+  re.source_evidence AS "sourceEvidence",
+  CASE WHEN r.kind='REFUND' THEN
+    (SELECT f.id::text FROM refund_records f WHERE f.shop_id=r.shop_id
+      AND f.invoice_id=l.invoice_id AND f.partial_return_id IS NULL
+      ORDER BY f.recorded_at,f.id LIMIT 1)
+   ELSE to_jsonb(r)->>'order_partial_return_id' END AS "documentId",
+  CASE WHEN r.kind='REFUND' THEN EXISTS(
+    SELECT 1 FROM refund_records f WHERE f.shop_id=r.shop_id
+      AND f.invoice_id=l.invoice_id AND f.partial_return_id IS NULL)
+   ELSE EXISTS(SELECT 1 FROM invoice_order_partial_returns d
+    JOIN invoice_order_partial_return_lines q ON q.shop_id=d.shop_id
+      AND q.partial_return_id=d.id AND q.invoice_line_id=l.id
+    WHERE d.shop_id=r.shop_id AND d.invoice_id=l.invoice_id
+      AND d.id::text=to_jsonb(r)->>'order_partial_return_id'
+      AND q.inspected AND q.restockable AND q.restocked_pieces=r.delta_pieces)
+  END AS "documentProven",
+  COALESCE(re.kind=r.kind AND re.product_id=r.product_id AND
+    re.invoice_line_id=r.invoice_line_id AND
+    re.physical_base=r.delta_pieces AND
+    re.on_hand_before=r.before_pieces AND re.on_hand_after=r.after_pieces AND
+    re.source_evidence=se.source_evidence AND
+    re.unknown_reason IS NULL AND
+    ${originalCogsSourceProofSql('r','re')},false) AS "sourceProven"
+ FROM stock_movements r
+ JOIN invoice_lines l ON l.shop_id=r.shop_id AND l.id=r.invoice_line_id
+ LEFT JOIN stock_movements original ON original.shop_id=r.shop_id
+   AND original.id=COALESCE(r.reverses_id,
+    CASE WHEN (to_jsonb(r)->>'pharmacy_original_sale_movement_id')~
+      '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$'
+    THEN (to_jsonb(r)->>'pharmacy_original_sale_movement_id')::uuid END)
+   AND original.invoice_line_id=r.invoice_line_id
+   AND original.product_id=r.product_id AND original.kind='SALE'
+ LEFT JOIN cogs_stock_events se ON se.shop_id=original.shop_id
+  AND se.stock_movement_id=original.id AND se.kind='SALE'
+ LEFT JOIN cogs_stock_events re ON re.shop_id=r.shop_id
+  AND re.stock_movement_id=r.id AND re.kind=r.kind
+ WHERE r.shop_id=$1 AND l.invoice_id=$2 AND r.kind IN('REFUND','RETURN')
+ ORDER BY r.id LIMIT 501`,[shopId,invoiceId]);
+ return assessReturnCogsSource({invoiceId,invoiceFound:true,
+  documentCount:head.rows[0].documentCount,
+  original:booked.rows[0]??null,saleEvents:sales.rows.slice(0,500),
+  returns:refunds.rows.slice(0,500),salesOverflow:sales.rows.length>500,
+  returnsOverflow:refunds.rows.length>500});
+}
