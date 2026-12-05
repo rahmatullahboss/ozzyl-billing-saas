@@ -21,3 +21,11 @@ Add source-owned **read-only** document classification to the existing Owner Ret
 ## Not established
 
 This is source **classification**, not complete full tracked/serial provenance and not an actual immutable COGS reversal journal. Original Merchant Source/Inventory Asset, refund-money reconciliation, posting receipt digest replay, cross-location, pharmacy-batch, serial custody and source-specific accounting policy remain open. No ordinary app role journal execution or automatic posting may be enabled on the strength of this read-only classification.
+
+## Verified Production release — December 5, 2026
+
+- **Source image:** `ozzyl-billing:gl05r-coverage-e774c3cb-20261205` built from exactly `e774c3cbb5eefa1d4cfae2739763036b0a8c1ec3`; Docker OCI revision label matches. Production `ozzyl-billing-app-1` inspected **healthy** after rollout.
+- **Guarded rollout:** `GL05R_COVERAGE_IMAGE_DRY_RUN_PASS` and `GL05R_COVERAGE_IMAGE_RELEASE_PASS` succeeded; repeat dry-run returned `alreadyLive=true` and `productionChanged=false`. Previous GL05Q hardening image kept as rollback.
+- **Database and operations:** no migration; **259/259** immutable schema receipts, PostgreSQL container unchanged, **50** prior Compose overlays preserved (51 after release). Paired recovery-readiness preflight PASS; Storefront read-only compatibility and anonymous Owner-only accounting endpoint HTTP **401** PASS. No financial-posting privileges, credentials or journal rows intentionally changed.
+- **Reproducibility:** `scripts/gl05r-coverage-image-only-release.mjs`, `ops/releases/gl05r-coverage-e774c3cb.image.yml` and VPS-protected `/data/pos/ozzyl-gl05r-coverage-e774c3cb-release.yml`.
+- **Limitations:** no authenticated merchant return-source acceptance or physical barcode/serial test was performed in this release; financial journal posting remains disabled. This is a read-only classification update, **not full COGS reversal coverage**.
