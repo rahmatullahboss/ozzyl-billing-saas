@@ -17,7 +17,7 @@ const fail=reason=>{throw Error(reason);};
 const check=(good,reason)=>{if(!good)fail(reason);};
 if(hostname()!=='pcare'||process.env.GITHUB_ACTIONS||process.env.CODESPACES)
   fail('LOCAL_PRODUCTION_HOST_ONLY');
-if(!['--dry-run','--apply'].includes(mode))fail('INVALID_MIGRATION_MODE');
+if(!['--dry-run','--apply','--verify'].includes(mode))fail('INVALID_MIGRATION_MODE');
 if(mode==='--apply'&&process.env.OZZYL_GL269_ADMIT!=='YES')
   fail('EXPLICIT_OWNER_MIGRATION_FLAG_REQUIRED');
 check(MIGRATION_FILES.length===255&&MIGRATION_FILES.at(-1)===file,
@@ -66,10 +66,12 @@ async function ready(){
 }
 const app=JSON.parse(docker(['inspect','ozzyl-billing-app-1']))[0];
 const db=JSON.parse(docker(['inspect',pg]))[0];
-check(app.Config.Image===image&&app.State.Health?.Status==='healthy',
-  'GL269_PREVIOUS_APP_CHANGED_OR_UNHEALTHY');
+check((app.Config.Image===image||(mode==='--verify'&&
+   app.Config.Image==='ozzyl-billing:gl05l-cogs-5f57467f-20261205'))&&
+   app.State.Health?.Status==='healthy',
+  'GL269_APP_CHANGED_OR_UNHEALTHY');
 check(db.State.Health?.Status==='healthy','GL269_POSTGRES_UNHEALTHY');
-verifyLedger(ledger());
+verifyLedger(ledger(),mode==='--verify');
 const beforeMoney=psql("SELECT (SELECT count(*) FROM public.gl_journal_entries),(SELECT count(*) FROM public.gl_journal_source_audit),(SELECT count(*) FROM public.invoices),(SELECT count(*) FROM public.stock_movements);");
 const before=psql(`SELECT
   (to_regprocedure('public.g17_post_immediate_invoice_engine(uuid,uuid)') IS NOT NULL),
@@ -78,8 +80,8 @@ const before=psql(`SELECT
   (to_regclass('public.cogs_stock_events') IS NOT NULL),
   (to_regclass('public.gl_journal_source_audit') IS NOT NULL),
   (to_regclass('public.gl_accounting_periods') IS NOT NULL),
-  (to_regprocedure('public.g17_post_verified_cogs_engine(uuid,uuid)') IS NULL);`);
-check(before==='t|t|t|t|t|t|t','GL269_DEPENDENCY_MISSING_OR_TARGET_ALREADY_EXISTS');
+  (to_regprocedure('public.g17_post_verified_cogs_engine(uuid,uuid)') IS NOT NULL);`);
+check(before===(mode==='--verify'?'t|t|t|t|t|t|t':'t|t|t|t|t|t|f'),'GL269_DEPENDENCY_MISSING_OR_TARGET_ALREADY_EXISTS');
 check(psql(`SELECT rolsuper,rolbypassrls FROM pg_roles
   WHERE rolname='ozzyl_app';`)==='f|f','GL269_APP_ROLE_PRIVILEGED');
 const backup=spawnSync(process.execPath,
@@ -87,7 +89,24 @@ const backup=spawnSync(process.execPath,
   {cwd:root,encoding:'utf8',timeout:12000,maxBuffer:512*1024});
 check(backup.status===0,'GL269_BACKUP_RESTORE_MARKER_NOT_FRESH');
 check(await ready(),'GL269_CURRENT_APP_UNHEALTHY');
-if(mode==='--dry-run'){
+if(mode==='--verify'){
+    const security=psql(`SELECT
+      (to_regprocedure('public.g17_post_verified_cogs_engine(uuid,uuid)') IS NOT NULL),
+      (NOT has_function_privilege('ozzyl_app','public.g17_post_verified_cogs_engine(uuid,uuid)','EXECUTE')),
+      (NOT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) x WHERE p.oid='public.g17_post_verified_cogs_engine(uuid,uuid)'::regprocedure AND x.grantee=0 AND x.privilege_type='EXECUTE')),
+      (NOT has_function_privilege('ozzyl_app','public.g17_post_immediate_invoice_engine(uuid,uuid)','EXECUTE')),
+      (NOT has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT')),
+      (NOT has_table_privilege('ozzyl_app','public.gl_journal_source_audit','INSERT')),
+      (SELECT relrowsecurity AND relforcerowsecurity
+       FROM pg_class WHERE oid='public.gl_journal_entries'::regclass);`);
+    check(security==='t|t|t|t|t|t|t','GL269_APP_POSTING_PRIVILEGE_LEAK');
+    check(beforeMoney.split('|').slice(0,2).every(x=>x==='0'),
+      'GL269_UNEXPECTED_EXISTING_MERCHANT_JOURNAL_COUNT');
+    console.log(JSON.stringify({status:'GL269_POSTFLIGHT_READBACK_PASS',
+      sourceSha256:checksum,ledger:255,sourcePresent:true,appExecuteDenied:true,
+      publicExecuteDenied:true,originalReceiptChecksumsMatch:true,
+      newMerchantJournals:0,productionChanged:false}));
+}else if(mode==='--dry-run'){
   console.log(JSON.stringify({status:'GL269_ADMISSION_DRY_RUN_PASS',
     sourceSha256:checksum,previousLedger:254,targetLedger:255,
     backupVerified:true,ownerSocketOnly:true,previousAppHealthy:true,
@@ -139,7 +158,7 @@ COMMIT;`;
     const security=psql(`SELECT
       (to_regprocedure('public.g17_post_verified_cogs_engine(uuid,uuid)') IS NOT NULL),
       (NOT has_function_privilege('ozzyl_app','public.g17_post_verified_cogs_engine(uuid,uuid)','EXECUTE')),
-      (NOT has_function_privilege('PUBLIC','public.g17_post_verified_cogs_engine(uuid,uuid)','EXECUTE')),
+      (NOT EXISTS(SELECT 1 FROM pg_proc p CROSS JOIN LATERAL aclexplode(COALESCE(p.proacl,acldefault('f',p.proowner))) x WHERE p.oid='public.g17_post_verified_cogs_engine(uuid,uuid)'::regprocedure AND x.grantee=0 AND x.privilege_type='EXECUTE')),
       (NOT has_function_privilege('ozzyl_app','public.g17_post_immediate_invoice_engine(uuid,uuid)','EXECUTE')),
       (NOT has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT')),
       (NOT has_table_privilege('ozzyl_app','public.gl_journal_source_audit','INSERT')),

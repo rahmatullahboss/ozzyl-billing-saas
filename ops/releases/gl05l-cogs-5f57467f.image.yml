@@ -1,0 +1,4 @@
+# GL05L restricted verified original PCS COGS journal engine; app EXECUTE remains denied.
+services:
+  app:
+    image: ozzyl-billing:gl05l-cogs-5f57467f-20261205
