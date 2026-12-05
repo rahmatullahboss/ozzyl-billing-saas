@@ -328,7 +328,7 @@ test('GL259 local file is hashed without uploading bytes; exact receipt retry an
   const expectedHash=createHash('sha256').update(content).digest('hex');
   const boundary={mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY',originalFileStored:false,serverHashVerified:false,
     evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false};
-  let receipt:any=null,count=0,firstId='';
+  let receipt:any=null,count=0,firstId='',stored=false,uploads=0,downloads=0;
   await page.route('**/api/**',async route=>{
     const req=route.request(),url=req.url(),shop=url.includes(a)?a:b;
     if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,
@@ -341,7 +341,23 @@ test('GL259 local file is hashed without uploading bytes; exact receipt retry an
       draftRevision:'7',events:[],nextOffset:null,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
     expect(url).toContain('/opening-draft/document-fingerprints');
     expect(shop).toBe(a);
-    if(req.method()==='GET')return route.fulfill({json:{...boundary,draftRevision:'7',events:receipt?[receipt]:[],nextOffset:null}});
+    if(url.endsWith('/file')){
+      if(req.method()==='PUT'){
+        expect(req.headers()['content-type']).toBe('application/pdf');
+        expect(req.postDataBuffer()).toEqual(content);
+        uploads++;stored=true;
+        return route.fulfill({json:{
+          mode:'OPENING_DOCUMENT_CUSTODY_ONLY',originalFileStored:true,serverHashVerified:true,
+          independentSourceVerified:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false,
+          event:{id:receipt?.id,sha256:expectedHash,byteSize:String(content.length),mimeType:'application/pdf',replayed:false}
+        }});
+      }
+      expect(req.method()).toBe('GET');downloads++;
+      return route.fulfill({status:200,body:content,headers:{'content-type':'application/pdf',
+        'content-disposition':'attachment; filename="synthetic.pdf"'}});
+    }
+    if(req.method()==='GET')return route.fulfill({json:{...boundary,draftRevision:'7',
+      events:receipt?[{...receipt,originalStored:stored}]:[],nextOffset:null}});
     expect(req.method()).toBe('POST');
     expect(req.headers()['content-type']).toContain('application/json');
     const body=req.postDataJSON();count++;
@@ -372,6 +388,21 @@ test('GL259 local file is hashed without uploading bytes; exact receipt retry an
   await panel.getByLabel('Choose local evidence document').setInputFiles({name:'changed.pdf',mimeType:'application/pdf',buffer:Buffer.from('not-the-same-pdf')});
   await panel.getByRole('button',{name:'নিজের ফাইলের Hash মিলিয়ে দেখুন'}).click();
   await expect(panel).toContainText('LOCAL MISMATCH');
+  await panel.getByRole('button',{name:'নির্বাচিত মূল ফাইল সংরক্ষণ করুন'}).click();
+  await expect(panel).toContainText('ফাইলের ধরন বা আকার পুরোনো fingerprint-এর সঙ্গে মেলেনি');
+  expect(uploads).toBe(0);
+  await panel.getByLabel('Choose local evidence document').setInputFiles({
+    name:'correct.pdf',mimeType:'application/pdf',buffer:content});
+  await panel.getByRole('button',{name:'নির্বাচিত মূল ফাইল সংরক্ষণ করুন'}).click();
+  await expect(panel).toContainText('মূল দলিলের bytes সার্ভারে সংরক্ষিত');
+  await expect(panel).toContainText('SERVER STORED');
+  expect(uploads).toBe(1);
+  const downloadPromise=page.waitForEvent('download');
+  await panel.getByRole('button',{name:'সংরক্ষিত মূল ফাইল ডাউনলোড'}).click();
+  const downloaded=await downloadPromise;
+  expect(downloaded.suggestedFilename()).toMatch(/^opening-document-.*\.pdf$/);
+  await expect(panel).toContainText('ডাউনলোডের SHA-256 মিলেছে');
+  expect(downloads).toBe(1);
   expect(count).toBe(2);
   await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
   await expect(panel).toHaveCount(0);

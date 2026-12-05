@@ -100,7 +100,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-12),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-13),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','265_gl_opening_document_custody.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -115,6 +115,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/261_gl_journal_readonly_reporting.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/262_gl_immediate_invoice_post_engine_restricted.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/263_gl_recorded_payment_post_engine_restricted.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/264_gl_opening_document_custody.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -166,6 +167,8 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     return reply.code(500).send({code:'INTERNAL_ERROR'});
   });
   registerGlChartRoutes(server);
+  const {registerGlOpeningCustodyRoutes}=await import('../src/retail/gl-opening-custody-routes.js');
+  registerGlOpeningCustodyRoutes(server);
   await server.ready();
   const path=(id:string)=>'/api/shops/'+id+'/accounting/chart';
   const request=(id:string,key:string,method:'GET'|'POST'='GET',payload?:unknown)=>
@@ -600,12 +603,65 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
     await assert.rejects(isolated.query('DELETE FROM gl_opening_document_fingerprints WHERE shop_id=$1 AND id=$2',[shopA,fpBody.id]),{code:'23514'});
   }finally{await isolated.query('ROLLBACK');}
+  // GL264 actual original PDF bytes, immutable custody linked to GL259 exact digest.
+  const pdf=Buffer.from('%PDF-1.4\nSynthetic-only source document\n%%EOF');
+  const digest=createHash('sha256').update(pdf).digest('hex');
+  const custodyId=randomUUID();
+  const custodyRef={id:custodyId,draftRevision:'4',lineIndex:1,sha256:digest,
+    byteSize:pdf.length,mimeType:'application/pdf'};
+  assert.equal((await fingerprint(shopA,'ownerA','POST',custodyRef)).statusCode,200);
+  const blob=(shop:string,key:string,id:string,method:'GET'|'PUT'='GET',
+    payload?:Buffer,type='application/pdf')=>server!.inject({method,
+    url:'/api/shops/'+shop+'/accounting/opening-draft/document-fingerprints/'+id+'/file',
+    headers:{...(tokens[key]?{cookie:'ozzyl_session='+tokens[key]}:{}),
+      ...(method==='PUT'?{'content-type':type}:{})},payload});
+  assert.equal((await blob(shopA,'anonymous',custodyId)).statusCode,401);
+  assert.equal((await blob(shopA,'cashierA',custodyId)).statusCode,403);
+  assert.equal((await blob(shopB,'ownerA',custodyId)).statusCode,403);
+  assert.equal((await blob(shopB,'ownerB',custodyId)).statusCode,404);
+  assert.equal((await blob(shopA,'ownerA',custodyId,'PUT',Buffer.from('NOT-A-PDF'))).statusCode,422);
+  assert.equal((await blob(shopA,'ownerA',randomUUID(),'PUT',pdf)).statusCode,409);
+  const written=await Promise.all([
+    blob(shopA,'ownerA',custodyId,'PUT',pdf),
+    blob(shopA,'ownerA',custodyId,'PUT',pdf)]);
+  for(const receipt of written){
+    assert.equal(receipt.statusCode,200,receipt.body);
+    assert.equal(receipt.json().event.id,custodyId);
+    assert.equal(receipt.json().event.sha256,digest);
+    assert.equal(receipt.json().event.byteSize,String(pdf.length));
+    assert.equal(receipt.json().event.mimeType,'application/pdf');
+    assert.equal(receipt.json().originalFileStored,true);
+    assert.equal(receipt.json().serverHashVerified,true);
+    assert.equal(receipt.json().independentSourceVerified,false);
+    assert.equal(receipt.json().canPostJournal,false);
+  }
+  const fetched=await blob(shopA,'ownerA',custodyId);
+  assert.equal(fetched.statusCode,200);
+  assert.deepEqual(fetched.rawPayload,pdf);
+  assert.match(String(fetched.headers['content-disposition']),/^attachment;/);
+  assert.equal(fetched.headers['cache-control'],'private, no-store, max-age=0');
+  assert.equal((await fingerprint(shopA,'ownerA')).json().events.find((e:any)=>e.id===custodyId).originalStored,true);
+  assert.equal((await blob(shopA,'ownerA',custodyId,'PUT',Buffer.from('%PDF-1.4\nDIFFERENT'))).statusCode,409);
+  const custodyPerm=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity,
+    has_table_privilege('ozzyl_app','gl_opening_document_custody','SELECT') sel,
+    has_table_privilege('ozzyl_app','gl_opening_document_custody','INSERT') ins,
+    has_table_privilege('ozzyl_app','gl_opening_document_custody','UPDATE') upd,
+    has_table_privilege('ozzyl_app','gl_opening_document_custody','DELETE') del
+    FROM pg_class WHERE oid='public.gl_opening_document_custody'::regclass`);
+  assert.deepEqual(custodyPerm.rows[0],{relrowsecurity:true,relforcerowsecurity:true,sel:false,ins:false,upd:false,del:false});
+  await isolated.query('BEGIN');
+  try{
+    await isolated.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await isolated.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(isolated.query('DELETE FROM gl_opening_document_custody WHERE shop_id=$1 AND id=$2',
+      [shopA,custodyId]),{code:'23514'});
+  }finally{await isolated.query('ROLLBACK');}
   const revise=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:4,lines:assetLines});
   assert.equal(revise.statusCode,200,revise.body);
   assert.equal((await review(shopA,'ownerA','POST',{...reviewBody,id:randomUUID()})).statusCode,409);
   assert.equal((await review(shopA,'ownerA','GET',undefined,'5')).json().events.length,0);
   assert.equal((await review(shopA,'ownerA','GET',undefined,'4')).json().events.length,2);
-  assert.equal((await fingerprint(shopA,'ownerA','GET',undefined,'4')).json().events.length,1);
+  assert.equal((await fingerprint(shopA,'ownerA','GET',undefined,'4')).json().events.length,2);
   assert.equal((await fingerprint(shopA,'ownerA','GET',undefined,'5')).json().events.length,0);
   assert.equal((await fingerprint(shopA,'ownerA','POST',{...fpBody,id:randomUUID()})).statusCode,409);
   assert.equal((await fingerprint(shopA,'ownerA','POST',fpBody)).json().event.draftRevision,'4');

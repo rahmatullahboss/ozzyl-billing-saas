@@ -55,7 +55,7 @@ function ownerToken(request:FastifyRequest){
   if(!raw||raw.length>256)throw new HttpError(401,'G17_UNAUTHENTICATED','লগইন প্রয়োজন');
   return raw;
 }
-async function assertOwner(request:FastifyRequest,shopId:string){
+export async function assertOwner(request:FastifyRequest,shopId:string){
   ownerToken(request);
   if(!await actorFromRequest(request))
     throw new HttpError(401,'G17_UNAUTHENTICATED','লগইন প্রয়োজন');
@@ -65,7 +65,7 @@ async function assertOwner(request:FastifyRequest,shopId:string){
   if(!activeSubscription(actor))
     throw new HttpError(403,'G17_SUBSCRIPTION_INACTIVE','সাবস্ক্রিপশন সক্রিয় নয়');
 }
-async function authTransaction<T>(request:FastifyRequest,shopId:string,
+export async function authTransaction<T>(request:FastifyRequest,shopId:string,
   fn:(tx:PoolClient)=>Promise<T>,readOnly=false){
   return scopedTx(shopId,async tx=>{
     await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[ownerToken(request)]);
@@ -212,7 +212,12 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
     try{return await authTransaction(request,shopId,async tx=>{
       const rows=await tx.query(`SELECT ${documentSelected}
         FROM public.g17_opening_document_list($1::uuid,$2::bigint,$3::integer)`,[shopId,revision,offset]);
-      return {...documentBoundary,draftRevision:revision,events:rows.rows.slice(0,50),
+      const status=await tx.query<{id:string;stored:boolean}>(`SELECT id,stored
+        FROM public.g17_opening_custody_status($1::uuid,$2::bigint,$3::integer)`,
+        [shopId,revision,offset]);
+      const saved=new Map(status.rows.map(e=>[e.id,e.stored]));
+      return {...documentBoundary,draftRevision:revision,
+        events:rows.rows.slice(0,50).map(e=>({...e,originalStored:saved.get(e.id)===true})),
         nextOffset:rows.rows.length>50?Number(offset)+50:null};
     },true);}catch(error){return errorMapping(error);}
   });

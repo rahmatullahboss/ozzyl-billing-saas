@@ -3,7 +3,7 @@ import type {OpeningDraftLine} from '../../shared/gl-opening-draft.js';
 
 type Draft={openingDate:string;fiscalPolicyRevision:string;revision:string;lines:OpeningDraftLine[]};
 type Fingerprint={id:string;draftRevision:string;openingDate:string;fiscalRevision:string;
- lineIndex:number;line:OpeningDraftLine;sha256:string;byteSize:string;mimeType:string;recordedBy:string;recordedAt:string};
+ lineIndex:number;line:OpeningDraftLine;sha256:string;byteSize:string;mimeType:string;recordedBy:string;recordedAt:string;originalStored?:boolean};
 type Input={id:string;draftRevision:string;lineIndex:number;sha256:string;byteSize:number;mimeType:string};
 type Reply={mode:string;originalFileStored:boolean;serverHashVerified:boolean;evidenceVerified:boolean;
  canImportOpeningBalances:boolean;canPostJournal:boolean;draftRevision?:string;events?:Fingerprint[];nextOffset?:number|null;event?:Fingerprint};
@@ -63,6 +63,59 @@ export function GLOpeningDocumentFingerprint({shopId,draft}:{shopId:string;draft
     }catch(e){setMessage((e as Error).message);}
     finally{setBusy(false);}
   }
+  async function uploadOriginal(event:Fingerprint){
+    if(busy||!file||event.originalStored)return;
+    setBusy(true);setMessage('');
+    try{
+      if(file.size<1||file.size>maxBytes||!allowed.has(file.type)||
+        String(file.size)!==event.byteSize||file.type!==event.mimeType)
+        throw Error('ফাইলের ধরন বা আকার পুরোনো fingerprint-এর সঙ্গে মেলেনি।');
+      const bytes=await file.arrayBuffer();
+      const local=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+        b=>b.toString(16).padStart(2,'0')).join('');
+      if(local!==event.sha256)throw Error('SHA-256 মেলেনি; মূল ফাইল সংরক্ষণ করা হয়নি।');
+      const res=await fetch(url+'/'+event.id+'/file',{method:'PUT',credentials:'same-origin',
+        headers:{'content-type':file.type,'x-ozzyl-client':'1'},body:bytes});
+      if(!res.ok)throw Error(res.status===409?'Fingerprint-এর সঙ্গে ফাইল মেলেনি।':
+        'মূল দলিল সংরক্ষণের রিসিপ্ট পাওয়া যায়নি (HTTP '+res.status+'); একই ফাইল দিয়ে পুনরায় চেষ্টা করুন।');
+      const data=await res.json();
+      if(data.mode!=='OPENING_DOCUMENT_CUSTODY_ONLY'||data.originalFileStored!==true||
+        data.serverHashVerified!==true||data.evidenceVerified!==false||
+        data.independentSourceVerified!==false||data.canPostJournal!==false||
+        data.canImportOpeningBalances!==false||data.event?.id!==event.id||
+        data.event?.sha256!==event.sha256||data.event?.byteSize!==event.byteSize||
+        data.event?.mimeType!==event.mimeType)
+        throw Error('মূল দলিলের server receipt-এর সঠিক প্রমাণ নেই; একই ফাইল দিয়ে পুনরায় চেষ্টা করুন।');
+      setEvents(old=>old.map(e=>e.id===event.id?{...e,originalStored:true}:e));
+      setMessage('মূল দলিলের bytes সার্ভারে সংরক্ষিত; server SHA-256 মিলেছে। বাহ্যিক সত্যতা যাচাই হয়নি।');
+    }catch(e){setMessage((e as Error).message);}
+    finally{setBusy(false);}
+  }
+  async function downloadOriginal(event:Fingerprint){
+    if(busy||!event.originalStored)return;
+    setBusy(true);setMessage('');
+    try{
+      const res=await fetch(url+'/'+event.id+'/file',{credentials:'same-origin',cache:'no-store',
+        headers:{'x-ozzyl-client':'1'}});
+      if(!res.ok)throw Error('মূল দলিল পাওয়া যায়নি (HTTP '+res.status+')');
+      const bytes=await res.arrayBuffer();
+      const digest=Array.from(new Uint8Array(await crypto.subtle.digest('SHA-256',bytes)),
+        b=>b.toString(16).padStart(2,'0')).join('');
+      if(digest!==event.sha256||String(bytes.byteLength)!==event.byteSize||
+        res.headers.get('content-type')?.split(';')[0]!==event.mimeType)
+        throw Error('ডাউনলোডের অখণ্ডতা নিশ্চিত হয়নি; ফাইল ব্যবহার করবেন না।');
+      const extension=event.mimeType==='application/pdf'?'pdf':event.mimeType==='image/jpeg'?'jpg':
+        event.mimeType==='image/png'?'png':event.mimeType==='text/csv'?'csv':'xlsx';
+      const href=URL.createObjectURL(new Blob([bytes],{type:event.mimeType}));
+      try{
+        const anchor=document.createElement('a');
+        anchor.href=href;anchor.download='opening-document-'+event.id+'.'+extension;
+        document.body.append(anchor);anchor.click();anchor.remove();
+      }finally{setTimeout(()=>URL.revokeObjectURL(href),1000);}
+      setMessage('ডাউনলোডের SHA-256 মিলেছে; এটি বাহ্যিক দলিলের সত্যতা যাচাই নয়।');
+    }catch(e){setMessage((e as Error).message);}
+    finally{setBusy(false);}
+  }
   async function submit(){
     if(busy||revision!==draft.revision||!draft.lines[lineIndex]||!file)return;
     setBusy(true);setMessage('');
@@ -102,10 +155,10 @@ export function GLOpeningDocumentFingerprint({shopId,draft}:{shopId:string;draft
     try{await load(offset);}catch(e){setMessage((e as Error).message);}finally{setBusy(false);}
   }
   return <section className="g17-note" aria-label="External opening document fingerprints">
-    <h4>বাহ্যিক দলিল — SHA-256 fingerprint</h4>
-    <p>ব্যাংক স্টেটমেন্ট, Cash Count, Supplier Statement বা অন্যান্য দলিলের fingerprint সংরক্ষণ করুন।
-      মূল ফাইল সার্ভারে আপলোড হয় না; আপনার নিরাপদ নিজস্ব সংরক্ষণে রাখুন।
-      শুধু fingerprint থাকলেই দলিলের সত্যতা বা Opening Balance অনুমোদিত হয় না।</p>
+    <h4>বাহ্যিক দলিল — Fingerprint ও মূল কপি</h4>
+    <p>প্রথমে fingerprint সংরক্ষণ করুন। পরে একই ফাইলের মূল কপি নিরাপদে সার্ভারে রাখা বা ডাউনলোড করা যাবে।
+      মূল কপি আলাদা ফাইল হিসেবেও রাখুন; ডেটাবেস ব্যাকআপ ছাড়া আলাদা storage নেই।
+      Server hash মিললেও ব্যাংক/সরবরাহকারী তথ্য স্বাধীনভাবে যাচাই হয়েছে বা Opening Balance অনুমোদিত হয়েছে—এমন নয়।</p>
     <label>History revision<input type="number" min="1" max={draft.revision} value={revision}
       disabled={busy||!!attempt} onChange={e=>setRevision(e.target.value)}/></label>
     {revision===draft.revision&&<fieldset disabled={busy||!!attempt}>
@@ -136,14 +189,19 @@ export function GLOpeningDocumentFingerprint({shopId,draft}:{shopId:string;draft
       <strong>{e.line.source} — {e.line.evidenceRef}</strong>
       <p>SHA-256: <code>{e.sha256}</code></p>
       <small>{e.mimeType} · {e.byteSize} bytes · Rev {e.draftRevision} · {e.recordedAt}</small>
+      <p>মূল কপি: {e.originalStored?'SERVER STORED · SHA-256 CHECKED':'NOT STORED'}</p>
       <button type="button" className="secondary" disabled={busy||!file}
         onClick={()=>void matchLocal(e)}>নিজের ফাইলের Hash মিলিয়ে দেখুন</button>
+      {!e.originalStored&&<button type="button" className="secondary" disabled={busy||!file}
+        onClick={()=>void uploadOriginal(e)}>নির্বাচিত মূল ফাইল সংরক্ষণ করুন</button>}
+      {e.originalStored&&<button type="button" className="secondary" disabled={busy}
+        onClick={()=>void downloadOriginal(e)}>সংরক্ষিত মূল ফাইল ডাউনলোড</button>}
       {localComparison?.eventId===e.id&&<p>{localComparison.match?
         'LOCAL MATCH: নির্বাচিত ফাইলের SHA-256, ধরন ও আকার আগের রেফারেন্সের সঙ্গে মিলে গেছে। এটি সার্ভার যাচাই নয়।':
         'LOCAL MISMATCH: নির্বাচিত ফাইল আগের রেফারেন্সের সঙ্গে মেলেনি।'}</p>}
     </div>)}
     {nextOffset!==null&&<button type="button" className="secondary" disabled={busy}
       onClick={()=>void refresh(nextOffset)}>আরও History</button>}
-    <p>Original file: NOT STORED · Server hash verification: NO · Evidence approval: NO · Journal posting: OFF</p>
+    <p>Stored file SHA-256: CHECKED · Independent bank/source verification: NO · Evidence approval: NO · Journal posting: OFF</p>
   </section>;
 }
