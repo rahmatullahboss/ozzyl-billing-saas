@@ -1,0 +1,17 @@
+# GL-04J — Consolidated Opening Evidence Gaps (read-only)
+
+**Date:** 2026-12-05. **Baseline Main:** `9060e381257c3b909fd9a47fdc456125ddac7b8f`. Scope is UI and a strict read-only local projection. **No SQL migration, new table, server route, posting engine, activation switch or reviewer/certification requirement.**
+
+## What is new
+- A compact **"সব উৎস ও দলিলের ঘাটতি একসঙ্গে দেখুন"** button on the existing saved Opening Balance screen combines exactly the existing Owner-only `source-comparison?revision` (GL04B/C/E), `evidence-audit?revision` (GL04H) and `owner-source-assertions?revision` (GL04I) read-only endpoints.
+- The shared projection `projectOpeningEvidenceReadiness` refuses mixed saved revisions, wrong opening date, stale fiscal policy, omitted/duplicate source groups, forged or inconsistent line snapshots, changed Owner amount/cutoff, duplicate Owner claims, inconsistent checksum counts/status, and any source response claiming verification, opening import or GL posting. All data must belong to the **same saved draft revision**. A newly edited draft hides the old results. Since the three existing APIs use separate read-only transactions, the display is an *informational multi-response snapshot*, never a simultaneous database lock or posting authority.
+- Output distinguishes **recorded POS source-group aggregate matches** (not a per-line verification), missing/unknown/mismatched recorded totals, **locally intact original bytes**, Owner's self-confirmed vs withdrawn decision, missing document and correction note, and actionable local gaps. It never equates hash matches, Owner attestation or matching POS totals with independent bank/supplier truth.
+- Any part missing or inconsistent results in a single user-readable error; no partial green or fabricated zero. 390px browser accessible and incremental line rendering, without a new mandatory activation workflow.
+- Flags are always `independentSourceVerified=false`, `sourceEligibleForPosting=false`, `canImportOpeningBalances=false`, `canPostJournal=false`. No financial writes. GL04I Owner declarations remain the only existing Owner writer and GL05 restricted journal engines remain untouched.
+
+## Targeted acceptance
+- Shared projection unit **3/3 PASS**: internally matched totals vs independent verification, missing original, Owner withdrawal, bytes mismatch, false claims and malformed draft/response rejection.
+- Existing GL Chart/Ops browser at 390px **11/11 PASS**, including new GL04J forged data rejection, current revision snapshot, no writes and automatic hiding after draft editing.
+- TypeScript PASS; no database schema involved. Production deployment requires guarded app-image-only release and a source-built Web/API artifact; no fresh migration, bootstrap, production data changes or repeated full finance suite.
+- Production GL04I data inventory read-only on 2026-12-05 showed **0 draft, 0 fingerprint, 0 original, 0 Owner declaration** rows. This is an aggregate observation, not proof that no other merchant data exists. **Real merchant document recovery/verification is therefore NOT demonstrated** by this feature.
+- Remaining project scope: actual merchant Owner acceptance after creating source evidence; independent bank/mobile/supplier-side account proof where applicable; offsite encrypted production-document restore; source eligibility and explicitly safe opening journal posting. No external professional certification gate is implied.

@@ -2,6 +2,7 @@ import React,{useEffect,useState} from 'react';
 import {GLOpeningDocumentFingerprint} from './GLOpeningDocumentFingerprint.js';
 import {GLOpeningEvidenceAudit} from './GLOpeningEvidenceAudit.js';
 import {GLOpeningOwnerSource} from './GLOpeningOwnerSource.js';
+import {GLOpeningEvidenceReadiness} from './GLOpeningEvidenceReadiness.js';
 import {fiscalPeriodPreview} from '../../shared/gl-fiscal-calendar-preview.js';
 import {checkOpeningDraft,openingAccountCandidates,openingSourceKinds,openingSources,parseOpeningTaka,
   type OpeningAccount,type OpeningDraftLine,type OpeningSource} from '../../shared/gl-opening-draft.js';
@@ -310,6 +311,7 @@ export function GLOpeningDraft({accounts,shopId}:{accounts:OpeningAccount[];shop
         <GLOpeningDocumentFingerprint key={'document:'+shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>
         <GLOpeningEvidenceAudit key={'evidence:'+shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>
         <GLOpeningOwnerSource key={'owner-source:'+shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>
+        <GLOpeningEvidenceReadiness key={'readiness:'+shopId+':'+saved.draft.revision} shopId={shopId} draft={saved.draft}/>
 
       </>}
     </details>

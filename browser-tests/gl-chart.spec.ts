@@ -1,5 +1,6 @@
 import {test,expect,type Page} from '@playwright/test';
 import {createHash} from 'node:crypto';
+import {openingSources} from '../shared/gl-opening-draft.js';
 const a='11111111-1111-4111-8111-111111111111';
 const b='22222222-2222-4222-8222-222222222222';
 type Account={id:string;code:string;name:string;kind:string;active:boolean;revision:string};
@@ -535,6 +536,90 @@ test('GL04I Owner-only document amount declaration is explicit, retry-safe and n
  await expect(panel).toContainText('OWNER WITHDRAWN');
  expect(attempts).toBe(3);
  expect(posted[2].id).not.toBe(posted[1].id);
+ await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
+ await expect(panel).toHaveCount(0);
+});
+test('GL04J combines Owner, original integrity, and POS source without fabricated verification at 390px',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const accountId='33333333-3333-4333-8333-333333333333';
+ const lines=[
+  {source:'BANK',accountId,accountRevision:'1',amountMinor:'34500',evidenceRef:'BANK-QA',side:'DEBIT'},
+  {source:'RECEIVABLE_POS',accountId,accountRevision:'1',amountMinor:'400',evidenceRef:'AR-QA',side:'DEBIT'}
+ ];
+ let auditCalls=0,writes=0,sourceReads=0;
+ const match=(source:string)=>source==='RECEIVABLE_POS'?'MATCHED_RECORDED_TOTAL':
+  source==='INVENTORY'||source==='SUPPLIER_PAYABLE'?'SOURCE_UNKNOWN':'EXTERNAL_EVIDENCE_REQUIRED';
+ await page.route('**/api/**',async route=>{
+   const req=route.request(),url=req.url();
+   if(req.method()!=='GET')writes++;
+   if(url.endsWith('/accounting/chart'))return route.fulfill({json:{
+     mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,
+     accounts:[{id:accountId,code:'BANK-01',name:'Bank',kind:'ASSET',active:true,revision:'1'}]}});
+   if(url.endsWith('/accounting/opening-draft'))return route.fulfill({json:{
+     mode:'OPENING_DRAFT_ONLY',draft:{openingDate:'2020-04-01',
+       fiscalPolicyRevision:'2',revision:'7',lines},
+     policy:{fiscalYearStartMonth:4,revision:'2'},todayDhaka:'2026-12-05',
+     fiscalStale:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+   if(url.includes('/opening-draft/reviews?'))return route.fulfill({json:{
+     mode:'OPENING_REFERENCE_REVIEW_ONLY',draftRevision:'7',events:[],nextOffset:null,
+     evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false}});
+   if(url.includes('/opening-draft/document-fingerprints?'))return route.fulfill({json:{
+     mode:'OPENING_DOCUMENT_FINGERPRINT_ONLY',draftRevision:'7',events:[],nextOffset:null,
+     originalFileStored:false,serverHashVerified:false,evidenceVerified:false,
+     canImportOpeningBalances:false,canPostJournal:false}});
+   if(url.includes('/opening-draft/source-comparison?')){
+     sourceReads++;
+     return route.fulfill({json:{mode:'OPENING_SOURCE_COMPARISON_ONLY',
+       openingDate:'2020-04-01',draftRevision:'7',scope:'SHOP_ONLY',fiscalStale:false,
+       cutoffAt:null,recordedInvoiceCount:null,inventoryEvidence:null,payablesEvidence:null,
+       preflightComplete:false,evidenceVerified:false,canImportOpeningBalances:false,canPostJournal:false,
+       rows:openingSources.map(s=>({source:s,status:match(s),
+         proposedMinor:s==='RECEIVABLE_POS'?'400':null,
+         recordedMinor:s==='RECEIVABLE_POS'?'400':null,
+         differenceMinor:s==='RECEIVABLE_POS'?'0':null}))}});
+   }
+   if(url.includes('/opening-draft/evidence-audit?')){
+     auditCalls++;
+     return route.fulfill({json:{mode:'OPENING_EVIDENCE_INTEGRITY_ONLY',
+       scope:'CURRENT_SAVED_REVISION',draftRevision:'7',totalLines:2,
+       referenceLines:1,verifiedByteLines:1,fullyStoredLines:1,attentionLines:1,
+       sourceAmountsIndependentlyVerified:false,thirdPartyAuthenticityVerified:false,
+       evidenceVerified:false,openingSourceEligible:false,canImportOpeningBalances:false,canPostJournal:false,
+       rows:[
+         {lineIndex:0,line:auditCalls===1?{...lines[0],amountMinor:'999'}:lines[0],
+          fingerprintCount:'1',custodyCount:'1',bytesIntegrityCount:'1',bytesFailedCount:'0',
+          latestReviewDecision:'REFERENCE_REVIEWED',latestReviewAt:null,
+          status:'LOCAL_BYTES_INTACT_EXTERNAL_UNVERIFIED'},
+         {lineIndex:1,line:lines[1],fingerprintCount:'0',custodyCount:'0',
+          bytesIntegrityCount:'0',bytesFailedCount:'0',latestReviewDecision:null,latestReviewAt:null,
+          status:'REFERENCE_MISSING'}]}});
+   }
+   if(url.includes('/owner-source-assertions?')){
+     return route.fulfill({json:{mode:'OPENING_OWNER_SOURCE_ASSERTION_ONLY',draftRevision:'7',
+       ownerAttestationOnly:true,independentBankOrSupplierVerified:false,
+       sourceAmountsIndependentlyVerified:false,evidenceVerified:false,
+       sourceEligibleForPosting:false,canImportOpeningBalances:false,canPostJournal:false,
+       latest:[{draftRevision:'7',openingDate:'2020-04-01',fiscalRevision:'2',
+         lineIndex:0,line:lines[0],documentId:'44444444-4444-4444-8444-444444444444',
+         amountMinor:'34500',sourceCutoffDate:'2020-03-31',decision:'OWNER_CONFIRMED'}]}});
+   }
+   return route.fulfill({status:404,json:{code:'UNEXPECTED_TEST_URL'}});
+ });
+ const region=await mount(page);
+ await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+ const panel=region.getByRole('region',{name:'Consolidated opening evidence gaps'});
+ await expect(panel).toContainText('GL-04J');
+ await panel.getByRole('button',{name:'সব উৎস ও দলিলের ঘাটতি একসঙ্গে দেখুন'}).click();
+ await expect(panel).toContainText('G17_READINESS_AUDIT_UNTRUSTED');
+ await panel.getByRole('button',{name:'সব উৎস ও দলিলের ঘাটতি একসঙ্গে দেখুন'}).click();
+ await expect(panel).toContainText('মূল bytes অক্ষত 1');
+ await expect(panel).toContainText('Owner নিজে নিশ্চিত করেছেন 1');
+ await expect(panel).toContainText('স্থানীয় যাচাইয়ে আরও তথ্য প্রয়োজন 1');
+ await expect(panel).toContainText('Owner নিজে নিশ্চিত করেছেন (স্বাধীন উৎসের যাচাই নয়)');
+ await expect(panel).toContainText('রেকর্ডভিত্তিক উৎস-গ্রুপের মোট মিলে গেছে (প্রতি লাইনের প্রমাণ নয়)');
+ await expect(panel).toContainText('Independent source verified: NO');
+ await expect(panel).toContainText('Journal Posting: OFF');
+ expect(auditCalls).toBe(2);expect(sourceReads).toBe(2);expect(writes).toBe(0);
  await region.getByLabel('BANK amount 3',{exact:true}).fill('346.00');
  await expect(panel).toHaveCount(0);
 });
