@@ -17,8 +17,8 @@ android {
         applicationId "com.ozzyl.billing"
         minSdkVersion rootProject.ext.minSdkVersion
         targetSdkVersion rootProject.ext.targetSdkVersion
-        versionCode 40
-        versionName "1.2.37-invoice-source-digest-qa.20261205"
+        versionCode 41
+        versionName "1.2.38-inventory-asset-parity-qa.20261205"
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         aaptOptions {
              // Files and dirs to omit from the packaged assets dir, modified to accommodate modern web apps.

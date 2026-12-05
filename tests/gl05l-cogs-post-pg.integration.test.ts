@@ -32,8 +32,8 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN quantity numeric,ADD COLUMN unit_code text,
    ADD COLUMN requires_delivery boolean DEFAULT false,
    ADD COLUMN delivered_quantity numeric`);
- assert.equal(MIGRATION_FILES.at(-1),'272_gl_recompute_original_invoice_digest_readonly.sql');
- for(let n=252;n<=272;n++){
+ assert.equal(MIGRATION_FILES.at(-1),'273_gl_inventory_asset_position_readonly.sql');
+ for(let n=252;n<=273;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
   assert.ok(file,'Missing migration '+n);
   const sql=await readFile(new URL('../sql/'+file,import.meta.url),'utf8');
@@ -148,7 +148,20 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  const audit=await db.query("SELECT count(*)::int AS n FROM gl_journal_source_audit WHERE shop_id=$1 AND journal_id=$2",[shop,first.rows[0].journal_id]);
  assert.equal(audit.rows[0].n,1);
  assert.equal((await db.query("SELECT has_function_privilege('ozzyl_app','public.g17_post_verified_cogs_engine(uuid,uuid)','EXECUTE') yes")).rows[0].yes,false);
- const invoice2=randomUUID(),line2=randomUUID(),movement2=randomUUID(),event2=randomUUID();
+ const assetPosition=(await db.query(
+  "SELECT * FROM g17_inventory_asset_posted_position($1,$2::date)",
+  [shop,'2026-12-04'])).rows[0];
+ assert.equal(assetPosition.account_id,ids[2]);
+ assert.equal(assetPosition.account_valid,true);
+ assert.equal(assetPosition.has_mapping,true);
+ assert.equal(assetPosition.journal_count,'1');
+ assert.equal(assetPosition.audited_journal_count,'1');
+ assert.equal(assetPosition.debit_minor,'0');
+ assert.equal(assetPosition.credit_minor,'80');
+ assert.equal(assetPosition.booked_asset_minor,'-80');
+ assert.equal(assetPosition.other_cogs_asset_accounts,'0');
+ assert.equal(assetPosition.scan_overflow,false);
+  const invoice2=randomUUID(),line2=randomUUID(),movement2=randomUUID(),event2=randomUUID();
  await db.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor)
  VALUES($1,$2,'2020-05-04T05:00:00Z',500,0,'POSTED',NULL,false,0)`,[invoice2,shop]);
  await db.query(`INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity)
@@ -202,7 +215,20 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  runtime=new pg.Client({connectionString:app.toString()});await runtime.connect();
  await runtime.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
- await assert.rejects(runtime.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]),{code:'42501'});
+ const appInventory=await runtime.query(
+   "SELECT * FROM g17_inventory_asset_posted_position($1,$2::date)",
+   [shop,'2026-12-04']);
+  assert.equal(appInventory.rows[0].account_id,ids[2]);
+  assert.equal(appInventory.rows[0].journal_count,'2');
+  assert.equal(appInventory.rows[0].audited_journal_count,'2');
+  assert.equal(appInventory.rows[0].credit_minor,'120');
+  assert.equal(appInventory.rows[0].booked_asset_minor,'-120');
+  assert.equal(appInventory.rows[0].other_cogs_asset_accounts,'0');
+  await assert.rejects(runtime.query('SELECT * FROM gl_journal_entries'),{code:'42501'});
+  await assert.rejects(
+   runtime.query('SELECT * FROM g17_inventory_asset_posted_position($1,$2::date)',
+    [other,'2026-12-04']),{code:'42501'});
+  await assert.rejects(runtime.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]),{code:'42501'});
  const ownerInvoiceRead=await runtime.query(
   'SELECT * FROM g17_recompute_invoice_source_digest($1,$2)',[shop,inv]);
  assert.equal(ownerInvoiceRead.rows[0].source_verified,true);

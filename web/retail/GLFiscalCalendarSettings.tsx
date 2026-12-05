@@ -4,6 +4,7 @@ import {GLAccountingPeriods} from './GLAccountingPeriods.js';
 import {GLJournalReports} from './GLJournalReports.js';
 import {GLCogsSourceCheck} from './GLCogsSourceCheck.js';
 import {GLCogsJournalReconciliation} from './GLCogsJournalReconciliation.js';
+import {GLInventoryAssetParity} from './GLInventoryAssetParity.js';
 import './gl-fiscal-calendar.css';
 
 type Policy={
@@ -132,6 +133,7 @@ export function GLFiscalCalendarSettings({shopId}:{shopId:string}){
         {referenceDay&&<GLJournalReports shopId={shopId} todayDhaka={referenceDay}/> }
         <GLCogsSourceCheck key={'cogs-'+shopId} shopId={shopId}/>
         <GLCogsJournalReconciliation key={'cogs-journal-'+shopId} shopId={shopId}/>
+        <GLInventoryAssetParity key={'inventory-parity-'+shopId} shopId={shopId}/>
         <p className="g17-fiscal-note">Journal Posting: এখনও সংযুক্ত নয়। Period state আর Calendar Setting আলাদা; Calendar পরিবর্তনে কোনো পুরোনো Journal বদলাবে না।</p>
       </>}
     </details>

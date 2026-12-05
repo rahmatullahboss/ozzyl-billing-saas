@@ -102,7 +102,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-21),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql','267_gl_opening_evidence_integrity_readonly.sql','268_gl_owner_source_amount_attestation_only.sql','269_gl_verified_original_cogs_post_engine_restricted.sql','270_gl_cogs_journal_reconciliation_readonly.sql','271_gl_recompute_original_cogs_digest_readonly.sql','272_gl_recompute_original_invoice_digest_readonly.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-22),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql','267_gl_opening_evidence_integrity_readonly.sql','268_gl_owner_source_amount_attestation_only.sql','269_gl_verified_original_cogs_post_engine_restricted.sql','270_gl_cogs_journal_reconciliation_readonly.sql','271_gl_recompute_original_cogs_digest_readonly.sql','272_gl_recompute_original_invoice_digest_readonly.sql','273_gl_inventory_asset_position_readonly.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -126,6 +126,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/270_gl_cogs_journal_reconciliation_readonly.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/271_gl_recompute_original_cogs_digest_readonly.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/272_gl_recompute_original_invoice_digest_readonly.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/273_gl_inventory_asset_position_readonly.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -210,6 +211,23 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   assert.equal(noDigest.json().originalInvoiceSourceReplayed,false);
   assert.equal(noDigest.json().canPostJournal,false);
   assert.equal((await digestGet(shopB,'ownerB')).json().status,'SOURCE_UNVERIFIED');
+  // GL05P: previous completed-day inventory vs booked Asset is Owner only,
+  // not a claim of opening import, zero COGS or reconciled financial statements.
+  const invURL=(s:string)=>'/api/shops/'+s+'/accounting/inventory-asset-parity';
+  const invGet=(s:string,k:string)=>server!.inject({method:'GET',url:invURL(s),
+    headers:tokens[k]?{cookie:'ozzyl_session='+tokens[k]}:{}});
+  assert.equal((await invGet(shopA,'anonymous')).statusCode,401);
+  assert.equal((await invGet(shopA,'cashierA')).statusCode,403);
+  assert.equal((await invGet(shopB,'ownerA')).statusCode,403);
+  const emptyAsset=await invGet(shopA,'ownerA');
+  assert.equal(emptyAsset.statusCode,200,emptyAsset.body);
+  assert.equal(emptyAsset.json().status,'ACCOUNT_MAPPING_MISSING');
+  assert.equal(emptyAsset.json().mode,'INVENTORY_ASSET_NUMERIC_PARITY_READONLY');
+  assert.equal(emptyAsset.json().inventoryAssetBalanceReconciled,false);
+  assert.equal(emptyAsset.json().sourceJournalsFullyCovered,false);
+  assert.equal(emptyAsset.json().canPostJournal,false);
+  assert.equal((await invGet(shopB,'ownerB')).statusCode,200);
+  assert.equal((await invGet(shopB,'ownerB')).json().status,'ACCOUNT_MAPPING_MISSING');
   const empty=await request(shopA,'ownerA');
   assert.equal(empty.statusCode,200,empty.body);
   assert.equal(empty.json().accounts.length,0);

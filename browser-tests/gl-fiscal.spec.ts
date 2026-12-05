@@ -285,6 +285,62 @@ test('GL05M 390px Owner COGS Journal reconciliation shows limited booked proof a
  await expect(other.getByLabel('COGS journal reconciliation result')).not.toContainText('৳123.45');
  expect(reads).toEqual(['GET '+a,'GET '+b]);
 });
+test('GL05P 390px Owner inventory asset numeric parity never certifies or posts',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const reads:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  const shop=url.pathname.split('/')[3];
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-05',...flags}});
+  if(url.pathname.endsWith('/accounting/inventory-asset-parity')){
+   expect(req.method()).toBe('GET');
+   reads.push(shop);
+   const known=shop===a;
+   return route.fulfill({json:{
+    mode:'INVENTORY_ASSET_NUMERIC_PARITY_READONLY',
+    status:known?'NUMERIC_PARITY_ONLY_UNCERTIFIED':'SOURCE_SCAN_INCOMPLETE',
+    through:'2026-12-04',scope:'SHOP_GLOBAL_TRACKED_COHORT',
+    sourceScanState:known?'COMPLETE_SCAN':'SCAN_BUDGET_EXCEEDED',
+    completeDay:true,trackedProducts:'2',unknownProducts:known?0:null,
+    verifiedOnlySourceAssetMinor:known?'500':null,
+    mappedAccountId:known?a:null,accountValid:known,mappingRevision:known?'1':null,
+    postedInventoryJournalCount:known?'2':null,
+    postedAuditedCount:known?'2':null,
+    bookedInventoryAssetMinor:known?'500':null,
+    differenceMinor:known?'0':null,
+    allSourceProductsVerified:known,bookedAmountVsSourceEqual:known,
+    inventoryAssetBalanceReconciled:false,sourceJournalsFullyCovered:false,
+    returnsCovered:false,openingLedgerImported:false,
+    financialStatementsCertified:false,canPostJournal:false}});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ await outer.getByText('Inventory Asset — Stock বনাম Booked GL (Read-only)').click();
+ const widget=outer.getByRole('region',{name:'inventory asset numeric parity'});
+ await widget.getByRole('button',{name:'Check Inventory Asset Numbers'}).click();
+ await expect(widget.getByRole('status')).toContainText('পূর্ণ Accounting Reconciliation নয়');
+ await expect(widget.getByLabel('inventory asset parity result')).toContainText('Difference: ৳0.00');
+ await expect(widget).toContainText('Inventory Asset balance certified: NO');
+ await expect(widget).toContainText('Journal Posting: OFF');
+ expect(reads).toEqual([a]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ await page.getByText('Inventory Asset — Stock বনাম Booked GL (Read-only)').click();
+ const second=page.getByRole('region',{name:'inventory asset numeric parity'});
+ await expect(second.getByLabel('inventory asset parity result')).toHaveCount(0);
+ await second.getByRole('button',{name:'Check Inventory Asset Numbers'}).click();
+ await expect(second.getByRole('status')).toContainText('সম্পূর্ণ Source Evidence পাওয়া যায়নি');
+ await expect(second.getByLabel('inventory asset parity result')).not.toContainText('৳5.00');
+ expect(reads).toEqual([a,b]);
+});
 test('HTTP 200 without canonical version proof cannot report Saved; 409 conflict also blocked',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   let step=0;
