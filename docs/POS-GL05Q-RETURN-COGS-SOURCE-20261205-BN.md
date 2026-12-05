@@ -29,6 +29,12 @@ The existing database already has return and original-sale source evidence, the 
 - **Canonical guarded deploy:** `scripts/gl05q-return-image-only-release.mjs`, `ops/releases/gl05q-return-f21f20df.image.yml` and protected VPS overlay `/data/pos/ozzyl-gl05q-return-f21f20df-release.yml`. Previous GL05P image retained for rollback. Source tests and Android artifact checksum are in the acceptance section above.
 - Actual merchant return sources/journals were not available in this release (journal count zero); the confirmed 40-minor-unit source example is **isolated synthetic PostgreSQL18**, not a real merchant posting or live financial acceptance.
 
+## Source-duplicate hardening follow-up — 2026-12-05
+
+- A repeated original Return stock-movement ID or repeated Return COGS evidence ID must produce `RETURN_SOURCE_EVIDENCE_DUPLICATED` and `BLOCKED` instead of counting that same physical cost twice. Unique genuine returns remain eligible for the existing uncertified read-only candidate result.
+- Exact-branch local isolated unit run (Node 22 + tsx): **5/5 PASS**. Red baseline using GL05Q deployed source + new regression test: **4/5 PASS, 1 expected FAIL** (duplicate source incorrectly produced candidate). Only `gl-return-cogs-source.ts` and its focused unit test changed; no SQL, no financial posting, no new privileges, and no frontend change.
+- This follow-up is **source-only until a separate verified image rollout**. The previously documented Production GL05Q image remains a historical live release record, not evidence that this hardening has deployed.
+
 ## Remaining
 
 Implement actual source-specific **immutable and idempotent reversal journal** once all forms are covered: fully/partially received, damaged or nonstock salvage, tracked returns, prescription batch, cross-branch locations and serial custody, prior stock disposal/transfer, refunds and accounting period policy; preserve accounting journal balance and exact replay/rollback semantics. Full Inventory Asset reconciliation and merchant source acceptance are still missing. Ordinary POS app execution of financial posting remains disabled.
