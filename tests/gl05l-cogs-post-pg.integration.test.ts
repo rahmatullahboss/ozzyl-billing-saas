@@ -32,8 +32,8 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN quantity numeric,ADD COLUMN unit_code text,
    ADD COLUMN requires_delivery boolean DEFAULT false,
    ADD COLUMN delivered_quantity numeric`);
- assert.equal(MIGRATION_FILES.at(-1),'271_gl_recompute_original_cogs_digest_readonly.sql');
- for(let n=252;n<=271;n++){
+ assert.equal(MIGRATION_FILES.at(-1),'272_gl_recompute_original_invoice_digest_readonly.sql');
+ for(let n=252;n<=272;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
   assert.ok(file,'Missing migration '+n);
   const sql=await readFile(new URL('../sql/'+file,import.meta.url),'utf8');
@@ -76,8 +76,35 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await db.query(`INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity)
   VALUES($1,$2,$3,1000,$4,2,'PCS',false,2)`,[line,shop,inv,product]);
  await assert.rejects(db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]),{code:'40001'});
- const issue=await db.query('SELECT * FROM g17_post_immediate_invoice_engine($1,$2)',[shop,inv]);
+ const issueUnposted=await db.query('SELECT * FROM g17_recompute_invoice_source_digest($1,$2)',[shop,inv]);
+ assert.equal(issueUnposted.rows[0].source_verified,true);
+ assert.equal(issueUnposted.rows[0].digest_matches,false);
+ assert.equal(issueUnposted.rows[0].reason,'ORIGINAL_INVOICE_JOURNAL_NOT_POSTED');
+  const issue=await db.query('SELECT * FROM g17_post_immediate_invoice_engine($1,$2)',[shop,inv]);
  assert.equal(issue.rows[0].exact_replay,false);
+ const recalcInvoice=()=>db!.query('SELECT * FROM g17_recompute_invoice_source_digest($1,$2)',[shop,inv]);
+ const originalDigest=(await recalcInvoice()).rows[0];
+ assert.equal(originalDigest.source_verified,true);
+ assert.equal(originalDigest.digest_matches,true);
+ assert.equal(originalDigest.audit_matches,true);
+ assert.match(originalDigest.recomputed_digest,/^[0-9a-f]{64}$/);
+ assert.equal(originalDigest.stored_digest,originalDigest.recomputed_digest);
+ assert.equal((await db.query("SELECT source_digest FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2 AND source_kind='INVOICE_ISSUED'",[shop,inv])).rows[0].source_digest,originalDigest.recomputed_digest);
+ const replayIssue=await db.query('SELECT * FROM g17_post_immediate_invoice_engine($1,$2)',[shop,inv]);
+ assert.equal(replayIssue.rows[0].exact_replay,true);
+ const originalJournalCount=(await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1",[shop])).rows[0].n;
+ await db.query('UPDATE invoice_lines SET total_minor=1001 WHERE id=$1',[line]);
+ await db.query('UPDATE invoices SET total_minor=1001 WHERE id=$1',[inv]);
+ const alteredInvoiceProof=(await recalcInvoice()).rows[0];
+ assert.equal(alteredInvoiceProof.source_verified,true);
+ assert.equal(alteredInvoiceProof.digest_matches,false);
+ assert.equal(alteredInvoiceProof.audit_matches,true);
+ assert.notEqual(alteredInvoiceProof.recomputed_digest,originalDigest.recomputed_digest);
+ await assert.rejects(db.query('SELECT * FROM g17_post_immediate_invoice_engine($1,$2)',[shop,inv]),{code:'40001'});
+ assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1",[shop])).rows[0].n,originalJournalCount);
+ await db.query('UPDATE invoice_lines SET total_minor=1000 WHERE id=$1',[line]);
+ await db.query('UPDATE invoices SET total_minor=1000 WHERE id=$1',[inv]);
+ assert.equal((await recalcInvoice()).rows[0].digest_matches,true);
  const post=()=>db!.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]);
  await assert.rejects(post(),{code:'23514'});
  await db.query(`INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,kind,before_pieces,after_pieces,delta_pieces,created_at)
@@ -176,7 +203,12 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await runtime.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
  await assert.rejects(runtime.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]),{code:'42501'});
- const appRead=await runtime.query('SELECT * FROM g17_recompute_cogs_source_digest($1,$2)',[shop,inv]);
+ const ownerInvoiceRead=await runtime.query(
+  'SELECT * FROM g17_recompute_invoice_source_digest($1,$2)',[shop,inv]);
+ assert.equal(ownerInvoiceRead.rows[0].source_verified,true);
+ assert.equal(ownerInvoiceRead.rows[0].digest_matches,true);
+ await assert.rejects(runtime.query('SELECT * FROM g17_post_immediate_invoice_engine($1,$2)',[shop,inv]),{code:'42501'});
+  const appRead=await runtime.query('SELECT * FROM g17_recompute_cogs_source_digest($1,$2)',[shop,inv]);
  assert.equal(appRead.rows[0].source_verified,true);
  assert.equal(appRead.rows[0].recomputed_digest,digestStored.rows[0].source_digest);
   await db.query("UPDATE cogs_stock_events SET source_evidence='[]'::jsonb WHERE id=$1",[event]);

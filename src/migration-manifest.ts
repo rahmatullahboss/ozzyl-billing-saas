@@ -260,6 +260,7 @@ export const MIGRATION_FILES=[
   '269_gl_verified_original_cogs_post_engine_restricted.sql',
   '270_gl_cogs_journal_reconciliation_readonly.sql',
   '271_gl_recompute_original_cogs_digest_readonly.sql',
+  '272_gl_recompute_original_invoice_digest_readonly.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
