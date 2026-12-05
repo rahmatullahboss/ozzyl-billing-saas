@@ -59,9 +59,15 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON users,sessions,shops,memberships TO ozzyl_app;
     -- Minimal historical-reader table interfaces; exact G16 reader SQL runs below.
     CREATE TABLE invoices(id uuid PRIMARY KEY,shop_id uuid,created_at timestamptz,issue_branch_id uuid,
-      total_minor bigint,paid_minor bigint,status text,voided_at timestamptz,tracked_order boolean);
-    CREATE TABLE invoice_payments(shop_id uuid,invoice_id uuid,amount_minor bigint,received_at timestamptz);
-    CREATE TABLE invoice_order_returns(shop_id uuid,invoice_id uuid,credit_minor bigint,refund_minor bigint,recorded_at timestamptz);
+      total_minor bigint,paid_minor bigint,status text,voided_at timestamptz,tracked_order boolean,
+       discount_minor bigint NOT NULL DEFAULT 0);
+    CREATE TABLE invoice_payments(shop_id uuid,invoice_id uuid,amount_minor bigint,received_at timestamptz,
+       g16_correction_source_payment_id uuid,g16_correction_paired_payment_id uuid);
+    CREATE TABLE invoice_lines(id uuid PRIMARY KEY,shop_id uuid,invoice_id uuid,total_minor bigint);
+     CREATE TABLE invoice_tax_snapshots(shop_id uuid,invoice_id uuid,subtotal_minor bigint,
+       tax_minor bigint,total_minor bigint,policy_version bigint,rate_bps integer,calculation_mode text,
+       PRIMARY KEY(shop_id,invoice_id));
+     CREATE TABLE invoice_order_returns(shop_id uuid,invoice_id uuid,credit_minor bigint,refund_minor bigint,recorded_at timestamptz);
     CREATE TABLE invoice_order_partial_returns(LIKE invoice_order_returns);
     CREATE TABLE refund_records(id uuid,shop_id uuid,invoice_id uuid,amount_minor bigint,recorded_at timestamptz);
     CREATE TABLE g16_refund_payment_allocations(shop_id uuid,refund_id uuid,amount_minor bigint,recorded_at timestamptz);
@@ -93,7 +99,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
-  assert.deepEqual(MIGRATION_FILES.slice(-10),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql']);
+  assert.deepEqual(MIGRATION_FILES.slice(-11),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
@@ -106,6 +112,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
   await isolated.query(await readFile(new URL('../sql/259_gl_opening_external_document_fingerprint_only.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/260_gl_accounting_period_control.sql',import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/261_gl_journal_readonly_reporting.sql',import.meta.url),'utf8'));
+  await isolated.query(await readFile(new URL('../sql/262_gl_immediate_invoice_post_engine_restricted.sql',import.meta.url),'utf8'));
   const roles=await isolated.query(`SELECT relrowsecurity,relforcerowsecurity
     FROM pg_class WHERE oid='public.gl_chart_accounts'::regclass`);
   assert.deepEqual(roles.rows[0],{relrowsecurity:true,relforcerowsecurity:true});
@@ -849,7 +856,7 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     sourceDigest:reversal.receipt_digest,reversesId:reversal.id,lines:glLines})),{code:'23514'});
   await assert.rejects(isolated.query('UPDATE gl_journal_entries SET source_digest=$1 WHERE shop_id=$2',['f'.repeat(64),shopA]),{code:'23514'});
   await assert.rejects(isolated.query('DELETE FROM gl_journal_entries WHERE shop_id=$1',[shopA]),{code:'23514'});
-  await assert.rejects(isolated.query('TRUNCATE gl_journal_entries'),{code:'23514'});
+  await assert.rejects(isolated.query('TRUNCATE gl_journal_entries'),{code:'0A000'});
   const lastClose=await periodApi(shopA,'ownerA','PUT',{
     periodStart:month,status:'CLOSED',expectedRevision:3,
     requestId:randomUUID(),reason:'Close verified journal period after fixture tests'});
@@ -913,6 +920,109 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
    has_function_privilege('ozzyl_app','public.g17_journal_account_summary(uuid,date,date)','EXECUTE') AS summaryFn,
    has_function_privilege('ozzyl_app','public.g17_journal_entries_list(uuid,date,date,date,uuid,int)','EXECUTE') AS listFn`);
   assert.deepEqual(readRights.rows[0],{journalselect:false,summaryfn:true,listfn:true});
+  // GL262: source-locked immediate invoice engine, migration-owner ONLY.
+  // Never expose this function to the normal app until all correction handlers
+  // and financial source admission/period operations are end-to-end complete.
+  const auditAcl=await isolated.query(`SELECT
+    has_function_privilege('ozzyl_app','public.g17_post_immediate_invoice_engine(uuid,uuid)','EXECUTE') AS exec,
+    has_table_privilege('ozzyl_app','public.gl_journal_source_audit','SELECT') AS sel,
+    has_table_privilege('ozzyl_app','public.gl_journal_source_audit','INSERT') AS ins,
+    (SELECT relrowsecurity AND relforcerowsecurity FROM pg_class
+      WHERE oid='public.gl_journal_source_audit'::regclass) AS forced`);
+  assert.deepEqual(auditAcl.rows[0],{exec:false,sel:false,ins:false,forced:true});
+  const sourceInvoice=randomUUID(),foreignInvoice=randomUUID();
+  const sourceLine1=randomUUID(),sourceLine2=randomUUID();
+  await isolated.query(`INSERT INTO invoices
+    (id,shop_id,created_at,issue_branch_id,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor)
+    VALUES ($1,$2,'2020-04-09T04:00:00Z',NULL,945,0,'POSTED',NULL,false,100),
+           ($3,$4,'2020-04-09T04:00:00Z',NULL,945,0,'POSTED',NULL,false,100)`,
+    [sourceInvoice,shopA,foreignInvoice,shopB]);
+  await isolated.query(`INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor)
+    VALUES ($1,$2,$3,600),($4,$2,$3,400)`,
+    [sourceLine1,shopA,sourceInvoice,sourceLine2]);
+  await isolated.query(`INSERT INTO invoice_tax_snapshots
+    (shop_id,invoice_id,subtotal_minor,tax_minor,total_minor,policy_version,rate_bps,calculation_mode)
+    VALUES($1,$2,900,45,945,1,500,'EXCLUSIVE')`,[shopA,sourceInvoice]);
+  const accountIds=[randomUUID(),randomUUID(),randomUUID()];
+  const accountKinds=['ASSET','REVENUE','LIABILITY'];
+  const accountCodes=['GL-SOURCE-AR','GL-SOURCE-REV','GL-SOURCE-TAX'];
+  for(let idx=0;idx<3;idx++){
+    const r=await request(shopA,'ownerA','POST',{
+      id:accountIds[idx],code:accountCodes[idx],name:'GL restricted source QA '+idx,
+      kind:accountKinds[idx],active:true,expectedRevision:0});
+    assert.equal(r.statusCode,201,r.body);
+  }
+  const currentRevision=(await isolated.query(`SELECT COALESCE(MAX(revision),0)::text rev
+    FROM gl_payment_mapping_revisions WHERE shop_id=$1`,[shopA])).rows[0].rev;
+  const sourceSlots=Object.fromEntries(['RECEIVABLE','SALES_REVENUE','SALES_TAX_PAYABLE']
+    .map((key,idx)=>[key,{accountId:accountIds[idx],accountRevision:'1'}]));
+  const sourceMap=await accountMapping(shopA,'ownerA','PUT',{
+    requestId:randomUUID(),expectedRevision:Number(currentRevision),slots:sourceSlots});
+  assert.equal(sourceMap.statusCode,200,sourceMap.body);
+  const reopenForPosting=await periodApi(shopA,'ownerA','PUT',{
+    periodStart:month,status:'OPEN',expectedRevision:4,requestId:randomUUID(),
+    reason:'Reopen synthetic April journal for restricted source engine QA'});
+  assert.equal(reopenForPosting.statusCode,200,reopenForPosting.body);
+  const post=(invoice:string,client=isolated!)=>client.query(
+    `SELECT journal_id,receipt_digest,exact_replay FROM public.g17_post_immediate_invoice_engine($1::uuid,$2::uuid)`,
+    [shopA,invoice]);
+  await sqlApp.query('BEGIN');
+  try{
+    await sqlApp.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    await sqlApp.query("SELECT set_config('app.g17_bearer_token',$1,true)",[tokens.ownerA]);
+    await assert.rejects(post(sourceInvoice,sqlApp),{code:'42501'});
+  }finally{await sqlApp.query('ROLLBACK');}
+  await assert.rejects(post(foreignInvoice),{code:'23514'});
+  const firstPosted=await post(sourceInvoice);
+  assert.equal(firstPosted.rowCount,1);
+  assert.equal(firstPosted.rows[0].exact_replay,false);
+  assert.match(firstPosted.rows[0].receipt_digest,/^[0-9a-f]{64}$/);
+  const repeatPosted=await post(sourceInvoice);
+  assert.equal(repeatPosted.rows[0].exact_replay,true);
+  assert.deepEqual(repeatPosted.rows[0].journal_id,firstPosted.rows[0].journal_id);
+  assert.deepEqual(repeatPosted.rows[0].receipt_digest,firstPosted.rows[0].receipt_digest);
+  const postedSnapshot=await isolated.query(`SELECT id,source_kind,source_id,
+     debit_minor::text debit,credit_minor::text credit,
+     jsonb_array_length(lines)::int lines FROM gl_journal_entries
+     WHERE shop_id=$1 AND source_kind='INVOICE_ISSUED' AND source_id=$2`,[shopA,sourceInvoice]);
+  assert.equal(postedSnapshot.rows.length,1);
+  assert.deepEqual(postedSnapshot.rows[0].lines,3);
+  assert.equal(postedSnapshot.rows[0].debit,'945');
+  assert.equal(postedSnapshot.rows[0].credit,'945');
+  const auditReceipt=await isolated.query(`SELECT actor_id,source_digest
+     FROM gl_journal_source_audit WHERE shop_id=$1 AND journal_id=$2`,
+     [shopA,firstPosted.rows[0].journal_id]);
+  assert.equal(auditReceipt.rows.length,1);
+  assert.equal(auditReceipt.rows[0].actor_id,ownerA);
+  assert.equal(auditReceipt.rows[0].source_digest.length,64);
+  await assert.rejects(isolated.query('UPDATE gl_journal_source_audit SET source_digest=$1',
+    ['f'.repeat(64)]),{code:'23514'});
+  // Change line allocation while preserving invoice total: same source ID must
+  // conflict rather than append a new economic event.
+  await isolated.query('UPDATE invoice_lines SET total_minor=610 WHERE id=$1',[sourceLine1]);
+  await isolated.query('UPDATE invoice_lines SET total_minor=390 WHERE id=$1',[sourceLine2]);
+  await assert.rejects(post(sourceInvoice),{code:'40001'});
+  await isolated.query('UPDATE invoice_lines SET total_minor=600 WHERE id=$1',[sourceLine1]);
+  await isolated.query('UPDATE invoice_lines SET total_minor=400 WHERE id=$1',[sourceLine2]);
+  await isolated.query(`INSERT INTO refund_records(id,shop_id,invoice_id,amount_minor,recorded_at)
+    VALUES($1,$2,$3,1,'2020-04-10T00:00:00Z')`,[randomUUID(),shopA,sourceInvoice]);
+  await assert.rejects(post(sourceInvoice),{code:'23514'});
+  await isolated.query('DELETE FROM refund_records WHERE shop_id=$1 AND invoice_id=$2',[shopA,sourceInvoice]);
+  await isolated.query("UPDATE invoices SET tracked_order=true WHERE id=$1",[sourceInvoice]);
+  await assert.rejects(post(sourceInvoice),{code:'23514'});
+  await isolated.query("UPDATE invoices SET tracked_order=false WHERE id=$1",[sourceInvoice]);
+  const closedPosting=await periodApi(shopA,'ownerA','PUT',{
+    periodStart:month,status:'CLOSED',expectedRevision:5,requestId:randomUUID(),
+    reason:'Close synthetic April after restricted source posting QA'});
+  assert.equal(closedPosting.statusCode,200,closedPosting.body);
+  const anotherInvoice=randomUUID();
+  await isolated.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor)
+   VALUES($1,$2,'2020-04-09T05:00:00Z',100,0,'POSTED',NULL,false,0)`,[anotherInvoice,shopA]);
+  await isolated.query('INSERT INTO invoice_lines VALUES($1,$2,$3,100)',
+    [randomUUID(),shopA,anotherInvoice]);
+  await assert.rejects(post(anotherInvoice),{code:'40001'});
+  assert.equal((await isolated.query(`SELECT count(*)::int n FROM gl_journal_entries
+    WHERE shop_id=$1 AND source_kind='INVOICE_ISSUED'`,[shopA])).rows[0].n,1);
   await isolated.query("SELECT set_config('app.shop_id','',false)");
   await isolated.query("SELECT set_config('app.g17_bearer_token','',false)");
   await isolated.query(`UPDATE memberships SET invite_revoked_at=now()
