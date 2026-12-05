@@ -32,8 +32,8 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN quantity numeric,ADD COLUMN unit_code text,
    ADD COLUMN requires_delivery boolean DEFAULT false,
    ADD COLUMN delivered_quantity numeric`);
- assert.equal(MIGRATION_FILES.at(-1),'269_gl_verified_original_cogs_post_engine_restricted.sql');
- for(let n=252;n<=269;n++){
+ assert.equal(MIGRATION_FILES.at(-1),'271_gl_recompute_original_cogs_digest_readonly.sql');
+ for(let n=252;n<=271;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
   assert.ok(file,'Missing migration '+n);
   const sql=await readFile(new URL('../sql/'+file,import.meta.url),'utf8');
@@ -94,7 +94,23 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    'referenceId',o.id::text,'sourceVersion',o.recorded_at::text))
  FROM cogs_opening_evidence o WHERE o.shop_id=$2 AND o.id=$6`,
   [event,shop,product,movement,line,opening]);
- const first=await post();assert.equal(first.rows[0].exact_replay,false);
+ const recompute=()=>db!.query('SELECT * FROM g17_recompute_cogs_source_digest($1,$2)',[shop,inv]);
+ const beforePostRecompute=await recompute();
+ assert.equal(beforePostRecompute.rowCount,1);
+ assert.equal(beforePostRecompute.rows[0].source_verified,true);
+ assert.equal(beforePostRecompute.rows[0].recomputed_cost_minor,'80');
+ assert.match(beforePostRecompute.rows[0].recomputed_digest,/^[0-9a-f]{64}$/);
+  const first=await post();assert.equal(first.rows[0].exact_replay,false);
+ const digestStored=await db.query("SELECT source_digest FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='SALE_COGS_VERIFIED' AND source_id=$2",[shop,inv]);
+ assert.equal(digestStored.rows[0].source_digest,beforePostRecompute.rows[0].recomputed_digest);
+ assert.equal((await recompute()).rows[0].recomputed_digest,digestStored.rows[0].source_digest);
+  await db.query("UPDATE cogs_stock_events SET valuation_version=3 WHERE id=$1",[event]);
+ const sameCostChangedVersion=(await recompute()).rows[0];
+ assert.equal(sameCostChangedVersion.source_verified,true);
+ assert.equal(sameCostChangedVersion.recomputed_cost_minor,'80');
+ assert.notEqual(sameCostChangedVersion.recomputed_digest,digestStored.rows[0].source_digest);
+ await db.query("UPDATE cogs_stock_events SET valuation_version=2 WHERE id=$1",[event]);
+ assert.equal((await recompute()).rows[0].recomputed_digest,digestStored.rows[0].source_digest);
  const replay=await post();assert.equal(replay.rows[0].exact_replay,true);
  assert.equal(first.rows[0].journal_id,replay.rows[0].journal_id);
  const entries=await db.query("SELECT * FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='SALE_COGS_VERIFIED'",[shop]);
@@ -160,14 +176,23 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await runtime.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
  await assert.rejects(runtime.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,inv]),{code:'42501'});
- await db.query("UPDATE cogs_stock_events SET source_evidence='[]'::jsonb WHERE id=$1",[event]);
+ const appRead=await runtime.query('SELECT * FROM g17_recompute_cogs_source_digest($1,$2)',[shop,inv]);
+ assert.equal(appRead.rows[0].source_verified,true);
+ assert.equal(appRead.rows[0].recomputed_digest,digestStored.rows[0].source_digest);
+  await db.query("UPDATE cogs_stock_events SET source_evidence='[]'::jsonb WHERE id=$1",[event]);
+ const missingEvidence=(await recompute()).rows[0];
+ assert.equal(missingEvidence.source_verified,false);
+ assert.equal(missingEvidence.recomputed_digest,null);
+ assert.equal(missingEvidence.recomputed_cost_minor,null);
  await assert.rejects(post(),{code:'23514'});
  await db.query(`UPDATE cogs_stock_events e SET source_evidence=jsonb_build_array(
   jsonb_build_object('kind','APPROVED_OPENING','referenceId',o.id::text,
   'sourceVersion',o.recorded_at::text)) FROM cogs_opening_evidence o
   WHERE e.id=$1 AND o.id=$2`,[event,opening]);
  assert.equal((await post()).rows[0].exact_replay,true);
- await db.query("UPDATE cogs_stock_events SET cost_minor=81 WHERE id=$1",[event]);
+ assert.equal((await recompute()).rows[0].recomputed_digest,digestStored.rows[0].source_digest);
+  await db.query("UPDATE cogs_stock_events SET cost_minor=81 WHERE id=$1",[event]);
+ assert.equal((await recompute()).rows[0].source_verified,false);
  await assert.rejects(post(),{code:'23514'});
  await db.query("UPDATE cogs_stock_events SET cost_minor=80 WHERE id=$1",[event]);
  await db.query("SELECT set_config('app.shop_id',$1,false)",[other]);

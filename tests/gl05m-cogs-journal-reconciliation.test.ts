@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import {reconcileCogsJournal,type CogsJournalRecord} from '../src/retail/gl-cogs-journal-reconciliation.js';
+import {reconcileCogsJournal,attachRecomputedCogsDigest,type CogsJournalRecord} from '../src/retail/gl-cogs-journal-reconciliation.js';
 import type {CogsAdmission} from '../src/retail/gl-cogs-source-admission.js';
 
 const shop=randomUUID(),invoiceId=randomUUID(),issue=randomUUID(),cogs=randomUUID();

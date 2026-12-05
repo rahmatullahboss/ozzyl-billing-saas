@@ -1,6 +1,7 @@
 import React,{useState} from 'react';
 import './gl-fiscal-calendar.css';
 type Status='SOURCE_UNVERIFIED'|'ORIGINAL_INVOICE_NOT_POSTED'|'COGS_NOT_POSTED'|
+ 'POSTED_COGS_SOURCE_DIGEST_MATCHED'|'BOOKED_SOURCE_DIGEST_MISMATCH'|
  'POSTED_AMOUNT_AND_AUDIT_MATCH_DIGEST_UNCHECKED'|'BOOKED_SOURCE_MISMATCH';
 type Report={mode:'COGS_JOURNAL_RECONCILIATION_ONLY';status:Status;
  source:{mode:'COGS_SOURCE_ADMISSION_ONLY';status:'SOURCE_VERIFIED'|'BLOCKED';
@@ -8,6 +9,8 @@ type Report={mode:'COGS_JOURNAL_RECONCILIATION_ONLY';status:Status;
  journal:{journalId:string;effectiveDay:string;amountMinor:string;receiptDigest:string}|null;
  originalInvoiceAudited:boolean;bookedAmountAndAuditMatch:boolean;
  originalJournalDigestRecomputed:false;inventoryAssetBalanceReconciled:false;
+  cogsSourceDigestRecomputed:boolean;cogsSourceDigestMatches:boolean;
+  originalInvoiceSourceReplayed:false;
  returnsCovered:false;financialStatementsCertified:false;canPostJournal:false};
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function money(minor:string|null){
@@ -19,7 +22,9 @@ const descriptions:Record<Status,string>={
  SOURCE_UNVERIFIED:'মূল Stock/Cost evidence অসম্পূর্ণ — reconciliation সম্ভব নয়',
  ORIGINAL_INVOICE_NOT_POSTED:'মূল Invoice Journal পোস্ট করা নেই বা তার audit অসম্পূর্ণ',
  COGS_NOT_POSTED:'মূল Source verified, কিন্তু COGS Journal এখনো পোস্ট হয়নি',
- POSTED_AMOUNT_AND_AUDIT_MATCH_DIGEST_UNCHECKED:'বুক করা COGS amount, account lines এবং immutable audit মিলেছে',
+ POSTED_AMOUNT_AND_AUDIT_MATCH_DIGEST_UNCHECKED:'বুক করা COGS amount ও Audit মিলেছে; Source Digest যাচাই হয়নি',
+ POSTED_COGS_SOURCE_DIGEST_MATCHED:'মূল COGS Source Digest, বুক করা Amount এবং Audit মিলেছে',
+ BOOKED_SOURCE_DIGEST_MISMATCH:'মূল COGS Source Digest আর Posted Journal-এর সঙ্গে মিলছে না',
  BOOKED_SOURCE_MISMATCH:'Journal amount, account lines বা original source/audit-এ অমিল'
 };
 function valid(r:Report,id:string){
@@ -32,9 +37,16 @@ function valid(r:Report,id:string){
   r.canPostJournal===false&&
   typeof r.originalInvoiceAudited==='boolean'&&
   typeof r.bookedAmountAndAuditMatch==='boolean'&&
-  (r.bookedAmountAndAuditMatch===
-   (r.status==='POSTED_AMOUNT_AND_AUDIT_MATCH_DIGEST_UNCHECKED'))&&
-  Array.isArray(r.source.blockers)&&
+   typeof r.cogsSourceDigestRecomputed==='boolean'&&
+   typeof r.cogsSourceDigestMatches==='boolean'&&
+   r.originalInvoiceSourceReplayed===false&&
+   (r.bookedAmountAndAuditMatch===
+    (r.status==='POSTED_COGS_SOURCE_DIGEST_MATCHED'||
+     r.status==='BOOKED_SOURCE_DIGEST_MISMATCH'||
+     r.status==='POSTED_AMOUNT_AND_AUDIT_MATCH_DIGEST_UNCHECKED'))&&
+   (r.cogsSourceDigestMatches===(r.status==='POSTED_COGS_SOURCE_DIGEST_MATCHED'))&&
+   (!r.cogsSourceDigestMatches||r.cogsSourceDigestRecomputed)&&
+   Array.isArray(r.source.blockers)&&
   (r.source.status==='BLOCKED'?r.source.sourceCostMinor===null:
    r.source.status==='SOURCE_VERIFIED'&&
    typeof r.source.sourceCostMinor==='string'&&/^[1-9][0-9]*$/.test(r.source.sourceCostMinor))&&
@@ -64,7 +76,7 @@ export function GLCogsJournalReconciliation({shopId}:{shopId:string}){
   <details>
    <summary>COGS Journal — Source ও Audit Reconciliation</summary>
    <p className="g17-fiscal-note">মূল Invoice, যাচাইকৃত Stock Cost ও immutable COGS Journal মিলিয়ে দেখুন।
-    এটি read-only; Source Digest পুনর্গণনা বা সম্পূর্ণ Inventory Asset balance যাচাই নয়।</p>
+    এটি read-only; বর্তমান Original COGS Source Digest পুনর্গণনা হবে। Original Invoice replay ও সম্পূর্ণ Inventory Asset balance যাচাই নয়।</p>
    <label>Invoice ID (UUID)
     <input aria-label="COGS reconciliation invoice ID" maxLength={36}
      value={invoiceId} placeholder="xxxxxxxx-xxxx-xxxx-xxxx-xxxxxxxxxxxx"
@@ -86,8 +98,10 @@ export function GLCogsJournalReconciliation({shopId}:{shopId:string}){
     {report.journal&&<p>Recorded Cost: {money(report.journal.amountMinor)} ·
      Date: {report.journal.effectiveDay}</p>}
     {!!report.source.blockers.length&&<p>কারণ: {report.source.blockers.join(', ')}</p>}
-    <p className="g17-fiscal-note">শুধু Amount ও Audit মিলেছে কিনা দেখা হয়েছে;
-     original Journal Digest পুনর্গণনা হয়নি · Inventory Asset balance reconcile হয়নি ·
+    <p>COGS Source Digest: {report.cogsSourceDigestMatches?'মিলেছে':
+     report.cogsSourceDigestRecomputed?'অমিল':'যাচাই অসম্পূর্ণ'}</p>
+    <p className="g17-fiscal-note">Original COGS Digest আলাদাভাবে পুনর্গণনা করা হয়;
+     Original Invoice Source replay যাচাই হয়নি · Inventory Asset balance reconcile হয়নি ·
      Return/Correction অন্তর্ভুক্ত নয় · Journal Posting: OFF</p>
    </div>}
   </details>

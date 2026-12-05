@@ -62,6 +62,32 @@ export function reconcileCogsJournal(source:CogsAdmission,record:CogsJournalReco
   canPostJournal:false as const
  };
 }
+export type RecomputedCogsDigest={
+ recomputedDigest:string|null;recomputedCostMinor:string|null;
+ sourceEventCount:number;sourceVerified:boolean;reason:string|null};
+export function attachRecomputedCogsDigest(
+ base:ReturnType<typeof reconcileCogsJournal>,stored:CogsJournalRecord,
+ proof:RecomputedCogsDigest|null
+){
+ const eligible=base.bookedAmountAndAuditMatch&&base.journal!==null;
+ const verified=eligible&&proof?.sourceVerified===true&&
+  sha(proof.recomputedDigest)&&
+  proof.recomputedCostMinor===stored.cogsDebitMinor&&
+  proof.recomputedDigest===stored.cogsSourceDigest&&
+  Number.isSafeInteger(proof.sourceEventCount)&&proof.sourceEventCount>0&&
+  proof.sourceEventCount<=500;
+ return {...base,
+  status:eligible?(verified?'POSTED_COGS_SOURCE_DIGEST_MATCHED':
+   'BOOKED_SOURCE_DIGEST_MISMATCH'):base.status,
+  cogsSourceDigestRecomputed:eligible&&proof?.sourceVerified===true,
+  cogsSourceDigestMatches:verified,
+  originalInvoiceSourceReplayed:false as const,
+  // GL269 hashes original invoice's booked receipt: this verifies only the
+  // current physical-Cost source component, not the original invoice replay.
+  inventoryAssetBalanceReconciled:false as const,
+  canPostJournal:false as const
+ };
+}
 export async function loadCogsJournalReconciliationTx(tx:PoolClient,shopId:string,invoiceId:string){
  if(!uuid(shopId)||!uuid(invoiceId))throw Error('GL_COGS_INVALID_ID');
  const source=await loadCogsSourceAdmissionTx(tx,shopId,invoiceId);
@@ -78,5 +104,17 @@ export async function loadCogsJournalReconciliationTx(tx:PoolClient,shopId:strin
  cogs_lines AS "cogsLines",cogs_audit_count::text AS "cogsAuditCount"
  FROM public.g17_cogs_journal_reconciliation($1::uuid,$2::uuid)`,[shopId,invoiceId]);
  if(result.rows.length!==1)throw Error('GL_COGS_JOURNAL_RECEIPT_INCONSISTENT');
- return reconcileCogsJournal(source,result.rows[0]);
+ const record=result.rows[0];
+ const base=reconcileCogsJournal(source,record);
+ if(!base.bookedAmountAndAuditMatch||base.journal===null)
+  return attachRecomputedCogsDigest(base,record,null);
+ const scan=await tx.query<RecomputedCogsDigest>(`SELECT
+  recomputed_digest AS "recomputedDigest",
+  recomputed_cost_minor AS "recomputedCostMinor",
+  source_event_count AS "sourceEventCount",
+  source_verified AS "sourceVerified",reason
+  FROM public.g17_recompute_cogs_source_digest($1::uuid,$2::uuid)`,
+  [shopId,invoiceId]);
+ if(scan.rows.length!==1)throw Error('GL_COGS_RECOMPUTE_RECEIPT_INCONSISTENT');
+ return attachRecomputedCogsDigest(base,record,scan.rows[0]);
 }

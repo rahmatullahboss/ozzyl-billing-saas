@@ -240,7 +240,7 @@ test('GL05M 390px Owner COGS Journal reconciliation shows limited booked proof a
    expect(req.method()).toBe('GET');
    return route.fulfill({json:{
     mode:'COGS_JOURNAL_RECONCILIATION_ONLY',
-    status:shop===a?'POSTED_AMOUNT_AND_AUDIT_MATCH_DIGEST_UNCHECKED':'SOURCE_UNVERIFIED',
+    status:shop===a?'POSTED_COGS_SOURCE_DIGEST_MATCHED':'SOURCE_UNVERIFIED',
     source:{mode:'COGS_SOURCE_ADMISSION_ONLY',
      status:shop===a?'SOURCE_VERIFIED':'BLOCKED',
      invoiceId:invoice,sourceCostMinor:shop===a?'12345':null,
@@ -250,6 +250,8 @@ test('GL05M 390px Owner COGS Journal reconciliation shows limited booked proof a
     journal:shop===a?{journalId:journal,effectiveDay:'2026-12-05',
      amountMinor:'12345',receiptDigest:'a'.repeat(64)}:null,
     originalJournalDigestRecomputed:false,inventoryAssetBalanceReconciled:false,
+     cogsSourceDigestRecomputed:shop===a,cogsSourceDigestMatches:shop===a,
+     originalInvoiceSourceReplayed:false,
     returnsCovered:false,financialStatementsCertified:false,canPostJournal:false}});
   }
   return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
@@ -260,10 +262,11 @@ test('GL05M 390px Owner COGS Journal reconciliation shows limited booked proof a
  await expect(region.getByRole('button',{name:'Check COGS Journal & Audit'})).toBeDisabled();
  await region.getByLabel('COGS reconciliation invoice ID').fill(invoice);
  await region.getByRole('button',{name:'Check COGS Journal & Audit'}).click();
- await expect(region.getByRole('status')).toContainText('immutable audit মিলেছে');
+ await expect(region.getByRole('status')).toContainText('Digest');
  await expect(region.getByLabel('COGS journal reconciliation result')).toContainText('৳123.45');
  await expect(region).toContainText('Journal Posting: OFF');
- await expect(region).toContainText('Digest পুনর্গণনা হয়নি');
+ await expect(region).toContainText('COGS Source Digest: মিলেছে');
+  await expect(region).toContainText('Original Invoice Source replay যাচাই হয়নি');
  expect(reads).toEqual(['GET '+a]);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
   .toBeLessThanOrEqual(1);
