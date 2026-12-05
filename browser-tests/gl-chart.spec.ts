@@ -187,6 +187,75 @@ test('opening draft is exact, shop-local and never writes finance data',async({p
   await expect(page.getByLabel('CASH account 2',{exact:true})).not.toContainText('CASH-01');
   expect(writes).toBe(0);
 });
+test('GL04K mobile first-use guide chooses next field without guessing money or posting',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const cashId='33333333-3333-4333-8333-333333333333';
+ const chart=[{id:cashId,code:'CASH-01',name:'Cash',kind:'ASSET',active:true,revision:'1'}];
+ let saved:any=null,writes=0;
+ await page.route('**/api/**',async route=>{
+   const req=route.request(),url=req.url(),shop=url.includes(a)?a:b;
+   if(url.endsWith('/accounting/chart'))return route.fulfill({json:{
+     mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,
+     accounts:shop===a?chart:[]}});
+   if(!url.endsWith('/accounting/opening-draft'))return route.fulfill({status:404});
+   const response=(draft:unknown)=>({
+     mode:'OPENING_DRAFT_ONLY',draft,policy:{fiscalYearStartMonth:4,revision:'2'},
+     todayDhaka:'2026-12-05',fiscalStale:false,evidenceVerified:false,
+     canImportOpeningBalances:false,canPostJournal:false
+   });
+   if(req.method()==='GET')return route.fulfill({json:response(shop===a?saved:null)});
+   expect(req.method()).toBe('PUT');expect(shop).toBe(a);
+   writes++;const input=req.postDataJSON();
+   expect(input.lines).toEqual([{source:'CASH',accountId:cashId,accountRevision:'1',
+     amountMinor:'12345',evidenceRef:'QA-CASH',side:'DEBIT'}]);
+   expect(input.expectedRevision).toBe(0);
+   saved={revision:'1',openingDate:'2026-04-01',fiscalPolicyRevision:'2',
+     lines:input.lines,updatedAt:'2026-12-05'};
+   return route.fulfill({json:response(saved)});
+ });
+ const region=await mount(page);
+ await region.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+ const draft=region.getByRole('region',{name:'Opening Balance draft preview'});
+ const guide=draft.getByRole('region',{name:'Opening Balance Smart Setup Guide'});
+ await expect(guide).toContainText('জানা উৎস দিয়ে শুরু করুন');
+ await expect(guide).toContainText('Independent source verified: NO');
+ await expect(guide).toContainText('Journal Posting: OFF');
+ expect(writes).toBe(0);
+ await guide.getByRole('button',{name:'CASH — সংশ্লিষ্ট ফিল্ডে যান'}).click();
+ await expect(draft.getByLabel('CASH account 2',{exact:true})).toBeFocused();
+ await draft.getByLabel('CASH account 2',{exact:true}).selectOption(cashId);
+ await expect(guide).toContainText('প্রকৃত Opening Amount লিখুন');
+ await guide.getByRole('button',{name:'CASH — সংশ্লিষ্ট ফিল্ডে যান'}).click();
+ await expect(draft.getByLabel('CASH amount 2',{exact:true})).toBeFocused();
+ await draft.getByLabel('CASH amount 2',{exact:true}).fill('123.456');
+ await expect(guide).toContainText('অঙ্কের ফরম্যাট সংশোধন করুন');
+ await draft.getByLabel('CASH amount 2',{exact:true}).fill('123.45');
+ await expect(guide).toContainText('দলিলের reference দিন');
+ await guide.getByRole('button',{name:'CASH — সংশ্লিষ্ট ফিল্ডে যান'}).click();
+ await expect(draft.getByLabel('CASH evidence 2',{exact:true})).toBeFocused();
+ await draft.getByLabel('CASH evidence 2',{exact:true}).fill('QA-CASH');
+ await expect(guide).toContainText('বর্তমান তথ্য খসড়া হিসেবে সংরক্ষণ করুন');
+ await draft.getByRole('button',{name:'খসড়া সেভ করুন',exact:true}).click();
+ await expect(draft.getByRole('status')).toContainText('খসড়া সেভ হয়েছে');
+ await expect(guide).toContainText('সংরক্ষিত খসড়ার প্রমাণগুলো পর্যায়ক্রমে পরীক্ষা করুন');
+ expect(writes).toBe(1);
+ await draft.getByLabel('CASH amount 2',{exact:true}).fill('124.45');
+ await expect(guide).toContainText('আগের Review, Fingerprint, মূল ফাইলের linkage');
+ await expect(guide).toContainText('Journal Posting: OFF');
+ expect(writes).toBe(1);
+ await page.evaluate(async id=>{
+   const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');
+   mountChart(id);
+ },b);
+ await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
+ await page.getByText('Opening Balance — Account Mapping ও খসড়া').click();
+ const next=page.getByRole('region',{name:'Opening Balance Smart Setup Guide'});
+ await expect(next).toContainText('আগে একটি সক্রিয় Chart of Accounts তৈরি করুন');
+ await expect(next).not.toContainText('আগের Review, Fingerprint');
+ expect(writes).toBe(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+   document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
 test('persistent opening draft reloads only the selected shop; stale or unproven save never succeeds',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   const cash='33333333-3333-4333-8333-333333333333';
