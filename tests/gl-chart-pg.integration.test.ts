@@ -809,7 +809,19 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       assert.equal(references.rowCount,1);
       assert.equal(references.rows[0].digest,digest);
       assert.equal(references.rows[0].size,String(pdf.length));
-      console.log('GL04H_SYNTHETIC_ORIGINAL_FRESH_PG18_RESTORE_PASS');
+      const sourceDecisions=await restored.query<{id:string;decision:string;
+        document_id:string;amount_minor:string;source_cutoff_date:string}>(`SELECT id,decision,document_id,
+          amount_minor::text AS amount_minor,to_char(source_cutoff_date,'YYYY-MM-DD') AS source_cutoff_date
+          FROM public.gl_opening_owner_source_assertions WHERE shop_id=$1 ORDER BY recorded_at,id`,[shopA]);
+      assert.equal(sourceDecisions.rowCount,2);
+      assert.deepEqual(sourceDecisions.rows.map(e=>e.decision).sort(),['OWNER_CONFIRMED','OWNER_WITHDRAWN']);
+      assert.deepEqual(sourceDecisions.rows.map(e=>e.id).sort(),[assertion.id,withdrawal.id].sort());
+      for(const row of sourceDecisions.rows){
+        assert.equal(row.document_id,custodyId);
+        assert.equal(row.amount_minor,ownerAmountMinor);
+        assert.equal(row.source_cutoff_date,'2020-03-31');
+      }
+      console.log('GL04I_SYNTHETIC_ORIGINAL_PLUS_OWNER_DECISIONS_FRESH_PG18_RESTORE_PASS');
     }finally{await restored.end();}
   }finally{await admin.query('DROP DATABASE "'+restoreName+'" WITH (FORCE)');}
   const revise=await opening(shopA,'ownerA','PUT',{...proposal,expectedRevision:4,lines:assetLines});

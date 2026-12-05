@@ -1,0 +1,4 @@
+# GL04I: Owner self-attested source amount against immutable original document.
+services:
+  app:
+    image: ozzyl-billing:gl04i-owner-201abeea-20261205
