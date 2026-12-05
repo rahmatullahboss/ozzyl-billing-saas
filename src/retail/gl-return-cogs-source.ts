@@ -57,7 +57,7 @@ export function assessReturnCogsSource(source:ReturnSource){
  ].map(x=>parse(x))):[];
  if(classes.length!==6||classes.some(n=>n===null||n>500n)||
     (documents!==null&&classes.length===6&&
-     classes.reduce((sum,n)=>sum+(n??0n),0n)-classes.slice(3).reduce((sum,n)=>sum+(n??0n),0n)!==documents))
+     classes.slice(0,3).reduce<bigint>((sum,n)=>sum+(n??0n),0n)!==documents))
   blockers.add('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED');
  else{
   // Full tracked custody has not been matched to immutable original SALE
