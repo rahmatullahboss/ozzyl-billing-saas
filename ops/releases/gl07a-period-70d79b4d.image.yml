@@ -1,0 +1,4 @@
+# GL07A owner period state and DB closed-month guard; no journal writer.
+services:
+  app:
+    image: ozzyl-billing:gl07a-period-70d79b4d-20261205
