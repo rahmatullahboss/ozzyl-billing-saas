@@ -1,0 +1,4 @@
+# GL-04F opening external fingerprint, application image only after GL259.
+services:
+  app:
+    image: ozzyl-billing:gl04f-doc-6080d09b-20261205
