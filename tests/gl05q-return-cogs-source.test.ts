@@ -20,7 +20,10 @@ const stored={cogsJournalId:randomUUID(),cogsDebitMinor:'80',cogsCreditMinor:'80
  cogsAuditCount:'1',cogsSourceKind:'SALE_COGS_VERIFIED',cogsSourceId:invoiceId};
 const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
  invoiceId,invoiceFound:true,documentCount:String(returns.length),
- saleEvents:[sale],returns,original:stored,salesOverflow:false,returnsOverflow:false
+ saleEvents:[sale],returns,original:stored,
+ coverage:{fullDocuments:'0',partialDocuments:'0',refundRecords:String(returns.length),
+  nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0'},
+ salesOverflow:false,returnsOverflow:false
 });
 test('GL05Q full original sale and one physical return can show candidate only',()=>{
  const x=assessReturnCogsSource(state());
@@ -78,4 +81,35 @@ test('GL05Q duplicated stock movement or cost evidence never doubles a reversal 
   assert.equal(result.sourceCostMinor,null);
   assert.equal(result.canPostJournal,false);
  }
+});
+
+test('GL05R full tracked return is disclosed but not certified as COGS reversal',()=>{
+ const x=assessReturnCogsSource({...state(),documentCount:'1',
+  coverage:{fullDocuments:'1',partialDocuments:'0',refundRecords:'0',
+   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0'}});
+ assert.equal(x.status,'BLOCKED');
+ assert.ok(x.blockers.includes('FULL_TRACKED_RETURN_COST_CUSTODY_UNVERIFIED'));
+ assert.equal(x.canPostJournal,false);
+});
+test('GL05R damaged non-restocked goods and undelivered cancellations fail closed',()=>{
+ const c={fullDocuments:'0',partialDocuments:'1',refundRecords:'0',
+  nonRestockReceivedLines:'1',undeliveredPartialLines:'1',fullWithoutRestockLines:'0'};
+ const x=assessReturnCogsSource({...state(),coverage:c});
+ assert.equal(x.status,'BLOCKED');
+ assert.ok(x.blockers.includes('NONRESTOCKABLE_RETURN_COST_NOT_REVERSIBLE'));
+ assert.ok(x.blockers.includes('UNDELIVERED_CANCELLATION_NOT_SALE_COGS'));
+ assert.equal(x.sourceCostMinor,null);
+});
+test('GL05R full unstocked lines or mismatched document counts remain unverified',()=>{
+ const x=assessReturnCogsSource({...state(),documentCount:'1',
+  coverage:{fullDocuments:'1',partialDocuments:'0',refundRecords:'0',
+   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'1'}});
+ assert.equal(x.status,'BLOCKED');
+ assert.ok(x.blockers.includes('FULL_RETURN_WITHOUT_PHYSICAL_RESTOCK'));
+ const mismatch=assessReturnCogsSource({...state(),coverage:{
+  fullDocuments:'1',partialDocuments:'1',refundRecords:'1',
+  nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0'}});
+ assert.ok(mismatch.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
+ const missing=assessReturnCogsSource({...state(),coverage:null});
+ assert.ok(missing.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
 });
