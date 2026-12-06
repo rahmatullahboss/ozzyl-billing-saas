@@ -23,6 +23,8 @@ const stored={cogsJournalId:randomUUID(),cogsDebitMinor:'80',cogsCreditMinor:'80
  cogsAuditCount:'1',cogsSourceKind:'SALE_COGS_VERIFIED',cogsSourceId:invoiceId};
 const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
  invoiceId,invoiceFound:true,documentCount:String(returns.length),
+ cashShiftCloseSource:{payoutShiftCount:'0',closedMatchedShiftCount:'0',
+  openShiftCount:'0',invalidShiftCount:'0'},
  cashPayoutSource:{
   cashRefundRecords:String(returns.length),cashRefundRecordedMinor:String(returns.length*40),
   internalPayoutRecords:'0',internalPayoutMinor:'0',
@@ -317,4 +319,56 @@ test('GL05V no cash refunds is not proof that a payout happened',()=>{
  assert.equal(result.cashPayoutSourceMatched,true);
  assert.equal(result.cashPayoutStatus,'NO_CASH_REFUNDS');
  assert.equal(result.canPostJournal,false);
+});
+
+test('GL05W zero internal cash payouts means no shift-close claim',()=>{
+ const x=assessReturnCogsSource(state());
+ assert.equal(x.cashShiftCloseSourceMatched,true);
+ assert.equal(x.cashShiftCloseStatus,'NO_INTERNAL_PAYOUTS');
+ assert.equal(x.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(x.refundMoneyReconciled,false);
+ assert.equal(x.canPostJournal,false);
+});
+test('GL05W internal payout with CLOSED matching shift distinguishes source from external settlement',()=>{
+ const start=state(), payout={...start.cashPayoutSource!,
+  internalPayoutRecords:'1',internalPayoutMinor:'40',cashRecordedOnlyRecords:'0'};
+ const x=assessReturnCogsSource({...start,cashPayoutSource:payout,
+  cashShiftCloseSource:{payoutShiftCount:'1',closedMatchedShiftCount:'1',
+   openShiftCount:'0',invalidShiftCount:'0'}});
+ assert.equal(x.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(x.cashPayoutStatus,'INTERNAL_DRAWER_PAYOUT_MATCHED');
+ assert.equal(x.cashShiftCloseStatus,'CLOSED_SHIFTS_MATCHED');
+ assert.equal(x.cashShiftCloseSourceMatched,true);
+ assert.equal(x.canPostJournal,false);
+});
+test('GL05W payout in OPEN shift is pending, not falsely closed',()=>{
+ const start=state(), payout={...start.cashPayoutSource!,
+  internalPayoutRecords:'1',internalPayoutMinor:'40',cashRecordedOnlyRecords:'0'};
+ const x=assessReturnCogsSource({...start,cashPayoutSource:payout,
+  cashShiftCloseSource:{payoutShiftCount:'1',closedMatchedShiftCount:'0',
+   openShiftCount:'1',invalidShiftCount:'0'}});
+ assert.equal(x.cashShiftCloseStatus,'OPEN_SHIFTS_PENDING');
+ assert.equal(x.cashShiftCloseSourceMatched,true);
+ assert.equal(x.refundMoneyReconciled,false);
+ assert.equal(x.canPostJournal,false);
+});
+test('GL05W wrong shift snapshot, orphan and inflated shift counts fail closed',()=>{
+ const start=state(), payout={...start.cashPayoutSource!,
+  internalPayoutRecords:'1',internalPayoutMinor:'40',cashRecordedOnlyRecords:'0'};
+ for(const close of [
+  null,
+  {payoutShiftCount:'1',closedMatchedShiftCount:'0',openShiftCount:'0',invalidShiftCount:'1'},
+  {payoutShiftCount:'2',closedMatchedShiftCount:'2',openShiftCount:'0',invalidShiftCount:'0'},
+  {payoutShiftCount:'1',closedMatchedShiftCount:'1',openShiftCount:'1',invalidShiftCount:'0'},
+  {payoutShiftCount:'1',closedMatchedShiftCount:'bad',openShiftCount:'0',invalidShiftCount:'0'}
+ ]){
+  const x=assessReturnCogsSource({...start,cashPayoutSource:payout,
+   cashShiftCloseSource:close});
+  assert.equal(x.status,'BLOCKED');
+  assert.equal(x.cashShiftCloseSourceMatched,false);
+  assert.equal(x.cashShiftCloseStatus,'SOURCE_CONFLICT');
+  assert.ok(x.blockers.includes('CASH_SHIFT_CLOSE_SOURCE_CONFLICT'));
+  assert.equal(x.sourceCostMinor,null);
+  assert.equal(x.canPostJournal,false);
+ }
 });
