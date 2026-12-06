@@ -13,6 +13,7 @@ import {returnCashPayoutEvidenceSql} from './gl-return-cash-payout-evidence.js';
 import {returnCashShiftCloseSourceSql} from './gl-return-cash-shift-close-source.js';
 import {returnRecordedRefundChannelsSql} from './gl-return-refund-channels.js';
 import {classifyReturnJournalReadback,type ReturnJournalReadback} from './gl-return-journal-readback.js';
+import {loadTrackedOriginalSourceTx,type TrackedOriginalAssessment} from './gl-tracked-original-source.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -74,6 +75,7 @@ export type RecordedRefundChannels={
 export type ReturnSource={
  invoiceId:string;invoiceFound:boolean;invoiceTrackedOrder:boolean|null;documentCount:string;
  journalEvidence:ReturnJournalReadback|null;
+ trackedOriginal?:TrackedOriginalAssessment|null;
  saleEvents:readonly SaleProof[];returns:readonly ReturnProof[];
  original:BookedOriginal|null;coverage:ReturnCoverage|null;
  partialPhysicalCoverage:PartialPhysicalCoverage|null;
@@ -225,6 +227,10 @@ export function assessReturnCogsSource(source:ReturnSource){
    source.saleEvents.length>500||source.returns.length>500)
   blockers.add('RETURN_SOURCE_SCAN_BOUNDED');
  if(source.returns.length===0)blockers.add('NO_PHYSICAL_RETURN_SOURCE');
+ // Tracked ORIGINAL preflight is evaluated BEFORE a Return is recorded.
+ // Do not retroactively block a historical Return source solely because the
+ // original order now has a Return; finance writers remain disabled.
+
  if(source.saleEvents.length===0)blockers.add('ORIGINAL_SALE_SOURCE_MISSING');
  if(documents===0n&&source.returns.length)blockers.add('RETURN_DOCUMENT_COVERAGE_UNVERIFIED');
  const sales=new Map<string,{qty:bigint;cost:bigint;lineId:string;productId:string;saleAt:string}>();
@@ -371,6 +377,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   invoiceId:source.invoiceId,originalSaleEvents:source.saleEvents.length,
   returnEvents:source.returns.length,returnDocuments:source.documentCount,
   physicalReturnDocuments:physicalDocs?.toString()??null,
+  trackedOriginal:source.trackedOriginal??null,
   documentCoverage:source.coverage,
   partialPhysicalCoverage:source.partialPhysicalCoverage,
   partialPhysicalCoverageMatched:partialVerified,custodyEvidence:custodyTotals,
@@ -468,6 +475,8 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   LEFT JOIN cogs_stock_events se ON se.shop_id=s.shop_id AND se.stock_movement_id=s.id
   WHERE s.shop_id=$1 AND l.invoice_id=$2 AND s.kind='SALE'
   ORDER BY s.id LIMIT 501`,[shopId,invoiceId]);
+ const trackedOriginal=head.rows[0].invoiceTrackedOrder===true?
+   await loadTrackedOriginalSourceTx(tx,shopId,invoiceId,sales.rows):null;
  const refunds=await tx.query<ReturnProof>(`SELECT
   r.id,r.invoice_line_id AS "invoiceLineId",r.product_id AS "productId",
   to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "returnAt",
@@ -507,6 +516,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  return assessReturnCogsSource({invoiceId,invoiceFound:true,
   invoiceTrackedOrder:head.rows[0].invoiceTrackedOrder,
   journalEvidence:journal.rows[0],documentCount:head.rows[0].documentCount,
+  trackedOriginal,
   partialPhysicalCoverage:head.rows[0].partialPhysicalCoverage,
   coverage:{
    fullDocuments:head.rows[0].fullDocuments,
