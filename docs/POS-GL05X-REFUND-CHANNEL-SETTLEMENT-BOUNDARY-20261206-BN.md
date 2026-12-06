@@ -16,6 +16,7 @@ No migration, new role, source money mutation, journal write, extra identity aut
 - Installed PG18 schema with restricted `ozzyl_app`: `scripts/gl05s-return-custody-readonly-pg-qa.ts` **4/4 read-only PREPARE/EXPLAIN PASS** against source-exact Owner query, with fake UUIDs and no merchant writes.
 - `Dockerfile.pilot` exact-source image build (TypeScript, Vite and backend esbuild) **PASS**; image `ozzyl-billing:gl05x-refund-channels-0740fce8-20261206` has revision `0740fce8fd7180a123de8cedf5d6f9f22f983b22`.
 - No SQL274 and 259-entry existing immutable checksum ledger retained.
+- Reproducible live read-only census: `node scripts/gl05x-readonly-live-source-inventory.mjs` **PASS**, with 16 invoices / 1 SALE movement / 0 booked COGS journal / 0 returns, 0 refunds; restricted app function EXECUTE and journal INSERT **both false**. No merchant source rows printed, no write.
 
 ## Critical production data boundary
 
