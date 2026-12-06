@@ -31,3 +31,12 @@ Production read-only aggregate measured **16 invoices, 20 invoice lines, 1 SALE 
 5. Complete actual merchant E2E acceptance, restore evidence and applicable report/trial-balance/inventory-asset reconciliation.
 
 No completion claim is made for any of these five absent dependencies.
+
+## Verified Production release — 2026-12-06
+
+- **Feature image source SHA:** `0740fce8fd7180a123de8cedf5d6f9f22f983b22`, OCI-labeled Docker image `ozzyl-billing:gl05x-refund-channels-0740fce8-20261206`; running app independently inspected `healthy`.
+- Guarded `GL05X_CHANNEL_IMAGE_DRY_RUN_PASS` and `GL05X_CHANNEL_IMAGE_RELEASE_PASS`; post-release repeat dry-run `alreadyLive=true`, `productionChanged=false`. Production app image change only.
+- **259/259** PG18 immutable migration ledger receipts; PostgreSQL container unchanged; 56 prior Compose overlays preserved (57 after GL05X), paired backup/recovery preflight PASS; Storefront compatibility PASS and Owner-only anonymous HTTP401 PASS.
+- Repeatable source inventory after release `GL05X_READ_ONLY_SOURCE_INVENTORY_PASS`: invoices 16, SALE stock movement 1, booked SALE COGS journal 0, GL journal 0, source audits 0, full/partial return records 0, refund records 0, internal cash payouts 0; normal app EXECUTE/INSERT privileges **false/false**.
+- Previous GL05W image `ozzyl-billing:gl05w-shift-close-46bbaff1-20261206` retained as rollback. Guarded release script `scripts/gl05x-channels-image-only-release.mjs`, canonical `ops/releases/gl05x-refund-channels-0740fce8.image.yml`, protected VPS config `/data/pos/ozzyl-gl05x-refund-channels-0740fce8-release.yml`.
+- **Do not call GL-05 complete**: no genuine merchant Return/refund/settlement evidence or immutable COGS reversal writer success. No external payout was verified; no journal was posted; source data readiness remains **false**.
