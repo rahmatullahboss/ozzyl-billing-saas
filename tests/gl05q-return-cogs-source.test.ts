@@ -22,7 +22,8 @@ const ret=(qty='1',cost='40',documentId=randomUUID()):ReturnProof=>({
 const stored={cogsJournalId:randomUUID(),cogsDebitMinor:'80',cogsCreditMinor:'80',
  cogsAuditCount:'1',cogsSourceKind:'SALE_COGS_VERIFIED',cogsSourceId:invoiceId};
 const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
- invoiceId,invoiceFound:true,documentCount:String(returns.length),
+ invoiceId,invoiceFound:true,invoiceTrackedOrder:false,journalEvidence:null,
+ documentCount:String(returns.length),
  cashShiftCloseSource:{payoutShiftCount:'0',closedMatchedShiftCount:'0',
   openShiftCount:'0',invalidShiftCount:'0'},
  cashPayoutSource:{
