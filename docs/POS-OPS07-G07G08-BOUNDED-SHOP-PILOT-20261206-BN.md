@@ -34,7 +34,11 @@ The integration harness uses test-only `*` allowlists **only** with `NODE_ENV=te
 
 **Remaining for Settings-driven full activation:** an audited, restricted authority allowing an Owner to self-opt-in or an authorized admin to configure shop settings, not global environment edits. The existing `commerce_shop_capabilities` from immutable migration 101 covers different modules; do **not** repurpose its enum or historical SQL without a separate reviewed forward migration/adapter. Until then, this task is a **bounded operator-controlled rollout**, not completed self-service Settings.
 
-## 4. Tracker and issue boundary
+## 4. Follow-up release result (later on 2026-12-06)
+
+The shop-pilot code itself was subsequently merged as exact Main `b0d1efcee7d5f305968d0e9355f8c8e7eacfc039` and deployed via a guarded **app-image-only**, source-pinned rollout. [Actual Production release evidence](POS-OPS07-G07G08-PILOT-LIVE-DEFAULT-OFF-20261206-BN.md): healthy app, unchanged PostgreSQL container/259 canonical migrations, restored storefront parity, new availability route anonymous **401**, G07/G08 routes **404**. Both feature flags remained OFF; no shop activation was performed. The earlier lines in this document describe initial engineering scope before this separate image release.
+
+## 5. Tracker and issue boundary
 
 [Master Tracker](POS-MASTER-TRACKER-BN.md) stays authoritative. [Issue #28](https://github.com/rahmatullahboss/ozzyl-billing-saas/issues/28) remains **OPEN** pending actual scoped Production activation, Owner merchant acceptance, physical/native verification and eventual Settings controls. Prior read-only [Production OFF audit](POS-OPS07-G07G08-LIVE-OFF-BOUNDARY-20261206-BN.md) remains valid for the pre-activation image.
 

@@ -1,0 +1,5 @@
+# OPS-07 G07/G08 shop-scoped pilot code, disabled by default. Image-only rollout.
+# No DB migration, runtime env or global feature activation.
+services:
+  app:
+    image: ozzyl-billing:ops07-g07g08-pilot-b0d1efce-20261206
