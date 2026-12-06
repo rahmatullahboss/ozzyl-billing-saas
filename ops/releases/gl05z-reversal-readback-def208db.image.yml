@@ -1,0 +1,4 @@
+# GL05Z journal receipt readback only; SQL275+276 must be admitted first; financial posting OFF.
+services:
+  app:
+    image: ozzyl-billing:gl05z-reversal-readback-def208db-20261206
