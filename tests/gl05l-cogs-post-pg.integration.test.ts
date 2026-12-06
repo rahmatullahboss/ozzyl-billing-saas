@@ -35,7 +35,7 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN requires_delivery boolean DEFAULT false,
    ADD COLUMN delivered_quantity numeric`);
  await db.query('GRANT SELECT ON invoice_lines TO ozzyl_app');
-  assert.equal(MIGRATION_FILES.at(-1),'273_gl_inventory_asset_position_readonly.sql');
+  assert.equal(MIGRATION_FILES.at(-1),'274_gl_full_immediate_cogs_reversal_restricted.sql');
  for(let n=252;n<=273;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
   assert.ok(file,'Missing migration '+n);
