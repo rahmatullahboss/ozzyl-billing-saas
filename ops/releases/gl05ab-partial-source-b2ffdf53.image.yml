@@ -1,0 +1,4 @@
+# GL05AB: read-only exact partial Return document coverage. Preserve all current Compose fields, Commerce credential overlay, and G07/G08 OFF.
+services:
+  app:
+    image: ozzyl-billing:gl05ab-partial-source-b2ffdf53-20261206
