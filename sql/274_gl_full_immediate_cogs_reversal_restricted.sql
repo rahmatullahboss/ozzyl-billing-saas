@@ -138,19 +138,35 @@ BEGIN
    OR v_stock.order_return_id IS NOT NULL OR v_stock.order_partial_return_id IS NOT NULL
    OR v_stock.pharmacy_original_sale_movement_id IS NOT NULL
    OR v_stock.pharmacy_original_batch_sale_event_id IS NOT NULL
+   OR v_stock.sale_at IS NULL OR v_stock.return_at IS NULL
    OR v_stock.sale_at<v_inv.created_at OR v_stock.sale_at>v_stock.return_at
    OR v_stock.return_at>v_refund.recorded_at
+   OR EXISTS(SELECT 1 FROM public.stock_movements intermediate
+    WHERE intermediate.shop_id=p_shop AND intermediate.product_id=v_line.product_id
+      AND intermediate.id NOT IN(v_stock.sale_id,v_stock.return_id)
+      AND intermediate.created_at BETWEEN v_stock.sale_at AND v_stock.return_at)
+   OR v_stock.sale_delta IS NULL OR v_stock.return_delta IS NULL
+   OR v_stock.sale_before IS NULL OR v_stock.sale_after IS NULL
+   OR v_stock.return_before IS NULL OR v_stock.return_after IS NULL
    OR v_stock.sale_delta<>-v_line.quantity OR v_stock.return_delta<>v_line.quantity
    OR v_stock.sale_before+v_stock.sale_delta<>v_stock.sale_after
    OR v_stock.return_before<>v_stock.sale_after
    OR v_stock.return_after<>v_stock.sale_before
+   OR v_stock.sale_physical IS NULL OR v_stock.return_physical IS NULL
+   OR v_stock.sale_event_before IS NULL OR v_stock.sale_event_after IS NULL
+   OR v_stock.return_event_before IS NULL OR v_stock.return_event_after IS NULL
+   OR v_stock.sale_asset_before IS NULL OR v_stock.sale_asset_after IS NULL
+   OR v_stock.return_asset_before IS NULL OR v_stock.return_asset_after IS NULL
    OR v_stock.sale_physical<>v_stock.sale_delta
    OR v_stock.return_physical<>v_stock.return_delta
    OR v_stock.sale_event_before<>v_stock.sale_before
    OR v_stock.sale_event_after<>v_stock.sale_after
    OR v_stock.return_event_before<>v_stock.return_before
    OR v_stock.return_event_after<>v_stock.return_after
+   OR v_stock.sale_version IS NULL OR v_stock.return_version IS NULL
    OR v_stock.sale_version<1 OR v_stock.return_version<1
+   OR v_stock.sale_unknown_before IS NULL OR v_stock.sale_unknown_after IS NULL
+   OR v_stock.return_unknown_before IS NULL OR v_stock.return_unknown_after IS NULL
    OR v_stock.sale_unknown_before<>0 OR v_stock.sale_unknown_after<>0
    OR v_stock.return_unknown_before<>0 OR v_stock.return_unknown_after<>0
    OR v_stock.sale_unknown_reason IS NOT NULL OR v_stock.return_unknown_reason IS NOT NULL
@@ -160,6 +176,7 @@ BEGIN
    OR v_stock.return_asset_before<>v_stock.sale_asset_after
    OR v_stock.return_asset_after<>v_stock.sale_asset_before
    OR v_stock.return_asset_after-v_stock.return_asset_before<>v_stock.return_cost
+   OR v_stock.return_cost IS NULL
    OR v_stock.return_evidence IS DISTINCT FROM v_stock.sale_evidence
    OR jsonb_typeof(v_stock.sale_evidence)<>'array'
    OR jsonb_array_length(v_stock.sale_evidence)<>1
