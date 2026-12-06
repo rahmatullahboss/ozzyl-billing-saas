@@ -449,3 +449,21 @@ test('GL05X recorded CASH channel must match independent internal drawer source 
   assert.equal(result.canPostJournal,false);
  }
 });
+
+test('GL05Z financial scope distinguishes legacy partial from full source and tracked incomplete writer',()=>{
+ const partial=assessReturnCogsSource(state());
+ assert.equal(partial.adjustmentScope,'LEGACY_PARTIAL_OR_MULTIREFUND_WRITER_NOT_AVAILABLE');
+ assert.equal(partial.postedReversalJournal,false);
+ assert.equal(partial.journalReadbackStatus,'READBACK_UNAVAILABLE');
+ const full=assessReturnCogsSource(state([ret('2','80')]));
+ assert.equal(full.adjustmentScope,'LEGACY_FULL_SOURCE_PROOF_REQUIRED');
+ const trackedPartial={...state(),invoiceTrackedOrder:true,coverage:{
+  ...state().coverage!,legacyPhysicalRefundDocuments:'0',partialDocuments:'1'
+ }};
+ const t=assessReturnCogsSource(trackedPartial);
+ assert.equal(t.adjustmentScope,'PARTIAL_ADJUSTMENT_WRITER_NOT_AVAILABLE');
+ assert.equal(t.canPostJournal,false);
+ const trackedFull=assessReturnCogsSource({...state(),invoiceTrackedOrder:true,
+  coverage:{...state().coverage!,legacyPhysicalRefundDocuments:'0',fullDocuments:'1'}});
+ assert.equal(trackedFull.adjustmentScope,'TRACKED_FULL_WRITER_NOT_AVAILABLE');
+});
