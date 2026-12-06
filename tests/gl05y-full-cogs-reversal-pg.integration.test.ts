@@ -42,13 +42,14 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
    CREATE TABLE g16_shop_authority(shop_id uuid,mode text);
    CREATE TABLE pharmacy_product_controls(shop_id uuid,product_id uuid);
    CREATE TABLE electronics_serial_units(shop_id uuid,product_id uuid);`);
-  assert.equal(MIGRATION_FILES.at(-1),'274_gl_full_immediate_cogs_reversal_restricted.sql');
+  assert.equal(MIGRATION_FILES.at(-1),'276_gl_cogs_reversal_journal_readback_readonly.sql');
  for(let n=252;n<=274;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
   assert.ok(file,'Missing migration '+n);
   const sql=await readFile(new URL('../sql/'+file,import.meta.url),'utf8');
   await db.query(sql);
  }
+ await db.query(await readFile(new URL('../sql/276_gl_cogs_reversal_journal_readback_readonly.sql',import.meta.url),'utf8'));
  const shop=randomUUID(),other=randomUUID(),actor=randomUUID(),
   inv=randomUUID(),product=randomUUID(),line=randomUUID(),
   movement=randomUUID(),event=randomUUID(),opening=randomUUID(),
