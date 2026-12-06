@@ -14,6 +14,7 @@ import {returnCashShiftCloseSourceSql} from './gl-return-cash-shift-close-source
 import {returnRecordedRefundChannelsSql} from './gl-return-refund-channels.js';
 import {classifyReturnJournalReadback,type ReturnJournalReadback} from './gl-return-journal-readback.js';
 import {loadTrackedOriginalSourceTx,type TrackedOriginalAssessment} from './gl-tracked-original-source.js';
+import {loadTrackedJournalReadbackTx,type TrackedJournalAssessment} from './gl-tracked-original-journal-readback.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -76,6 +77,7 @@ export type ReturnSource={
  invoiceId:string;invoiceFound:boolean;invoiceTrackedOrder:boolean|null;documentCount:string;
  journalEvidence:ReturnJournalReadback|null;
  trackedOriginal?:TrackedOriginalAssessment|null;
+ trackedJournal?:TrackedJournalAssessment|null;
  saleEvents:readonly SaleProof[];returns:readonly ReturnProof[];
  original:BookedOriginal|null;coverage:ReturnCoverage|null;
  partialPhysicalCoverage:PartialPhysicalCoverage|null;
@@ -378,6 +380,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   returnEvents:source.returns.length,returnDocuments:source.documentCount,
   physicalReturnDocuments:physicalDocs?.toString()??null,
   trackedOriginal:source.trackedOriginal??null,
+  trackedJournal:source.trackedJournal??null,
   documentCoverage:source.coverage,
   partialPhysicalCoverage:source.partialPhysicalCoverage,
   partialPhysicalCoverageMatched:partialVerified,custodyEvidence:custodyTotals,
@@ -477,6 +480,15 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   ORDER BY s.id LIMIT 501`,[shopId,invoiceId]);
  const trackedOriginal=head.rows[0].invoiceTrackedOrder===true?
    await loadTrackedOriginalSourceTx(tx,shopId,invoiceId,sales.rows):null;
+ // GL05AE side-by-side readback; its candidate SQL is NOT Production admitted.
+ // Never reinterpret GL270/276 legacy rows or promote Return journal writer.
+ let trackedJournal:TrackedJournalAssessment|null=null;
+ if(head.rows[0].invoiceTrackedOrder===true){
+  const capability=await tx.query<{available:boolean}>(
+   "SELECT to_regprocedure('public.g17_tracked_original_journal_readback(uuid,uuid)') IS NOT NULL AS available");
+  if(capability.rows[0]?.available===true)
+   trackedJournal=await loadTrackedJournalReadbackTx(tx,shopId,invoiceId);
+ }
  const refunds=await tx.query<ReturnProof>(`SELECT
   r.id,r.invoice_line_id AS "invoiceLineId",r.product_id AS "productId",
   to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "returnAt",
@@ -516,7 +528,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  return assessReturnCogsSource({invoiceId,invoiceFound:true,
   invoiceTrackedOrder:head.rows[0].invoiceTrackedOrder,
   journalEvidence:journal.rows[0],documentCount:head.rows[0].documentCount,
-  trackedOriginal,
+  trackedOriginal,trackedJournal,
   partialPhysicalCoverage:head.rows[0].partialPhysicalCoverage,
   coverage:{
    fullDocuments:head.rows[0].fullDocuments,
