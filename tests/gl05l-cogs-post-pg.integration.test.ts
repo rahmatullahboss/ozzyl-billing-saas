@@ -44,6 +44,19 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
   await db.query(sql);
  }
  await db.query(await readFile(new URL('../sql/276_gl_cogs_reversal_journal_readback_readonly.sql',import.meta.url),'utf8'));
+ // GL05AD candidate SQL: disposable PG18 only; no migration manifest changes.
+ await db.query(await readFile(new URL(
+  '../ops/finance-candidates/gl05ad-tracked-original-source-guard.candidate.sql',
+  import.meta.url),'utf8'));
+ await db.query(await readFile(new URL(
+  '../ops/finance-candidates/gl05ad-tracked-original-writers.candidate.sql',
+  import.meta.url),'utf8'));
+ const permits=await db.query(`SELECT
+  has_function_privilege('ozzyl_app','public.g17_tracked_original_source_snapshot(uuid,uuid)','EXECUTE') guard,
+  has_function_privilege('ozzyl_app','public.g17_post_tracked_invoice_engine(uuid,uuid)','EXECUTE') invoice,
+  has_function_privilege('ozzyl_app','public.g17_post_tracked_cogs_engine(uuid,uuid)','EXECUTE') cogs,
+  has_function_privilege('ozzyl_app','public.g17_post_tracked_original_pair_engine(uuid,uuid)','EXECUTE') pair`);
+ assert.deepEqual(permits.rows[0],{guard:false,invoice:false,cogs:false,pair:false});
  const shop=randomUUID(),other=randomUUID(),actor=randomUUID(),
   inv=randomUUID(),product=randomUUID(),line=randomUUID(),
   movement=randomUUID(),event=randomUUID(),opening=randomUUID(),
@@ -272,11 +285,96 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await db.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,amount_minor,received_at,method,received_on) VALUES($1,$2,$3,200,'2020-05-04T05:00:00Z','CASH','2020-05-04')",[randomUUID(),shop,trackInvoice]);
  await db.query("INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity,reserved_pieces,source_location_id) VALUES($1,$2,$3,800,$4,2,'PCS',true,2,0,$5)",[trackLine,shop,trackInvoice,product,trackLocation]);
  await db.query("INSERT INTO inventory_locations(id,shop_id,branch_id,active,kind) VALUES($1,$2,$3,true,'SALEABLE')",[trackLocation,shop,trackBranch]);
- await db.query("INSERT INTO invoice_handovers(id,shop_id,invoice_id,actor_user_id,handover_branch_id) VALUES($1,$2,$3,$4,$5)",[trackHandover,shop,trackInvoice,actor,trackBranch]);
+ await db.query("INSERT INTO invoice_handovers(id,shop_id,invoice_id,actor_user_id,handover_branch_id,handed_over_on,recorded_at) VALUES($1,$2,$3,$4,$5,'2020-05-04','2020-05-04T05:00:04Z')",[trackHandover,shop,trackInvoice,actor,trackBranch]);
  await db.query("INSERT INTO invoice_handover_lines(id,shop_id,invoice_id,handover_id,invoice_line_id,quantity) VALUES($1,$2,$3,$4,$5,2)",[trackHandoverLine,shop,trackInvoice,trackHandover,trackLine]);
  await db.query("INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,handover_line_id,location_id,actor_user_id,kind,before_pieces,after_pieces,delta_pieces,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'SALE',8,6,-2,'2020-05-04T05:00:05Z')",[trackSale,shop,product,trackLine,trackHandoverLine,trackLocation,actor]);
- await db.query("INSERT INTO location_stock_events(shop_id,product_id,source_kind,source_id,location_id,actor_user_id,delta_physical_base,delta_reserved_base) VALUES($1,$2,'HANDOVER',$3,$4,$5,-2,-2)",[shop,product,trackHandoverLine,trackLocation,actor]);
+ await db.query("INSERT INTO location_stock_events(shop_id,product_id,source_kind,source_id,location_id,actor_user_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base) VALUES($1,$2,'HANDOVER',$3,$4,$5,8,-2,6,2,-2,0)",[shop,product,trackHandoverLine,trackLocation,actor]);
  await db.query("INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence) SELECT $1,$2,$3,$4,'SALE',$5,'2020-05-04T05:00:05Z',2,8,6,-2,220,140,0,0,80,NULL,source_evidence FROM cogs_stock_events WHERE id=$6",[trackEvent,shop,product,trackSale,trackLine,event]);
+
+ // GL05AD: physical source guard and restricted actual immutable journals.
+ const physical=await db.query('SELECT * FROM g17_tracked_original_source_snapshot($1,$2)',[shop,trackInvoice]);
+ assert.equal(physical.rows[0].cost_minor,'80');
+ assert.equal(physical.rows[0].effective_day?.toISOString().slice(0,10),'2020-05-04');
+ assert.equal(physical.rows[0].source_snapshot.length,1);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_cogs_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
+ await db.query("UPDATE gl_accounting_periods SET status='CLOSED' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
+ assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n,0);
+ await db.query("UPDATE gl_accounting_periods SET status='OPEN' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
+ // First half must be rolled back if COGS account is unavailable. The
+ // Owner cannot end up with a revenue journal but missing Inventory/COGS.
+ await db.query('UPDATE gl_chart_accounts SET active=false WHERE shop_id=$1 AND id=$2',[shop,ids[3]]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
+ assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n,0);
+ await db.query('UPDATE gl_chart_accounts SET active=true WHERE shop_id=$1 AND id=$2',[shop,ids[3]]);
+ // Two authenticated Owner sessions must serialize one exact source.
+ const parallel=new pg.Client({connectionString:owner.toString()});await parallel.connect();
+ let paired:pg.QueryResult[];
+ try{
+  await parallel.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+  await parallel.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
+  paired=await Promise.all([
+   db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),
+   parallel.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice])
+  ]);
+ }finally{await parallel.end();}
+ assert.deepEqual(paired.map(p=>p.rows[0].exact_replay).sort(),[false,true]);
+ const trackedPair=paired.find(p=>p.rows[0].exact_replay===false)!;
+ assert.notEqual(trackedPair.rows[0].invoice_journal_id,trackedPair.rows[0].cogs_journal_id);
+ assert.match(trackedPair.rows[0].invoice_receipt_digest,/^[a-f0-9]{64}$/);
+ assert.match(trackedPair.rows[0].cogs_receipt_digest,/^[a-f0-9]{64}$/);
+ assert.equal((await db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice])).rows[0].exact_replay,true);
+ const trackedIssue=await db.query('SELECT * FROM g17_post_tracked_invoice_engine($1,$2)',[shop,trackInvoice]);
+ assert.equal(trackedIssue.rows[0].exact_replay,true);
+ const issuePost=await db.query("SELECT * FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='TRACKED_INVOICE_ISSUED' AND source_id=$2",[shop,trackInvoice]);
+ assert.equal(issuePost.rows[0].debit_minor,'800');
+ assert.equal(issuePost.rows[0].credit_minor,'800');
+ assert.equal(issuePost.rows[0].effective_day.toISOString().slice(0,10),'2020-05-04');
+ assert.match(issuePost.rows[0].receipt_digest,/^[a-f0-9]{64}$/);
+ assert.equal((await db.query('SELECT * FROM g17_post_tracked_invoice_engine($1,$2)',[shop,trackInvoice])).rows[0].exact_replay,true);
+ const trackedCost=await db.query('SELECT * FROM g17_post_tracked_cogs_engine($1,$2)',[shop,trackInvoice]);
+ assert.equal(trackedCost.rows[0].exact_replay,true);
+ const costPost=await db.query("SELECT * FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='TRACKED_SALE_COGS_VERIFIED' AND source_id=$2",[shop,trackInvoice]);
+ assert.equal(costPost.rows[0].debit_minor,'80');
+ assert.equal(costPost.rows[0].credit_minor,'80');
+ assert.equal((await db.query('SELECT * FROM g17_post_tracked_cogs_engine($1,$2)',[shop,trackInvoice])).rows[0].exact_replay,true);
+ const auditCount=(await db.query("SELECT count(*)::int n FROM gl_journal_source_audit WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n;
+ assert.equal(auditCount,2);
+ const trackedCount=(await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n;
+ assert.equal(trackedCount,2);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_invoice_engine($1,$2)',[other,trackInvoice]),{code:'42501'});
+ // A valid-looking mutation of historical event metadata must conflict with
+ // immutable booked source digest, not silently reuse an old receipt.
+ await db.query("UPDATE cogs_stock_events SET valuation_version=4 WHERE id=$1",[trackEvent]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
+ await db.query("UPDATE cogs_stock_events SET valuation_version=2 WHERE id=$1",[trackEvent]);
+ assert.equal((await db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice])).rows[0].exact_replay,true);
+ // Forged handover location/quantity cannot turn into a second COGS receipt.
+ await db.query('UPDATE invoice_handover_lines SET quantity=1 WHERE id=$1',[trackHandoverLine]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
+ await db.query('UPDATE invoice_handover_lines SET quantity=2 WHERE id=$1',[trackHandoverLine]);
+ await db.query('UPDATE invoice_handovers SET handover_branch_id=$2 WHERE id=$1',[trackHandover,randomUUID()]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
+ await db.query('UPDATE invoice_handovers SET handover_branch_id=$2 WHERE id=$1',[trackHandover,trackBranch]);
+ assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n,2);
+ // Already posted original receipts cannot silently change their source identity.
+ await db.query('UPDATE invoices SET total_minor=801 WHERE id=$1',[trackInvoice]);
+ await db.query('UPDATE invoice_lines SET total_minor=801 WHERE id=$1',[trackLine]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
+ await db.query('UPDATE invoices SET total_minor=800 WHERE id=$1',[trackInvoice]);
+ await db.query('UPDATE invoice_lines SET total_minor=800 WHERE id=$1',[trackLine]);
+ await db.query('UPDATE invoice_payments SET amount_minor=201 WHERE shop_id=$1 AND invoice_id=$2',[shop,trackInvoice]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
+ await db.query('UPDATE invoice_payments SET amount_minor=200 WHERE shop_id=$1 AND invoice_id=$2',[shop,trackInvoice]);
+ await db.query('UPDATE stock_movements SET delta_pieces=-3 WHERE id=$1',[trackSale]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
+ await db.query('UPDATE stock_movements SET delta_pieces=-2 WHERE id=$1',[trackSale]);
+ const phantomRefund=randomUUID();
+ await db.query("INSERT INTO refund_records(id,shop_id,invoice_id,amount_minor,recorded_at) VALUES($1,$2,$3,100,now())",[phantomRefund,shop,trackInvoice]);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
+ await db.query('DELETE FROM refund_records WHERE id=$1',[phantomRefund]);
+ await assert.rejects(db.query("UPDATE gl_journal_entries SET debit_minor=90 WHERE shop_id=$1 AND source_kind='TRACKED_SALE_COGS_VERIFIED' AND source_id=$2",[shop,trackInvoice]),{code:'23514'});
+ assert.equal((await db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice])).rows[0].exact_replay,true);
  const trackedRead=()=>loadReturnCogsSourceTx(db as unknown as PoolClient,shop,trackInvoice);
  const exactTracked=await trackedRead();
  assert.equal(exactTracked.trackedOriginal?.status,'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED',
@@ -307,14 +405,15 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  assert.equal(trackedApp.trackedOriginal?.status,'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED');
  assert.equal(trackedApp.trackedOriginal?.historicalCostMinor,'80');
  assert.equal(trackedApp.trackedOriginal?.canPostJournal,false);
+ await assert.rejects(runtime.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'42501'});
  const appInventory=await runtime.query(
    "SELECT * FROM g17_inventory_asset_posted_position($1,$2::date)",
    [shop,'2026-12-04']);
   assert.equal(appInventory.rows[0].account_id,ids[2]);
-  assert.equal(appInventory.rows[0].journal_count,'2');
-  assert.equal(appInventory.rows[0].audited_journal_count,'2');
-  assert.equal(appInventory.rows[0].credit_minor,'120');
-  assert.equal(appInventory.rows[0].booked_asset_minor,'-120');
+  assert.equal(appInventory.rows[0].journal_count,'3');
+  assert.equal(appInventory.rows[0].audited_journal_count,'3');
+  assert.equal(appInventory.rows[0].credit_minor,'200');
+  assert.equal(appInventory.rows[0].booked_asset_minor,'-200');
   assert.equal(appInventory.rows[0].other_cogs_asset_accounts,'0');
   await assert.rejects(runtime.query('SELECT * FROM gl_journal_entries'),{code:'42501'});
   await assert.rejects(
@@ -393,4 +492,31 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
   await assert.rejects(review(db!),{code:'42501'});
   await db!.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await assert.rejects(post(),{code:'23514'});
+
+ // GL05AD: two invoice lines belonging to one recorded handover.
+ // One missing physical movement must roll back BOTH original journals.
+ const twoInvoice=randomUUID(),twoHandover=randomUUID(),twoLines=[randomUUID(),randomUUID()],
+  twoHandoverLines=[randomUUID(),randomUUID()],twoMoves=[randomUUID(),randomUUID()];
+ await db.query("INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor) VALUES($1,$2,'2020-05-04T05:00:00Z',800,0,'POSTED',NULL,true,0)",[twoInvoice,shop]);
+ await db.query("INSERT INTO invoice_handovers(id,shop_id,invoice_id,actor_user_id,handover_branch_id,handed_over_on,recorded_at) VALUES($1,$2,$3,$4,$5,'2020-05-04','2020-05-04T05:00:09Z')",[twoHandover,shop,twoInvoice,actor,trackBranch]);
+ for(let i=0;i<twoLines.length;i++){
+  await db.query("INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity,reserved_pieces,source_location_id) VALUES($1,$2,$3,400,$4,1,'PCS',true,1,0,$5)",[twoLines[i],shop,twoInvoice,product,trackLocation]);
+  await db.query("INSERT INTO invoice_handover_lines(id,shop_id,invoice_id,handover_id,invoice_line_id,quantity) VALUES($1,$2,$3,$4,$5,1)",[twoHandoverLines[i],shop,twoInvoice,twoHandover,twoLines[i]]);
+ }
+ const twoEvent=async(i:number)=>{
+  const before=6-i,after=5-i,assetBefore=100-40*i,assetAfter=assetBefore-40;
+  await db!.query("INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,handover_line_id,location_id,actor_user_id,kind,before_pieces,after_pieces,delta_pieces,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'SALE',$8,$9,-1,$10)",[twoMoves[i],shop,product,twoLines[i],twoHandoverLines[i],trackLocation,actor,before,after,'2020-05-04T05:00:'+String(10+i).padStart(2,'0')+'Z']);
+  await db!.query("INSERT INTO location_stock_events(shop_id,product_id,source_kind,source_id,location_id,actor_user_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base) VALUES($1,$2,'HANDOVER',$3,$4,$5,$6,-1,$7,1,-1,0)",[shop,product,twoHandoverLines[i],trackLocation,actor,before,after]);
+  await db!.query("INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence) SELECT $1,$2,$3,$4,'SALE',$5,$6,2,$7,$8,-1,$9,$10,0,0,40,NULL,source_evidence FROM cogs_stock_events WHERE id=$11",
+    [randomUUID(),shop,product,twoMoves[i],twoLines[i],'2020-05-04T05:00:'+String(10+i).padStart(2,'0')+'Z',before,after,assetBefore,assetAfter,trackEvent]);
+ };
+ await twoEvent(0);
+ await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,twoInvoice]),{code:'23514'});
+ assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,twoInvoice])).rows[0].n,0);
+ await twoEvent(1);
+ const pairTwo=await db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,twoInvoice]);
+ assert.equal(pairTwo.rows[0].exact_replay,false);
+ assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_source_audit WHERE shop_id=$1 AND source_id=$2",[shop,twoInvoice])).rows[0].n,2);
+ assert.equal((await db.query("SELECT debit_minor::text amount FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='TRACKED_SALE_COGS_VERIFIED' AND source_id=$2",[shop,twoInvoice])).rows[0].amount,'80');
+ assert.equal((await db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,twoInvoice])).rows[0].exact_replay,true);
 });
