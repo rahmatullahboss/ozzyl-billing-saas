@@ -79,3 +79,31 @@ GRANT SELECT ON
  public.pharmacy_product_controls,public.pharmacy_batch_events,
  public.electronics_serial_units,public.electronics_serial_events
  TO ozzyl_app;
+
+-- GL05AC: isolated PostgreSQL18 source-only tracked handover interfaces.
+-- Production already has these G16 tables/columns. Minimal GL tests do not.
+ALTER TABLE public.invoice_lines
+ ADD COLUMN IF NOT EXISTS source_location_id uuid,
+ ADD COLUMN IF NOT EXISTS reserved_pieces bigint NOT NULL DEFAULT 0,
+ ADD COLUMN IF NOT EXISTS selling_unit_id uuid,
+ ADD COLUMN IF NOT EXISTS selling_factor numeric,
+ ADD COLUMN IF NOT EXISTS base_stock_units numeric,
+ ADD COLUMN IF NOT EXISTS bundle_base_factor numeric,
+ ADD COLUMN IF NOT EXISTS scale_base_units numeric;
+ALTER TABLE public.stock_movements
+ ADD COLUMN IF NOT EXISTS handover_line_id uuid;
+CREATE TABLE IF NOT EXISTS public.inventory_locations(
+ id uuid PRIMARY KEY,shop_id uuid NOT NULL,branch_id uuid,
+ active boolean NOT NULL DEFAULT true,kind text NOT NULL DEFAULT 'SALEABLE'
+);
+CREATE TABLE IF NOT EXISTS public.invoice_handovers(
+ id uuid PRIMARY KEY,shop_id uuid NOT NULL,invoice_id uuid NOT NULL,
+ actor_user_id uuid NOT NULL,handover_branch_id uuid
+);
+CREATE TABLE IF NOT EXISTS public.invoice_handover_lines(
+ id uuid PRIMARY KEY,shop_id uuid NOT NULL,invoice_id uuid NOT NULL,
+ handover_id uuid NOT NULL,invoice_line_id uuid NOT NULL,
+ quantity numeric NOT NULL
+);
+GRANT SELECT ON public.invoice_handovers,public.invoice_handover_lines,
+ public.inventory_locations TO ozzyl_app;
