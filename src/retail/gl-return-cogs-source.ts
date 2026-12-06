@@ -21,7 +21,7 @@ const parse=(x:unknown,negative=false):bigint|null=>{
 };
 export type SaleProof={
  id:string;invoiceLineId:string;productId:string;deltaPieces:string;beforePieces:string;
- afterPieces:string;costMinor:string|null;assetBefore:string|null;assetAfter:string|null;
+ afterPieces:string;saleAt:string;costMinor:string|null;assetBefore:string|null;assetAfter:string|null;
  unknownBefore:string|null;unknownAfter:string|null;sourceProven:boolean;
  evidenceId:string|null;sourceEvidence:unknown;
 };
@@ -32,7 +32,7 @@ export type ReturnCustodyEvidence={
 };
 export type ReturnProof={
  id:string;invoiceLineId:string;productId:string;kind:string;deltaPieces:string;
- beforePieces:string;afterPieces:string;originSaleId:string|null;
+ beforePieces:string;afterPieces:string;returnAt:string;originSaleId:string|null;
  documentId:string|null;documentKind:string|null;documentProven:boolean;
  costMinor:string|null;assetBefore:string|null;assetAfter:string|null;
  unknownBefore:string|null;unknownAfter:string|null;sourceProven:boolean;
@@ -83,6 +83,18 @@ export type ReturnSource={
 };
 const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
  (2n*cost*quantity+sold)/(2n*sold);
+// Stable PostgreSQL UTC to_char with microseconds, independent of session timezone.
+const utcTime=/^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])T([01][0-9]|2[0-3]):[0-5][0-9]:[0-5][0-9]\.[0-9]{6}Z$/;
+const validTime=(s:unknown):s is string=>
+ typeof s==='string'&&utcTime.test(s)&&
+ !Number.isNaN(Date.parse(s))&&new Date(s).toISOString().slice(0,19)===s.slice(0,19);
+export type ReturnCostAllocation={
+ returnMovementId:string;originalSaleMovementId:string;
+ invoiceLineId:string;documentKind:string;
+ returnedPieces:string;costMinor:string;
+ cumulativeReturnedPieces:string;cumulativeRestoredCostMinor:string;
+ remainingPieces:string;remainingUnrestoredCostMinor:string;
+};
 export function assessReturnCogsSource(source:ReturnSource){
  const blockers=new Set<string>();
  const journalReadbackStatus=classifyReturnJournalReadback(
@@ -193,7 +205,7 @@ export function assessReturnCogsSource(source:ReturnSource){
  if(source.returns.length===0)blockers.add('NO_PHYSICAL_RETURN_SOURCE');
  if(source.saleEvents.length===0)blockers.add('ORIGINAL_SALE_SOURCE_MISSING');
  if(documents===0n&&source.returns.length)blockers.add('RETURN_DOCUMENT_COVERAGE_UNVERIFIED');
- const sales=new Map<string,{qty:bigint;cost:bigint;lineId:string;productId:string}>();
+ const sales=new Map<string,{qty:bigint;cost:bigint;lineId:string;productId:string;saleAt:string}>();
  let originalTotal=0n;
  for(const s of source.saleEvents){
   const delta=parse(s.deltaPieces,true),before=parse(s.beforePieces),
@@ -206,9 +218,9 @@ export function assessReturnCogsSource(source:ReturnSource){
    before+delta!==after||cost===null||cost===0n||
    assetBefore===null||assetAfter===null||assetBefore-assetAfter!==cost||
    unknownBefore!==0n||unknownAfter!==0n||
-   !Array.isArray(s.sourceEvidence)||s.sourceEvidence.length<1)
+   !Array.isArray(s.sourceEvidence)||s.sourceEvidence.length<1||!validTime(s.saleAt))
    {blockers.add('ORIGINAL_SALE_COST_UNVERIFIED');continue;}
-  sales.set(s.id,{qty:-delta,cost,lineId:s.invoiceLineId,productId:s.productId});
+  sales.set(s.id,{qty:-delta,cost,lineId:s.invoiceLineId,productId:s.productId,saleAt:s.saleAt});
   originalTotal+=cost;
   if(originalTotal>MAX)blockers.add('ORIGINAL_COST_OVERFLOW');
  }
@@ -221,6 +233,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   bookedCost!==originalTotal||sales.size!==source.saleEvents.length)
   blockers.add('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED');
  const aggregate=new Map<string,{returned:bigint;cost:bigint;original:bigint;sold:bigint}>();
+ const costAllocations:ReturnCostAllocation[]=[];
  const documentIds=new Set<string>();let proposed=0n;
  const returnMovementIds=new Set<string>(),returnEvidenceIds=new Set<string>();
  const custodyTotals={
@@ -228,7 +241,12 @@ export function assessReturnCogsSource(source:ReturnSource){
   batchRequired:0,batchProven:0,
   serialRequired:0,serialProven:0
  };
- for(const r of source.returns){
+ // Chronological cumulative rounding reserves the last residual penny for
+ // the last physical unit, regardless of request or UUID ordering.
+ const chronological=[...source.returns].sort((a,b)=>
+  String(a.returnAt??'').localeCompare(String(b.returnAt??''))||
+  String(a.id??'').localeCompare(String(b.id??'')));
+ for(const r of chronological){
   // A duplicated JOIN/source row is not a second physical restock. Fail closed
   // even when it is associated with a distinct document identifier.
   if(returnMovementIds.has(r.id)||(r.evidenceId!==null&&returnEvidenceIds.has(r.evidenceId))){
@@ -268,17 +286,34 @@ export function assessReturnCogsSource(source:ReturnSource){
    documentIds.add(r.documentKind+':'+r.documentId);
   if(!r.evidenceId||!r.sourceProven||qty===null||qty<=0n||
     before===null||after===null||before+qty!==after||
+    !validTime(r.returnAt)||r.returnAt<origin.saleAt||
     cost===null||ab===null||aa===null||aa-ab!==cost||
     ub!==0n||ua!==0n||!Array.isArray(r.sourceEvidence)||
     r.sourceEvidence.length<1)
    {blockers.add('RETURN_PHYSICAL_RESTOCK_COST_UNVERIFIED');continue;}
-  if(qty>origin.qty||cost!==divRound(origin.cost,qty,origin.qty))
-   {blockers.add('RETURN_COST_ALLOCATION_MISMATCH');continue;}
   const previous=aggregate.get(r.originSaleId!)??{
    returned:0n,cost:0n,original:origin.cost,sold:origin.qty};
-  previous.returned+=qty;previous.cost+=cost;
+  const nextQty=previous.returned+qty;
+  if(nextQty>origin.qty){
+   blockers.add('RETURN_CUMULATIVE_COST_OVER_CEILING');continue;
+  }
+  const expectedCumulative=divRound(origin.cost,nextQty,origin.qty);
+  const expectedIncrement=expectedCumulative-previous.cost;
+  if(cost!==expectedIncrement){
+   blockers.add('RETURN_COST_ALLOCATION_MISMATCH');continue;
+  }
+  previous.returned=nextQty;previous.cost+=cost;
   aggregate.set(r.originSaleId!,previous);proposed+=cost;
   if(proposed>MAX)blockers.add('RETURN_COST_OVERFLOW');
+  costAllocations.push({
+   returnMovementId:r.id,originalSaleMovementId:r.originSaleId!,
+   invoiceLineId:r.invoiceLineId,documentKind:r.documentKind??'UNKNOWN',
+   returnedPieces:qty.toString(),costMinor:cost.toString(),
+   cumulativeReturnedPieces:previous.returned.toString(),
+   cumulativeRestoredCostMinor:previous.cost.toString(),
+   remainingPieces:(origin.qty-previous.returned).toString(),
+   remainingUnrestoredCostMinor:(origin.cost-previous.cost).toString()
+  });
  }
  for(const a of aggregate.values())if(a.returned>a.sold||
    a.cost!==divRound(a.original,a.returned,a.sold)||
@@ -320,6 +355,8 @@ export function assessReturnCogsSource(source:ReturnSource){
   cashPayoutSource:source.cashPayoutSource,cashPayoutSourceMatched,cashPayoutStatus,
   cashShiftCloseSource:source.cashShiftCloseSource,
   cashShiftCloseSourceMatched,cashShiftCloseStatus,
+  costAllocationMode:'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY' as const,
+  costAllocations:ready?costAllocations:[],
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
@@ -385,6 +422,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   FROM public.g17_cogs_journal_reconciliation($1::uuid,$2::uuid)`,[shopId,invoiceId]);
  const sales=await tx.query<SaleProof>(`SELECT
   s.id,s.invoice_line_id AS "invoiceLineId",s.product_id AS "productId",
+  to_char(s.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "saleAt",
   s.delta_pieces::text AS "deltaPieces",s.before_pieces::text AS "beforePieces",
   s.after_pieces::text AS "afterPieces",se.cost_minor::text AS "costMinor",
   se.asset_before::text AS "assetBefore",se.asset_after::text AS "assetAfter",
@@ -403,6 +441,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   ORDER BY s.id LIMIT 501`,[shopId,invoiceId]);
  const refunds=await tx.query<ReturnProof>(`SELECT
   r.id,r.invoice_line_id AS "invoiceLineId",r.product_id AS "productId",
+  to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "returnAt",
   r.kind,r.delta_pieces::text AS "deltaPieces",
   r.before_pieces::text AS "beforePieces",r.after_pieces::text AS "afterPieces",
   original.id AS "originSaleId",re.id AS "evidenceId",
@@ -434,7 +473,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  LEFT JOIN cogs_stock_events re ON re.shop_id=r.shop_id
   AND re.stock_movement_id=r.id AND re.kind=r.kind
  WHERE r.shop_id=$1 AND l.invoice_id=$2 AND r.kind IN('REFUND','RETURN')
- ORDER BY r.id LIMIT 501`,[shopId,invoiceId]);
+ ORDER BY r.created_at,r.id LIMIT 501`,[shopId,invoiceId]);
  return assessReturnCogsSource({invoiceId,invoiceFound:true,
   invoiceTrackedOrder:head.rows[0].invoiceTrackedOrder,
   journalEvidence:journal.rows[0],documentCount:head.rows[0].documentCount,
