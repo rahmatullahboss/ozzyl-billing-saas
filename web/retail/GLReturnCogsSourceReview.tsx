@@ -59,7 +59,7 @@ function valid(r:Report,id:string){
   typeof r.cashShiftCloseSourceMatched==='boolean'&&
   ['NO_INTERNAL_PAYOUTS','OPEN_SHIFTS_PENDING','CLOSED_SHIFTS_MATCHED','SOURCE_CONFLICT'].includes(r.cashShiftCloseStatus)&&
   (!r.cashShiftCloseSource||(Object.values(r.cashShiftCloseSource).length===4&&
-   Object.values(r.cashShiftCloseSource).every(v=>typeof v==='string'&&/^(0|[1-9]\\d*)$/.test(v))))&&
+   Object.values(r.cashShiftCloseSource).every(v=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v))))&&
   ['NO_CASH_REFUNDS','RECORDED_CASH_NOT_FULLY_DISBURSED','INTERNAL_DRAWER_PAYOUT_MATCHED','SOURCE_CONFLICT'].includes(r.cashPayoutStatus)&&
   (!r.cashPayoutSource||Object.values(r.cashPayoutSource).length===6&&
     Object.values(r.cashPayoutSource).every(v=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
