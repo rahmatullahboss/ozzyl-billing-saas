@@ -4,12 +4,13 @@ type Report={
  mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
  status:'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED';
  invoiceId:string;originalSaleEvents:number;returnEvents:number;returnDocuments:string;
+ physicalReturnDocuments:string|null;
  sourceCostMinor:string|null;originalBookedCogsMinor:string|null;
  blockers:string[];originalSaleCostProven:boolean;
  documentCoverage?:{
   fullDocuments:string;partialDocuments:string;refundRecords:string;
   nonRestockReceivedLines:string;undeliveredPartialLines:string;
-  fullWithoutRestockLines:string;
+  fullWithoutRestockLines:string;legacyPhysicalRefundDocuments:string;
  }|null;
  custodyEvidence?:{
   locationRequired:number;locationProven:number;
@@ -33,6 +34,7 @@ function valid(r:Report,id:string){
   Number.isInteger(r.originalSaleEvents)&&r.originalSaleEvents>=0&&r.originalSaleEvents<=500&&
   Number.isInteger(r.returnEvents)&&r.returnEvents>=0&&r.returnEvents<=500&&
   /^(0|[1-9]\d*)$/.test(r.returnDocuments)&&
+  (r.physicalReturnDocuments===null||/^(0|[1-9]\d*)$/.test(r.physicalReturnDocuments))&&
   r.refundMoneyReconciled===false&&r.journalReceiptDigestReplayed===false&&
   r.inventoryAssetBalanceReconciled===false&&
   r.postedReversalJournal===false&&r.canPostJournal===false&&
@@ -85,10 +87,12 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      'মূল Return Cost Source মেলেছে; এটি এখনো unposted candidate'}</p>
     <p>Original Sale Events: {report.originalSaleEvents} ·
      Return/Restock Events: {report.returnEvents} ·
-     Return Documents: {report.returnDocuments}</p>
+     Physical Return Documents: {report.physicalReturnDocuments??'যাচাই হয়নি'} ·
+     Total Return/Refund Records: {report.returnDocuments}</p>
     {report.documentCoverage&&<p>Full tracked docs: {report.documentCoverage.fullDocuments} ·
      Partial docs: {report.documentCoverage.partialDocuments} ·
      Refund-money records: {report.documentCoverage.refundRecords} ·
+     Standalone legacy refund documents: {report.documentCoverage.legacyPhysicalRefundDocuments} ·
      Non-restocked received lines: {report.documentCoverage.nonRestockReceivedLines} ·
      Undelivered cancellations: {report.documentCoverage.undeliveredPartialLines} ·
      Full return without restock: {report.documentCoverage.fullWithoutRestockLines}</p>}
