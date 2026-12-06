@@ -1,6 +1,6 @@
 # GL-05Z — Actual immutable COGS reversal journal readback (SQL276)
 
-**Date:** 2026-12-06 (Asia/Dhaka). **Status:** VERIFIED_LOCAL / PRODUCTION_ADMISSION_BLOCKED_BY_SQL275. **Source image SHA:** `def208db0c70c0c79ad2fab0f35c3e585bbad01d`. **Base Main:** `37976060e91e6f49a50287ad9f7f66e0e6b03d35`.
+**Date:** 2026-12-06 (Asia/Dhaka). **Status:** LIVE_VERIFIED / RESTRICTED_READ_ONLY_PRODUCTION. **Source image SHA:** `def208db0c70c0c79ad2fab0f35c3e585bbad01d`. **Base Main:** `37976060e91e6f49a50287ad9f7f66e0e6b03d35`.
 
 ## Why this is needed
 
@@ -21,12 +21,14 @@ GL05Q–Y built restricted original/full COGS functions and reviewed source cost
 - `tests/gl05l-cogs-post-pg.integration.test.ts` **1/1 PASS** and `tests/gl-chart-pg.integration.test.ts` **1/1 PASS**, using the same source-owned minimal PG18 QA fixture.
 - `npm run typecheck` **PASS**, `npm run build` Web/Vite/API **PASS**. Exact-source `docker build -f Dockerfile.pilot` **PASS**, image `ozzyl-billing:gl05z-reversal-readback-def208db-20261206` OCI revision pinned to `def208db0c70c0c79ad2fab0f35c3e585bbad01d`.
 
-## Actual Production admission blocker — do not bypass
+## Actual Production release evidence — 2026-12-06
 
-At latest read-only check, Production has **260 immutable receipts**, ending `274_gl_full_immediate_cogs_reversal_restricted.sql`; app `ozzyl-billing:gl05y-full-cogs-reversal-719db31a-20261206` remains healthy. Concurrent OPS01 owns source **SQL275** (`275_inventory_owner_module_preference.sql`) but it is **not yet admitted**.
+The source-owned prerequisite **SQL275** was admitted by OPS01 first (ledger **261/261**) without enabling G07/G08 shops. GL05Z `276_gl_cogs_reversal_journal_readback_readonly.sql` then passed guarded owner-socket admission and independently verified privileges: `GL276_ADMISSION_DRY_RUN_PASS`, `GL276_ADMISSION_PASS`, `GL276_ADMISSION_VERIFY_PASS`; exact checksum `07b4f981e06263c1169156ffd78f2fef8e1e2da85c451ac4dc05ac523a1e2b2d`; ledger **262/262**.
 
-`node --import tsx scripts/gl05z-gl276-owner-socket-admission.mjs --dry-run` safely returns **`GL276_SQL275_PREREQUISITE_NOT_ADMITTED`**, no mutation. Source-pinned image release dry-run returns **`EXPECTED_GL276_MIGRATION_BOUNDARY`**, no deployment. These are **expected fail-closed results**, not PASS of migration admission.
+This is **only a read function**: constrained Owner-session read through `ozzyl_app` is permitted, ordinary app/anonymous/PUBLIC cannot post journal entries or invoke the restricted full reversal writer, and generic table DML/SELECT remains denied. No merchant financial row counts changed on admission; PostgreSQL container unchanged.
 
-After OPS01's own approved canonical SQL275 admission and readback establishes **261/261**, only then may the GL05Z owner-socket checksum-guarded SQL276 migration perform **261→262**. Once SQL276 and privilege readback pass, use the canonical `ops/releases/gl05z-reversal-readback-def208db.image.yml` and guarded image-only script `scripts/gl05z-journal-readback-image-only-release.mjs`. No unrelated feature switch, PG container, bank/cash writer or merchant data should change. The previous GL05Y image remains available for image rollback, while schema is forward-only.
+Instead of deploying the superseded GL05Z-only image, the fully tested combined GL05Z/GL05AA image `ozzyl-billing:gl05aa-cumulative-cost-a9bbc9a-20261206` (source SHA `a9bbc9a02f3c7d514a0566f809fb18321af572ab`) was promoted once by the guarded image-only release. App healthy, storefront parity, anonymous Owner 401, G07/G08 global 404/OFF, 59 prior Compose overlays preserved, PostgreSQL unchanged and rollback GL05Y image retained. Repeat release check returned `alreadyLive=true`, `productionChanged=false`.
 
-**Do not claim SQL276 installed, GL05Z LIVE, merchant reversal UAT or GL-05 financial completion before verified postflight.** OPS01 SQL275 ownership and restricted writer custody must remain separate.
+Postflight read-only source census remains **0 original booked COGS journals, 0 Return/Partial Return, 0 Refund, 0 GL journal/audit**. Consequently this verifies the **readback function's schema and access** in Production but does NOT certify a real merchant reversal/settlement, partial source-backed journal writer or total Inventory Asset balance. Source-only PG18 replay tests were run on disposable databases. GL05 financial completion remains PARTIAL.
+
+For current implementation, the source documentation is [GL05AA cumulative Return cost](POS-GL05AA-CUMULATIVE-PARTIAL-RETURN-COST-20261206-BN.md), the guardian is `scripts/gl05z-gl276-owner-socket-admission.mjs --verify`, and the deployed image-only release evidence belongs to `scripts/gl05aa-cumulative-cost-image-only-release.mjs`. OPS01 settings activation and commerce writer custody remain separate, default OFF.
