@@ -7,9 +7,9 @@ import {
 
 const read=p=>readFileSync(new URL('../'+p,import.meta.url),'utf8');
 const manifest=expectedManifestFiles(read('src/migration-manifest.ts'));
-test('CP88 candidate retains exact historical 054–065 prefix and ordered 066–069 suffix',()=>{
- assert.equal(manifest.length,80);
-  assert.deepEqual(manifest.slice(72),[
+test('CP88 current Main extends (never rewrites) the historical 80-file recovery prefix',()=>{
+ assert.ok(manifest.length>=80,'Forward migrations must not truncate historical 80-file prefix');
+  assert.deepEqual(manifest.slice(72,80),[
     '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
     '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
     '091_scale_plu_weight_checkout.sql',

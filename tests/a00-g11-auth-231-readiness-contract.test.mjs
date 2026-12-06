@@ -9,8 +9,10 @@ test('full 231 G11 authenticated runner requires real Mailpit SMTP greeting and 
  for(const value of [
   'a00-g11-mailpit-ready.mjs',
   'waitForLocalMailpit({smtpPort:mailSmtp,httpPort:mailHttp})',
-  'A00_G11_231_MAILPIT_SMTP_HTTP_READY_PASS',
-  'A00_G11_231_AUTHENTICATED_FASTIFY_PASS',
+  // The same source wrapper serves both numbered 231 and 232; its receipt
+  // names are derived from target, not duplicated as stale literal 231 strings.
+  "'A00_G11_'+target+'_MAILPIT_SMTP_HTTP_READY_PASS'",
+  "'A00_G11_'+target+'_AUTHENTICATED_FASTIFY_PASS'",
   'actualAuthenticatedCases'
  ])assert.ok(wrapper.includes(value),'Missing readiness or 27-case receipt '+value);
  const release=read('scripts/a00-v1-231-frozen-source-acceptance.mjs');
