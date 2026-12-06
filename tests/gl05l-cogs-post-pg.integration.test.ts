@@ -36,13 +36,14 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN delivered_quantity numeric`);
  await db.query('GRANT SELECT ON invoice_lines TO ozzyl_app');
   await db.query(await readFile(new URL('./fixtures/gl05-return-review-schema.sql',import.meta.url),'utf8'));
-  assert.equal(MIGRATION_FILES.at(-1),'274_gl_full_immediate_cogs_reversal_restricted.sql');
+  assert.equal(MIGRATION_FILES.at(-1),'276_gl_cogs_reversal_journal_readback_readonly.sql');
  for(let n=252;n<=273;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
   assert.ok(file,'Missing migration '+n);
   const sql=await readFile(new URL('../sql/'+file,import.meta.url),'utf8');
   await db.query(sql);
  }
+ await db.query(await readFile(new URL('../sql/276_gl_cogs_reversal_journal_readback_readonly.sql',import.meta.url),'utf8'));
  const shop=randomUUID(),other=randomUUID(),actor=randomUUID(),
   inv=randomUUID(),product=randomUUID(),line=randomUUID(),
   movement=randomUUID(),event=randomUUID(),opening=randomUUID(),
