@@ -1,0 +1,4 @@
+# GL05V internal cash payout witness; no financial posting, no SQL migration.
+services:
+  app:
+    image: ozzyl-billing:gl05v-cash-evidence-6f8c495f-20261206
