@@ -1,5 +1,5 @@
 /** OPS01 first bounded G07/G08 pilot. No direct merchant/session/preference DML.
- * --check: safe preflight; --build: paired Vite image only; --deploy: explicit
+ * --check: safe preflight; --build: full paired image; --build-web-only: exact live server layers + offline Vite bundle; --deploy: explicit
  * approved selection + reviewed image + exact Compose delta; --verify: read-only.
  */
 import {spawnSync} from 'node:child_process';
@@ -22,7 +22,7 @@ const writerKey='COMMERCE_CAPABILITY_DATABASE_URL';
 const sourceKey='org.opencontainers.image.revision';
 const g07Label='org.ozzyl.inventory.g07-build',g08Label='org.ozzyl.inventory.g08-build';
 ok(hostname()==='pcare'&&!process.env.GITHUB_ACTIONS&&!process.env.CODESPACES,'PCARE_REQUIRED');
-ok(['--check','--build','--deploy','--verify'].includes(mode),'INVALID_MODE');
+ok(['--check','--build','--build-web-only','--deploy','--verify'].includes(mode),'INVALID_MODE');
 const selected=selectedPilot(process.env);
 if(['--deploy','--verify'].includes(mode))ok(selected,'APPROVED_PILOT_SHOP_REQUIRED');
 if(mode==='--deploy')ok(process.env.OZZYL_OPS01_PILOT_DEPLOY==='YES','EXPLICIT_PILOT_DEPLOY_REQUIRED');
@@ -97,12 +97,30 @@ function imageInfo(){
 }
 if(mode==='--check'){
  console.log(JSON.stringify({status:selected?'APPROVED_PILOT_PREFLIGHT_PASS':'WAITING_FOR_APPROVED_SHOP',liveSourceSha:sha,receipts,appAndPgHealthy:true,writerLoginVerified:true,sourceInputsIdentical:true,shopSelected:!!selected,emptyQaCandidate:qaEligible(selectionFacts),pilotImagePrepared:!!imageInfo(),flagsOff,productionChanged:false}));
-}else if(mode==='--build'){
+}else if(mode==='--build'||mode==='--build-web-only'){
  ok(!liveOn&&flagsOff,'INITIAL_PILOT_BUILD_REQUIRES_OFF');
  ok(git(['status','--porcelain','--untracked-files=all'])==='','BUILD_CHECKOUT_NOT_CLEAN');
  if(!imageInfo()){
-  docker(['build','-f','Dockerfile.pilot','-t',image,'--label',sourceKey+'='+sha,
-   '--label',g07Label+'=true','--label',g08Label+'=true',...buildArgs,'.'],{timeout:110000});
+  const labels=['--label',sourceKey+'='+sha,'--label',g07Label+'=true','--label',g08Label+'=true'];
+  if(mode==='--build-web-only'){
+   // Exact live runtime/source input equality above ensures the backend, SQL
+   // and dependencies do not need rebuilding. Compile only the paired UI.
+   const liveImage=JSON.parse(docker(['image','inspect',a.Config.Image]))[0];
+   ok(liveImage.Id===a.Image&&/^ozzyl-billing:[a-z0-9.-]+$/.test(a.Config.Image),'UNVERIFIED_LIVE_BASE_IMAGE');
+   const buildEnv={PATH:process.env.PATH,HOME:process.env.HOME,NODE_ENV:'production',
+    VITE_ENABLE_G07_CYCLE_COUNT:'true',VITE_ENABLE_G08_PRODUCT_VARIANTS:'true'};
+   ok(existsSync(root+'/node_modules/vite/bin/vite.js'),'OFFLINE_LOCKED_DEPENDENCIES_REQUIRED');
+   run(process.execPath,['node_modules/vite/bin/vite.js','build'],{env:buildEnv,timeout:60000});
+   docker(['build','-f','ops/releases/ops01-g07g08-paired-web-only.Dockerfile','-t',image,
+    '--build-arg','BASE_IMAGE='+a.Config.Image,...labels,'.'],{timeout:60000});
+   const built=imageInfo();
+   ok(built&&isDeepStrictEqual(built.RootFS.Layers.slice(0,liveImage.RootFS.Layers.length),liveImage.RootFS.Layers)
+      &&built.RootFS.Layers.length===liveImage.RootFS.Layers.length+2
+      &&['User','Cmd','Entrypoint','WorkingDir','Env','ExposedPorts'].every(k=>isDeepStrictEqual(built.Config[k],liveImage.Config[k])),
+      'PAIRED_WEB_ONLY_BASE_LAYER_OR_RUNTIME_DRIFT');
+  }else{
+   docker(['build','-f','Dockerfile.pilot','-t',image,...labels,...buildArgs,'.'],{timeout:110000});
+  }
   ok(imageInfo(),'PILOT_IMAGE_NOT_BUILT');
  }
  console.log(JSON.stringify({status:'OPS01_PAIRED_PILOT_IMAGE_READY',sourceSha:sha,image,buildFlagsPaired:true,shopSelected:!!selected,productionChanged:false}));
