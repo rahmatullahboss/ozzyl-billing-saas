@@ -9,6 +9,16 @@ type TrackedOriginal={
  originalInvoiceJournalAvailable:false;
  trackedOriginalCogsWriterAvailable:false;canPostJournal:false;
 };
+type TrackedJournal={
+ mode:'TRACKED_ORIGINAL_STORED_JOURNAL_READBACK_ONLY';
+ status:'PAIRED_POSTED_RECEIPTS_MATCHED'|'NO_TRACKED_JOURNALS'|
+  'LEGACY_ONLY_NO_TRACKED_JOURNALS'|'INCOMPLETE_OR_SOURCE_CONFLICT';
+ invoiceId:string;postedOriginalCogsMinor:string|null;
+ invoiceReceiptDigest:string|null;cogsReceiptDigest:string|null;
+ blockers:string[];
+ historicalPhysicalSourceRecomputed:false;refundOrReturnReconciled:false;
+ inventoryAssetBalanceReconciled:false;canPostJournal:false;
+};
 type Report={
  mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
  status:'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED';
@@ -30,6 +40,7 @@ type Report={
   remainingPieces:string;remainingUnrestoredCostMinor:string;
  }[];
  trackedOriginal:TrackedOriginal|null;
+ trackedJournal:TrackedJournal|null;
  blockers:string[];originalSaleCostProven:boolean;
  documentCoverage?:{
   fullDocuments:string;partialDocuments:string;refundRecords:string;
@@ -143,6 +154,24 @@ function valid(r:Report,id:string){
     typeof r.trackedOriginal.historicalCostMinor==='string'&&
     /^[1-9][0-9]*$/.test(r.trackedOriginal.historicalCostMinor):
     r.trackedOriginal.historicalCostMinor===null)))&&
+  (r.trackedJournal===null||(
+   r.trackedJournal.mode==='TRACKED_ORIGINAL_STORED_JOURNAL_READBACK_ONLY'&&
+   r.trackedJournal.invoiceId===id&&
+   ['PAIRED_POSTED_RECEIPTS_MATCHED','NO_TRACKED_JOURNALS',
+    'LEGACY_ONLY_NO_TRACKED_JOURNALS','INCOMPLETE_OR_SOURCE_CONFLICT'].includes(r.trackedJournal.status)&&
+   r.trackedJournal.historicalPhysicalSourceRecomputed===false&&
+   r.trackedJournal.refundOrReturnReconciled===false&&
+   r.trackedJournal.inventoryAssetBalanceReconciled===false&&
+   r.trackedJournal.canPostJournal===false&&
+   Array.isArray(r.trackedJournal.blockers)&&
+   r.trackedJournal.blockers.every(x=>typeof x==='string'&&x.length<=120)&&
+   (r.trackedJournal.status==='PAIRED_POSTED_RECEIPTS_MATCHED'?
+    r.trackedJournal.blockers.length===0&&
+    typeof r.trackedJournal.postedOriginalCogsMinor==='string'&&
+    /^[1-9][0-9]*$/.test(r.trackedJournal.postedOriginalCogsMinor)&&
+    /^[0-9a-f]{64}$/.test(r.trackedJournal.invoiceReceiptDigest??'')&&
+    /^[0-9a-f]{64}$/.test(r.trackedJournal.cogsReceiptDigest??''):
+    r.trackedJournal.postedOriginalCogsMinor===null)))&&
   typeof r.partialPhysicalCoverageMatched==='boolean'&&
   (r.partialPhysicalCoverage===null||(
    Object.keys(r.partialPhysicalCoverage).length===9&&
@@ -229,6 +258,15 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
       <p>Tracked original blockers: {report.trackedOriginal.blockers.join(', ')}</p>}
      <p className="g17-fiscal-note">Only a handover/location/source-cost preflight;
       it does not attest to revenue recognition, a posted GL journal or bank settlement.</p>
+    </section>}
+    {report.trackedJournal&&<section aria-label="tracked original stored accounting journal readback">
+     <p>Tracked original accounting journals: {report.trackedJournal.status} ·
+      Stored original COGS: {money(report.trackedJournal.postedOriginalCogsMinor)}</p>
+     {!!report.trackedJournal.blockers.length&&
+      <p>Journal readback blockers: {report.trackedJournal.blockers.join(', ')}</p>}
+     <p className="g17-fiscal-note">Immutable journal/audit receipts only; physical source was
+      not recomputed against historical orders. Partial Return reversal, bank settlement,
+      and Inventory Asset reconciliation remain unverified. Journal Posting: OFF.</p>
     </section>}
     {report.documentCoverage&&Number(report.documentCoverage.partialDocuments)>0&&
      <p>Partial document physical coverage: {report.partialPhysicalCoverageMatched?'MATCHED':'INCOMPLETE'} ·
