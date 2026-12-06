@@ -81,7 +81,7 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  await db.query("INSERT INTO gl_accounting_periods(shop_id,period_start,status,revision,last_request_id,changed_by) VALUES($1,'2020-05-01','OPEN',1,$2,$3)",
   [shop,randomUUID(),actor]);
  await db.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor)
-  VALUES($1,$2,'2020-05-04T05:00:00Z',1000,1000,'POSTED',NULL,false,0)`,[inv,shop]);
+  VALUES($1,$2,'2020-05-04T05:00:00Z',1000,0,'POSTED',NULL,false,0)`,[inv,shop]);
  await db.query("INSERT INTO catalog_products(id,shop_id,track_stock) VALUES($1,$2,true)",[product,shop]);
  await db.query(`INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity)
   VALUES($1,$2,$3,1000,$4,2,'PCS',false,2)`,[line,shop,inv,product]);
@@ -145,6 +145,7 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  await db.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,2,$2,$3,$4)",[
   shop,randomUUID(),JSON.stringify({...slots,CASH_RECORDED_CLEARING:{accountId:cashAccount,accountRevision:'1'}}),actor]);
  await db.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,method,amount_minor,received_at,received_on) VALUES($1,$2,$3,'CASH',1000,'2020-05-04T05:00:00.500Z','2020-05-04')",[paymentId,shop,inv]);
+ await db.query("UPDATE invoices SET paid_minor=1000 WHERE shop_id=$1 AND id=$2",[shop,inv]);
  const paymentPosting=await db.query('SELECT * FROM g17_post_recorded_payment_engine($1,$2)',[shop,paymentId]);
  assert.equal(paymentPosting.rows[0].exact_replay,false);
  await db.query("UPDATE invoices SET status='REFUNDED' WHERE shop_id=$1 AND id=$2",[shop,inv]);
