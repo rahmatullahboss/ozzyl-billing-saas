@@ -1,0 +1,4 @@
+# GL05W cash drawer payout shift close snapshot read-only witness, image only.
+services:
+  app:
+    image: ozzyl-billing:gl05w-shift-close-46bbaff1-20261206
