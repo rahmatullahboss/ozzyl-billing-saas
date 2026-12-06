@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {seedDisposableInventoryOwnerPrefs} from './helpers/inventory-owner-prefs.js';
 
 test('G07+G08 PG18 combined: counted variant stock and ordinary checkout share revision', {
   skip:process.env.AGENT05_COMBINED_PG!=='1',timeout:60_000
@@ -27,6 +28,7 @@ test('G07+G08 PG18 combined: counted variant stock and ordinary checkout share r
       [shop,'g07-g08-'+tag,who]);
     await db.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",
       [shop,who]);
+    await seedDisposableInventoryOwnerPrefs(db,shop,who);
     await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",
       [sessionTokenHash(token),who]);
     const send=(method:'GET'|'POST',route:string,body?:unknown,id?:string)=>app.inject({

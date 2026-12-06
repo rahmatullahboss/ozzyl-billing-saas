@@ -4,7 +4,7 @@ import './commerce-capabilities-settings.css';
 
 type Module={id:'G07'|'G08';name:string;enabled:boolean;version:number;
   operatorEligible:boolean;available:boolean};
-type Snapshot={schemaReady:boolean;modules:Module[]};
+type Snapshot={schemaReady:boolean;writerConfigured:boolean;modules:Module[]};
 type Event={module:string;enabled:boolean;version:string;reason:string;recorded_at:string};
 type Pending={id:Module['id'];enabled:boolean;expectedVersion:number;reason:string;key:string};
 const base=(shopId:string)=>'/api/shops/'+encodeURIComponent(shopId)+'/inventory/pilot-modules/settings';
@@ -70,6 +70,10 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
     {loading&&<p role="status">{tr('লোড হচ্ছে…','Loading…')}</p>}
     {error&&<p role="alert">{error}</p>}
     {notice&&<p role="status">{notice}</p>}
+    {snapshot&&!snapshot.writerConfigured&&<p role="status">
+      {tr('নিরাপদ Settings writer সংযুক্ত নয়; সক্রিয় করার অনুরোধ এখন বন্ধ।',
+        'Restricted settings writer is not configured. Activation changes are unavailable.')}
+    </p>}
     {snapshot&&!snapshot.schemaReady&&<p role="status">
       {tr('নিরাপদ Settings migration প্রস্তুত নয়; ফিচার বন্ধ।',
         'Restricted settings migration is not installed; modules remain off.')}
@@ -91,7 +95,7 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
           </div>
           <label className="commerce-cap-switch">
             <input type="checkbox" checked={module.enabled}
-              disabled={!snapshot.schemaReady||busy||!!pending||
+              disabled={!snapshot.schemaReady||!snapshot.writerConfigured||busy||!!pending||
                 (!module.enabled&&!module.operatorEligible)}
               onChange={e=>void save(module,e.target.checked)}/>
             <span>{module.enabled?tr('চালু পছন্দ','Opted in'):tr('বন্ধ','Off')}</span>

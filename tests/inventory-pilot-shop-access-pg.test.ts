@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {seedDisposableInventoryOwnerPrefs} from './helpers/inventory-owner-prefs.js';
 
 /** Shop-scoped, authenticated G07/G08 pilot access on an isolated fresh PG18.
  * Never run this test on a persistent or Production database. */
@@ -46,6 +47,7 @@ test('G07/G08 per-shop pilot readback, cross-tenant/role denial, and allowed sto
     const alice=await addUser('alice'),bob=await addUser('bob'),
       cashier=await addUser('cashier');
     const shopA=await addShop('a',alice.id),shopB=await addShop('b',bob.id);
+    await seedDisposableInventoryOwnerPrefs(db,shopA,alice.id);
     await db.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",
       [shopA,cashier.id]);
     const product=(await db.query(

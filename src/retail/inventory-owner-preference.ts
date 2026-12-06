@@ -6,6 +6,7 @@ import type {FastifyInstance} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription} from '../auth.js';
 import {scopedTx,scopedCommerceCapabilityTx} from '../db.js';
+import {config} from '../config.js';
 import {HttpError} from '../http-error.js';
 import {inventoryPilotShopEnabled,type InventoryPilotModule}
   from '../../shared/inventory-pilot-policy.js';
@@ -89,7 +90,8 @@ export function registerInventoryOwnerSettingsRoutes(app:FastifyInstance):void{
       }>('SELECT module,enabled,version::text FROM inventory_shop_module_preferences WHERE shop_id=$1',
         [shopId])).rows:[];
       const byName=new Map(rows.map(row=>[row.module,row]));
-      return {schemaReady,modules:(['G07','G08'] as const).map(id=>{
+      return {schemaReady,writerConfigured:!!config.commerceCapabilityDatabaseUrl,
+        modules:(['G07','G08'] as const).map(id=>{
         const row=byName.get(id);
         const operatorEligible=inventoryPilotShopEnabled(id,shopId,process.env);
         return {id,name:pilotName[id],enabled:row?.enabled??false,

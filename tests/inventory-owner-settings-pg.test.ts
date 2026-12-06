@@ -90,6 +90,7 @@ test('G07/G08 audited Owner Settings: restricted writer, CAS/replay, RLS and liv
     assert.equal(first.statusCode,200,first.body);
     assert.equal(first.headers['cache-control'],'private, no-store');
     assert.equal(first.json().schemaReady,true);
+    assert.equal(first.json().writerConfigured,true);
     assert.deepEqual(first.json().modules.map((m:{enabled:boolean;version:number})=>[
       m.enabled,m.version]),[[false,0],[false,0]]);
     assert.equal((await send(null,'GET',settings)).statusCode,401);
@@ -143,6 +144,24 @@ test('G07/G08 audited Owner Settings: restricted writer, CAS/replay, RLS and liv
       (SELECT count(*)::int FROM inventory_shop_module_commands WHERE shop_id=$1) cmds`,
       [shopA])).rows[0];
     assert.deepEqual(counts,{pref:2,events:3,cmds:3});
+    // Generic runtime login cannot directly forge a preference or call the
+    // dedicated security-definer activation command, even with app.shop_id.
+    const generic=new pg.Client({connectionString:appUrl.toString()});
+    await generic.connect();
+    try{
+      await generic.query('BEGIN');
+      await generic.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+      await assert.rejects(generic.query(`UPDATE inventory_shop_module_preferences
+        SET enabled=true WHERE shop_id=$1 AND module='G07'`,[shopA]),
+        (e:unknown)=>(e as {code?:string}).code==='42501');
+      await generic.query('ROLLBACK');
+      await generic.query('BEGIN');
+      await generic.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+      await assert.rejects(generic.query(`SELECT inventory_set_shop_module(
+        $1,$2,'G07',true,2,'generic-denied-key-1234','Forged generic app preference')`,
+        [shopA,ownerA.id]),(e:unknown)=>(e as {code?:string}).code==='42501');
+      await generic.query('ROLLBACK');
+    }finally{await generic.end();}
     await assert.rejects(admin.query(`UPDATE inventory_shop_module_events
       SET reason='tampered' WHERE shop_id=$1`,[shopA]),/IMMUTABLE|immutable/i);
   }finally{

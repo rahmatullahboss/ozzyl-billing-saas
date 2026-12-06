@@ -6,7 +6,8 @@ export function evaluateG07G08LiveBoundary(state){
     return hold('CANONICAL_PRODUCTION_HEALTH_OR_IDENTITY_UNVERIFIED');
   if(state.health!==200||state.control!==401)
     return hold('HTTP_AUTH_CONTROL_UNVERIFIED');
-  if(state.migrationCount!==259||!state.g07Installed||!state.g08Installed||
+  if(!Number.isInteger(state.migrationCount)||state.migrationCount<259||
+     !state.g07Installed||!state.g08Installed||
      !state.g07ForceRls||!state.g08ForceRls)
     return hold('SCHEMA_LINEAGE_OR_FORCE_RLS_UNVERIFIED');
   const flags=[state.g07Flag,state.g08Flag];

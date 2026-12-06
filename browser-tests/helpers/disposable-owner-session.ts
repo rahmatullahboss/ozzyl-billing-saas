@@ -8,6 +8,7 @@
 import {randomUUID} from 'node:crypto';
 import type {Page} from '@playwright/test';
 import pg from 'pg';
+import {seedDisposableInventoryOwnerPrefs} from '../../tests/helpers/inventory-owner-prefs.js';
 import {config} from '../../src/config.js';
 import {cookieName,sessionTokenHash} from '../../src/auth.js';
 
@@ -45,6 +46,8 @@ export async function createDisposableOwnerBrowserSession(page:Page,label:string
       "INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",
       [shopId,userId]
     );
+    if(process.env.AGENT05_DISPOSABLE_PG18==='YES')
+      await seedDisposableInventoryOwnerPrefs(db,shopId,userId);
     await db.query(
       "INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '2 hours')",
       [sessionTokenHash(token),userId]

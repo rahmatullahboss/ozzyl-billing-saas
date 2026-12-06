@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {seedDisposableInventoryOwnerPrefs} from './helpers/inventory-owner-prefs.js';
 
 /** Cross-module G01/G02 + G07/G08 finance/stock lock-order test, disposable PG18 only. */
 test('Agent05 combined G01/G07/G08: variant receiving invalidates pending count, concurrent approval, sale/void and supplier return', {
@@ -32,6 +33,7 @@ test('Agent05 combined G01/G07/G08: variant receiving invalidates pending count,
       await db.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,$3,$4,now()+interval '30 days')",
         [shopId,'receiving-count-'+label+'-'+tag,label,id]);
       await db.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[shopId,id]);
+      await seedDisposableInventoryOwnerPrefs(db,shopId,id);
       return {userId:id,shopId,cookie:cookieName+'='+token};
     }
     const owner=await newOwner('shop-a'),foreign=await newOwner('shop-b');

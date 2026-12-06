@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {seedDisposableInventoryOwnerPrefs} from './helpers/inventory-owner-prefs.js';
 
 test('G07 PG18: owner, two-tenant RLS, exact count, approval, replay, ABA and reject', {
   skip:process.env.AGENT05_COUNT_PG!=='1',timeout:85_000
@@ -34,6 +35,7 @@ test('G07 PG18: owner, two-tenant RLS, exact count, approval, replay, ABA and re
       await ownerDB.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,$3,$4,now()+interval '30 days')",
         [id,'count-'+label+'-'+suffix,label,userId]);
       await ownerDB.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[id,userId]);
+      await seedDisposableInventoryOwnerPrefs(ownerDB,id,userId);
       return id;
     }
     async function product(shopId:string,name:string,quantity=10,reserved=2){

@@ -36,6 +36,9 @@ test('G07/G08 read-only: even activated API auth does not prove Vite-baked UI or
 });
 test('G07/G08 read-only: schema, forced RLS, and HTTP auth-control are mandatory',()=>{
   assert.equal(check({migrationCount:258}).reason,'SCHEMA_LINEAGE_OR_FORCE_RLS_UNVERIFIED');
+  assert.equal(check({migrationCount:260}).status,'G07_G08_PRODUCTION_DISABLED_CONFIRMED');
+  assert.equal(check({migrationCount:261}).status,'G07_G08_PRODUCTION_DISABLED_CONFIRMED');
+  assert.equal(check({migrationCount:259.5}).reason,'SCHEMA_LINEAGE_OR_FORCE_RLS_UNVERIFIED');
   assert.equal(check({g07Installed:false}).reason,'SCHEMA_LINEAGE_OR_FORCE_RLS_UNVERIFIED');
   assert.equal(check({g08ForceRls:false}).reason,'SCHEMA_LINEAGE_OR_FORCE_RLS_UNVERIFIED');
   assert.equal(check({control:404}).reason,'HTTP_AUTH_CONTROL_UNVERIFIED');

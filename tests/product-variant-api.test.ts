@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
 import pg from 'pg';
+import {seedDisposableInventoryOwnerPrefs} from './helpers/inventory-owner-prefs.js';
 
 test('G08 PG18: variant parent, child SKU/barcode/stock, checkout+void, RLS and concurrent conflicts',{
   skip:process.env.AGENT05_VARIANT_PG!=='1',timeout:90_000
@@ -40,6 +41,7 @@ test('G08 PG18: variant parent, child SKU/barcode/stock, checkout+void, RLS and 
       await ownerDB.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,$3,$4,now()+interval '30 days')",
         [id,'variant-'+name+'-'+tag,name,owner]);
       await ownerDB.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[id,owner]);
+      await seedDisposableInventoryOwnerPrefs(ownerDB,id,owner);
       return id;
     }
     const a=await user('ownerA'),b=await user('ownerB'),cashier=await user('cashier');
