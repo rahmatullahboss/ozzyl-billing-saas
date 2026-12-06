@@ -13,6 +13,16 @@ type Report={
   fullWithoutRestockLines:string;legacyPhysicalRefundDocuments:string;
  }|null;
  recordedRefundSourceMatched:boolean;
+ recordedRefundChannelsMatched:boolean;
+ recordedRefundChannels:{
+  cashCount:string;cashMinor:string;manualBankCount:string;manualBankMinor:string;
+  manualMobileCount:string;manualMobileMinor:string;
+  exchangeCreditCount:string;exchangeCreditMinor:string;
+ }|null;
+ externalSettlementStatus:'NO_REFUNDS'|'INTERNAL_CASH_NOT_INDEPENDENT'|
+  'MANUAL_NONCASH_UNVERIFIED'|'EXCHANGE_CREDIT_NOT_CASH'|
+  'MIXED_CHANNELS_UNVERIFIED'|'SOURCE_CONFLICT';
+ externalSettlementVerified:false;
  cashPayoutSourceMatched:boolean;
  cashShiftCloseSourceMatched:boolean;
  cashShiftCloseStatus:'NO_INTERNAL_PAYOUTS'|'OPEN_SHIFTS_PENDING'|'CLOSED_SHIFTS_MATCHED'|'SOURCE_CONFLICT';
@@ -64,6 +74,12 @@ function valid(r:Report,id:string){
   (!r.cashPayoutSource||Object.values(r.cashPayoutSource).length===6&&
     Object.values(r.cashPayoutSource).every(v=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   typeof r.recordedRefundSourceMatched==='boolean'&&
+  typeof r.recordedRefundChannelsMatched==='boolean'&&
+  r.externalSettlementVerified===false&&
+  ['NO_REFUNDS','INTERNAL_CASH_NOT_INDEPENDENT','MANUAL_NONCASH_UNVERIFIED',
+   'EXCHANGE_CREDIT_NOT_CASH','MIXED_CHANNELS_UNVERIFIED','SOURCE_CONFLICT'].includes(r.externalSettlementStatus)&&
+  (!r.recordedRefundChannels||(Object.values(r.recordedRefundChannels).length===8&&
+    Object.values(r.recordedRefundChannels).every(v=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v))))&&
   (!r.recordedRefundSource||Object.values(r.recordedRefundSource).every(v=>
    typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   r.refundMoneyReconciled===false&&r.journalReceiptDigestReplayed===false&&
@@ -134,6 +150,11 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      Recorded collection: {money(report.recordedRefundSource?.originalCollectedMinor??null)} ·
      Recorded refunds: {money(report.recordedRefundSource?.recordedRefundMinor??null)} ·
      Document refunds: {money(report.recordedRefundSource?.documentRefundMinor??null)}</p>
+    {report.recordedRefundChannels&&<p>Refund channels (recorded): CASH {money(report.recordedRefundChannels.cashMinor)} ·
+     Manual bank {money(report.recordedRefundChannels.manualBankMinor)} ·
+     Manual mobile {money(report.recordedRefundChannels.manualMobileMinor)} ·
+     Exchange credit (noncash) {money(report.recordedRefundChannels.exchangeCreditMinor)} ·
+     Independent settlement: {report.externalSettlementStatus}</p>}
     <p>Recorded refund source parity: {report.recordedRefundSourceMatched?'MATCHED (recorded only)':'UNVERIFIED'} ·
      External settlement / cash payout: NOT VERIFIED</p>
     {report.cashPayoutSource&&<p>Cash refund records: {report.cashPayoutSource.cashRefundRecords} ·
