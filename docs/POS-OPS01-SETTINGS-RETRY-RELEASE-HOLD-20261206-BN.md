@@ -1,0 +1,13 @@
+# OPS01 — Inventory Settings retry/readback reliability (2026-12-06)
+
+**Status: MERGED / LOCAL QA PASS / LIVE RELEASE HOLD, ROLLBACK VERIFIED.**
+PR [#149](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/149), merge `b5239ce1c40b9d0d347f780c0b917c048e8a7f7f`; exact build inputs `e66958273017a44c67956608066db8377b713325`. Only runtime source delta from previous live GL05AC was `web/InventoryOwnerModuleSettings.tsx`. Parallel GL05AD candidate source/docs merged without overwrite; source tree parity checked.
+
+- Pending request now retains exact module, enabled state, reason, version and idempotency key. Reason cannot change while pending. Immediate in-flight guard prevents parallel submit/refresh; failed discard readback clears stale snapshot and retains retry. Initial read failure has reload action.
+- Targeted Chromium **2/2 PASS** at 390px (missing writer; transient write failure; committed write response lost; refresh failed; identical retry, exactly one event). TypeScript PASS. Vite production build PASS. Previous real HTTP PG18 9/9 evidence reused, no backend/SQL changes.
+- Full Docker build npm dependency install timed out after 120s; no success claimed. Offline narrow fallback built exact reviewed GL05AC base with only web bundle replacement. Two added layers, old base layers identical, runtime command/user/entrypoint/working directory identical. Image `ozzyl-billing:ops01-settings-retry-e6695827-20261206`. Existing image rollback retained.
+- Guarded Compose dry-run PASS: 63 existing overlays, only app image delta, 262 canonical checksums, recovery evidence valid, app and PG healthy.
+- Actual rollout **HOLD**: new app remained in health starting, latest probe exit 1, readiness not achieved within polling interval. No module-load/syntax/bind/DB-connection/runtime-exception indicators in captured error summary. Root cause not established. Automatic rollback was attempted; the runner's immediate rollback poll returned false. Independent subsequent inspection confirmed original GL05AC image running healthy, PostgreSQL healthy, /api/ready HTTP 200, writer configured, no owner credential, both G07/G08 flags unset, empty allowlists, 262 receipts, zero preference rows. No activation or merchant/stock mutation.
+- Do not label this fix LIVE until a successful reviewed release. Preserve candidate image and original rollback image; diagnose candidate startup in isolated environment before retry. Actual approved live pilot shop, current-source paired rollout, live UAT and hardware remain open.
+
+[Prior HTTP E2E](POS-OPS01-AUTHENTICATED-INVENTORY-HTTP-QA-20261206-BN.md) · [Master Tracker](POS-MASTER-TRACKER-BN.md).
