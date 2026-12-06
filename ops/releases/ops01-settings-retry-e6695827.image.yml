@@ -1,0 +1,4 @@
+# Source-pinned Settings reliability fix; no inventory flag changes.
+services:
+  app:
+    image: ozzyl-billing:ops01-settings-retry-e6695827-20261206
