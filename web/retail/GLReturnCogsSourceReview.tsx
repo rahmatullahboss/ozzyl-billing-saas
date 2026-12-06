@@ -14,6 +14,12 @@ type Report={
  }|null;
  recordedRefundSourceMatched:boolean;
  cashPayoutSourceMatched:boolean;
+ cashShiftCloseSourceMatched:boolean;
+ cashShiftCloseStatus:'NO_INTERNAL_PAYOUTS'|'OPEN_SHIFTS_PENDING'|'CLOSED_SHIFTS_MATCHED'|'SOURCE_CONFLICT';
+ cashShiftCloseSource:{
+  payoutShiftCount:string;closedMatchedShiftCount:string;
+  openShiftCount:string;invalidShiftCount:string;
+ }|null;
  cashPayoutStatus:'NO_CASH_REFUNDS'|'RECORDED_CASH_NOT_FULLY_DISBURSED'|'INTERNAL_DRAWER_PAYOUT_MATCHED'|'SOURCE_CONFLICT';
  cashPayoutSource:{
   cashRefundRecords:string;cashRefundRecordedMinor:string;
@@ -50,6 +56,10 @@ function valid(r:Report,id:string){
   /^(0|[1-9]\d*)$/.test(r.returnDocuments)&&
   (r.physicalReturnDocuments===null||/^(0|[1-9]\d*)$/.test(r.physicalReturnDocuments))&&
   typeof r.cashPayoutSourceMatched==='boolean'&&
+  typeof r.cashShiftCloseSourceMatched==='boolean'&&
+  ['NO_INTERNAL_PAYOUTS','OPEN_SHIFTS_PENDING','CLOSED_SHIFTS_MATCHED','SOURCE_CONFLICT'].includes(r.cashShiftCloseStatus)&&
+  (!r.cashShiftCloseSource||(Object.values(r.cashShiftCloseSource).length===4&&
+   Object.values(r.cashShiftCloseSource).every(v=>typeof v==='string'&&/^(0|[1-9]\\d*)$/.test(v))))&&
   ['NO_CASH_REFUNDS','RECORDED_CASH_NOT_FULLY_DISBURSED','INTERNAL_DRAWER_PAYOUT_MATCHED','SOURCE_CONFLICT'].includes(r.cashPayoutStatus)&&
   (!r.cashPayoutSource||Object.values(r.cashPayoutSource).length===6&&
     Object.values(r.cashPayoutSource).every(v=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
@@ -132,6 +142,10 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      {money(report.cashPayoutSource.internalPayoutMinor)} ·
      Recorded-only: {report.cashPayoutSource.cashRecordedOnlyRecords} ·
      Payout evidence: {report.cashPayoutStatus}</p>}
+    {report.cashShiftCloseSource&&<p>Drawer shift close evidence: {report.cashShiftCloseStatus} ·
+     Closed matched: {report.cashShiftCloseSource.closedMatchedShiftCount} ·
+     Open pending: {report.cashShiftCloseSource.openShiftCount} ·
+     Invalid snapshot: {report.cashShiftCloseSource.invalidShiftCount}</p>}
     <p className="g17-fiscal-note">Internal drawer witness is not external bank/mobile settlement,
      independent cash-count verification, or bank transfer confirmation.</p>
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
