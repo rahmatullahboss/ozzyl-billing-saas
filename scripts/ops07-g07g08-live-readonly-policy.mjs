@@ -1,0 +1,30 @@
+/** Pure, no-I/O deployment boundary for legacy G07/G08 module activation.
+ * A successful OFF check never authorizes turning a global feature on. */
+export function evaluateG07G08LiveBoundary(state){
+  const hold=reason=>({status:'G07_G08_ACTIVATION_HOLD',reason,activationAuthorized:false});
+  if(!state?.appHealthy||!state.pgHealthy||!state.composeVerified)
+    return hold('CANONICAL_PRODUCTION_HEALTH_OR_IDENTITY_UNVERIFIED');
+  if(state.health!==200||state.control!==401)
+    return hold('HTTP_AUTH_CONTROL_UNVERIFIED');
+  if(state.migrationCount!==259||!state.g07Installed||!state.g08Installed||
+     !state.g07ForceRls||!state.g08ForceRls)
+    return hold('SCHEMA_LINEAGE_OR_FORCE_RLS_UNVERIFIED');
+  const flags=[state.g07Flag,state.g08Flag];
+  if(flags.some(flag=>flag!==undefined&&flag!=='true'&&flag!=='false'))
+    return hold('FEATURE_FLAG_VALUE_UNRECOGNIZED');
+  const active=flags.map(flag=>flag==='true');
+  const routes=[state.g07List,state.g07Snapshot,state.g08List];
+  if(!active.some(Boolean)){
+    if(routes.some(code=>code!==404))
+      return hold('ROUTE_EXPOSED_WHILE_GLOBAL_FLAG_OFF');
+    return {status:'G07_G08_PRODUCTION_DISABLED_CONFIRMED',reason:'BACKEND_ROUTES_NOT_MOUNTED',
+      activationAuthorized:false};
+  }
+  if(active[0]!==active[1])
+    return hold('PARTIAL_GLOBAL_ACTIVATION_NOT_REVIEWED');
+  if(routes.some(code=>code!==401))
+    return hold('ENABLED_ROUTE_AUTH_BOUNDARY_UNVERIFIED');
+  // A Vite flag is baked into the Web/Capacitor asset during image build,
+  // not inherited from the running backend's process environment.
+  return hold('COMPILED_WEB_FLAG_AND_MERCHANT_ACCEPTANCE_UNVERIFIED');
+}
