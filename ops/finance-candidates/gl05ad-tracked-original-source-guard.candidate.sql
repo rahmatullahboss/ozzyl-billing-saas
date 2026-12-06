@@ -53,6 +53,7 @@ BEGIN
    OR v_line.unit_code IS DISTINCT FROM 'PCS' OR
    v_line.quantity IS NULL OR v_line.quantity<=0 OR
    v_line.quantity<>trunc(v_line.quantity) OR v_line.quantity>1000000000 OR
+   v_line.total_minor IS NULL OR v_line.total_minor<=0 OR
    v_line.delivered_quantity IS DISTINCT FROM v_line.quantity OR
    v_line.reserved_pieces IS DISTINCT FROM 0 OR
    v_line.valid_location IS NULL OR v_line.source_branch IS NULL OR
@@ -77,7 +78,9 @@ BEGIN
   IF NOT FOUND OR v_h.quantity IS DISTINCT FROM v_line.quantity OR
     v_h.actor_user_id IS NULL OR v_h.handover_branch_id IS DISTINCT FROM v_line.source_branch
     OR v_h.recorded_at IS NULL OR v_h.recorded_at<v_invoice.created_at
-    OR v_h.recorded_at>clock_timestamp()
+    OR v_h.recorded_at>clock_timestamp() OR
+    v_h.handed_over_on IS DISTINCT FROM
+     (v_h.recorded_at AT TIME ZONE 'Asia/Dhaka')::date
   THEN RAISE EXCEPTION 'G17_TRACKED_ORIGINAL_HANDOVER_AUTH_MISMATCH' USING ERRCODE='23514'; END IF;
   SELECT count(*) INTO v_mcount FROM public.stock_movements m
   WHERE m.shop_id=p_shop AND m.invoice_line_id=v_line.id;
@@ -107,7 +110,8 @@ BEGIN
      v_move.physical_base IS DISTINCT FROM v_move.delta_pieces OR
      v_move.on_hand_before IS DISTINCT FROM v_move.before_pieces OR
      v_move.on_hand_after IS DISTINCT FROM v_move.after_pieces OR
-     v_move.valuation_version<1 OR v_move.cost_minor IS NULL OR
+     v_move.valuation_version IS NULL OR v_move.valuation_version<1 OR
+     v_move.cost_minor IS NULL OR
      v_move.cost_minor<=0 OR v_move.asset_before IS NULL OR
      v_move.asset_after IS NULL OR
      v_move.asset_before-v_move.asset_after IS DISTINCT FROM v_move.cost_minor OR
@@ -130,7 +134,8 @@ BEGIN
   SELECT le.* INTO v_loc FROM public.location_stock_events le
   WHERE le.shop_id=p_shop AND le.product_id=v_line.product_id AND
     le.source_kind='HANDOVER' AND le.source_id=v_h.handover_line_id;
-  IF NOT FOUND OR v_loc.location_id IS DISTINCT FROM v_line.source_location_id
+  IF NOT FOUND OR v_loc.id IS NULL OR
+   v_loc.location_id IS DISTINCT FROM v_line.source_location_id
    OR v_loc.actor_user_id IS DISTINCT FROM v_h.actor_user_id
    OR v_loc.delta_physical_base IS DISTINCT FROM v_move.delta_pieces
    OR v_loc.delta_reserved_base IS DISTINCT FROM v_move.delta_pieces
