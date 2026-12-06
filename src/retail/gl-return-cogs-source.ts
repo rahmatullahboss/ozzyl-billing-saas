@@ -289,12 +289,19 @@ export function assessReturnCogsSource(source:ReturnSource){
   ?classes[0]!+classes[1]!+classes[6]!:null;
  if(physicalDocs===null||BigInt(documentIds.size)!==physicalDocs)
   blockers.add('RETURN_PHYSICAL_DOCUMENT_COVERAGE_UNVERIFIED');
+ const legacyFullSingle=classes.length===7&&classes[6]===1n&&
+  source.returns.length===source.saleEvents.length&&
+  source.returns.length>0&&source.returns.every(r=>r.kind==='REFUND')&&
+  aggregate.size===sales.size&&aggregate.size>0&&
+  [...aggregate.values()].every(a=>a.returned===a.sold)&&
+  bookedCost!==null&&proposed===bookedCost;
  const adjustmentScope=(!source.invoiceFound||source.invoiceTrackedOrder===null)?'INVOICE_UNVERIFIED' as const:
   classes.length!==7||classes.some(v=>v===null)?'DOCUMENT_SCOPE_UNVERIFIED' as const:
   classes[1]!>0n?'PARTIAL_ADJUSTMENT_WRITER_NOT_AVAILABLE' as const:
   classes[0]!>0n?'TRACKED_FULL_WRITER_NOT_AVAILABLE' as const:
   source.invoiceTrackedOrder?'TRACKED_ORIGINAL_COGS_WRITER_NOT_AVAILABLE' as const:
-  classes[6]!>0n?'LEGACY_FULL_SOURCE_PROOF_REQUIRED' as const:
+  classes[6]!>0n?(legacyFullSingle?'LEGACY_FULL_SOURCE_PROOF_REQUIRED' as const:
+   'LEGACY_PARTIAL_OR_MULTIREFUND_WRITER_NOT_AVAILABLE' as const):
   'NO_LEGACY_PHYSICAL_RETURN' as const;
  const ready=blockers.size===0;
  return {mode:'RETURN_COGS_SOURCE_REVIEW_ONLY' as const,
