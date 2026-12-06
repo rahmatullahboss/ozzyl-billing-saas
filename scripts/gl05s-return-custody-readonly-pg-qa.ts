@@ -30,6 +30,7 @@ for(const [i,sql] of queries.entries()){
  const command=`BEGIN READ ONLY;
    SET LOCAL statement_timeout='7000ms';
    SET LOCAL app.shop_id='${shopId}';
+   SET LOCAL ROLE ozzyl_app;
    PREPARE gl05s_qa(uuid,uuid) AS ${sql};
    EXPLAIN (COSTS OFF) EXECUTE gl05s_qa('${shopId}'::uuid,'${invoiceId}'::uuid);
    DEALLOCATE gl05s_qa;
