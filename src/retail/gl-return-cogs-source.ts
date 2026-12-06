@@ -7,6 +7,7 @@ import type {PoolClient} from 'pg';
 import {originalCogsSourceProofSql} from './original-cogs-source-proof.js';
 import {returnCustodyWitnessSql} from './gl-return-custody-witness.js';
 import {fullReturnOriginalSaleJoinSql,returnDocumentIdentitySql} from './gl-return-document-link.js';
+import {returnRecordedRefundSourceSql} from './gl-return-recorded-refund-source.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -44,10 +45,17 @@ export type ReturnCoverage={
  nonRestockReceivedLines:string;undeliveredPartialLines:string;
  fullWithoutRestockLines:string;legacyPhysicalRefundDocuments:string;
 };
+export type RecordedRefundSource={
+ originalPaidMinor:string;originalInvoiceTotalMinor:string;originalCollectedMinor:string;
+ recordedRefundMinor:string;documentRefundMinor:string;documentCreditMinor:string;
+ standaloneLegacyRefundMinor:string;partialRefundMismatchDocuments:string;
+ fullRefundMismatchDocuments:string;recordedRefundCount:string;
+};
 export type ReturnSource={
  invoiceId:string;invoiceFound:boolean;documentCount:string;
  saleEvents:readonly SaleProof[];returns:readonly ReturnProof[];
  original:BookedOriginal|null;coverage:ReturnCoverage|null;
+ recordedRefundSource:RecordedRefundSource|null;
  salesOverflow:boolean;returnsOverflow:boolean;
 };
 const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
@@ -77,6 +85,21 @@ export function assessReturnCogsSource(source:ReturnSource){
   if(classes[4]!>0n)blockers.add('UNDELIVERED_CANCELLATION_NOT_SALE_COGS');
   if(classes[5]!>0n)blockers.add('FULL_RETURN_WITHOUT_PHYSICAL_RESTOCK');
  }
+ const m=source.recordedRefundSource;
+ const values=m?([
+  m.originalPaidMinor,m.originalInvoiceTotalMinor,m.originalCollectedMinor,
+  m.recordedRefundMinor,m.documentRefundMinor,m.documentCreditMinor,
+  m.standaloneLegacyRefundMinor,m.partialRefundMismatchDocuments,
+  m.fullRefundMismatchDocuments,m.recordedRefundCount
+ ].map(x=>parse(x))):[];
+ const recordedRefundSourceMatched=values.length===10&&values.every(v=>v!==null)&&
+  values[0]!<=values[1]!&&values[2]===values[0]&&
+  values[3]!<=values[2]!&&values[5]!<=values[1]!&&
+  values[3]===values[4]!+values[6]!&&
+  values[7]===0n&&values[8]===0n&&values[9]!<=500n;
+ if(!recordedRefundSourceMatched)blockers.add('RECORDED_REFUND_DOCUMENT_SOURCE_MISMATCH');
+ if(classes.length===7&&classes[1]!>0n&&classes[6]!>0n)
+  blockers.add('MIXED_PARTIAL_AND_LEGACY_REFUND_SOURCE_UNVERIFIED');
  if(source.salesOverflow||source.returnsOverflow||
    source.saleEvents.length>500||source.returns.length>500)
   blockers.add('RETURN_SOURCE_SCAN_BOUNDED');
@@ -186,6 +209,8 @@ export function assessReturnCogsSource(source:ReturnSource){
   returnEvents:source.returns.length,returnDocuments:source.documentCount,
   physicalReturnDocuments:physicalDocs?.toString()??null,
   documentCoverage:source.coverage,custodyEvidence:custodyTotals,
+  recordedRefundSource:source.recordedRefundSource,
+  recordedRefundSourceMatched,
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
@@ -194,10 +219,11 @@ export function assessReturnCogsSource(source:ReturnSource){
   postedReversalJournal:false as const,canPostJournal:false as const
  };
 }
-type Header={id:string;documentCount:string}&ReturnCoverage;
+type Header={id:string;documentCount:string}&ReturnCoverage&RecordedRefundSource;
 export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoiceId:string){
  if(!uuid.test(shopId)||!uuid.test(invoiceId))throw Error('GL05Q_INVALID_ID');
  const head=await tx.query<Header>(`SELECT i.id,
+ ${returnRecordedRefundSourceSql},
  (SELECT count(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "refundRecords",
  (SELECT count(*) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "fullDocuments",
  (SELECT count(*) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "partialDocuments",
@@ -218,7 +244,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shopId,invoiceId]);
  if(!head.rows[0])return assessReturnCogsSource({
   invoiceId,invoiceFound:false,documentCount:'0',saleEvents:[],returns:[],
-  original:null,coverage:null,salesOverflow:false,returnsOverflow:false});
+  original:null,coverage:null,recordedRefundSource:null,salesOverflow:false,returnsOverflow:false});
  const booked=await tx.query<BookedOriginal>(`SELECT
   cogs_journal_id AS "cogsJournalId",
   cogs_debit_minor AS "cogsDebitMinor",
@@ -288,6 +314,18 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
    undeliveredPartialLines:head.rows[0].undeliveredPartialLines,
    fullWithoutRestockLines:head.rows[0].fullWithoutRestockLines,
    legacyPhysicalRefundDocuments:head.rows[0].legacyPhysicalRefundDocuments
+  },
+  recordedRefundSource:{
+   originalPaidMinor:head.rows[0].originalPaidMinor,
+   originalInvoiceTotalMinor:head.rows[0].originalInvoiceTotalMinor,
+   originalCollectedMinor:head.rows[0].originalCollectedMinor,
+   recordedRefundMinor:head.rows[0].recordedRefundMinor,
+   documentRefundMinor:head.rows[0].documentRefundMinor,
+   documentCreditMinor:head.rows[0].documentCreditMinor,
+   standaloneLegacyRefundMinor:head.rows[0].standaloneLegacyRefundMinor,
+   partialRefundMismatchDocuments:head.rows[0].partialRefundMismatchDocuments,
+   fullRefundMismatchDocuments:head.rows[0].fullRefundMismatchDocuments,
+   recordedRefundCount:head.rows[0].recordedRefundCount
   },
   original:booked.rows[0]??null,saleEvents:sales.rows.slice(0,500),
   returns:refunds.rows.slice(0,500),salesOverflow:sales.rows.length>500,
