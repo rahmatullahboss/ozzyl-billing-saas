@@ -5,12 +5,14 @@
 import assert from 'node:assert/strict';
 import {randomBytes,randomUUID} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
+import {hostname} from 'node:os';
 import {startAgent12SmtpCapture} from './agent12-smtp-capture.mjs';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 assert.equal(process.env.OPS01_DISPOSABLE_HTTP_QA,'YES');
 assert.notEqual(process.env.NODE_ENV,'production');
-assert.ok(!process.env.CI&&!process.env.GITHUB_ACTIONS);
+assert.equal(hostname(),'pcare');
+assert.ok(!process.env.GITHUB_ACTIONS&&!process.env.CODESPACES);
 const tag=randomBytes(8).toString('hex');
 const container='ozzyl-ops01-auth-qa-'+tag, label='ops01-authenticated-http-'+tag;
 const pw=()=>randomBytes(24).toString('hex');
