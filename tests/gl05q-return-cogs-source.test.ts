@@ -23,6 +23,11 @@ const stored={cogsJournalId:randomUUID(),cogsDebitMinor:'80',cogsCreditMinor:'80
  cogsAuditCount:'1',cogsSourceKind:'SALE_COGS_VERIFIED',cogsSourceId:invoiceId};
 const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
  invoiceId,invoiceFound:true,documentCount:String(returns.length),
+ cashPayoutSource:{
+  cashRefundRecords:String(returns.length),cashRefundRecordedMinor:String(returns.length*40),
+  internalPayoutRecords:'0',internalPayoutMinor:'0',
+  cashRecordedOnlyRecords:String(returns.length),invalidInternalPayoutRecords:'0'
+ },
  recordedRefundSource:{
   originalPaidMinor:'100',originalInvoiceTotalMinor:'100',originalCollectedMinor:'100',
   recordedRefundMinor:String(returns.length*40),documentRefundMinor:'0',
@@ -266,4 +271,50 @@ test('GL05U partial and standalone legacy refund cannot be mixed as one source',
    standaloneLegacyRefundMinor:'40'}});
  assert.equal(x.status,'BLOCKED');
  assert.ok(x.blockers.includes('MIXED_PARTIAL_AND_LEGACY_REFUND_SOURCE_UNVERIFIED'));
+});
+
+test('GL05V recorded cash is not internally disbursed without payout event',()=>{
+ const result=assessReturnCogsSource(state());
+ assert.equal(result.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(result.cashPayoutStatus,'RECORDED_CASH_NOT_FULLY_DISBURSED');
+ assert.equal(result.cashPayoutSourceMatched,true);
+ assert.equal(result.refundMoneyReconciled,false);
+ assert.equal(result.canPostJournal,false);
+});
+test('GL05V paired immutable drawer evidence changes status, never posts',()=>{
+ const src=state();const result=assessReturnCogsSource({...src,
+  cashPayoutSource:{...src.cashPayoutSource!,
+   internalPayoutRecords:'1',internalPayoutMinor:'40',
+   cashRecordedOnlyRecords:'0'}});
+ assert.equal(result.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(result.cashPayoutStatus,'INTERNAL_DRAWER_PAYOUT_MATCHED');
+ assert.equal(result.refundMoneyReconciled,false);
+ assert.equal(result.canPostJournal,false);
+});
+test('GL05V absent/malformed, overpayment, impossible counts and invalid drawer pairs fail closed',()=>{
+ const base=state();const corrupt=[
+  null,{internalPayoutMinor:'41'},
+  {internalPayoutRecords:'2'},{cashRecordedOnlyRecords:'1',internalPayoutRecords:'1'},
+  {invalidInternalPayoutRecords:'1'},
+  {cashRefundRecordedMinor:'101'},{cashRefundRecords:'501'},
+  {internalPayoutRecords:'1',internalPayoutMinor:'40',cashRecordedOnlyRecords:'1'},
+  {cashRefundRecordedMinor:'-1'}
+ ];
+ for(const change of corrupt){
+  const result=assessReturnCogsSource({...base,
+   cashPayoutSource:change===null?null:{...base.cashPayoutSource!,...change}});
+  assert.equal(result.status,'BLOCKED');
+  assert.ok(result.blockers.includes('INTERNAL_CASH_PAYOUT_SOURCE_CONFLICT'));
+  assert.equal(result.cashPayoutStatus,'SOURCE_CONFLICT');
+  assert.equal(result.canPostJournal,false);
+ }
+});
+test('GL05V no cash refunds is not proof that a payout happened',()=>{
+ const src=state();const result=assessReturnCogsSource({...src,
+  cashPayoutSource:{cashRefundRecords:'0',cashRefundRecordedMinor:'0',
+   internalPayoutRecords:'0',internalPayoutMinor:'0',
+   cashRecordedOnlyRecords:'0',invalidInternalPayoutRecords:'0'}});
+ assert.equal(result.cashPayoutSourceMatched,true);
+ assert.equal(result.cashPayoutStatus,'NO_CASH_REFUNDS');
+ assert.equal(result.canPostJournal,false);
 });
