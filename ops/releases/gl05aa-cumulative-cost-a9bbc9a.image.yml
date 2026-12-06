@@ -1,0 +1,4 @@
+# GL05AA source-only cumulative partial Return costing, full GL05Z receipt readback; SQL275+276 prerequisites, journal posting OFF.
+services:
+  app:
+    image: ozzyl-billing:gl05aa-cumulative-cost-a9bbc9a-20261206
