@@ -1,5 +1,14 @@
 import React,{useState} from 'react';
 import './gl-fiscal-calendar.css';
+type TrackedOriginal={
+ mode:'TRACKED_ORIGINAL_COGS_PREFLIGHT_READ_ONLY';
+ status:'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED'|'NOT_TRACKED';
+ invoiceId:string;lineCount:string;handoverCount:string;
+ handoverPieces:string;physicalSaleEvents:number;
+ historicalCostMinor:string|null;blockers:string[];
+ originalInvoiceJournalAvailable:false;
+ trackedOriginalCogsWriterAvailable:false;canPostJournal:false;
+};
 type Report={
  mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
  status:'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED';
@@ -20,6 +29,7 @@ type Report={
   cumulativeReturnedPieces:string;cumulativeRestoredCostMinor:string;
   remainingPieces:string;remainingUnrestoredCostMinor:string;
  }[];
+ trackedOriginal:TrackedOriginal|null;
  blockers:string[];originalSaleCostProven:boolean;
  documentCoverage?:{
   fullDocuments:string;partialDocuments:string;refundRecords:string;
@@ -114,6 +124,25 @@ function valid(r:Report,id:string){
    'POSTED_JOURNAL_RECEIPT_MATCHED','SOURCE_CONFLICT'].includes(r.journalReadbackStatus)&&
   r.postedReversalJournal===(r.journalReadbackStatus==='POSTED_JOURNAL_RECEIPT_MATCHED')&&
   r.journalReceiptDigestReplayed===r.postedReversalJournal&&
+  (r.trackedOriginal===null||(
+   r.trackedOriginal.mode==='TRACKED_ORIGINAL_COGS_PREFLIGHT_READ_ONLY'&&
+   r.trackedOriginal.invoiceId===id&&
+   ['PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED','BLOCKED','NOT_TRACKED'].includes(r.trackedOriginal.status)&&
+   r.trackedOriginal.originalInvoiceJournalAvailable===false&&
+   r.trackedOriginal.trackedOriginalCogsWriterAvailable===false&&
+   r.trackedOriginal.canPostJournal===false&&
+   /^(0|[1-9][0-9]*)$/.test(r.trackedOriginal.lineCount)&&
+   /^(0|[1-9][0-9]*)$/.test(r.trackedOriginal.handoverCount)&&
+   /^(0|[1-9][0-9]*)$/.test(r.trackedOriginal.handoverPieces)&&
+   Number.isInteger(r.trackedOriginal.physicalSaleEvents)&&
+   r.trackedOriginal.physicalSaleEvents>=0&&r.trackedOriginal.physicalSaleEvents<=500&&
+   Array.isArray(r.trackedOriginal.blockers)&&
+   r.trackedOriginal.blockers.every(x=>typeof x==='string'&&x.length<=100)&&
+   (r.trackedOriginal.status==='PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED'?
+    r.trackedOriginal.blockers.length===0&&
+    typeof r.trackedOriginal.historicalCostMinor==='string'&&
+    /^[1-9][0-9]*$/.test(r.trackedOriginal.historicalCostMinor):
+    r.trackedOriginal.historicalCostMinor===null)))&&
   typeof r.partialPhysicalCoverageMatched==='boolean'&&
   (r.partialPhysicalCoverage===null||(
    Object.keys(r.partialPhysicalCoverage).length===9&&
@@ -187,6 +216,20 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      Non-restocked received lines: {report.documentCoverage.nonRestockReceivedLines} ·
      Undelivered cancellations: {report.documentCoverage.undeliveredPartialLines} ·
      Full return without restock: {report.documentCoverage.fullWithoutRestockLines}</p>}
+    {report.trackedOriginal&&<section aria-label="tracked original handover source review">
+     <p>Tracked original handover: {report.trackedOriginal.status} ·
+      Invoice lines: {report.trackedOriginal.lineCount} ·
+      Handover receipts: {report.trackedOriginal.handoverCount} /
+      {report.trackedOriginal.handoverPieces} pieces ·
+      Physical SALE movements: {report.trackedOriginal.physicalSaleEvents}</p>
+     <p>Verified historical physical COGS candidate: {money(report.trackedOriginal.historicalCostMinor)} ·
+      Original Invoice Journal: NOT ENABLED ·
+      Tracked Original COGS Writer: NOT ENABLED</p>
+     {!!report.trackedOriginal.blockers.length&&
+      <p>Tracked original blockers: {report.trackedOriginal.blockers.join(', ')}</p>}
+     <p className="g17-fiscal-note">Only a handover/location/source-cost preflight;
+      it does not attest to revenue recognition, a posted GL journal or bank settlement.</p>
+    </section>}
     {report.documentCoverage&&Number(report.documentCoverage.partialDocuments)>0&&
      <p>Partial document physical coverage: {report.partialPhysicalCoverageMatched?'MATCHED':'INCOMPLETE'} ·
       Exact restored lines {report.partialPhysicalCoverage?.verifiedPhysicalLineCount??'?'}/
