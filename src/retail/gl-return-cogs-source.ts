@@ -10,6 +10,7 @@ import {fullReturnOriginalSaleJoinSql,returnDocumentIdentitySql} from './gl-retu
 import {returnRecordedRefundSourceSql} from './gl-return-recorded-refund-source.js';
 import {returnCashPayoutEvidenceSql} from './gl-return-cash-payout-evidence.js';
 import {returnCashShiftCloseSourceSql} from './gl-return-cash-shift-close-source.js';
+import {returnRecordedRefundChannelsSql} from './gl-return-refund-channels.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -62,6 +63,12 @@ export type CashShiftCloseSource={
  payoutShiftCount:string;closedMatchedShiftCount:string;
  openShiftCount:string;invalidShiftCount:string;
 };
+export type RecordedRefundChannels={
+ cashCount:string;cashMinor:string;
+ manualBankCount:string;manualBankMinor:string;
+ manualMobileCount:string;manualMobileMinor:string;
+ exchangeCreditCount:string;exchangeCreditMinor:string;
+};
 export type ReturnSource={
  invoiceId:string;invoiceFound:boolean;documentCount:string;
  saleEvents:readonly SaleProof[];returns:readonly ReturnProof[];
@@ -69,6 +76,7 @@ export type ReturnSource={
  recordedRefundSource:RecordedRefundSource|null;
  cashPayoutSource:CashPayoutSource|null;
  cashShiftCloseSource:CashShiftCloseSource|null;
+ recordedRefundChannels:RecordedRefundChannels|null;
  salesOverflow:boolean;returnsOverflow:boolean;
 };
 const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
@@ -111,6 +119,25 @@ export function assessReturnCogsSource(source:ReturnSource){
   values[3]===values[4]!+values[6]!&&
   values[7]===0n&&values[8]===0n&&values[9]!<=500n;
  if(!recordedRefundSourceMatched)blockers.add('RECORDED_REFUND_DOCUMENT_SOURCE_MISMATCH');
+ const channel=source.recordedRefundChannels;
+ const channels=channel?([
+  channel.cashCount,channel.cashMinor,channel.manualBankCount,channel.manualBankMinor,
+  channel.manualMobileCount,channel.manualMobileMinor,
+  channel.exchangeCreditCount,channel.exchangeCreditMinor
+ ].map(x=>parse(x))):[];
+ const recordedRefundChannelsMatched=channels.length===8&&channels.every(n=>n!==null)&&
+  channels[0]!+channels[2]!+channels[4]!+channels[6]===values[9]&&
+  channels[1]!+channels[3]!+channels[5]!+channels[7]===values[3]&&
+  channels[0]!<=500n&&channels[2]!<=500n&&channels[4]!<=500n&&channels[6]!<=500n;
+ if(!recordedRefundChannelsMatched)
+  blockers.add('RECORDED_REFUND_CHANNEL_SOURCE_CONFLICT');
+ const externalSettlementStatus=!recordedRefundChannelsMatched?'SOURCE_CONFLICT' as const:
+  values[9]===0n?'NO_REFUNDS' as const:
+  (channels[3]!>0n||channels[5]!>0n)&&channels[7]===0n?'MANUAL_NONCASH_UNVERIFIED' as const:
+  channels[7]!>0n&&channels[1]===0n&&channels[3]===0n&&channels[5]===0n?
+   'EXCHANGE_CREDIT_NOT_CASH' as const:
+  channels[3]===0n&&channels[5]===0n&&channels[7]===0n?'INTERNAL_CASH_NOT_INDEPENDENT' as const:
+  'MIXED_CHANNELS_UNVERIFIED' as const;
  if(classes.length===7&&classes[1]!>0n&&classes[6]!>0n)
   blockers.add('MIXED_PARTIAL_AND_LEGACY_REFUND_SOURCE_UNVERIFIED');
  const cash=source.cashPayoutSource;
@@ -264,6 +291,8 @@ export function assessReturnCogsSource(source:ReturnSource){
   documentCoverage:source.coverage,custodyEvidence:custodyTotals,
   recordedRefundSource:source.recordedRefundSource,
   recordedRefundSourceMatched,
+  recordedRefundChannels:source.recordedRefundChannels,recordedRefundChannelsMatched,
+  externalSettlementStatus,externalSettlementVerified:false as const,
   cashPayoutSource:source.cashPayoutSource,cashPayoutSourceMatched,cashPayoutStatus,
   cashShiftCloseSource:source.cashShiftCloseSource,
   cashShiftCloseSourceMatched,cashShiftCloseStatus,
@@ -275,13 +304,14 @@ export function assessReturnCogsSource(source:ReturnSource){
   postedReversalJournal:false as const,canPostJournal:false as const
  };
 }
-type Header={id:string;documentCount:string;cashShiftCloseSource:CashShiftCloseSource|null}&ReturnCoverage&RecordedRefundSource&CashPayoutSource;
+type Header={id:string;documentCount:string;cashShiftCloseSource:CashShiftCloseSource|null;recordedRefundChannels:RecordedRefundChannels|null}&ReturnCoverage&RecordedRefundSource&CashPayoutSource;
 export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoiceId:string){
  if(!uuid.test(shopId)||!uuid.test(invoiceId))throw Error('GL05Q_INVALID_ID');
  const head=await tx.query<Header>(`SELECT i.id,
  ${returnRecordedRefundSourceSql},
  ${returnCashPayoutEvidenceSql},
  ${returnCashShiftCloseSourceSql},
+ ${returnRecordedRefundChannelsSql},
  (SELECT count(*) FROM refund_records r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "refundRecords",
  (SELECT count(*) FROM invoice_order_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "fullDocuments",
  (SELECT count(*) FROM invoice_order_partial_returns r WHERE r.shop_id=i.shop_id AND r.invoice_id=i.id)::text AS "partialDocuments",
@@ -303,7 +333,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  if(!head.rows[0])return assessReturnCogsSource({
   invoiceId,invoiceFound:false,documentCount:'0',saleEvents:[],returns:[],
   original:null,coverage:null,recordedRefundSource:null,cashPayoutSource:null,
-  cashShiftCloseSource:null,
+  cashShiftCloseSource:null,recordedRefundChannels:null,
   salesOverflow:false,returnsOverflow:false});
  const booked=await tx.query<BookedOriginal>(`SELECT
   cogs_journal_id AS "cogsJournalId",
@@ -376,6 +406,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
    legacyPhysicalRefundDocuments:head.rows[0].legacyPhysicalRefundDocuments
   },
   cashShiftCloseSource:head.rows[0].cashShiftCloseSource,
+  recordedRefundChannels:head.rows[0].recordedRefundChannels,
   cashPayoutSource:{
    cashRefundRecords:head.rows[0].cashRefundRecords,
    cashRefundRecordedMinor:head.rows[0].cashRefundRecordedMinor,
