@@ -1,0 +1,4 @@
+# GL05T exact Return physical document linkage; code-only release, SQL GL273 unchanged.
+services:
+  app:
+    image: ozzyl-billing:gl05t-return-link-c1e7bbd3-20261206
