@@ -4,12 +4,12 @@ import {randomUUID} from 'node:crypto';
 import {assessReturnCogsSource,type SaleProof,type ReturnProof,type ReturnSource} from '../src/retail/gl-return-cogs-source.js';
 const invoiceId=randomUUID(),line=randomUUID(),product=randomUUID(),saleId=randomUUID();
 const sale:SaleProof={id:saleId,invoiceLineId:line,productId:product,
- deltaPieces:'-2',beforePieces:'10',afterPieces:'8',
+ saleAt:'2020-05-04T05:00:01.000000Z',deltaPieces:'-2',beforePieces:'10',afterPieces:'8',
  costMinor:'80',assetBefore:'300',assetAfter:'220',
  unknownBefore:'0',unknownAfter:'0',sourceProven:true,
  evidenceId:randomUUID(),sourceEvidence:[{kind:'APPROVED_OPENING',referenceId:randomUUID(),sourceVersion:'2020-05-01'}]};
 const ret=(qty='1',cost='40',documentId=randomUUID()):ReturnProof=>({
- id:randomUUID(),invoiceLineId:line,productId:product,kind:'REFUND',
+ returnAt:'2020-05-05T05:00:00.000000Z',id:randomUUID(),invoiceLineId:line,productId:product,kind:'REFUND',
  deltaPieces:qty,beforePieces:'8',afterPieces:String(8+Number(qty)),
  originSaleId:saleId,documentId,documentKind:'LEGACY_REFUND',documentProven:true,
  costMinor:cost,assetBefore:'220',assetAfter:String(220+Number(cost)),
@@ -466,4 +466,62 @@ test('GL05Z financial scope distinguishes legacy partial from full source and tr
  const trackedFull=assessReturnCogsSource({...state(),invoiceTrackedOrder:true,
   coverage:{...state().coverage!,legacyPhysicalRefundDocuments:'0',fullDocuments:'1'}});
  assert.equal(trackedFull.adjustmentScope,'TRACKED_FULL_WRITER_NOT_AVAILABLE');
+});
+
+test('GL05AA three-unit source cost 100 allocates 33+34+33 by physical timeline (not input order)',()=>{
+ const first={...ret('1','33'),returnAt:'2020-05-05T05:00:00.000000Z',
+  beforePieces:'7',afterPieces:'8',assetBefore:'200',assetAfter:'233'};
+ const second={...ret('1','34'),returnAt:'2020-05-06T05:00:00.000000Z',
+  beforePieces:'8',afterPieces:'9',assetBefore:'233',assetAfter:'267'};
+ const third={...ret('1','33'),returnAt:'2020-05-07T05:00:00.000000Z',
+  beforePieces:'9',afterPieces:'10',assetBefore:'267',assetAfter:'300'};
+ const orig={...sale,deltaPieces:'-3',beforePieces:'10',afterPieces:'7',
+  costMinor:'100',assetBefore:'300',assetAfter:'200'};
+ const receipts={...state([first,second,third]),saleEvents:[orig],
+  original:{...stored,cogsDebitMinor:'100',cogsCreditMinor:'100'},
+  recordedRefundSource:{...state([first,second,third]).recordedRefundSource!,
+   originalPaidMinor:'300',originalInvoiceTotalMinor:'300',originalCollectedMinor:'300'}};
+ const verified=assessReturnCogsSource({...receipts,returns:[third,first,second]});
+ assert.equal(verified.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED',JSON.stringify(verified.blockers));
+ assert.equal(verified.adjustmentScope,'LEGACY_PARTIAL_OR_MULTIREFUND_WRITER_NOT_AVAILABLE');
+ assert.equal(verified.sourceCostMinor,'100');
+ assert.equal(verified.costAllocationMode,'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY');
+ assert.deepEqual(verified.costAllocations.map(a=>a.costMinor),['33','34','33']);
+ assert.deepEqual(verified.costAllocations.map(a=>a.cumulativeRestoredCostMinor),['33','67','100']);
+ assert.deepEqual(verified.costAllocations.map(a=>a.cumulativeReturnedPieces),['1','2','3']);
+ assert.deepEqual(verified.costAllocations.map(a=>a.remainingUnrestoredCostMinor),['67','33','0']);
+ assert.equal(verified.canPostJournal,false);
+ const wrongCumulative=assessReturnCogsSource({...receipts,
+  returns:[first,{...second,costMinor:'33',assetAfter:'266'},third]});
+ assert.equal(wrongCumulative.status,'BLOCKED');
+ assert.ok(wrongCumulative.blockers.includes('RETURN_COST_ALLOCATION_MISMATCH'));
+ assert.deepEqual(wrongCumulative.costAllocations,[]);
+});
+test('GL05AA invalid, reversed or tampered physical timestamps block source cost',()=>{
+ const base=ret();
+ for(const changed of [
+  {...base,returnAt:'2019-05-05T05:00:00.000000Z'},
+  {...base,returnAt:'2020-02-31T05:00:00.000000Z'},
+  {...base,returnAt:'2020-05-05T05:00:00+06:00'},
+  {...base,returnAt:''}
+ ]){
+  const output=assessReturnCogsSource(state([changed]));
+  assert.equal(output.status,'BLOCKED',changed.returnAt);
+  assert.equal(output.sourceCostMinor,null);
+  assert.deepEqual(output.costAllocations,[]);
+ }
+ const badOriginal=assessReturnCogsSource({...state(),
+  saleEvents:[{...sale,saleAt:'2020-02-31T05:00:00.000000Z'}]});
+ assert.equal(badOriginal.status,'BLOCKED');
+ assert.ok(badOriginal.blockers.includes('ORIGINAL_SALE_COST_UNVERIFIED'));
+});
+test('GL05AA single partial source allocation never becomes a posted financial journal',()=>{
+ const output=assessReturnCogsSource(state());
+ assert.equal(output.costAllocations.length,1);
+ assert.equal(output.costAllocations[0].costMinor,'40');
+ assert.equal(output.costAllocations[0].cumulativeReturnedPieces,'1');
+ assert.equal(output.costAllocations[0].remainingUnrestoredCostMinor,'40');
+ assert.equal(output.journalReadbackStatus,'READBACK_UNAVAILABLE');
+ assert.equal(output.canPostJournal,false);
+ assert.equal(output.postedReversalJournal,false);
 });
