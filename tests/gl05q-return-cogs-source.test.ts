@@ -11,7 +11,7 @@ const sale:SaleProof={id:saleId,invoiceLineId:line,productId:product,
 const ret=(qty='1',cost='40',documentId=randomUUID()):ReturnProof=>({
  id:randomUUID(),invoiceLineId:line,productId:product,kind:'REFUND',
  deltaPieces:qty,beforePieces:'8',afterPieces:String(8+Number(qty)),
- originSaleId:saleId,documentId,documentProven:true,
+ originSaleId:saleId,documentId,documentKind:'LEGACY_REFUND',documentProven:true,
  costMinor:cost,assetBefore:'220',assetAfter:String(220+Number(cost)),
  unknownBefore:'0',unknownAfter:'0',sourceProven:true,
  evidenceId:randomUUID(),sourceEvidence:sale.sourceEvidence,
@@ -25,7 +25,8 @@ const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
  invoiceId,invoiceFound:true,documentCount:String(returns.length),
  saleEvents:[sale],returns,original:stored,
  coverage:{fullDocuments:'0',partialDocuments:'0',refundRecords:String(returns.length),
-  nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0'},
+  nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0',
+  legacyPhysicalRefundDocuments:String(returns.length)},
  salesOverflow:false,returnsOverflow:false
 });
 test('GL05Q full original sale and one physical return can show candidate only',()=>{
@@ -89,14 +90,14 @@ test('GL05Q duplicated stock movement or cost evidence never doubles a reversal 
 test('GL05R full tracked return is disclosed but not certified as COGS reversal',()=>{
  const x=assessReturnCogsSource({...state(),documentCount:'1',
   coverage:{fullDocuments:'1',partialDocuments:'0',refundRecords:'0',
-   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0'}});
+   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'}});
  assert.equal(x.status,'BLOCKED');
  assert.ok(x.blockers.includes('FULL_TRACKED_RETURN_COST_CUSTODY_UNVERIFIED'));
  assert.equal(x.canPostJournal,false);
 });
 test('GL05R damaged non-restocked goods and undelivered cancellations fail closed',()=>{
  const c={fullDocuments:'0',partialDocuments:'1',refundRecords:'0',
-  nonRestockReceivedLines:'1',undeliveredPartialLines:'1',fullWithoutRestockLines:'0'};
+  nonRestockReceivedLines:'1',undeliveredPartialLines:'1',fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'};
  const x=assessReturnCogsSource({...state(),coverage:c});
  assert.equal(x.status,'BLOCKED');
  assert.ok(x.blockers.includes('NONRESTOCKABLE_RETURN_COST_NOT_REVERSIBLE'));
@@ -106,12 +107,12 @@ test('GL05R damaged non-restocked goods and undelivered cancellations fail close
 test('GL05R full unstocked lines or mismatched document counts remain unverified',()=>{
  const x=assessReturnCogsSource({...state(),documentCount:'1',
   coverage:{fullDocuments:'1',partialDocuments:'0',refundRecords:'0',
-   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'1'}});
+   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'1',legacyPhysicalRefundDocuments:'0'}});
  assert.equal(x.status,'BLOCKED');
  assert.ok(x.blockers.includes('FULL_RETURN_WITHOUT_PHYSICAL_RESTOCK'));
  const mismatch=assessReturnCogsSource({...state(),coverage:{
   fullDocuments:'1',partialDocuments:'1',refundRecords:'1',
-  nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0'}});
+  nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'}});
  assert.ok(mismatch.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
  const missing=assessReturnCogsSource({...state(),coverage:null});
  assert.ok(missing.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
@@ -164,4 +165,47 @@ test('GL05S absent or malformed runtime custody witness always fails closed',()=
   assert.ok(result.blockers.includes('RETURN_CUSTODY_EVIDENCE_UNAVAILABLE'));
   assert.equal(result.sourceCostMinor,null);
  }
+});
+
+test('GL05T partial Return refund-money record is not a second physical document',()=>{
+ const r={...ret(),kind:'RETURN',documentKind:'PARTIAL'};
+ const x=assessReturnCogsSource({
+  ...state([r]),documentCount:'2',
+  coverage:{fullDocuments:'0',partialDocuments:'1',refundRecords:'1',
+   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
+   fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'}
+ });
+ assert.equal(x.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(x.returnDocuments,'2');
+ assert.equal(x.physicalReturnDocuments,'1');
+ assert.equal(x.sourceCostMinor,'40');
+ assert.equal(x.refundMoneyReconciled,false);
+ assert.equal(x.canPostJournal,false);
+});
+test('GL05T full tracked return and its paid refund are one physical document only',()=>{
+ const r={...ret(),kind:'RETURN',documentKind:'FULL'};
+ const x=assessReturnCogsSource({
+  ...state([r]),documentCount:'2',
+  coverage:{fullDocuments:'1',partialDocuments:'0',refundRecords:'1',
+   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
+   fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'}
+ });
+ assert.equal(x.status,'BLOCKED');
+ assert.equal(x.physicalReturnDocuments,'1');
+ assert.ok(x.blockers.includes('FULL_TRACKED_RETURN_COST_CUSTODY_UNVERIFIED'));
+ assert.ok(!x.blockers.includes('RETURN_PHYSICAL_DOCUMENT_COVERAGE_UNVERIFIED'));
+ assert.equal(x.canPostJournal,false);
+});
+test('GL05T document kind and independent physical counts must agree',()=>{
+ const bad=assessReturnCogsSource(state([{...ret(),documentKind:'PARTIAL'}]));
+ assert.equal(bad.status,'BLOCKED');
+ assert.ok(bad.blockers.includes('RETURN_DOCUMENT_KIND_UNVERIFIED'));
+ const missing=assessReturnCogsSource({...state(),
+  coverage:{...state().coverage!,legacyPhysicalRefundDocuments:'0'}});
+ assert.equal(missing.status,'BLOCKED');
+ assert.ok(missing.blockers.includes('RETURN_PHYSICAL_DOCUMENT_COVERAGE_UNVERIFIED'));
+ const bogus=assessReturnCogsSource({...state(),
+  coverage:{...state().coverage!,legacyPhysicalRefundDocuments:'2'}});
+ assert.equal(bogus.status,'BLOCKED');
+ assert.ok(bogus.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
 });
