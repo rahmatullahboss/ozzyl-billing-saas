@@ -263,9 +263,50 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  assert.equal(ambiguousPartial.partialPhysicalCoverage?.ambiguousOriginalSaleLines,'1');
  await db.query('DELETE FROM stock_movements WHERE id=$1',[forgedSale]);
  assert.equal((await partialRead()).status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ // GL05AC — actual PG18 tracked handover evidence, original cost admission
+ // candidate and intentionally unavailable GL262/269 original journal writers.
+ const trackInvoice=randomUUID(),trackLine=randomUUID(),trackSale=randomUUID(),
+  trackEvent=randomUUID(),trackLocation=randomUUID(),trackBranch=randomUUID(),
+  trackHandover=randomUUID(),trackHandoverLine=randomUUID();
+ await db.query("INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor) VALUES($1,$2,'2020-05-04T05:00:00Z',800,200,'POSTED',NULL,true,0)",[trackInvoice,shop]);
+ await db.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,amount_minor,received_at,method,received_on) VALUES($1,$2,$3,200,'2020-05-04T05:00:00Z','CASH','2020-05-04')",[randomUUID(),shop,trackInvoice]);
+ await db.query("INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity,reserved_pieces,source_location_id) VALUES($1,$2,$3,800,$4,2,'PCS',true,2,0,$5)",[trackLine,shop,trackInvoice,product,trackLocation]);
+ await db.query("INSERT INTO inventory_locations(id,shop_id,branch_id,active,kind) VALUES($1,$2,$3,true,'SALEABLE')",[trackLocation,shop,trackBranch]);
+ await db.query("INSERT INTO invoice_handovers(id,shop_id,invoice_id,actor_user_id,handover_branch_id) VALUES($1,$2,$3,$4,$5)",[trackHandover,shop,trackInvoice,actor,trackBranch]);
+ await db.query("INSERT INTO invoice_handover_lines(id,shop_id,invoice_id,handover_id,invoice_line_id,quantity) VALUES($1,$2,$3,$4,$5,2)",[trackHandoverLine,shop,trackInvoice,trackHandover,trackLine]);
+ await db.query("INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,handover_line_id,location_id,actor_user_id,kind,before_pieces,after_pieces,delta_pieces,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'SALE',8,6,-2,'2020-05-04T05:00:05Z')",[trackSale,shop,product,trackLine,trackHandoverLine,trackLocation,actor]);
+ await db.query("INSERT INTO location_stock_events(shop_id,product_id,source_kind,source_id,location_id,actor_user_id,delta_physical_base,delta_reserved_base) VALUES($1,$2,'HANDOVER',$3,$4,$5,-2,-2)",[shop,product,trackHandoverLine,trackLocation,actor]);
+ await db.query("INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence) SELECT $1,$2,$3,$4,'SALE',$5,'2020-05-04T05:00:05Z',2,8,6,-2,220,140,0,0,80,NULL,source_evidence FROM cogs_stock_events WHERE id=$6",[trackEvent,shop,product,trackSale,trackLine,event]);
+ const trackedRead=()=>loadReturnCogsSourceTx(db as unknown as PoolClient,shop,trackInvoice);
+ const exactTracked=await trackedRead();
+ assert.equal(exactTracked.trackedOriginal?.status,'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED',
+  exactTracked.trackedOriginal?.blockers.join(','));
+ assert.equal(exactTracked.trackedOriginal?.historicalCostMinor,'80');
+ assert.equal(exactTracked.trackedOriginal?.handoverCount,'1');
+ assert.equal(exactTracked.trackedOriginal?.handoverPieces,'2');
+ assert.equal(exactTracked.trackedOriginal?.canPostJournal,false);
+ assert.equal(exactTracked.status,'BLOCKED');
+ assert.ok(exactTracked.blockers.includes('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED'));
+ await assert.rejects(db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
+ await db.query("UPDATE location_stock_events SET delta_reserved_base=-1 WHERE shop_id=$1 AND source_kind='HANDOVER' AND source_id=$2",[shop,trackHandoverLine]);
+ const forgedLocation=await trackedRead();
+ assert.equal(forgedLocation.trackedOriginal?.status,'BLOCKED');
+ assert.equal(forgedLocation.trackedOriginal?.historicalCostMinor,null);
+ assert.ok(forgedLocation.trackedOriginal?.blockers.includes('TRACKED_ORIGINAL_HANDOVER_OR_SALE_MISMATCH'));
+ await db.query("UPDATE location_stock_events SET delta_reserved_base=-2 WHERE shop_id=$1 AND source_kind='HANDOVER' AND source_id=$2",[shop,trackHandoverLine]);
+ await db.query("UPDATE cogs_stock_events SET source_evidence='[]'::jsonb WHERE id=$1",[trackEvent]);
+ const forgedCost=await trackedRead();
+ assert.equal(forgedCost.trackedOriginal?.status,'BLOCKED');
+ assert.ok(forgedCost.trackedOriginal?.blockers.includes('TRACKED_ORIGINAL_COGS_EVIDENCE_UNVERIFIED'));
+ await db.query("UPDATE cogs_stock_events SET source_evidence=(SELECT source_evidence FROM cogs_stock_events WHERE id=$1) WHERE id=$2",[event,trackEvent]);
+ assert.equal((await trackedRead()).trackedOriginal?.status,'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED');
  runtime=new pg.Client({connectionString:app.toString()});await runtime.connect();
  await runtime.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
+ const trackedApp=await loadReturnCogsSourceTx(runtime as unknown as PoolClient,shop,trackInvoice);
+ assert.equal(trackedApp.trackedOriginal?.status,'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(trackedApp.trackedOriginal?.historicalCostMinor,'80');
+ assert.equal(trackedApp.trackedOriginal?.canPostJournal,false);
  const appInventory=await runtime.query(
    "SELECT * FROM g17_inventory_asset_posted_position($1,$2::date)",
    [shop,'2026-12-04']);
