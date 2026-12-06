@@ -57,8 +57,9 @@ const pg=JSON.parse(docker(['inspect','ozzyl-billing-postgres-1']))[0];
 const beforeImage='ozzyl-billing:gl05y-full-cogs-reversal-719db31a-20261206';
 const releaseImage='ozzyl-billing:gl05z-reversal-readback-def208db-20261206';
 const combinedImage='ozzyl-billing:gl05aa-cumulative-cost-a9bbc9a-20261206';
+const partialCoverageImage='ozzyl-billing:gl05ab-partial-source-b2ffdf53-20261206';
 check(app.Config.Image===beforeImage||mode==='--verify'&&
- [releaseImage,combinedImage].includes(app.Config.Image),
+ [releaseImage,combinedImage,partialCoverageImage].includes(app.Config.Image),
  'GL276_APP_SOURCE_IMAGE_CHANGED');
 check(app.State.Health?.Status==='healthy'&&pg.State.Health?.Status==='healthy',
  'GL276_APP_OR_DB_UNHEALTHY');
