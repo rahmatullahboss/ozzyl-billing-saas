@@ -223,7 +223,7 @@ test('GL05T document kind and independent physical counts must agree',()=>{
 
 test('GL05U recorded partial refunds match document amount, not event count',()=>{
  const r={...ret(),kind:'RETURN',documentKind:'PARTIAL'};
- const scenario={...state([r]),documentCount:'2',coverage:{
+ const scenario={...state([r]),documentCount:'3',coverage:{
   fullDocuments:'0',partialDocuments:'1',refundRecords:'2',
   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
   fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'
