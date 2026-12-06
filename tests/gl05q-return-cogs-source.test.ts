@@ -23,6 +23,13 @@ const stored={cogsJournalId:randomUUID(),cogsDebitMinor:'80',cogsCreditMinor:'80
  cogsAuditCount:'1',cogsSourceKind:'SALE_COGS_VERIFIED',cogsSourceId:invoiceId};
 const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
  invoiceId,invoiceFound:true,documentCount:String(returns.length),
+ recordedRefundSource:{
+  originalPaidMinor:'100',originalInvoiceTotalMinor:'100',originalCollectedMinor:'100',
+  recordedRefundMinor:String(returns.length*40),documentRefundMinor:'0',
+  documentCreditMinor:'0',standaloneLegacyRefundMinor:String(returns.length*40),
+  partialRefundMismatchDocuments:'0',fullRefundMismatchDocuments:'0',
+  recordedRefundCount:String(returns.length)
+ },
  saleEvents:[sale],returns,original:stored,
  coverage:{fullDocuments:'0',partialDocuments:'0',refundRecords:String(returns.length),
   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',fullWithoutRestockLines:'0',
@@ -171,6 +178,8 @@ test('GL05T partial Return refund-money record is not a second physical document
  const r={...ret(),kind:'RETURN',documentKind:'PARTIAL'};
  const x=assessReturnCogsSource({
   ...state([r]),documentCount:'2',
+  recordedRefundSource:{...state([r]).recordedRefundSource!,
+   documentRefundMinor:'40',standaloneLegacyRefundMinor:'0'},
   coverage:{fullDocuments:'0',partialDocuments:'1',refundRecords:'1',
    nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
    fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'}
@@ -186,6 +195,8 @@ test('GL05T full tracked return and its paid refund are one physical document on
  const r={...ret(),kind:'RETURN',documentKind:'FULL'};
  const x=assessReturnCogsSource({
   ...state([r]),documentCount:'2',
+  recordedRefundSource:{...state([r]).recordedRefundSource!,
+   documentRefundMinor:'40',standaloneLegacyRefundMinor:'0'},
   coverage:{fullDocuments:'1',partialDocuments:'0',refundRecords:'1',
    nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
    fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'}
@@ -208,4 +219,51 @@ test('GL05T document kind and independent physical counts must agree',()=>{
   coverage:{...state().coverage!,legacyPhysicalRefundDocuments:'2'}});
  assert.equal(bogus.status,'BLOCKED');
  assert.ok(bogus.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
+});
+
+test('GL05U recorded partial refunds match document amount, not event count',()=>{
+ const r={...ret(),kind:'RETURN',documentKind:'PARTIAL'};
+ const scenario={...state([r]),documentCount:'2',coverage:{
+  fullDocuments:'0',partialDocuments:'1',refundRecords:'2',
+  nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
+  fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'
+ },recordedRefundSource:{...state([r]).recordedRefundSource!,
+  recordedRefundMinor:'40',documentRefundMinor:'40',standaloneLegacyRefundMinor:'0',
+  recordedRefundCount:'2'}};
+ const x=assessReturnCogsSource(scenario);
+ assert.equal(x.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(x.recordedRefundSourceMatched,true);
+ assert.equal(x.refundMoneyReconciled,false);
+ assert.equal(x.canPostJournal,false);
+});
+test('GL05U mismatched payment, document refund, credit, duplicate money fail closed',()=>{
+ const bad=[
+  {originalCollectedMinor:'99'},
+  {recordedRefundMinor:'41'},
+  {recordedRefundMinor:'101',standaloneLegacyRefundMinor:'101'},
+  {documentCreditMinor:'101'},
+  {partialRefundMismatchDocuments:'1'},
+  {fullRefundMismatchDocuments:'1'},
+  {recordedRefundCount:'501'},
+  {originalPaidMinor:'101'},
+  {documentRefundMinor:'-1'}
+ ];
+ for(const delta of bad){
+  const x=assessReturnCogsSource({...state(),
+   recordedRefundSource:{...state().recordedRefundSource!,...delta}});
+  assert.equal(x.status,'BLOCKED');
+  assert.ok(x.blockers.includes('RECORDED_REFUND_DOCUMENT_SOURCE_MISMATCH'));
+  assert.equal(x.recordedRefundSourceMatched,false);
+  assert.equal(x.sourceCostMinor,null);
+  assert.equal(x.canPostJournal,false);
+ }
+});
+test('GL05U partial and standalone legacy refund cannot be mixed as one source',()=>{
+ const src=state();
+ const x=assessReturnCogsSource({...src,coverage:{
+  ...src.coverage!,partialDocuments:'1'},documentCount:'2',
+  recordedRefundSource:{...src.recordedRefundSource!,documentRefundMinor:'0',
+   standaloneLegacyRefundMinor:'40'}});
+ assert.equal(x.status,'BLOCKED');
+ assert.ok(x.blockers.includes('MIXED_PARTIAL_AND_LEGACY_REFUND_SOURCE_UNVERIFIED'));
 });
