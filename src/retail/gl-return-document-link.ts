@@ -69,3 +69,37 @@ export const returnDocumentIdentitySql=`
      AND d.invoice_id=l.invoice_id
      AND q.physical_restocked_pieces=r.delta_pieces)
  ELSE false END AS "documentProven"`;
+
+/** GL05AB: a partial RETURN cannot inherit arbitrary same-product sales.
+ * Restrict fallback to one exact original SALE on the same invoice LINE and
+ * physical location, with the immutable partial document line proving restock.
+ * Multiple SALE movements must remain unsupported until exact event custody.
+ */
+export const partialReturnOriginalSaleJoinSql=`LEFT JOIN LATERAL (
+ SELECT source_sale.id
+ FROM public.invoice_order_partial_returns document
+ JOIN public.invoice_order_partial_return_lines part ON
+  part.shop_id=document.shop_id
+  AND part.partial_return_id=document.id
+  AND part.invoice_id=document.invoice_id
+  AND part.invoice_line_id=l.id
+ JOIN public.stock_movements source_sale ON
+  source_sale.shop_id=part.shop_id
+  AND source_sale.invoice_line_id=part.invoice_line_id
+  AND source_sale.product_id=r.product_id
+  AND source_sale.kind='SALE'
+ WHERE r.kind='RETURN' AND r.order_partial_return_id IS NOT NULL
+  AND r.order_return_id IS NULL
+  AND document.shop_id=r.shop_id
+  AND document.invoice_id=l.invoice_id
+  AND document.id=r.order_partial_return_id
+  AND part.inspected IS TRUE AND part.restockable IS TRUE
+  AND part.restocked_pieces>0
+  AND part.restocked_pieces=r.delta_pieces
+  AND -source_sale.delta_pieces>=r.delta_pieces
+  AND source_sale.location_id IS NOT DISTINCT FROM r.location_id
+  AND (SELECT count(*) FROM public.stock_movements all_sale
+       WHERE all_sale.shop_id=r.shop_id
+        AND all_sale.invoice_line_id=l.id AND all_sale.kind='SALE')=1
+ LIMIT 1
+) partial_original ON true`;
