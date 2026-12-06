@@ -26,6 +26,13 @@ type Report={
   nonRestockReceivedLines:string;undeliveredPartialLines:string;
   fullWithoutRestockLines:string;legacyPhysicalRefundDocuments:string;
  }|null;
+ partialPhysicalCoverageMatched:boolean;
+ partialPhysicalCoverage:{
+  lineCount:string;physicalLineCount:string;verifiedPhysicalLineCount:string;
+  missingOrMismatchedLines:string;expectedRestockPieces:string;
+  observedRestockPieces:string;orphanReturnMovements:string;
+  documentsWithoutPhysicalRestock:string;ambiguousOriginalSaleLines:string;
+ }|null;
  recordedRefundSourceMatched:boolean;
  recordedRefundChannelsMatched:boolean;
  recordedRefundChannels:{
@@ -107,6 +114,11 @@ function valid(r:Report,id:string){
    'POSTED_JOURNAL_RECEIPT_MATCHED','SOURCE_CONFLICT'].includes(r.journalReadbackStatus)&&
   r.postedReversalJournal===(r.journalReadbackStatus==='POSTED_JOURNAL_RECEIPT_MATCHED')&&
   r.journalReceiptDigestReplayed===r.postedReversalJournal&&
+  typeof r.partialPhysicalCoverageMatched==='boolean'&&
+  (r.partialPhysicalCoverage===null||(
+   Object.keys(r.partialPhysicalCoverage).length===9&&
+   Object.values(r.partialPhysicalCoverage).every(v=>
+    typeof v==='string'&&/^(0|[1-9][0-9]*)$/.test(v))))&&
   (!r.documentCoverage||Object.values(r.documentCoverage).every(v=>
    typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   (!r.custodyEvidence||(Object.values(r.custodyEvidence).length===6&&
@@ -175,6 +187,16 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      Non-restocked received lines: {report.documentCoverage.nonRestockReceivedLines} ·
      Undelivered cancellations: {report.documentCoverage.undeliveredPartialLines} ·
      Full return without restock: {report.documentCoverage.fullWithoutRestockLines}</p>}
+    {report.documentCoverage&&Number(report.documentCoverage.partialDocuments)>0&&
+     <p>Partial document physical coverage: {report.partialPhysicalCoverageMatched?'MATCHED':'INCOMPLETE'} ·
+      Exact restored lines {report.partialPhysicalCoverage?.verifiedPhysicalLineCount??'?'}/
+      {report.partialPhysicalCoverage?.physicalLineCount??'?'} ·
+      Expected vs actual pieces {report.partialPhysicalCoverage?.expectedRestockPieces??'?'}/
+      {report.partialPhysicalCoverage?.observedRestockPieces??'?'} ·
+      Missing/mismatched {report.partialPhysicalCoverage?.missingOrMismatchedLines??'?'} ·
+      Orphan movements {report.partialPhysicalCoverage?.orphanReturnMovements??'?'} ·
+      Ambiguous original SALE lines {report.partialPhysicalCoverage?.ambiguousOriginalSaleLines??'?'}
+     </p>}
     {report.custodyEvidence&&<p>Location custody: {report.custodyEvidence.locationProven}/{report.custodyEvidence.locationRequired} ·
      Pharmacy batch custody: {report.custodyEvidence.batchProven}/{report.custodyEvidence.batchRequired} ·
      Serial returned/restocked: {report.custodyEvidence.serialProven}/{report.custodyEvidence.serialRequired}</p>}
