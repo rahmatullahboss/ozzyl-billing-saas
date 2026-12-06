@@ -85,6 +85,30 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [adjusting,setAdjusting]=useState<ShopProduct|null>(null);
   const [counting,setCounting]=useState<ShopProduct|null>(null);
   const [variantsOpen,setVariantsOpen]=useState(false);
+  const [inventoryAccess,setInventoryAccess]=useState<{
+    shopId:string;g07:boolean;g08:boolean
+  }|null>(null);
+  useEffect(()=>{
+    let active=true;
+    setInventoryAccess(null);
+    setVariantsOpen(false);
+    setCounting(null);
+    if(!g07CycleCountEnabled&&!g08ProductVariantEnabled)
+      return ()=>{active=false;};
+    // Even if the Web bundle has the feature compiled in, another merchant
+    // must never see its controls without authenticated server readback.
+    void storeFetch<{g07:boolean;g08:boolean}>(
+      '/shops/'+shopId+'/inventory/pilot-modules'
+    ).then(access=>{
+      if(active)setInventoryAccess({shopId,g07:access.g07===true,g08:access.g08===true});
+    }).catch(()=>{
+      if(active)setInventoryAccess({shopId,g07:false,g08:false});
+    });
+    return ()=>{active=false;};
+  },[shopId]);
+  const showG07=g07CycleCountEnabled&&inventoryAccess?.shopId===shopId&&inventoryAccess.g07;
+  const showG08=g08ProductVariantEnabled&&inventoryAccess?.shopId===shopId&&inventoryAccess.g08;
+
   const [imageProductId,setImageProductId]=useState<string|null>(null);
   const [smartPackOpen,setSmartPackOpen]=useState(false);
   useEffect(()=>{
@@ -214,7 +238,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     </div>
     <div className="catalog-import-toggle">
       <button type="button" className="secondary" aria-expanded={csvOpen} onClick={()=>setCsvOpen(x=>!x)}>{t(csvOpen?'catalog.closeCsv':'catalog.importCsv')}</button>
-      {g08ProductVariantEnabled&&<button type="button" className="secondary" onClick={()=>setVariantsOpen(true)}>{language==='bn'?'সাইজ / রঙের ভ্যারিয়েন্ট':'Manage Size / Color Variants'}</button>}
+      {showG08&&<button type="button" className="secondary" onClick={()=>setVariantsOpen(true)}>{language==='bn'?'সাইজ / রঙের ভ্যারিয়েন্ট':'Manage Size / Color Variants'}</button>}
       {smartPackEnabled&&<button type="button" className="secondary" onClick={()=>setSmartPackOpen(true)}>{language==='bn'?'বক্স / শেলফ QR':'Smart Pack / Shelf QR'}</button>}
     </div>
     {csvOpen&&<React.Suspense fallback={<p role="status">{t('catalog.csvLoading')}</p>}>
@@ -347,7 +371,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
               <button type="button" className="secondary" onClick={()=>setImageProductId(p.id)} aria-label={p.name+' '+t('catalogEx.photo')}><ImagePlus size={15}/>{t('catalog.image')}</button>
               <button type="button" className="secondary" onClick={()=>setPrintSelection([p])}><Printer size={15}/>{t('catalog.printLabel')}</button>
               <button type="button" className="secondary" disabled={!p.trackStock} onClick={()=>{pendingAdjustment.current=null;setAdjusting(p);setMovementKind('IN');setMovementQty('1');setMovementReason('');}}><PackageCheck size={15}/>{t('catalog.stockAdjust')}</button>
-              {g07CycleCountEnabled&&<button type="button" className="secondary" disabled={!p.trackStock||!p.active} onClick={()=>setCounting(p)}><History size={15}/>{language==='bn'?'স্টক গণনা':'Cycle Count'}</button>}
+              {showG07&&<button type="button" className="secondary" disabled={!p.trackStock||!p.active} onClick={()=>setCounting(p)}><History size={15}/>{language==='bn'?'স্টক গণনা':'Cycle Count'}</button>}
               <button type="button" className="text-btn" onClick={()=>void showHistory(p)}><History size={15}/>{t('catalog.history')}</button>
               <button type="button" className="text-btn" onClick={()=>void toggle(p)}>{p.active?<PackageX size={15}/>:<Check size={15}/>} {t(p.active?'catalog.disabled':'catalog.enabled')}</button>
             </div>

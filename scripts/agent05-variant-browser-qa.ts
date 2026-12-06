@@ -48,6 +48,7 @@ try{
     APP_ORIGIN:'http://127.0.0.1:'+webPort,
     OZZYL_QA_APP_ORIGIN:'http://127.0.0.1:'+webPort,
     OZZYL_INTEGRATION_QA:'1',
+    OZZYL_G07_PILOT_SHOPS:'*',OZZYL_G08_PILOT_SHOPS:'*',
     ENABLE_G08_PRODUCT_VARIANTS:'true',VITE_ENABLE_G08_PRODUCT_VARIANTS:'true',
     ...(dedicated?{ENABLE_G07_CYCLE_COUNT:'true',VITE_ENABLE_G07_CYCLE_COUNT:'true'}:{})};
   function run(command:string,args:string[],timeout=45_000){
@@ -68,7 +69,8 @@ try{
   run(process.execPath,['node_modules/@playwright/test/cli.js','test',
     'browser-tests/product-variant-manager.spec.ts',
     'browser-tests/product-variant-pagination.spec.ts',
-    ...(dedicated?['browser-tests/stock-cycle-count.spec.ts']:[]),
+    ...(dedicated?['browser-tests/stock-cycle-count.spec.ts',
+      'browser-tests/inventory-pilot-ui-visibility.spec.ts']:[]),
     '--output','test-results/agent05-g08-'+dbName],120_000);
   console.log('[G08 Browser QA] PASS isolated Chromium and PG18; registered 069 applied only in disposable QA, no production write');
 }finally{

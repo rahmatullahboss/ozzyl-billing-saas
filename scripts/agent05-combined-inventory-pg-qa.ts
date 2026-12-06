@@ -34,6 +34,8 @@ const db=new Client({connectionString:uri(owner,dbName)});
 const env={...process.env,NODE_ENV:'test',DATABASE_URL:uri(app,dbName),
   DATABASE_OWNER_URL:uri(owner,dbName),DATABASE_APP_PASSWORD:config.appPassword,
   ENABLE_G07_CYCLE_COUNT:'true',ENABLE_G08_PRODUCT_VARIANTS:'true',
+  OZZYL_INTEGRATION_QA:'1',OZZYL_G07_PILOT_SHOPS:'*',
+  OZZYL_G08_PILOT_SHOPS:'*',
   AGENT05_COMBINED_PG:'1',AGENT05_COUNT_PG:'1',AGENT05_VARIANT_PG:'1'};
 function run(cmd:string,args:string[],timeout=95_000){
   const p=spawnSync(cmd,args,{cwd:process.cwd(),env,encoding:'utf8',
@@ -64,7 +66,8 @@ try{
   if(ledger!==MIGRATION_FILES.length)throw Error('Combined candidates changed canonical ledger: '+ledger+' vs '+MIGRATION_FILES.length);
   for(const name of ['tests/stock-cycle-api.test.ts','tests/product-variant-api.test.ts',
     'tests/agent05-combined-cycle-variant-pg.test.ts',
-    'tests/agent05-g07-g08-receiving-race-pg.test.ts']){
+    'tests/agent05-g07-g08-receiving-race-pg.test.ts',
+    'tests/inventory-pilot-shop-access-pg.test.ts']){
     run('node',['--import','tsx','--test',name],90_000);
   }
   console.log('[Agent05 combined] PASS '+version+'; both feature flags enabled in disposable database only, canonical ledger '+ledger);

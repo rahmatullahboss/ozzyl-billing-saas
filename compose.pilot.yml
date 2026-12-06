@@ -23,6 +23,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.pilot
+      args:
+        VITE_ENABLE_G07_CYCLE_COUNT: ${PILOT_G07_CYCLE_COUNT_ENABLED:-false}
+        VITE_ENABLE_G08_PRODUCT_VARIANTS: ${PILOT_G08_PRODUCT_VARIANTS_ENABLED:-false}
     image: ozzyl-billing:pilot
     command: ["node","dist/server/migrate.js"]
     environment:
@@ -45,6 +48,9 @@ services:
     build:
       context: .
       dockerfile: Dockerfile.pilot
+      args:
+        VITE_ENABLE_G07_CYCLE_COUNT: ${PILOT_G07_CYCLE_COUNT_ENABLED:-false}
+        VITE_ENABLE_G08_PRODUCT_VARIANTS: ${PILOT_G08_PRODUCT_VARIANTS_ENABLED:-false}
     image: ozzyl-billing:pilot
     restart: unless-stopped
     init: true
@@ -58,6 +64,12 @@ services:
       RESEND_FROM: ${RESEND_FROM:?Set verified sender}
       API_HOST: 0.0.0.0
       API_PORT: 8788
+      # Shop-scoped pilot: global mount alone is insufficient authorization.
+      # The Vite bundle uses the same two canonical switches at build time.
+      ENABLE_G07_CYCLE_COUNT: ${PILOT_G07_CYCLE_COUNT_ENABLED:-false}
+      ENABLE_G08_PRODUCT_VARIANTS: ${PILOT_G08_PRODUCT_VARIANTS_ENABLED:-false}
+      OZZYL_G07_PILOT_SHOPS: ${PILOT_G07_PILOT_SHOPS:-}
+      OZZYL_G08_PILOT_SHOPS: ${PILOT_G08_PILOT_SHOPS:-}
       ENABLE_PILOT_SIGNUP: ${ENABLE_PILOT_SIGNUP:-false}
       PILOT_OWNER_EMAILS: ${PILOT_OWNER_EMAILS:-}
     ports:

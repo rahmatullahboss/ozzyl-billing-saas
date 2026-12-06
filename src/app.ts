@@ -1,5 +1,6 @@
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import {registerCommerceShopCapabilityRoutes} from './commerce-shop-capability-routes.js';
+import {registerInventoryPilotAvailabilityRoute} from './retail/inventory-pilot-authorization.js';
 import {shopCommerceCapabilityEnabled} from './commerce-shop-capability-authority.js';
 import {readOriginalPackInvoiceGroupsTx} from './commerce/serial-pack-sales.js';
 import {readOriginalInvoiceSerialsTx} from './commerce/serial-invoice-history.js';
@@ -562,6 +563,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerRetailRefundRoutes(app);
   registerRetailAnalyticsRoutes(app);
   registerSupplierPurchaseRoutes(app);
+  // Authenticated per-shop pilot availability is always safe to read; every
+  // module endpoint additionally requires its explicit scoped allowlist.
+  registerInventoryPilotAvailabilityRoute(app);
   // G07/G08 are dormant until A00 approves and applies their separate schemas.
   if(process.env.ENABLE_G07_CYCLE_COUNT==='true')registerStockCycleRoutes(app);
   if(process.env.ENABLE_G08_PRODUCT_VARIANTS==='true')registerProductVariantRoutes(app);

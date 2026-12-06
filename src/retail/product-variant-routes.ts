@@ -4,6 +4,7 @@ import {createHash} from 'node:crypto';
 import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
+import {requireInventoryPilotShop} from './inventory-pilot-authorization.js';
 import {HttpError} from '../http-error.js';
 import {setProductStorefrontPublication} from '../storefront-publication.js';
 import {defineVariant} from '../../shared/product-variant-contract.js';
@@ -76,6 +77,7 @@ async function member(request:FastifyRequest,shopId:string,write=false):Promise<
   if(!await actorFromRequest(request))fail(401,'NOT_AUTHENTICATED','লগইন করুন');
   const actor=await shopActor(request,shopId);
   if(!actor)fail(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
+  requireInventoryPilotShop(shopId,'G08');
   if(write&&actor!.role!=='OWNER')fail(403,'FORBIDDEN','শুধু OWNER Variant তৈরি করতে পারবেন');
   if(write&&!activeSubscription(actor!))fail(403,'SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ');
   return actor!;
