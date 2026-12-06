@@ -1,0 +1,4 @@
+# GL05S original return location/batch/serial custody source witnesses; image-only; no migrations or posting.
+services:
+  app:
+    image: ozzyl-billing:gl05s-custody-e05011b9-20261206
