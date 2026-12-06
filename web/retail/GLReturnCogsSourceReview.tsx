@@ -12,6 +12,13 @@ type Report={
   nonRestockReceivedLines:string;undeliveredPartialLines:string;
   fullWithoutRestockLines:string;legacyPhysicalRefundDocuments:string;
  }|null;
+ recordedRefundSourceMatched:boolean;
+ recordedRefundSource:{
+  originalPaidMinor:string;originalInvoiceTotalMinor:string;originalCollectedMinor:string;
+  recordedRefundMinor:string;documentRefundMinor:string;documentCreditMinor:string;
+  standaloneLegacyRefundMinor:string;partialRefundMismatchDocuments:string;
+  fullRefundMismatchDocuments:string;recordedRefundCount:string;
+ }|null;
  custodyEvidence?:{
   locationRequired:number;locationProven:number;
   batchRequired:number;batchProven:number;
@@ -35,6 +42,9 @@ function valid(r:Report,id:string){
   Number.isInteger(r.returnEvents)&&r.returnEvents>=0&&r.returnEvents<=500&&
   /^(0|[1-9]\d*)$/.test(r.returnDocuments)&&
   (r.physicalReturnDocuments===null||/^(0|[1-9]\d*)$/.test(r.physicalReturnDocuments))&&
+  typeof r.recordedRefundSourceMatched==='boolean'&&
+  (!r.recordedRefundSource||Object.values(r.recordedRefundSource).every(v=>
+   typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   r.refundMoneyReconciled===false&&r.journalReceiptDigestReplayed===false&&
   r.inventoryAssetBalanceReconciled===false&&
   r.postedReversalJournal===false&&r.canPostJournal===false&&
@@ -99,6 +109,12 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
     {report.custodyEvidence&&<p>Location custody: {report.custodyEvidence.locationProven}/{report.custodyEvidence.locationRequired} ·
      Pharmacy batch custody: {report.custodyEvidence.batchProven}/{report.custodyEvidence.batchRequired} ·
      Serial returned/restocked: {report.custodyEvidence.serialProven}/{report.custodyEvidence.serialRequired}</p>}
+    <p>Original paid: {money(report.recordedRefundSource?.originalPaidMinor??null)} ·
+     Recorded collection: {money(report.recordedRefundSource?.originalCollectedMinor??null)} ·
+     Recorded refunds: {money(report.recordedRefundSource?.recordedRefundMinor??null)} ·
+     Document refunds: {money(report.recordedRefundSource?.documentRefundMinor??null)}</p>
+    <p>Recorded refund source parity: {report.recordedRefundSourceMatched?'MATCHED (recorded only)':'UNVERIFIED'} ·
+     External settlement / cash payout: NOT VERIFIED</p>
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
     {!!report.blockers.length&&<p>কারণ: {report.blockers.join(', ')}</p>}
