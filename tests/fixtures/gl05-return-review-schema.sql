@@ -80,6 +80,10 @@ GRANT SELECT ON
  public.electronics_serial_units,public.electronics_serial_events
  TO ozzyl_app;
 
+-- GL05AD test candidate reads full source G16 inventory event identity.
+ALTER TABLE public.location_stock_events
+ ADD COLUMN IF NOT EXISTS id uuid DEFAULT gen_random_uuid();
+
 -- GL05AC: isolated PostgreSQL18 source-only tracked handover interfaces.
 -- Production already has these G16 tables/columns. Minimal GL tests do not.
 ALTER TABLE public.invoice_lines
@@ -98,7 +102,8 @@ CREATE TABLE IF NOT EXISTS public.inventory_locations(
 );
 CREATE TABLE IF NOT EXISTS public.invoice_handovers(
  id uuid PRIMARY KEY,shop_id uuid NOT NULL,invoice_id uuid NOT NULL,
- actor_user_id uuid NOT NULL,handover_branch_id uuid
+ actor_user_id uuid NOT NULL,handover_branch_id uuid,
+ handed_over_on date,recorded_at timestamptz
 );
 CREATE TABLE IF NOT EXISTS public.invoice_handover_lines(
  id uuid PRIMARY KEY,shop_id uuid NOT NULL,invoice_id uuid NOT NULL,
