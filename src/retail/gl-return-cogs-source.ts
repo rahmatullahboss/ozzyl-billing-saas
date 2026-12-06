@@ -11,6 +11,7 @@ import {returnRecordedRefundSourceSql} from './gl-return-recorded-refund-source.
 import {returnCashPayoutEvidenceSql} from './gl-return-cash-payout-evidence.js';
 import {returnCashShiftCloseSourceSql} from './gl-return-cash-shift-close-source.js';
 import {returnRecordedRefundChannelsSql} from './gl-return-refund-channels.js';
+import {classifyReturnJournalReadback,type ReturnJournalReadback} from './gl-return-journal-readback.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -70,7 +71,8 @@ export type RecordedRefundChannels={
  exchangeCreditCount:string;exchangeCreditMinor:string;
 };
 export type ReturnSource={
- invoiceId:string;invoiceFound:boolean;documentCount:string;
+ invoiceId:string;invoiceFound:boolean;invoiceTrackedOrder:boolean|null;documentCount:string;
+ journalEvidence:ReturnJournalReadback|null;
  saleEvents:readonly SaleProof[];returns:readonly ReturnProof[];
  original:BookedOriginal|null;coverage:ReturnCoverage|null;
  recordedRefundSource:RecordedRefundSource|null;
@@ -83,6 +85,9 @@ const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
  (2n*cost*quantity+sold)/(2n*sold);
 export function assessReturnCogsSource(source:ReturnSource){
  const blockers=new Set<string>();
+ const journalReadbackStatus=classifyReturnJournalReadback(
+  source.invoiceId,source.journalEvidence,source.original);
+ if(journalReadbackStatus==='SOURCE_CONFLICT')blockers.add('JOURNAL_REVERSAL_READBACK_SOURCE_CONFLICT');
  if(!uuid.test(source.invoiceId)||!source.invoiceFound)blockers.add('INVOICE_NOT_FOUND');
  const documents=parse(source.documentCount);
  if(documents===null||documents>500n)blockers.add('RETURN_DOCUMENT_COVERAGE_UNVERIFIED');
@@ -284,9 +289,19 @@ export function assessReturnCogsSource(source:ReturnSource){
   ?classes[0]!+classes[1]!+classes[6]!:null;
  if(physicalDocs===null||BigInt(documentIds.size)!==physicalDocs)
   blockers.add('RETURN_PHYSICAL_DOCUMENT_COVERAGE_UNVERIFIED');
+ const adjustmentScope=(!source.invoiceFound||source.invoiceTrackedOrder===null)?'INVOICE_UNVERIFIED' as const:
+  classes.length!==7||classes.some(v=>v===null)?'DOCUMENT_SCOPE_UNVERIFIED' as const:
+  classes[1]!>0n?'PARTIAL_ADJUSTMENT_WRITER_NOT_AVAILABLE' as const:
+  classes[0]!>0n?'TRACKED_FULL_WRITER_NOT_AVAILABLE' as const:
+  source.invoiceTrackedOrder?'TRACKED_ORIGINAL_COGS_WRITER_NOT_AVAILABLE' as const:
+  classes[6]!>0n?'LEGACY_FULL_SOURCE_PROOF_REQUIRED' as const:
+  'NO_LEGACY_PHYSICAL_RETURN' as const;
  const ready=blockers.size===0;
  return {mode:'RETURN_COGS_SOURCE_REVIEW_ONLY' as const,
   status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
+  adjustmentScope,journalReadbackStatus,
+  postedReversalJournal:journalReadbackStatus==='POSTED_JOURNAL_RECEIPT_MATCHED',
+  journalReceiptDigestReplayed:journalReadbackStatus==='POSTED_JOURNAL_RECEIPT_MATCHED',
   invoiceId:source.invoiceId,originalSaleEvents:source.saleEvents.length,
   returnEvents:source.returns.length,returnDocuments:source.documentCount,
   physicalReturnDocuments:physicalDocs?.toString()??null,
@@ -302,14 +317,13 @@ export function assessReturnCogsSource(source:ReturnSource){
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
   refundMoneyReconciled:false as const,allReturnsCovered:ready,
-  journalReceiptDigestReplayed:false as const,inventoryAssetBalanceReconciled:false as const,
-  postedReversalJournal:false as const,canPostJournal:false as const
+  inventoryAssetBalanceReconciled:false as const,canPostJournal:false as const
  };
 }
-type Header={id:string;documentCount:string;cashShiftCloseSource:CashShiftCloseSource|null;recordedRefundChannels:RecordedRefundChannels|null}&ReturnCoverage&RecordedRefundSource&CashPayoutSource;
+type Header={id:string;invoiceTrackedOrder:boolean|null;documentCount:string;cashShiftCloseSource:CashShiftCloseSource|null;recordedRefundChannels:RecordedRefundChannels|null}&ReturnCoverage&RecordedRefundSource&CashPayoutSource;
 export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoiceId:string){
  if(!uuid.test(shopId)||!uuid.test(invoiceId))throw Error('GL05Q_INVALID_ID');
- const head=await tx.query<Header>(`SELECT i.id,
+ const head=await tx.query<Header>(`SELECT i.id,i.tracked_order AS "invoiceTrackedOrder",
  ${returnRecordedRefundSourceSql},
  ${returnCashPayoutEvidenceSql},
  ${returnCashShiftCloseSourceSql},
@@ -333,10 +347,28 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  )::text AS "documentCount"
  FROM invoices i WHERE i.shop_id=$1 AND i.id=$2`,[shopId,invoiceId]);
  if(!head.rows[0])return assessReturnCogsSource({
-  invoiceId,invoiceFound:false,documentCount:'0',saleEvents:[],returns:[],
+  invoiceId,invoiceFound:false,invoiceTrackedOrder:null,journalEvidence:null,
+  documentCount:'0',saleEvents:[],returns:[],
   original:null,coverage:null,recordedRefundSource:null,cashPayoutSource:null,
   cashShiftCloseSource:null,recordedRefundChannels:null,
   salesOverflow:false,returnsOverflow:false});
+ const journal=await tx.query<ReturnJournalReadback>(`SELECT
+  original_id AS "originalId",original_receipt_digest AS "originalReceiptDigest",
+  original_cost_minor AS "originalCostMinor",original_audit_count::text AS "originalAuditCount",
+  original_receipt_replayed AS "originalReceiptReplayed",
+  reversal_id AS "reversalId",reversal_source_id AS "reversalSourceId",
+  reversal_reverses_id AS "reversalReversesId",
+  reversal_source_digest AS "reversalSourceDigest",
+  reversal_receipt_digest AS "reversalReceiptDigest",
+  reversal_debit_minor AS "reversalDebitMinor",
+  reversal_credit_minor AS "reversalCreditMinor",
+  to_char(reversal_effective_day,'YYYY-MM-DD') AS "reversalEffectiveDay",
+  reversal_audit_count::text AS "reversalAuditCount",
+  reversal_line_replayed AS "reversalLineReplayed",
+  reversal_receipt_replayed AS "reversalReceiptReplayed",
+  refund_money_journal_count::text AS "refundMoneyJournalCount"
+  FROM public.g17_cogs_reversal_journal_readback($1::uuid,$2::uuid)`,[shopId,invoiceId]);
+ if(journal.rowCount!==1)throw Error('GL05Z_JOURNAL_READBACK_INCOMPLETE');
  const booked=await tx.query<BookedOriginal>(`SELECT
   cogs_journal_id AS "cogsJournalId",
   cogs_debit_minor AS "cogsDebitMinor",
@@ -397,7 +429,8 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  WHERE r.shop_id=$1 AND l.invoice_id=$2 AND r.kind IN('REFUND','RETURN')
  ORDER BY r.id LIMIT 501`,[shopId,invoiceId]);
  return assessReturnCogsSource({invoiceId,invoiceFound:true,
-  documentCount:head.rows[0].documentCount,
+  invoiceTrackedOrder:head.rows[0].invoiceTrackedOrder,
+  journalEvidence:journal.rows[0],documentCount:head.rows[0].documentCount,
   coverage:{
    fullDocuments:head.rows[0].fullDocuments,
    partialDocuments:head.rows[0].partialDocuments,
