@@ -5,6 +5,7 @@
  */
 import type {PoolClient} from 'pg';
 import {originalCogsSourceProofSql} from './original-cogs-source-proof.js';
+import {returnCustodyWitnessSql} from './gl-return-custody-witness.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -18,6 +19,11 @@ export type SaleProof={
  unknownBefore:string|null;unknownAfter:string|null;sourceProven:boolean;
  evidenceId:string|null;sourceEvidence:unknown;
 };
+export type ReturnCustodyEvidence={
+ locationRequired:boolean;locationProven:boolean;
+ batchRequired:boolean;batchProven:boolean;
+ serialRequired:boolean;serialProven:boolean;
+};
 export type ReturnProof={
  id:string;invoiceLineId:string;productId:string;kind:string;deltaPieces:string;
  beforePieces:string;afterPieces:string;originSaleId:string|null;
@@ -25,6 +31,7 @@ export type ReturnProof={
  costMinor:string|null;assetBefore:string|null;assetAfter:string|null;
  unknownBefore:string|null;unknownAfter:string|null;sourceProven:boolean;
  evidenceId:string|null;sourceEvidence:unknown;
+ custodyEvidence:ReturnCustodyEvidence|null;
 };
 export type BookedOriginal={
  cogsJournalId:string|null;cogsDebitMinor:string|null;cogsCreditMinor:string|null;
@@ -103,6 +110,11 @@ export function assessReturnCogsSource(source:ReturnSource){
  const aggregate=new Map<string,{returned:bigint;cost:bigint;original:bigint;sold:bigint}>();
  const documentIds=new Set<string>();let proposed=0n;
  const returnMovementIds=new Set<string>(),returnEvidenceIds=new Set<string>();
+ const custodyTotals={
+  locationRequired:0,locationProven:0,
+  batchRequired:0,batchProven:0,
+  serialRequired:0,serialProven:0
+ };
  for(const r of source.returns){
   // A duplicated JOIN/source row is not a second physical restock. Fail closed
   // even when it is associated with a distinct document identifier.
@@ -111,6 +123,21 @@ export function assessReturnCogsSource(source:ReturnSource){
   }
   returnMovementIds.add(r.id);
   if(r.evidenceId)returnEvidenceIds.add(r.evidenceId);
+  const witness=r.custodyEvidence;
+  if(!witness||Object.values(witness).length!==6||
+     Object.values(witness).some(v=>typeof v!=='boolean'))
+   blockers.add('RETURN_CUSTODY_EVIDENCE_UNAVAILABLE');
+  else{
+   for(const key of ['location','batch','serial'] as const){
+    const neededKey=`${key}Required` as const;
+    const provenKey=`${key}Proven` as const;
+    if(witness[neededKey]){
+     custodyTotals[neededKey]++;
+     if(witness[provenKey])custodyTotals[provenKey]++;
+     else blockers.add(`RETURN_${key.toUpperCase()}_CUSTODY_UNVERIFIED`);
+    }
+   }
+  }
   const origin=r.originSaleId?sales.get(r.originSaleId):null;
   const qty=parse(r.deltaPieces,true),before=parse(r.beforePieces),
    after=parse(r.afterPieces),cost=parse(r.costMinor),ab=parse(r.assetBefore),
@@ -146,7 +173,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
   invoiceId:source.invoiceId,originalSaleEvents:source.saleEvents.length,
   returnEvents:source.returns.length,returnDocuments:source.documentCount,
-  documentCoverage:source.coverage,
+  documentCoverage:source.coverage,custodyEvidence:custodyTotals,
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
@@ -206,6 +233,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   r.kind,r.delta_pieces::text AS "deltaPieces",
   r.before_pieces::text AS "beforePieces",r.after_pieces::text AS "afterPieces",
   original.id AS "originSaleId",re.id AS "evidenceId",
+  ${returnCustodyWitnessSql},
   re.cost_minor::text AS "costMinor",
   re.asset_before::text AS "assetBefore",re.asset_after::text AS "assetAfter",
   re.unknown_before::text AS "unknownBefore",re.unknown_after::text AS "unknownAfter",
