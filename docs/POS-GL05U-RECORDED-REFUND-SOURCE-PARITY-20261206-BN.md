@@ -22,3 +22,12 @@ The Owner UI displays original paid, original recorded collection, recorded refu
 ## Remaining
 
 Actual authenticated merchant invoice/return-money evidence acceptance, cash shift payout and external bank/mobile settlement, independent original refund vs reversal source receipt digest, cross-branch/serial/pharmacy exception coverage, immutable source-specific idempotent COGS reversal command and Inventory Asset final reconciliation remain OPEN. Do not enable normal `ozzyl_app` financial posting.
+
+## Verified Production deployment — 2026-12-06
+
+- **Source:** `1a6a0c76cb6026833a6b1a7da3e92786caacd9ec`; actual live image `ozzyl-billing:gl05u-refund-parity-1a6a0c76-20261206`. Running app `ozzyl-billing-app-1` Docker inspection confirmed **healthy**; OCI revision label matches exact tested code SHA.
+- **Guarded release:** `GL05U_REFUND_PARITY_IMAGE_DRY_RUN_PASS`, then `GL05U_REFUND_PARITY_IMAGE_RELEASE_PASS`, then repeat dry-run confirmed `alreadyLive=true`, `productionChanged=false`.
+- **Existing database and configuration preserved:** original PostgreSQL container unchanged; exact schema hash ledger **259/259**, no SQL274; **53** prior Compose overlays reused (**54** after rollout). Only app image changed; backup/recovery-readiness preflight PASS; previous GL05T image retained for rollback.
+- **Live smoke:** API/app healthy, public Storefront read parity PASS, unauthenticated Owner-only Return COGS GET returns HTTP **401**.
+- **Reproducibility:** `scripts/gl05u-refund-parity-image-only-release.mjs`, `ops/releases/gl05u-refund-parity-1a6a0c76.image.yml`, protected VPS overlay `/data/pos/ozzyl-gl05u-refund-parity-1a6a0c76-release.yml`.
+- **Scope boundary:** no new financial grant, GL posting, application credential, merchant refund mutation, external settlement test or native package. Recorded refund-source amount matching is not independent cash/bank/mobile disbursement reconciliation, and COGS/Inventory Asset journal remains unposted.
