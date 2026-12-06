@@ -1,0 +1,4 @@
+# GL05Y full COGS reversal restricted writer, SQL274 preapplied; image only; G07/G08 remain off.
+services:
+  app:
+    image: ozzyl-billing:gl05y-full-cogs-reversal-719db31a-20261206
