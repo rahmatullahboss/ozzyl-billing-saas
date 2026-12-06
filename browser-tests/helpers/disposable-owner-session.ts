@@ -17,7 +17,7 @@ export async function createDisposableOwnerBrowserSession(page:Page,label:string
     throw Error('REFUSE_BROWSER_OWNER_SEED_OUTSIDE_ISOLATED_QA');
   const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
   for(const url of [owner,app]){
-    if(url.hostname!=='127.0.0.1'||url.port!=='55492'||
+    if(url.hostname!=='127.0.0.1'||url.port!==(process.env.AGENT05_DISPOSABLE_PG18==='YES'?'55498':'55492')||
        !/^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(url.pathname))
       throw Error('REFUSE_BROWSER_OWNER_SEED_NON_DISPOSABLE_DATABASE');
   }
@@ -73,7 +73,7 @@ export async function createDisposableAccessTestSessions(shopId:string){
     throw Error('REFUSE_ACCESS_TEST_SEED_OUTSIDE_ISOLATED_QA');
   const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
   for(const url of [owner,app]){
-    if(url.hostname!=='127.0.0.1'||url.port!=='55492'||
+    if(url.hostname!=='127.0.0.1'||url.port!==(process.env.AGENT05_DISPOSABLE_PG18==='YES'?'55498':'55492')||
        !/^\/ozzyl_r08_qa_[a-f0-9]{16}$/.test(url.pathname))
       throw Error('REFUSE_ACCESS_TEST_SEED_NON_DISPOSABLE_DATABASE');
   }

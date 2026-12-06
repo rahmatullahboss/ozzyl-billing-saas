@@ -6,7 +6,23 @@ import {config} from '../src/config.js';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 
 const app=new URL(config.databaseUrl),owner=new URL(config.ownerUrl);
-const local=(url:URL,role:string)=>url.hostname==='127.0.0.1'&&url.port==='55492'&&
+const dedicated=process.env.AGENT05_DISPOSABLE_PG18==='YES';
+const qaPort=dedicated?'55498':'55492';
+if(dedicated){
+  // The newer, role-isolated 259-migration chain cannot be replayed into the
+  // shared 55492 cluster: private NOLOGIN roles are PostgreSQL-cluster global.
+  // Accept ONLY our named, ephemeral QA container, never a random loopback DB.
+  const name='ozzyl-ops07-g07g08-pg18-qa';
+  const inspect=spawnSync('docker',['inspect','--format',
+    '{{.Config.Image}}|{{index .Config.Labels "com.ozzyl.disposable-qa"}}|{{json .HostConfig.PortBindings}}',
+    name],{encoding:'utf8',timeout:10_000});
+  const facts=(inspect.stdout??'').trim().split('|');
+  if(inspect.status!==0||facts.length!==3||facts[0]!=='postgres:18-alpine'||
+    facts[1]!=='ops07-g07g08'||
+    !facts[2].includes('"HostIp":"127.0.0.1","HostPort":"55498"'))
+    throw Error('G07+G08 isolated QA requires exact disposable Docker identity/localhost port');
+}
+const local=(url:URL,role:string)=>url.hostname==='127.0.0.1'&&url.port===qaPort&&
   url.username===role&&url.pathname==='/ozzyl_billing';
 if(config.production||process.env.NODE_ENV==='production'||
   !local(app,'ozzyl_app')||!local(owner,'ozzyl_owner'))

@@ -9,7 +9,7 @@ test('G07 PG18: owner, two-tenant RLS, exact count, approval, replay, ABA and re
   const {config}=await import('../src/config.js');
   const appURL=new URL(config.databaseUrl),ownerURL=new URL(config.ownerUrl);
   for(const url of [appURL,ownerURL]){
-    assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'55492');
+    assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,process.env.AGENT05_DISPOSABLE_PG18==='YES'?'55498':'55492');
     assert.match(url.pathname,/^\/ozzyl_r08_qa_[0-9a-f]{16}$/);
   }
   assert.equal(config.production,false);

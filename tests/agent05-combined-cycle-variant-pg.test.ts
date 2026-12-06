@@ -9,7 +9,7 @@ test('G07+G08 PG18 combined: counted variant stock and ordinary checkout share r
   const {config}=await import('../src/config.js');
   for(const value of [config.databaseUrl,config.ownerUrl]){
     const u=new URL(value);
-    assert.equal(u.hostname,'127.0.0.1');assert.equal(u.port,'55492');
+    assert.equal(u.hostname,'127.0.0.1');assert.equal(u.port,process.env.AGENT05_DISPOSABLE_PG18==='YES'?'55498':'55492');
     assert.match(u.pathname,/^\/ozzyl_r08_qa_[0-9a-f]{16}$/);
   }
   assert.equal(config.production,false);

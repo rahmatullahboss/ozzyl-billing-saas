@@ -10,7 +10,7 @@ test('Agent05 combined G01/G07/G08: variant receiving invalidates pending count,
   const {config}=await import('../src/config.js');
   for(const raw of [config.databaseUrl,config.ownerUrl]){
     const uri=new URL(raw);
-    assert.equal(uri.hostname,'127.0.0.1');assert.equal(uri.port,'55492');
+    assert.equal(uri.hostname,'127.0.0.1');assert.equal(uri.port,process.env.AGENT05_DISPOSABLE_PG18==='YES'?'55498':'55492');
     assert.match(uri.pathname,/^\/ozzyl_r08_qa_[a-f0-9]{16}$/);
   }
   assert.equal(config.production,false);

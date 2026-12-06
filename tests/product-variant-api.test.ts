@@ -9,7 +9,7 @@ test('G08 PG18: variant parent, child SKU/barcode/stock, checkout+void, RLS and 
   const {config}=await import('../src/config.js');
   for(const value of [config.databaseUrl,config.ownerUrl]){
     const url=new URL(value);
-    assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,'55492');
+    assert.equal(url.hostname,'127.0.0.1');assert.equal(url.port,process.env.AGENT05_DISPOSABLE_PG18==='YES'?'55498':'55492');
     assert.match(url.pathname,/^\/ozzyl_r08_qa_[0-9a-f]{16}$/);
   }
   assert.equal(config.production,false);
