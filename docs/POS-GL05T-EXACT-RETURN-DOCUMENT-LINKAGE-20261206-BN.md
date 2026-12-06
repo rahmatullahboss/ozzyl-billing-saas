@@ -25,3 +25,12 @@ GL05T does not treat a refund as physical proof. It separates total financial+re
 ## Remaining
 
 Authenticated real merchant full/partial return history and money reconciliation, source-specific receipt digest, serial/lot disposal and cross-branch transfer, compensation/period rules, and an immutable idempotent COGS reversal with inventory asset account audit remain OPEN. A successful GL05T **source read** is not financial posting acceptance.
+
+## Verified Production release — December 6, 2026
+
+- **Exact feature source:** `c1e7bbd32fd224a9dfa22b3f9f44e156ea4aab30`; Docker image `ozzyl-billing:gl05t-return-link-c1e7bbd3-20261206`. Docker OCI revision label matches and running `ozzyl-billing-app-1` inspected **healthy**.
+- **Guarded acceptance:** `GL05T_RETURN_LINK_IMAGE_DRY_RUN_PASS`, then `GL05T_RETURN_LINK_IMAGE_RELEASE_PASS`, then repeated dry-run `alreadyLive=true`, `productionChanged=false`.
+- **No data schema or operator-credential change:** same PostgreSQL container; migration hash receipts **259/259**, no SQL274; **52 existing Compose overlays** preserved (53 after release); code-only app image change. Existing paired backup/recovery-readiness guard PASS. Old GL05S image remains available for rollback.
+- **Smoke:** API readiness and app health **PASS**, Storefront public read parity **PASS**, anonymous GET of Owner-only Return source endpoint **HTTP401**. No authenticated real merchant return evidence or inventory money posting was performed.
+- **Reproducibility:** `scripts/gl05t-return-document-image-only-release.mjs`, `ops/releases/gl05t-return-link-c1e7bbd3.image.yml`, protected VPS `/data/pos/ozzyl-gl05t-return-link-c1e7bbd3-release.yml`.
+- **Financial boundary unchanged:** source remains an uncertified review, `refundMoneyReconciled=false`, `canPostJournal=false`, original journal/receipt digest and Inventory Asset closing not certified. `ozzyl_app` was not granted new posting privileges.
