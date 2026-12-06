@@ -3,6 +3,12 @@ import './gl-fiscal-calendar.css';
 type Report={
  mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
  status:'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED';
+ adjustmentScope:'INVOICE_UNVERIFIED'|'DOCUMENT_SCOPE_UNVERIFIED'|
+  'PARTIAL_ADJUSTMENT_WRITER_NOT_AVAILABLE'|'TRACKED_FULL_WRITER_NOT_AVAILABLE'|
+  'TRACKED_ORIGINAL_COGS_WRITER_NOT_AVAILABLE'|'LEGACY_FULL_SOURCE_PROOF_REQUIRED'|
+  'NO_LEGACY_PHYSICAL_RETURN';
+ journalReadbackStatus:'READBACK_UNAVAILABLE'|'ORIGINAL_NOT_BOOKED'|'NOT_POSTED'|
+  'POSTED_JOURNAL_RECEIPT_MATCHED'|'SOURCE_CONFLICT';
  invoiceId:string;originalSaleEvents:number;returnEvents:number;returnDocuments:string;
  physicalReturnDocuments:string|null;
  sourceCostMinor:string|null;originalBookedCogsMinor:string|null;
@@ -48,8 +54,8 @@ type Report={
   serialRequired:number;serialProven:number;
  };
  refundMoneyReconciled:false;allReturnsCovered:boolean;
- journalReceiptDigestReplayed:false;inventoryAssetBalanceReconciled:false;
- postedReversalJournal:false;canPostJournal:false
+ journalReceiptDigestReplayed:boolean;inventoryAssetBalanceReconciled:false;
+ postedReversalJournal:boolean;canPostJournal:false
 };
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function money(minor:string|null){
@@ -82,9 +88,16 @@ function valid(r:Report,id:string){
     Object.values(r.recordedRefundChannels).every(v=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v))))&&
   (!r.recordedRefundSource||Object.values(r.recordedRefundSource).every(v=>
    typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
-  r.refundMoneyReconciled===false&&r.journalReceiptDigestReplayed===false&&
-  r.inventoryAssetBalanceReconciled===false&&
-  r.postedReversalJournal===false&&r.canPostJournal===false&&
+  r.refundMoneyReconciled===false&&r.inventoryAssetBalanceReconciled===false&&
+  typeof r.journalReceiptDigestReplayed==='boolean'&&
+  typeof r.postedReversalJournal==='boolean'&&r.canPostJournal===false&&
+  ['INVOICE_UNVERIFIED','DOCUMENT_SCOPE_UNVERIFIED','PARTIAL_ADJUSTMENT_WRITER_NOT_AVAILABLE',
+   'TRACKED_FULL_WRITER_NOT_AVAILABLE','TRACKED_ORIGINAL_COGS_WRITER_NOT_AVAILABLE',
+   'LEGACY_FULL_SOURCE_PROOF_REQUIRED','NO_LEGACY_PHYSICAL_RETURN'].includes(r.adjustmentScope)&&
+  ['READBACK_UNAVAILABLE','ORIGINAL_NOT_BOOKED','NOT_POSTED',
+   'POSTED_JOURNAL_RECEIPT_MATCHED','SOURCE_CONFLICT'].includes(r.journalReadbackStatus)&&
+  r.postedReversalJournal===(r.journalReadbackStatus==='POSTED_JOURNAL_RECEIPT_MATCHED')&&
+  r.journalReceiptDigestReplayed===r.postedReversalJournal&&
   (!r.documentCoverage||Object.values(r.documentCoverage).every(v=>
    typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   (!r.custodyEvidence||(Object.values(r.custodyEvidence).length===6&&
@@ -171,9 +184,12 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      independent cash-count verification, or bank transfer confirmation.</p>
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
+    <p>COGS posting scope: {report.adjustmentScope} ·
+     Immutable journal readback: {report.journalReadbackStatus}</p>
     {!!report.blockers.length&&<p>কারণ: {report.blockers.join(', ')}</p>}
     <p className="g17-fiscal-note">Financial Refund Reconciled: NO ·
-     COGS Reversal Journal Posted: NO ·
+     COGS Reversal Journal Receipt Matched: {report.postedReversalJournal?'YES (journal/audit only)':'NO'} ·
+     Journal Receipt Digest Replayed: {report.journalReceiptDigestReplayed?'YES':'NO'} ·
      Inventory Asset Balance Reconciled: NO · Journal Posting: OFF</p>
    </div>}
   </details>
