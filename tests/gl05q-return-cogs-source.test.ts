@@ -23,6 +23,9 @@ const stored={cogsJournalId:randomUUID(),cogsDebitMinor:'80',cogsCreditMinor:'80
  cogsAuditCount:'1',cogsSourceKind:'SALE_COGS_VERIFIED',cogsSourceId:invoiceId};
 const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
  invoiceId,invoiceFound:true,invoiceTrackedOrder:false,journalEvidence:null,
+ partialPhysicalCoverage:{lineCount:'0',physicalLineCount:'0',verifiedPhysicalLineCount:'0',
+  missingOrMismatchedLines:'0',expectedRestockPieces:'0',observedRestockPieces:'0',
+  orphanReturnMovements:'0',documentsWithoutPhysicalRestock:'0',ambiguousOriginalSaleLines:'0'},
  documentCount:String(returns.length),
  cashShiftCloseSource:{payoutShiftCount:'0',closedMatchedShiftCount:'0',
   openShiftCount:'0',invalidShiftCount:'0'},
@@ -189,6 +192,7 @@ test('GL05T partial Return refund-money record is not a second physical document
  const r={...ret(),kind:'RETURN',documentKind:'PARTIAL'};
  const x=assessReturnCogsSource({
   ...state([r]),documentCount:'2',
+  partialPhysicalCoverage:{...state().partialPhysicalCoverage!,lineCount:'1',physicalLineCount:'1',verifiedPhysicalLineCount:'1',expectedRestockPieces:'1',observedRestockPieces:'1'},
   recordedRefundSource:{...state([r]).recordedRefundSource!,
    documentRefundMinor:'40',standaloneLegacyRefundMinor:'0'},
   coverage:{fullDocuments:'0',partialDocuments:'1',refundRecords:'1',
@@ -234,7 +238,8 @@ test('GL05T document kind and independent physical counts must agree',()=>{
 
 test('GL05U recorded partial refunds match document amount, not event count',()=>{
  const r={...ret(),kind:'RETURN',documentKind:'PARTIAL'};
- const scenario={...state([r]),documentCount:'3',coverage:{
+ const scenario={...state([r]),documentCount:'3',partialPhysicalCoverage:{...state().partialPhysicalCoverage!,lineCount:'1',physicalLineCount:'1',verifiedPhysicalLineCount:'1',expectedRestockPieces:'1',observedRestockPieces:'1'},
+  coverage:{
   fullDocuments:'0',partialDocuments:'1',refundRecords:'2',
   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
   fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'
@@ -524,4 +529,68 @@ test('GL05AA single partial source allocation never becomes a posted financial j
  assert.equal(output.journalReadbackStatus,'READBACK_UNAVAILABLE');
  assert.equal(output.canPostJournal,false);
  assert.equal(output.postedReversalJournal,false);
+});
+
+test('GL05AB partial document all-line proof: candidate is read-only and exact once',()=>{
+ const partialId=randomUUID();
+ const first={...ret('1','40',partialId),kind:'RETURN',documentKind:'PARTIAL',
+  returnAt:'2020-05-05T05:00:00.000000Z'};
+ const second={...ret('1','40',partialId),kind:'RETURN',documentKind:'PARTIAL',
+  returnAt:'2020-05-06T05:00:00.000000Z',beforePieces:'9',afterPieces:'10',
+  assetBefore:'260',assetAfter:'300'};
+ const baseline=state([second,first]);
+ const partial:ReturnSource={...baseline,invoiceTrackedOrder:true,documentCount:'1',
+  coverage:{...baseline.coverage!,partialDocuments:'1',legacyPhysicalRefundDocuments:'0',
+   refundRecords:'0'},
+  partialPhysicalCoverage:{lineCount:'2',physicalLineCount:'2',
+   verifiedPhysicalLineCount:'2',missingOrMismatchedLines:'0',
+   expectedRestockPieces:'2',observedRestockPieces:'2',
+   orphanReturnMovements:'0',documentsWithoutPhysicalRestock:'0',
+   ambiguousOriginalSaleLines:'0'},
+  recordedRefundSource:{...baseline.recordedRefundSource!,recordedRefundMinor:'0',
+   documentRefundMinor:'0',documentCreditMinor:'80',standaloneLegacyRefundMinor:'0',
+   recordedRefundCount:'0'},
+  recordedRefundChannels:{...baseline.recordedRefundChannels!,
+   cashCount:'0',cashMinor:'0'},
+  cashPayoutSource:{...baseline.cashPayoutSource!,
+   cashRefundRecords:'0',cashRefundRecordedMinor:'0',cashRecordedOnlyRecords:'0'}
+ };
+ const good=assessReturnCogsSource(partial);
+ assert.equal(good.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED',good.blockers.join(','));
+ assert.equal(good.partialPhysicalCoverageMatched,true);
+ assert.equal(good.adjustmentScope,'PARTIAL_ADJUSTMENT_WRITER_NOT_AVAILABLE');
+ assert.equal(good.costAllocations.length,2);
+ assert.equal(good.sourceCostMinor,'80');
+ assert.equal(good.canPostJournal,false);
+ for(const changes of [
+  {verifiedPhysicalLineCount:'1',missingOrMismatchedLines:'1'},
+  {physicalLineCount:'1',verifiedPhysicalLineCount:'1',expectedRestockPieces:'1',
+   observedRestockPieces:'1'},
+  {orphanReturnMovements:'1'},
+  {ambiguousOriginalSaleLines:'1'},
+  {documentsWithoutPhysicalRestock:'1'},
+  {expectedRestockPieces:'3'},
+  {lineCount:'501'},
+  {missingOrMismatchedLines:'oops'}
+ ]){
+  const bad=assessReturnCogsSource({...partial,
+   partialPhysicalCoverage:{...partial.partialPhysicalCoverage!,...changes}});
+  assert.equal(bad.status,'BLOCKED',JSON.stringify(changes));
+  assert.ok(bad.blockers.includes('PARTIAL_RETURN_DOCUMENT_LINE_COVERAGE_MISMATCH')||
+   bad.blockers.includes('RETURN_PHYSICAL_DOCUMENT_COVERAGE_UNVERIFIED'));
+  assert.equal(bad.sourceCostMinor,null);
+  assert.deepEqual(bad.costAllocations,[]);
+  assert.equal(bad.canPostJournal,false);
+ }
+ const missing=assessReturnCogsSource({...partial,partialPhysicalCoverage:null});
+ assert.ok(missing.blockers.includes('PARTIAL_RETURN_DOCUMENT_LINE_COVERAGE_MISMATCH'));
+ assert.equal(missing.sourceCostMinor,null);
+});
+test('GL05AB rejects a phantom partial movement without an original document',()=>{
+ const prior=state();
+ const broken=assessReturnCogsSource({...prior,partialPhysicalCoverage:{
+  ...prior.partialPhysicalCoverage!,orphanReturnMovements:'1'}});
+ assert.equal(broken.status,'BLOCKED');
+ assert.ok(broken.blockers.includes('PARTIAL_RETURN_DOCUMENT_LINE_COVERAGE_MISMATCH'));
+ assert.equal(broken.postedReversalJournal,false);
 });
