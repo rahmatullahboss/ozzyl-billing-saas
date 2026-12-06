@@ -128,6 +128,8 @@ export function assessReturnCogsSource(source:ReturnSource){
  const recordedRefundChannelsMatched=channels.length===8&&channels.every(n=>n!==null)&&
   channels[0]!+channels[2]!+channels[4]!+channels[6]===values[9]&&
   channels[1]!+channels[3]!+channels[5]!+channels[7]===values[3]&&
+  channels[0]===parse(source.cashPayoutSource?.cashRefundRecords)&&
+  channels[1]===parse(source.cashPayoutSource?.cashRefundRecordedMinor)&&
   channels[0]!<=500n&&channels[2]!<=500n&&channels[4]!<=500n&&channels[6]!<=500n;
  if(!recordedRefundChannelsMatched)
   blockers.add('RECORDED_REFUND_CHANNEL_SOURCE_CONFLICT');
