@@ -171,6 +171,25 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  await db.query("UPDATE cogs_stock_events SET cost_minor=81,asset_after=301 WHERE id=$1",[returnEvent]);
  await assert.rejects(reversal(),{code:'23514'});
  await db.query("UPDATE cogs_stock_events SET cost_minor=80,asset_after=300 WHERE id=$1",[returnEvent]);
+ // No unknown G16, serial, pharmacy or mixed Return class can post.
+ await db.query("INSERT INTO pharmacy_product_controls(shop_id,product_id) VALUES($1,$2)",[shop,product]);
+ await assert.rejects(reversal(),{code:'23514'});
+ await db.query("DELETE FROM pharmacy_product_controls WHERE shop_id=$1",[shop]);
+ await db.query("INSERT INTO electronics_serial_units(shop_id,product_id) VALUES($1,$2)",[shop,product]);
+ await assert.rejects(reversal(),{code:'23514'});
+ await db.query("DELETE FROM electronics_serial_units WHERE shop_id=$1",[shop]);
+ await db.query("INSERT INTO g16_shop_authority(shop_id,mode) VALUES($1,'ACTIVE')",[shop]);
+ await assert.rejects(reversal(),{code:'23514'});
+ await db.query("DELETE FROM g16_shop_authority WHERE shop_id=$1",[shop]);
+ await db.query("INSERT INTO invoice_order_partial_returns(shop_id,invoice_id) VALUES($1,$2)",[shop,inv]);
+ await assert.rejects(reversal(),{code:'23514'});
+ await db.query("DELETE FROM invoice_order_partial_returns WHERE shop_id=$1",[shop]);
+ await db.query("UPDATE stock_movements SET delta_pieces=1 WHERE id=$1",[returnMovement]);
+ await assert.rejects(reversal(),{code:'23514'});
+ await db.query("UPDATE stock_movements SET delta_pieces=2 WHERE id=$1",[returnMovement]);
+ await db.query("UPDATE gl_accounting_periods SET status='CLOSED' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
+ await assert.rejects(reversal(),{code:'40001'});
+ await db.query("UPDATE gl_accounting_periods SET status='OPEN' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
  second=new pg.Client({connectionString:owner.toString()});await second.connect();
  await second.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await second.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
