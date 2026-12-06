@@ -22,3 +22,11 @@ GL-05V already established the internal `cash_refund_payouts` ↔ `refund_record
 ## Deliberate remaining work
 
 Real authenticated merchant refund/source acceptance, actual cash handover/count independence, bank/mobile settlement, durable branch-specific transfer/refund provenance, GL journal reversal idempotency, source digest/Inventory Asset reconciliation remain **OPEN**. Full tracked Return stays blocked unless its independent original cost/custody chain proves complete. The existing GL05V staged-retry incident is separate and not considered resolved solely by this source release.
+
+## Verified Production release — 2026-12-06
+
+- Runtime source SHA `46bbaff143a4ce10b62585ea4124bed1a9650f8e` in image `ozzyl-billing:gl05w-shift-close-46bbaff1-20261206`; OCI revision inspected exact match.
+- Guarded `GL05W_SHIFT_CLOSE_IMAGE_DRY_RUN_PASS` and `GL05W_SHIFT_CLOSE_IMAGE_RELEASE_PASS`, independently inspected running app **healthy**; post-release dry-run `alreadyLive=true`, `productionChanged=false`.
+- **259/259** installed PostgreSQL ledger checksum receipts, DB container unchanged, 55 prior Compose overlays preserved (56 after GL05W), paired recovery-readiness gate PASS. Storefront parity PASS; anonymous Owner-only return source API **HTTP401**.
+- Canonical release source: `scripts/gl05w-shift-close-image-only-release.mjs`, `ops/releases/gl05w-shift-close-46bbaff1.image.yml`; protected VPS source `/data/pos/ozzyl-gl05w-shift-close-46bbaff1-release.yml`. Previous GL05V image `ozzyl-billing:gl05v-cash-evidence-6f8c495f-20261206` retained as rollback.
+- No SQL migration, no change of finance privileges or posting authority; no authenticated real merchant cash-shift/return approval performed. Closed shifts are **internally source matched only**, never independent till cash count or bank/mobile settlement verification.
