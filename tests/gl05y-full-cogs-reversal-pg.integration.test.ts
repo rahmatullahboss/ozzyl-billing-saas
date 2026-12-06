@@ -320,16 +320,16 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  await assert.rejects(reversal(),{code:'23514'});
  assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='JOURNAL_REVERSAL'",[shop])).rows[0].n,1);
  const returnMovement=randomUUID(),returnEvent=randomUUID();
- await db.query(\`INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,kind,
+ await db.query(`INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,kind,
    reverses_id,before_pieces,after_pieces,delta_pieces,created_at)
-  VALUES($1,$2,$3,$4,'REFUND',$5,8,10,2,'2020-05-05T05:00:00Z')\`,
+  VALUES($1,$2,$3,$4,'REFUND',$5,8,10,2,'2020-05-05T05:00:00Z')`,
   [returnMovement,shop,product,line,movement]);
- await db.query(\`INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,
+ await db.query(`INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,
    invoice_line_id,recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,
    asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence)
   SELECT $1,$2,$3,$4,'REFUND',$5,'2020-05-05T05:00:00Z',
     3,8,10,2,220,300,0,0,80,NULL,source_evidence
-  FROM cogs_stock_events WHERE id=$6\`,
+  FROM cogs_stock_events WHERE id=$6`,
   [returnEvent,shop,product,returnMovement,line,event]);
  // Original source must survive tampering and both cost/asset sides match exactly.
  await db.query("UPDATE cogs_stock_events SET cost_minor=81,asset_after=301 WHERE id=$1",[returnEvent]);
