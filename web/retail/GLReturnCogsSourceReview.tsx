@@ -12,6 +12,14 @@ type Report={
  invoiceId:string;originalSaleEvents:number;returnEvents:number;returnDocuments:string;
  physicalReturnDocuments:string|null;
  sourceCostMinor:string|null;originalBookedCogsMinor:string|null;
+ costAllocationMode:'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY';
+ costAllocations:readonly {
+  returnMovementId:string;originalSaleMovementId:string;
+  invoiceLineId:string;documentKind:string;
+  returnedPieces:string;costMinor:string;
+  cumulativeReturnedPieces:string;cumulativeRestoredCostMinor:string;
+  remainingPieces:string;remainingUnrestoredCostMinor:string;
+ }[];
  blockers:string[];originalSaleCostProven:boolean;
  documentCoverage?:{
   fullDocuments:string;partialDocuments:string;refundRecords:string;
@@ -103,6 +111,16 @@ function valid(r:Report,id:string){
    typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   (!r.custodyEvidence||(Object.values(r.custodyEvidence).length===6&&
    Object.values(r.custodyEvidence).every(x=>Number.isSafeInteger(x)&&x>=0&&x<=500)))&&
+  r.costAllocationMode==='CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY'&&
+  Array.isArray(r.costAllocations)&&r.costAllocations.length<=500&&
+  (pass?r.costAllocations.length===r.returnEvents:r.costAllocations.length===0)&&
+  r.costAllocations.every(a=>Object.keys(a).length===10&&
+   uuid.test(a.returnMovementId)&&uuid.test(a.originalSaleMovementId)&&
+   uuid.test(a.invoiceLineId)&&
+   ['LEGACY_REFUND','FULL','PARTIAL'].includes(a.documentKind)&&
+   [a.returnedPieces,a.costMinor,a.cumulativeReturnedPieces,
+    a.cumulativeRestoredCostMinor,a.remainingPieces,
+    a.remainingUnrestoredCostMinor].every(n=>/^(0|[1-9][0-9]{0,15})$/.test(n)))&&
   r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
   Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
   (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
@@ -185,6 +203,22 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      independent cash-count verification, or bank transfer confirmation.</p>
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
+    {report.costAllocations.length>0&&
+     <details aria-label="cumulative return cost breakdown">
+      <summary>Cost allocation — cumulative rounding ({report.costAllocations.length} events)</summary>
+      <p className="g17-fiscal-note">Source review only. Historical SALE cost is allocated in UTC
+       physical Return order; the final unit carries any residual paisa.
+       No refund payout or journal posting is inferred.</p>
+      <ol>
+       {report.costAllocations.map(a=>
+        <li key={a.returnMovementId}>
+         Line {a.invoiceLineId.slice(0,8)} · {a.documentKind} ·
+         Returned {a.returnedPieces} pieces · Cost {money(a.costMinor)} ·
+         Cumulative {a.cumulativeReturnedPieces} pieces / {money(a.cumulativeRestoredCostMinor)} ·
+         Remaining {a.remainingPieces} pieces / {money(a.remainingUnrestoredCostMinor)}
+        </li>)}
+      </ol>
+     </details>}
     <p>COGS posting scope: {report.adjustmentScope} ·
      Immutable journal readback: {report.journalReadbackStatus}</p>
     {!!report.blockers.length&&<p>কারণ: {report.blockers.join(', ')}</p>}
