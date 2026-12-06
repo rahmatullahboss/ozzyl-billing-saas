@@ -35,6 +35,7 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN requires_delivery boolean DEFAULT false,
    ADD COLUMN delivered_quantity numeric`);
  await db.query('GRANT SELECT ON invoice_lines TO ozzyl_app');
+  await db.query(await readFile(new URL('./fixtures/gl05-return-review-schema.sql',import.meta.url),'utf8'));
   assert.equal(MIGRATION_FILES.at(-1),'274_gl_full_immediate_cogs_reversal_restricted.sql');
  for(let n=252;n<=273;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
@@ -259,6 +260,8 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await db.query("SELECT set_config('app.shop_id',$1,false)",[other]);
  await assert.rejects(post(),{code:'42501'});
  await db.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+ await db.query("INSERT INTO invoice_payments(shop_id,invoice_id,amount_minor,received_at,id,method,received_on) VALUES($1,$2,1000,'2020-05-04T05:00:00.500Z',$3,'CASH','2020-05-04')",[shop,inv,randomUUID()]);
+ await db.query("UPDATE invoices SET paid_minor=1000 WHERE shop_id=$1 AND id=$2",[shop,inv]);
  await db.query("UPDATE invoices SET status='REFUNDED' WHERE id=$1",[inv]);
   const review=(client:pg.Client)=>loadReturnCogsSourceTx(
    client as unknown as PoolClient,shop,inv);
