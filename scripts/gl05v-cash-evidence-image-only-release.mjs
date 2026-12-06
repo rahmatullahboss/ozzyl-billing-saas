@@ -134,6 +134,7 @@ if(mode==='--dry-run'){
 }else{
   let rolloutAttempted=false;
   let rolledBackHealthy=false;
+  let failureRuntime=null;
   try{
     rolloutAttempted=true;
     docker([...info.updatedArgs,'up','-d','--no-deps','--no-build','app'],100000);
@@ -162,6 +163,26 @@ if(mode==='--dry-run'){
   }catch(error){
     if(rolloutAttempted){
       try{
+        const candidate=inspect('ozzyl-billing-app-1');
+        const logs=spawnSync('docker',['logs','--tail','60','ozzyl-billing-app-1'],
+          {cwd:root,encoding:'utf8',timeout:3000,maxBuffer:512*1024});
+        const combined=String(logs.stdout??'')+'\n'+String(logs.stderr??'');
+        failureRuntime={
+          candidateImage: candidate.Config.Image===nextImage,
+          state: candidate.State.Status,
+          health: candidate.State.Health?.Status??null,
+          exitCode: candidate.State.ExitCode,
+          latestHealthExitCode:candidate.State.Health?.Log?.at(-1)?.ExitCode??null,
+          errorSignals:{
+            moduleLoad:/ERR_MODULE_NOT_FOUND|Cannot find module/.test(combined),
+            syntax:/SyntaxError/.test(combined),
+            bind:/EADDRINUSE/.test(combined),
+            dbConnection:/ECONNREFUSED|ENOTFOUND|ETIMEDOUT/.test(combined),
+            runtimeException:/uncaughtException|UnhandledPromiseRejection|Error:/.test(combined)
+          }
+        };
+      }catch{/* Never dump raw logs, credentials or tenant data. */}
+      try{
         docker([...info.oldArgs,'up','-d','--no-deps','--no-build','app'],100000);
         for(let i=0;i<45;i++){
           const running=inspect('ozzyl-billing-app-1');
@@ -173,7 +194,7 @@ if(mode==='--dry-run'){
     }
     console.error(JSON.stringify({status:'GL05V_CASH_EVIDENCE_IMAGE_RELEASE_HOLD',
       reason:String(error?.message??error).slice(0,130),
-      rolledBackHealthy,existingGL273SchemaRetained:true}));
+      rolledBackHealthy,failureRuntime,existingGL273SchemaRetained:true}));
     process.exitCode=1;
   }
 }
