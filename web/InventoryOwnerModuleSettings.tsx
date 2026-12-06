@@ -1,4 +1,4 @@
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {useLanguage} from './i18n.js';
 import './commerce-capabilities-settings.css';
 
@@ -24,6 +24,7 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
   const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
   const [pending,setPending]=useState<Pending|null>(null);
   const [reason,setReason]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState('');
+  const inFlight=useRef(false);
   async function reload(){
     const [data,history]=await Promise.all([
       request<Snapshot>(base(shopId)),
@@ -40,26 +41,40 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
       .finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;};
   },[shopId]);
-  async function save(module:Module,enabled:boolean){
-    if(!snapshot?.schemaReady)return;
-    setNotice('');setError('');
-    if(enabled&&!module.operatorEligible)return setError('INVENTORY_OPERATOR_PILOT_NOT_APPROVED');
-    const why=reason.trim();
-    if(why.length<8)return setError(tr('কমপক্ষে ৮ অক্ষরে কারণ লিখুন',
-      'Enter a reason of at least 8 characters'));
-    const same=pending&&pending.id===module.id&&pending.enabled===enabled&&
-      pending.expectedVersion===module.version&&pending.reason===why;
-    const cmd:Pending=same?pending:{id:module.id,enabled,
-      expectedVersion:module.version,reason:why,key:crypto.randomUUID()};
-    setPending(cmd);setBusy(true);
+  async function submit(cmd:Pending){
+    if(inFlight.current)return;
+    inFlight.current=true;
+    setNotice('');setError('');setPending(cmd);setBusy(true);
     try{
-      const result=await request<{replayed:boolean}>(base(shopId)+'/'+module.id,'PUT',
+      const result=await request<{replayed:boolean}>(base(shopId)+'/'+cmd.id,'PUT',
         {enabled:cmd.enabled,expectedVersion:cmd.expectedVersion,reason:cmd.reason},cmd.key);
       await reload();setReason('');setPending(null);
       setNotice(result.replayed?tr('আগের অনুরোধ নিশ্চিত হয়েছে','Previous request confirmed'):
         tr('অডিটসহ সংরক্ষিত হয়েছে','Saved with audit history'));
     }catch(e){setError(String((e as Error).message??e));}
-    finally{setBusy(false);}
+    finally{inFlight.current=false;setBusy(false);}
+  }
+  async function save(module:Module,enabled:boolean){
+    if(inFlight.current||pending||!snapshot?.schemaReady||!snapshot.writerConfigured)return;
+    setNotice('');setError('');
+    if(enabled&&!module.operatorEligible)return setError('INVENTORY_OPERATOR_PILOT_NOT_APPROVED');
+    const why=reason.trim();
+    if(why.length<8)return setError(tr('কমপক্ষে ৮ অক্ষরে কারণ লিখুন',
+      'Enter a reason of at least 8 characters'));
+    await submit({id:module.id,enabled,expectedVersion:module.version,
+      reason:why,key:crypto.randomUUID()});
+  }
+  async function refresh(){
+    if(inFlight.current)return;
+    inFlight.current=true;setBusy(true);setNotice('');setError('');
+    try{
+      await reload();
+      setPending(null);setReason('');
+    }catch(e){
+      // A failed readback never unlocks a new write from stale state.
+      setSnapshot(null);setEvents([]);
+      setError(String((e as Error).message??e));
+    }finally{inFlight.current=false;setBusy(false);}
   }
   return <section id="settings-inventory" className="panel commerce-cap-settings"
     aria-label={tr('ইনভেন্টরি ফিচার সেটিংস','Inventory module settings')}>
@@ -81,7 +96,7 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
     {snapshot&&<>
       <label className="commerce-cap-reason">
         <span>{tr('পরিবর্তনের কারণ (অডিটে সংরক্ষিত হবে)','Reason (recorded in audit)')}</span>
-        <input value={reason} maxLength={300} disabled={busy}
+        <input value={reason} maxLength={300} disabled={busy||!!pending}
           placeholder={tr('যেমন: অনুমোদিত স্টক গণনা পরীক্ষা','Example: Approved stock count trial')}
           onChange={e=>setReason(e.target.value)}/>
       </label>
@@ -105,16 +120,6 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
           </small>}
         </div>)}
       </div>
-      {pending&&!busy&&<div className="commerce-cap-retry">
-        <button type="button" onClick={()=>{
-          const module=snapshot.modules.find(x=>x.id===pending.id);
-          if(module)void save(module,pending.enabled);
-        }}>{tr('একই অনুরোধ আবার পাঠান','Retry identical request')}</button>
-        <button type="button" className="secondary" onClick={()=>{
-          setPending(null);setError('');
-          void reload().catch(e=>setError(String((e as Error).message??e)));
-        }}>{tr('বাতিল করে পুনরায় লোড','Discard and reload')}</button>
-      </div>}
       <details className="commerce-cap-history"><summary>
         {tr('ইনভেন্টরি সেটিংস অডিট','Inventory audit history')} ({events.length})
       </summary>{events.length===0?<p>{tr('এখনো পরিবর্তন নেই','No changes yet')}</p>:
@@ -124,5 +129,10 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
           <p>{event.reason}</p>
         </li>)}</ul>}</details>
     </>}
+    {pending&&!busy&&<div className="commerce-cap-retry">
+      <button type="button" onClick={()=>void submit(pending)}>{tr('একই অনুরোধ আবার পাঠান','Retry identical request')}</button>
+      <button type="button" className="secondary" onClick={()=>void refresh()}>{tr('বাতিল করে পুনরায় লোড','Discard and reload')}</button>
+    </div>}
+    {!snapshot&&!pending&&!loading&&!busy&&<button type="button" className="secondary" onClick={()=>void refresh()}>{tr('পুনরায় লোড করুন','Reload settings')}</button>}
   </section>;
 }
