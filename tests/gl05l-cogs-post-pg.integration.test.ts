@@ -287,6 +287,12 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
   const ownerReturn=await review(db!);
   assert.equal(ownerReturn.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
   assert.equal(ownerReturn.sourceCostMinor,'40');
+  assert.equal(ownerReturn.costAllocationMode,'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY');
+  assert.equal(ownerReturn.costAllocations.length,1);
+  assert.equal(ownerReturn.costAllocations[0].costMinor,'40');
+  assert.equal(ownerReturn.costAllocations[0].cumulativeReturnedPieces,'1');
+  assert.equal(ownerReturn.costAllocations[0].remainingUnrestoredCostMinor,'40');
+  assert.equal(ownerReturn.costAllocations[0].returnMovementId,refundedMovement);
   assert.equal(ownerReturn.canPostJournal,false);
   const appReturn=await review(runtime!);
   assert.equal(appReturn.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
@@ -295,6 +301,7 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
   const mismatched=await review(db!);
   assert.equal(mismatched.status,'BLOCKED');
   assert.equal(mismatched.sourceCostMinor,null);
+  assert.deepEqual(mismatched.costAllocations,[]);
   await db!.query("SELECT set_config('app.shop_id',$1,false)",[other]);
   await assert.rejects(review(db!),{code:'42501'});
   await db!.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
