@@ -55,7 +55,7 @@ function verifyHistory(rows,after=false){
 const app=JSON.parse(docker(['inspect','ozzyl-billing-app-1']))[0];
 const pg=JSON.parse(docker(['inspect','ozzyl-billing-postgres-1']))[0];
 const beforeImage='ozzyl-billing:gl05y-full-cogs-reversal-719db31a-20261206';
-const releaseImage='ozzyl-billing:gl05z-journal-readback-SOURCE_PIN_REQUIRED';
+const releaseImage='ozzyl-billing:gl05z-reversal-readback-def208db-20261206';
 check(app.Config.Image===beforeImage||mode==='--verify'&&app.Config.Image===releaseImage,
  'GL276_APP_SOURCE_IMAGE_CHANGED');
 check(app.State.Health?.Status==='healthy'&&pg.State.Health?.Status==='healthy',
