@@ -217,6 +217,52 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  const issueTwoCogs=await db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,invoice2]);
  assert.equal(issueTwoCogs.rows[0].exact_replay,false);
  assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='SALE_COGS_VERIFIED'",[shop])).rows[0].n,2);
+
+ // GL05AB: disposable PG18 partial physical document + exact source SALE.
+ const partialDoc=randomUUID(),partialMove=randomUUID(),partialCostEvent=randomUUID();
+ await db.query("INSERT INTO invoice_order_partial_returns(id,shop_id,invoice_id,credit_minor,refund_minor,recorded_at) VALUES($1,$2,$3,80,0,'2020-05-05T05:00:00Z')",[partialDoc,shop,invoice2]);
+ await db.query("INSERT INTO invoice_order_partial_return_lines(shop_id,partial_return_id,invoice_id,invoice_line_id,unhanded_quantity,received_quantity,restocked_pieces,inspected,restockable) VALUES($1,$2,$3,$4,0,1,1,true,true)",[shop,partialDoc,invoice2,line2]);
+ await db.query("INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,kind,order_partial_return_id,before_pieces,after_pieces,delta_pieces,created_at) VALUES($1,$2,$3,$4,'RETURN',$5,7,8,1,'2020-05-05T05:00:01Z')",[partialMove,shop,product,line2,partialDoc]);
+ await db.query("INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence) SELECT $1,$2,$3,$4,'RETURN',$5,'2020-05-05T05:00:01Z',4,7,8,1,180,220,0,0,40,NULL,source_evidence FROM cogs_stock_events WHERE id=$6",[partialCostEvent,shop,product,partialMove,line2,event2]);
+ const partialRead=()=>loadReturnCogsSourceTx(db as unknown as PoolClient,shop,invoice2);
+ const completePartial=await partialRead();
+ assert.equal(completePartial.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED',completePartial.blockers.join(','));
+ assert.equal(completePartial.partialPhysicalCoverageMatched,true);
+ assert.equal(completePartial.partialPhysicalCoverage?.verifiedPhysicalLineCount,'1');
+ assert.equal(completePartial.partialPhysicalCoverage?.expectedRestockPieces,'1');
+ assert.equal(completePartial.partialPhysicalCoverage?.observedRestockPieces,'1');
+ assert.equal(completePartial.costAllocations[0]?.originalSaleMovementId,movement2);
+ assert.equal(completePartial.costAllocations[0]?.returnMovementId,partialMove);
+ assert.equal(completePartial.sourceCostMinor,'40');
+ assert.equal(completePartial.adjustmentScope,'PARTIAL_ADJUSTMENT_WRITER_NOT_AVAILABLE');
+ assert.equal(completePartial.canPostJournal,false);
+ await db.query('UPDATE invoice_order_partial_return_lines SET restocked_pieces=2 WHERE shop_id=$1 AND partial_return_id=$2',[shop,partialDoc]);
+ const brokenPartial=await partialRead();
+ assert.equal(brokenPartial.status,'BLOCKED');
+ assert.ok(brokenPartial.blockers.includes('PARTIAL_RETURN_DOCUMENT_LINE_COVERAGE_MISMATCH'));
+ assert.equal(brokenPartial.sourceCostMinor,null);
+ await db.query('UPDATE invoice_order_partial_return_lines SET restocked_pieces=1 WHERE shop_id=$1 AND partial_return_id=$2',[shop,partialDoc]);
+
+ // A second invoice/document line without a real RETURN cannot be justified
+ // by the first line's valid stock source (in isolated schema only).
+ const missingLine=randomUUID();
+ await db.query("INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity) VALUES($1,$2,$3,0,$4,1,'PCS',false,1)",[missingLine,shop,invoice2,product]);
+ await db.query("INSERT INTO invoice_order_partial_return_lines(shop_id,partial_return_id,invoice_id,invoice_line_id,unhanded_quantity,received_quantity,restocked_pieces,inspected,restockable) VALUES($1,$2,$3,$4,0,1,1,true,true)",[shop,partialDoc,invoice2,missingLine]);
+ const missingPhysical=await partialRead();
+ assert.equal(missingPhysical.status,'BLOCKED');
+ assert.ok(missingPhysical.blockers.includes('PARTIAL_RETURN_DOCUMENT_LINE_COVERAGE_MISMATCH'));
+ assert.equal(missingPhysical.partialPhysicalCoverage?.physicalLineCount,'2');
+ assert.equal(missingPhysical.partialPhysicalCoverage?.verifiedPhysicalLineCount,'1');
+ assert.equal(missingPhysical.sourceCostMinor,null);
+ await db.query("DELETE FROM invoice_order_partial_return_lines WHERE shop_id=$1 AND partial_return_id=$2 AND invoice_line_id=$3",[shop,partialDoc,missingLine]);
+ await db.query("DELETE FROM invoice_lines WHERE id=$1",[missingLine]);
+ const forgedSale=randomUUID();
+ await db.query("INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,kind,before_pieces,after_pieces,delta_pieces,created_at) VALUES($1,$2,$3,$4,'SALE',8,7,-1,'2020-05-04T05:00:04Z')",[forgedSale,shop,product,line2]);
+ const ambiguousPartial=await partialRead();
+ assert.equal(ambiguousPartial.status,'BLOCKED');
+ assert.equal(ambiguousPartial.partialPhysicalCoverage?.ambiguousOriginalSaleLines,'1');
+ await db.query('DELETE FROM stock_movements WHERE id=$1',[forgedSale]);
+ assert.equal((await partialRead()).status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
  runtime=new pg.Client({connectionString:app.toString()});await runtime.connect();
  await runtime.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
