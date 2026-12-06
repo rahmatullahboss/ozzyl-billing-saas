@@ -1,0 +1,5 @@
+# OPS01: server-only restricted writer, no feature flags or image changes.
+services:
+  app:
+    env_file:
+      - /data/pos/ozzyl-billing-production/.env.commerce-capability
