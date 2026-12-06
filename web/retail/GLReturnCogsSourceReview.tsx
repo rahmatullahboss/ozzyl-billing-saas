@@ -13,6 +13,13 @@ type Report={
   fullWithoutRestockLines:string;legacyPhysicalRefundDocuments:string;
  }|null;
  recordedRefundSourceMatched:boolean;
+ cashPayoutSourceMatched:boolean;
+ cashPayoutStatus:'NO_CASH_REFUNDS'|'RECORDED_CASH_NOT_FULLY_DISBURSED'|'INTERNAL_DRAWER_PAYOUT_MATCHED'|'SOURCE_CONFLICT';
+ cashPayoutSource:{
+  cashRefundRecords:string;cashRefundRecordedMinor:string;
+  internalPayoutRecords:string;internalPayoutMinor:string;
+  cashRecordedOnlyRecords:string;invalidInternalPayoutRecords:string;
+ }|null;
  recordedRefundSource:{
   originalPaidMinor:string;originalInvoiceTotalMinor:string;originalCollectedMinor:string;
   recordedRefundMinor:string;documentRefundMinor:string;documentCreditMinor:string;
@@ -42,6 +49,10 @@ function valid(r:Report,id:string){
   Number.isInteger(r.returnEvents)&&r.returnEvents>=0&&r.returnEvents<=500&&
   /^(0|[1-9]\d*)$/.test(r.returnDocuments)&&
   (r.physicalReturnDocuments===null||/^(0|[1-9]\d*)$/.test(r.physicalReturnDocuments))&&
+  typeof r.cashPayoutSourceMatched==='boolean'&&
+  ['NO_CASH_REFUNDS','RECORDED_CASH_NOT_FULLY_DISBURSED','INTERNAL_DRAWER_PAYOUT_MATCHED','SOURCE_CONFLICT'].includes(r.cashPayoutStatus)&&
+  (!r.cashPayoutSource||Object.values(r.cashPayoutSource).length===6&&
+    Object.values(r.cashPayoutSource).every(v=>typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
   typeof r.recordedRefundSourceMatched==='boolean'&&
   (!r.recordedRefundSource||Object.values(r.recordedRefundSource).every(v=>
    typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
@@ -115,6 +126,14 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      Document refunds: {money(report.recordedRefundSource?.documentRefundMinor??null)}</p>
     <p>Recorded refund source parity: {report.recordedRefundSourceMatched?'MATCHED (recorded only)':'UNVERIFIED'} ·
      External settlement / cash payout: NOT VERIFIED</p>
+    {report.cashPayoutSource&&<p>Cash refund records: {report.cashPayoutSource.cashRefundRecords} ·
+     Recorded cash refunds: {money(report.cashPayoutSource.cashRefundRecordedMinor)} ·
+     Internal drawer payouts: {report.cashPayoutSource.internalPayoutRecords} /
+     {money(report.cashPayoutSource.internalPayoutMinor)} ·
+     Recorded-only: {report.cashPayoutSource.cashRecordedOnlyRecords} ·
+     Payout evidence: {report.cashPayoutStatus}</p>}
+    <p className="g17-fiscal-note">Internal drawer witness is not external bank/mobile settlement,
+     independent cash-count verification, or bank transfer confirmation.</p>
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
     {!!report.blockers.length&&<p>কারণ: {report.blockers.join(', ')}</p>}
