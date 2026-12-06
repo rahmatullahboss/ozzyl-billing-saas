@@ -25,3 +25,11 @@ The new `src/retail/gl-return-custody-witness.ts` generates source-owned SQL wit
 ## Deliberate remaining gaps
 
 Full tracked Return stays explicitly blocked by GL05R until its original SALE/restock link, location, serial/batch history and cash/refund policy are independently reconciled. Actual merchant custody acceptance, cross-branch transfers, damaged/non-stock disposal, partial refund-money matching, compensation, inventory asset closing reconciliation, source/receipt digest replay, immutable idempotent COGS reversal command and ordinary app posting admission remain **OPEN**. This release must **not** grant normal app financial EXECUTE.
+
+## Verified Production release — December 6, 2026
+
+- **Reviewed runtime source:** `e05011b923042a454825102760ff2fc062460482`; image `ozzyl-billing:gl05s-custody-e05011b9-20261206`. OCI revision equals the source SHA, and running `ozzyl-billing-app-1` independently inspected **healthy**.
+- **Guarded release:** `GL05S_CUSTODY_IMAGE_DRY_RUN_PASS`, then `GL05S_CUSTODY_IMAGE_RELEASE_PASS`, then repeated dry-run `alreadyLive=true` and `productionChanged=false`.
+- **Reused operations:** PostgreSQL container unchanged; schema checksum ledger **259/259** with no SQL274; 51 prior Compose config overlays retained (52 when released), backup/recovery readiness PASS; Storefront public-read parity and anonymous Owner accounting request **HTTP401 PASS**.
+- **Source configuration:** `scripts/gl05s-custody-image-only-release.mjs`, `ops/releases/gl05s-custody-e05011b9.image.yml` and protected VPS overlay `/data/pos/ozzyl-gl05s-custody-e05011b9-release.yml`. Previous `ozzyl-billing:gl05r-coverage-e774c3cb-20261205` image remains rollback source.
+- **Security/financial boundary:** Only the app image changed; no migrations, granting financial EXECUTE, activation settings, normal app GL posting, source audit mutation or authenticated merchant acceptance occurred. Passing custody predicates produce an **uncertified original cost candidate only**. Serial/batch/source counter validation is not an end-to-end posted accounting reversal.
