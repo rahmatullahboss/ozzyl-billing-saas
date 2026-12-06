@@ -11,6 +11,11 @@ type Report={
   nonRestockReceivedLines:string;undeliveredPartialLines:string;
   fullWithoutRestockLines:string;
  }|null;
+ custodyEvidence?:{
+  locationRequired:number;locationProven:number;
+  batchRequired:number;batchProven:number;
+  serialRequired:number;serialProven:number;
+ };
  refundMoneyReconciled:false;allReturnsCovered:boolean;
  journalReceiptDigestReplayed:false;inventoryAssetBalanceReconciled:false;
  postedReversalJournal:false;canPostJournal:false
@@ -33,6 +38,8 @@ function valid(r:Report,id:string){
   r.postedReversalJournal===false&&r.canPostJournal===false&&
   (!r.documentCoverage||Object.values(r.documentCoverage).every(v=>
    typeof v==='string'&&/^(0|[1-9]\d*)$/.test(v)))&&
+  (!r.custodyEvidence||(Object.values(r.custodyEvidence).length===6&&
+   Object.values(r.custodyEvidence).every(x=>Number.isSafeInteger(x)&&x>=0&&x<=500)))&&
   r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
   Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
   (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
@@ -85,6 +92,9 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      Non-restocked received lines: {report.documentCoverage.nonRestockReceivedLines} ·
      Undelivered cancellations: {report.documentCoverage.undeliveredPartialLines} ·
      Full return without restock: {report.documentCoverage.fullWithoutRestockLines}</p>}
+    {report.custodyEvidence&&<p>Location custody: {report.custodyEvidence.locationProven}/{report.custodyEvidence.locationRequired} ·
+     Pharmacy batch custody: {report.custodyEvidence.batchProven}/{report.custodyEvidence.batchRequired} ·
+     Serial returned/restocked: {report.custodyEvidence.serialProven}/{report.custodyEvidence.serialRequired}</p>}
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
     {!!report.blockers.length&&<p>কারণ: {report.blockers.join(', ')}</p>}
