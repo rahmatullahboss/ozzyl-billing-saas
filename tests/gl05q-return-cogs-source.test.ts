@@ -30,6 +30,9 @@ const state=(returns:ReturnProof[]= [ret()]):ReturnSource=>({
   internalPayoutRecords:'0',internalPayoutMinor:'0',
   cashRecordedOnlyRecords:String(returns.length),invalidInternalPayoutRecords:'0'
  },
+ recordedRefundChannels:{cashCount:String(returns.length),cashMinor:String(returns.length*40),
+  manualBankCount:'0',manualBankMinor:'0',manualMobileCount:'0',manualMobileMinor:'0',
+  exchangeCreditCount:'0',exchangeCreditMinor:'0'},
  recordedRefundSource:{
   originalPaidMinor:'100',originalInvoiceTotalMinor:'100',originalCollectedMinor:'100',
   recordedRefundMinor:String(returns.length*40),documentRefundMinor:'0',
@@ -370,5 +373,59 @@ test('GL05W wrong shift snapshot, orphan and inflated shift counts fail closed',
   assert.ok(x.blockers.includes('CASH_SHIFT_CLOSE_SOURCE_CONFLICT'));
   assert.equal(x.sourceCostMinor,null);
   assert.equal(x.canPostJournal,false);
+ }
+});
+
+test('GL05X CASH recorded refunds are not independent cash handover',()=>{
+ const r=assessReturnCogsSource(state());
+ assert.equal(r.recordedRefundChannelsMatched,true);
+ assert.equal(r.externalSettlementStatus,'INTERNAL_CASH_NOT_INDEPENDENT');
+ assert.equal(r.externalSettlementVerified,false);
+ assert.equal(r.canPostJournal,false);
+});
+test('GL05X manually recorded bank/mobile refund has no independent settlement proof',()=>{
+ const original=state();
+ const next={...original,
+  recordedRefundChannels:{cashCount:'0',cashMinor:'0',
+   manualBankCount:'1',manualBankMinor:'20',manualMobileCount:'1',
+   manualMobileMinor:'20',exchangeCreditCount:'0',exchangeCreditMinor:'0'},
+  cashPayoutSource:{cashRefundRecords:'0',cashRefundRecordedMinor:'0',
+   internalPayoutRecords:'0',internalPayoutMinor:'0',cashRecordedOnlyRecords:'0',
+   invalidInternalPayoutRecords:'0'}
+ };
+ const result=assessReturnCogsSource({...next,
+  recordedRefundSource:{...next.recordedRefundSource!,recordedRefundCount:'2'}});
+ assert.equal(result.recordedRefundChannelsMatched,true);
+ assert.equal(result.externalSettlementStatus,'MANUAL_NONCASH_UNVERIFIED');
+ assert.equal(result.externalSettlementVerified,false);
+ assert.equal(result.canPostJournal,false);
+});
+test('GL05X exchange credit stays noncash and never confirms payout',()=>{
+ const original=state();
+ const result=assessReturnCogsSource({...original,
+  recordedRefundChannels:{cashCount:'0',cashMinor:'0',manualBankCount:'0',
+   manualBankMinor:'0',manualMobileCount:'0',manualMobileMinor:'0',
+   exchangeCreditCount:'1',exchangeCreditMinor:'40'},
+  cashPayoutSource:{cashRefundRecords:'0',cashRefundRecordedMinor:'0',
+   internalPayoutRecords:'0',internalPayoutMinor:'0',cashRecordedOnlyRecords:'0',
+   invalidInternalPayoutRecords:'0'}});
+ assert.equal(result.externalSettlementStatus,'EXCHANGE_CREDIT_NOT_CASH');
+ assert.equal(result.externalSettlementVerified,false);
+ assert.equal(result.canPostJournal,false);
+});
+test('GL05X tampered/missing refund channel totals and counts fail closed',()=>{
+ const original=state();
+ for(const delta of [
+  null,{manualBankMinor:'10'},{cashCount:'2'},
+  {exchangeCreditCount:'-1'},{cashMinor:'bad'},
+  {cashCount:'501'},{manualMobileCount:'2'}
+ ]){
+  const result=assessReturnCogsSource({...original,
+   recordedRefundChannels:delta===null?null:{...original.recordedRefundChannels!,...delta}});
+  assert.equal(result.recordedRefundChannelsMatched,false);
+  assert.equal(result.externalSettlementStatus,'SOURCE_CONFLICT');
+  assert.ok(result.blockers.includes('RECORDED_REFUND_CHANNEL_SOURCE_CONFLICT'));
+  assert.equal(result.sourceCostMinor,null);
+  assert.equal(result.canPostJournal,false);
  }
 });
