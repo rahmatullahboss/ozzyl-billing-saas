@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 import {loadReturnCogsSourceTx} from '../src/retail/gl-return-cogs-source.js';
+import {loadTrackedJournalReadbackTx} from '../src/retail/gl-tracked-original-journal-readback.js';
 import type {PoolClient} from 'pg';
 
 test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {timeout:120000},async t=>{
@@ -50,6 +51,10 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
   import.meta.url),'utf8'));
  await db.query(await readFile(new URL(
   '../ops/finance-candidates/gl05ad-tracked-original-writers.candidate.sql',
+  import.meta.url),'utf8'));
+ // GL05AE remains outside canonical manifest: separated tracked-read-only function.
+ await db.query(await readFile(new URL(
+  '../ops/finance-candidates/gl05ae-tracked-original-journal-readback.candidate.sql',
   import.meta.url),'utf8'));
  const permits=await db.query(`SELECT
   has_function_privilege('ozzyl_app','public.g17_tracked_original_source_snapshot(uuid,uuid)','EXECUTE') guard,
@@ -292,10 +297,28 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await db.query("INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence) SELECT $1,$2,$3,$4,'SALE',$5,'2020-05-04T05:00:05Z',2,8,6,-2,220,140,0,0,80,NULL,source_evidence FROM cogs_stock_events WHERE id=$6",[trackEvent,shop,product,trackSale,trackLine,event]);
 
  // GL05AD: physical source guard and restricted actual immutable journals.
+ const beforePair=await loadTrackedJournalReadbackTx(db as unknown as PoolClient,shop,trackInvoice);
+ assert.equal(beforePair.status,'NO_TRACKED_JOURNALS');
+ assert.equal(beforePair.postedOriginalCogsMinor,null);
+ const oldReadback=await loadTrackedJournalReadbackTx(db as unknown as PoolClient,shop,inv);
+ assert.equal(oldReadback.status,'LEGACY_ONLY_NO_TRACKED_JOURNALS');
+ assert.equal(oldReadback.postedOriginalCogsMinor,null);
  const physical=await db.query('SELECT * FROM g17_tracked_original_source_snapshot($1,$2)',[shop,trackInvoice]);
  assert.equal(physical.rows[0].cost_minor,'80');
  assert.equal(physical.rows[0].effective_day?.toISOString().slice(0,10),'2020-05-04');
  assert.equal(physical.rows[0].source_snapshot.length,1);
+ // Deliberately create only the issue half inside a disposable transaction,
+ // read the incomplete pair, then rollback so no orphan remains.
+ await db.query('BEGIN');
+ try{
+  const alone=await db.query('SELECT * FROM g17_post_tracked_invoice_engine($1,$2)',[shop,trackInvoice]);
+  assert.equal(alone.rows[0].exact_replay,false);
+  const incomplete=await loadTrackedJournalReadbackTx(db as unknown as PoolClient,shop,trackInvoice);
+  assert.equal(incomplete.status,'INCOMPLETE_OR_SOURCE_CONFLICT');
+  assert.equal(incomplete.postedOriginalCogsMinor,null);
+  assert.equal(incomplete.canPostJournal,false);
+ }finally{await db.query('ROLLBACK');}
+ assert.equal((await loadTrackedJournalReadbackTx(db as unknown as PoolClient,shop,trackInvoice)).status,'NO_TRACKED_JOURNALS');
  await assert.rejects(db.query('SELECT * FROM g17_post_tracked_cogs_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
  await db.query("UPDATE gl_accounting_periods SET status='CLOSED' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
  await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
@@ -342,7 +365,13 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  assert.equal(auditCount,2);
  const trackedCount=(await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n;
  assert.equal(trackedCount,2);
+ const sourcePaired=await loadTrackedJournalReadbackTx(db as unknown as PoolClient,shop,trackInvoice);
+ assert.equal(sourcePaired.status,'PAIRED_POSTED_RECEIPTS_MATCHED',sourcePaired.blockers.join(','));
+ assert.equal(sourcePaired.postedOriginalCogsMinor,'80');
+ assert.equal(sourcePaired.historicalPhysicalSourceRecomputed,false);
+ assert.equal(sourcePaired.canPostJournal,false);
  await assert.rejects(db.query('SELECT * FROM g17_post_tracked_invoice_engine($1,$2)',[other,trackInvoice]),{code:'42501'});
+ await assert.rejects(loadTrackedJournalReadbackTx(db as unknown as PoolClient,other,trackInvoice),{code:'42501'});
  // A valid-looking mutation of historical event metadata must conflict with
  // immutable booked source digest, not silently reuse an old receipt.
  await db.query("UPDATE cogs_stock_events SET valuation_version=4 WHERE id=$1",[trackEvent]);
@@ -383,6 +412,10 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  assert.equal(exactTracked.trackedOriginal?.handoverCount,'1');
  assert.equal(exactTracked.trackedOriginal?.handoverPieces,'2');
  assert.equal(exactTracked.trackedOriginal?.canPostJournal,false);
+ assert.equal(exactTracked.trackedJournal?.status,'PAIRED_POSTED_RECEIPTS_MATCHED');
+ assert.equal(exactTracked.trackedJournal?.postedOriginalCogsMinor,'80');
+ assert.equal(exactTracked.trackedJournal?.historicalPhysicalSourceRecomputed,false);
+ assert.equal(exactTracked.trackedJournal?.canPostJournal,false);
  assert.equal(exactTracked.status,'BLOCKED');
  assert.ok(exactTracked.blockers.includes('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED'));
  await assert.rejects(db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
@@ -401,10 +434,17 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  runtime=new pg.Client({connectionString:app.toString()});await runtime.connect();
  await runtime.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
  await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
+ const appTrackedJournal=await loadTrackedJournalReadbackTx(runtime as unknown as PoolClient,shop,trackInvoice);
+ assert.equal(appTrackedJournal.status,'PAIRED_POSTED_RECEIPTS_MATCHED');
+ assert.equal(appTrackedJournal.postedOriginalCogsMinor,'80');
+ assert.equal(appTrackedJournal.canPostJournal,false);
+ await assert.rejects(loadTrackedJournalReadbackTx(runtime as unknown as PoolClient,other,trackInvoice),{code:'42501'});
  const trackedApp=await loadReturnCogsSourceTx(runtime as unknown as PoolClient,shop,trackInvoice);
  assert.equal(trackedApp.trackedOriginal?.status,'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED');
  assert.equal(trackedApp.trackedOriginal?.historicalCostMinor,'80');
  assert.equal(trackedApp.trackedOriginal?.canPostJournal,false);
+ assert.equal(trackedApp.trackedJournal?.status,'PAIRED_POSTED_RECEIPTS_MATCHED');
+ assert.equal(trackedApp.trackedJournal?.postedOriginalCogsMinor,'80');
  await assert.rejects(runtime.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'42501'});
  const appInventory=await runtime.query(
    "SELECT * FROM g17_inventory_asset_posted_position($1,$2::date)",
@@ -519,4 +559,8 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_source_audit WHERE shop_id=$1 AND source_id=$2",[shop,twoInvoice])).rows[0].n,2);
  assert.equal((await db.query("SELECT debit_minor::text amount FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='TRACKED_SALE_COGS_VERIFIED' AND source_id=$2",[shop,twoInvoice])).rows[0].amount,'80');
  assert.equal((await db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,twoInvoice])).rows[0].exact_replay,true);
+ const secondPaired=await loadTrackedJournalReadbackTx(db as unknown as PoolClient,shop,twoInvoice);
+ assert.equal(secondPaired.status,'PAIRED_POSTED_RECEIPTS_MATCHED',secondPaired.blockers.join(','));
+ assert.equal(secondPaired.postedOriginalCogsMinor,'80');
+ assert.equal(secondPaired.canPostJournal,false);
 });
