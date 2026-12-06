@@ -263,6 +263,8 @@ export const MIGRATION_FILES=[
   '272_gl_recompute_original_invoice_digest_readonly.sql',
   '273_gl_inventory_asset_position_readonly.sql',
   '274_gl_full_immediate_cogs_reversal_restricted.sql',
+  // OPS-01 G07/G08 restricted Owner Settings; does NOT enable shop features.
+  '275_inventory_owner_module_preference.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

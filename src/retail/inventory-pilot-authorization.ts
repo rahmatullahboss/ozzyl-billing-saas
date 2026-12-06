@@ -6,6 +6,7 @@ import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
 import {actorFromRequest,shopActor} from '../auth.js';
 import {HttpError} from '../http-error.js';
+import {registerInventoryOwnerSettingsRoutes} from './inventory-owner-preference.js';
 import {inventoryPilotShopEnabled,type InventoryPilotModule}
   from '../../shared/inventory-pilot-policy.js';
 
@@ -16,6 +17,7 @@ export function requireInventoryPilotShop(shopId:string,module:InventoryPilotMod
 
 const params=z.object({shopId:z.string().uuid()}).strict();
 export function registerInventoryPilotAvailabilityRoute(app:FastifyInstance):void{
+  registerInventoryOwnerSettingsRoutes(app);
   app.get('/api/shops/:shopId/inventory/pilot-modules',async(req,reply)=>{
     const {shopId}=params.parse(req.params);
     if(!await actorFromRequest(req))
@@ -27,9 +29,14 @@ export function registerInventoryPilotAvailabilityRoute(app:FastifyInstance):voi
     // These are optional Owner tools; Cashiers cannot create new variants,
     // approve stock corrections or access another shop's activation.
     const owner=actor.role==='OWNER';
-    return {
-      g07:owner&&inventoryPilotShopEnabled('G07',shopId,process.env),
-      g08:owner&&inventoryPilotShopEnabled('G08',shopId,process.env)
-    };
+    if(!owner)return {g07:false,g08:false};
+    const {scopedTx}=await import('../db.js');
+    const {inventoryOwnerEnabled}=await import('./inventory-owner-preference.js');
+    return scopedTx(shopId,async tx=>({
+      g07:inventoryPilotShopEnabled('G07',shopId,process.env)&&
+        await inventoryOwnerEnabled(tx,shopId,'G07'),
+      g08:inventoryPilotShopEnabled('G08',shopId,process.env)&&
+        await inventoryOwnerEnabled(tx,shopId,'G08')
+    }),{readOnly:true});
   });
 }

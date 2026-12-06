@@ -5,6 +5,8 @@ import {z} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {requireInventoryPilotShop} from './inventory-pilot-authorization.js';
+import {requireInventoryOwnerEnabled,requireInventoryOwnerEnabledScoped}
+  from './inventory-owner-preference.js';
 import {HttpError} from '../http-error.js';
 import {setProductStorefrontPublication} from '../storefront-publication.js';
 import {defineVariant} from '../../shared/product-variant-contract.js';
@@ -78,11 +80,13 @@ async function member(request:FastifyRequest,shopId:string,write=false):Promise<
   const actor=await shopActor(request,shopId);
   if(!actor)fail(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
   requireInventoryPilotShop(shopId,'G08');
+  await requireInventoryOwnerEnabledScoped(shopId,'G08');
   if(write&&actor!.role!=='OWNER')fail(403,'FORBIDDEN','শুধু OWNER Variant তৈরি করতে পারবেন');
   if(write&&!activeSubscription(actor!))fail(403,'SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ');
   return actor!;
 }
 async function lockOwner(tx:PoolClient,shopId:string,id:string){
+  await requireInventoryOwnerEnabled(tx,shopId,'G08',true);
   const r=await tx.query("SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR UPDATE OF s FOR SHARE OF m",
     [shopId,id]);
   const row=r.rows[0];

@@ -6,6 +6,8 @@ import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHas
 import {scopedTx} from '../db.js';
 import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
 import {requireInventoryPilotShop} from './inventory-pilot-authorization.js';
+import {requireInventoryOwnerEnabled,requireInventoryOwnerEnabledScoped}
+  from './inventory-owner-preference.js';
 import {HttpError} from '../http-error.js';
 import {planCycleCount} from '../../shared/stock-cycle-count.js';
 import {baseUnitsToQuantity,type UnitCode} from '../../shared/quantity-units.js';
@@ -62,10 +64,12 @@ async function owner(request:FastifyRequest,shopId:string,write=false):Promise<S
   if(!member)fail(403,'FORBIDDEN','এই দোকানে প্রবেশের অনুমতি নেই');
   if(member!.role!=='OWNER')fail(403,'FORBIDDEN','শুধু দোকানের OWNER Cycle Count ব্যবহার করতে পারবেন');
   requireInventoryPilotShop(shopId,'G07');
+  await requireInventoryOwnerEnabledScoped(shopId,'G07');
   if(write&&!activeSubscription(member!))fail(403,'SUBSCRIPTION_EXPIRED','দোকানের মেয়াদ শেষ');
   return member!;
 }
 async function lockOwner(tx:PoolClient,shopId:string,userId:string){
+  await requireInventoryOwnerEnabled(tx,shopId,'G07',true);
   const r=await tx.query("SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE OF m,s",
     [shopId,userId]);
   const m=r.rows[0];
