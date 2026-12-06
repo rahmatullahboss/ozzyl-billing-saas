@@ -237,7 +237,9 @@ test('GL05U recorded partial refunds match document amount, not event count',()=
   fullDocuments:'0',partialDocuments:'1',refundRecords:'2',
   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
   fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'
- },recordedRefundSource:{...state([r]).recordedRefundSource!,
+ },recordedRefundChannels:{...state([r]).recordedRefundChannels!,
+  cashCount:'2',cashMinor:'40'},
+ recordedRefundSource:{...state([r]).recordedRefundSource!,
   recordedRefundMinor:'40',documentRefundMinor:'40',standaloneLegacyRefundMinor:'0',
   recordedRefundCount:'2'}};
  const x=assessReturnCogsSource(scenario);
