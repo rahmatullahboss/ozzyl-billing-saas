@@ -2,6 +2,10 @@
 -- No merchant data, fake app writer, grant or live migration.
 -- Only extend pre-existing minimal test schemas to parse the current owner
 -- Return/Partial Return/cash payout read-only query.
+-- Current real invoice_lines has product_id; isolated GL chart fixtures may not.
+ALTER TABLE public.invoice_lines ADD COLUMN IF NOT EXISTS product_id uuid;
+-- Production app can read its own source invoice lines; preserve parity in minimal chart QA.
+GRANT SELECT ON public.invoice_lines TO ozzyl_app;
 ALTER TABLE public.refund_records
  ADD COLUMN IF NOT EXISTS original_cashier_user_id uuid,
  ADD COLUMN IF NOT EXISTS reason text,
