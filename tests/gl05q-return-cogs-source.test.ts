@@ -431,3 +431,18 @@ test('GL05X tampered/missing refund channel totals and counts fail closed',()=>{
   assert.equal(result.canPostJournal,false);
  }
 });
+
+test('GL05X recorded CASH channel must match independent internal drawer source counts and money',()=>{
+ const src=state();
+ for(const cash of [
+  {...src.cashPayoutSource!,cashRefundRecords:'0'},
+  {...src.cashPayoutSource!,cashRefundRecordedMinor:'39'},
+  null
+ ]){
+  const result=assessReturnCogsSource({...src,cashPayoutSource:cash});
+  assert.equal(result.recordedRefundChannelsMatched,false);
+  assert.ok(result.blockers.includes('RECORDED_REFUND_CHANNEL_SOURCE_CONFLICT'));
+  assert.equal(result.sourceCostMinor,null);
+  assert.equal(result.canPostJournal,false);
+ }
+});
