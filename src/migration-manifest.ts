@@ -265,6 +265,7 @@ export const MIGRATION_FILES=[
   '274_gl_full_immediate_cogs_reversal_restricted.sql',
   // OPS-01 G07/G08 restricted Owner Settings; does NOT enable shop features.
   '275_inventory_owner_module_preference.sql',
+  '276_gl_cogs_reversal_journal_readback_readonly.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
