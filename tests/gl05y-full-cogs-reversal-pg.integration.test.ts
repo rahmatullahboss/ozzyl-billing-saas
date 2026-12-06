@@ -139,6 +139,13 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  assert.equal(beforePostRecompute.rows[0].recomputed_cost_minor,'80');
  assert.match(beforePostRecompute.rows[0].recomputed_digest,/^[0-9a-f]{64}$/);
   const first=await post();assert.equal(first.rows[0].exact_replay,false);
+ const readback=()=>db!.query('SELECT * FROM g17_cogs_reversal_journal_readback($1,$2)',[shop,inv]);
+ const onlyOriginal=(await readback()).rows[0];
+ assert.equal(onlyOriginal.original_receipt_replayed,true);
+ assert.equal(onlyOriginal.original_audit_count,'1');
+ assert.equal(onlyOriginal.original_cost_minor,'80');
+ assert.equal(onlyOriginal.reversal_id,null);
+ assert.equal(onlyOriginal.reversal_audit_count,'0');
  const cashAccount=randomUUID(),paymentId=randomUUID(),refundId=randomUUID();
  // Real GL262 issue and GL269 original COGS journals were created above via
  // authentic source-locked DB functions, not fabricated journal table inserts.
@@ -153,6 +160,9 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  await db.query("INSERT INTO refund_records(id,shop_id,invoice_id,amount_minor,method,recorded_at,recorded_only) VALUES($1,$2,$3,1000,'CASH','2020-05-06T05:00:00Z',true)",[refundId,shop,inv]);
  const fullMoneyRefund=await db.query('SELECT * FROM g17_post_full_immediate_refund_engine($1,$2)',[shop,refundId]);
  assert.equal(fullMoneyRefund.rows[0].exact_replay,false);
+ const refundOnly=(await readback()).rows[0];
+ assert.equal(refundOnly.refund_money_journal_count,'1');
+ assert.equal(refundOnly.reversal_id,null);
  const reversal=()=>db!.query('SELECT * FROM g17_post_full_immediate_cogs_reversal_engine($1,$2)',[shop,refundId]);
  await assert.rejects(reversal(),{code:'23514'});
  assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='JOURNAL_REVERSAL'",[shop])).rows[0].n,1);
@@ -200,6 +210,16 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  const pair=[a.rows[0],b.rows[0]];
  assert.deepEqual(pair.map(r=>r.exact_replay).sort(),[false,true]);
  assert.equal(pair[0].journal_id,pair[1].journal_id);
+ const postedReadback=(await readback()).rows[0];
+ assert.equal(postedReadback.reversal_id,pair[0].journal_id);
+ assert.equal(postedReadback.original_receipt_replayed,true);
+ assert.equal(postedReadback.reversal_receipt_replayed,true);
+ assert.equal(postedReadback.reversal_line_replayed,true);
+ assert.equal(postedReadback.original_audit_count,'1');
+ assert.equal(postedReadback.reversal_audit_count,'1');
+ assert.equal(postedReadback.refund_money_journal_count,'1');
+ assert.equal(postedReadback.reversal_debit_minor,'80');
+ assert.equal(postedReadback.reversal_credit_minor,'80');
  const booked=(await db.query("SELECT * FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='SALE_COGS_VERIFIED' AND source_id=$2",[shop,inv])).rows[0];
  const credited=await db.query("SELECT * FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='JOURNAL_REVERSAL' AND source_id=$2",[shop,booked.id]);
  assert.equal(credited.rowCount,1);
@@ -223,5 +243,12 @@ test('GL05Y restricted full physical COGS reversal, atomic receipt and role guar
  await runtime.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
  assert.equal((await db.query("SELECT has_function_privilege('ozzyl_app','public.g17_post_full_immediate_cogs_reversal_engine(uuid,uuid)','EXECUTE') v")).rows[0].v,false);
  await assert.rejects(runtime.query('SELECT * FROM g17_post_full_immediate_cogs_reversal_engine($1,$2)',[shop,refundId]),{code:'42501'});
+ const appReadback=await runtime.query('SELECT * FROM g17_cogs_reversal_journal_readback($1,$2)',[shop,inv]);
+ assert.equal(appReadback.rows[0].reversal_receipt_replayed,true);
+ assert.equal((await db.query("SELECT has_function_privilege('ozzyl_app','public.g17_cogs_reversal_journal_readback(uuid,uuid)','EXECUTE') permitted")).rows[0].permitted,true);
+ await db.query("SELECT set_config('app.shop_id',$1,false)",[other]);
+ await assert.rejects(readback(),{code:'42501'});
+ await db.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+ await assert.rejects(runtime.query('SELECT * FROM gl_journal_entries WHERE shop_id=$1',[shop]),{code:'42501'});
  await assert.rejects(runtime.query('INSERT INTO gl_journal_entries(shop_id) VALUES($1)',[shop]),{code:'42501'});
 });
