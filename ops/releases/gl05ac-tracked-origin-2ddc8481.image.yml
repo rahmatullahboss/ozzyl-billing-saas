@@ -1,0 +1,4 @@
+# GL05AC: Owner read-only tracked original handover/COGS source preflight. Preserve Commerce restricted credential overlay, G07/G08 OFF and finance writer permissions.
+services:
+  app:
+    image: ozzyl-billing:gl05ac-tracked-origin-2ddc8481-20261206
