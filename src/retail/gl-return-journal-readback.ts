@@ -16,7 +16,7 @@ export type ReturnJournalReadback={
 export type ReturnJournalStatus=
  'READBACK_UNAVAILABLE'|'ORIGINAL_NOT_BOOKED'|'NOT_POSTED'|
  'POSTED_JOURNAL_RECEIPT_MATCHED'|'SOURCE_CONFLICT';
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const hash=/^[0-9a-f]{64}$/;
 const whole=/^(0|[1-9][0-9]*)$/;
 export function classifyReturnJournalReadback(
@@ -27,8 +27,9 @@ export function classifyReturnJournalReadback(
 ):ReturnJournalStatus{
  if(!e)return 'READBACK_UNAVAILABLE';
  if(!e.originalId){
-  return e.reversalId!==null||e.refundMoneyJournalCount!=='0'&&
-   !whole.test(e.refundMoneyJournalCount)
+  return e.reversalId!==null||e.originalReceiptDigest!==null||
+   e.originalCostMinor!==null||e.originalAuditCount!=='0'||
+   e.originalReceiptReplayed!==false
    ?'SOURCE_CONFLICT':'ORIGINAL_NOT_BOOKED';
  }
  if(!uuid.test(invoiceId)||!uuid.test(e.originalId)||!hash.test(e.originalReceiptDigest??'')||
