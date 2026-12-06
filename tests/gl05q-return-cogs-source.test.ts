@@ -14,7 +14,10 @@ const ret=(qty='1',cost='40',documentId=randomUUID()):ReturnProof=>({
  originSaleId:saleId,documentId,documentProven:true,
  costMinor:cost,assetBefore:'220',assetAfter:String(220+Number(cost)),
  unknownBefore:'0',unknownAfter:'0',sourceProven:true,
- evidenceId:randomUUID(),sourceEvidence:sale.sourceEvidence
+ evidenceId:randomUUID(),sourceEvidence:sale.sourceEvidence,
+ custodyEvidence:{locationRequired:false,locationProven:false,
+  batchRequired:false,batchProven:false,
+  serialRequired:false,serialProven:false}
 });
 const stored={cogsJournalId:randomUUID(),cogsDebitMinor:'80',cogsCreditMinor:'80',
  cogsAuditCount:'1',cogsSourceKind:'SALE_COGS_VERIFIED',cogsSourceId:invoiceId};
@@ -112,4 +115,53 @@ test('GL05R full unstocked lines or mismatched document counts remain unverified
  assert.ok(mismatch.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
  const missing=assessReturnCogsSource({...state(),coverage:null});
  assert.ok(missing.blockers.includes('RETURN_DOCUMENT_CLASSIFICATION_UNVERIFIED'));
+});
+
+test('GL05S active location source requires exact original-location stock witness',()=>{
+ const r=ret();
+ const x=assessReturnCogsSource(state([{...r,
+  custodyEvidence:{...r.custodyEvidence!,locationRequired:true,locationProven:false}}]));
+ assert.equal(x.status,'BLOCKED');
+ assert.ok(x.blockers.includes('RETURN_LOCATION_CUSTODY_UNVERIFIED'));
+ assert.equal(x.sourceCostMinor,null);
+ const verified=assessReturnCogsSource(state([{...r,
+  custodyEvidence:{...r.custodyEvidence!,locationRequired:true,locationProven:true}}]));
+ assert.equal(verified.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(verified.custodyEvidence.locationRequired,1);
+ assert.equal(verified.custodyEvidence.locationProven,1);
+ assert.equal(verified.canPostJournal,false);
+});
+test('GL05S pharmacy original batch source requires exact quarantine return linkage',()=>{
+ const r=ret();
+ const bad=assessReturnCogsSource(state([{...r,
+  custodyEvidence:{...r.custodyEvidence!,batchRequired:true,batchProven:false}}]));
+ assert.ok(bad.blockers.includes('RETURN_BATCH_CUSTODY_UNVERIFIED'));
+ const found=assessReturnCogsSource(state([{...r,
+  custodyEvidence:{...r.custodyEvidence!,batchRequired:true,batchProven:true}}]));
+ assert.equal(found.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(found.custodyEvidence.batchProven,1);
+ assert.equal(found.postedReversalJournal,false);
+});
+test('GL05S serial custody must have matched RETURNED and RESTOCKED identities',()=>{
+ const r=ret();
+ const missing=assessReturnCogsSource(state([{...r,
+  custodyEvidence:{...r.custodyEvidence!,serialRequired:true,serialProven:false}}]));
+ assert.equal(missing.status,'BLOCKED');
+ assert.ok(missing.blockers.includes('RETURN_SERIAL_CUSTODY_UNVERIFIED'));
+ const seen=assessReturnCogsSource(state([{...r,
+  custodyEvidence:{...r.custodyEvidence!,serialRequired:true,serialProven:true}}]));
+ assert.equal(seen.status,'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED');
+ assert.equal(seen.custodyEvidence.serialRequired,1);
+ assert.equal(seen.canPostJournal,false);
+});
+test('GL05S absent or malformed runtime custody witness always fails closed',()=>{
+ const r=ret();
+ for(const broken of [null,
+  {...r.custodyEvidence!,serialRequired:'true'},
+  {...r.custodyEvidence!,locationRequired:true,unexpectedFlag:false}]){
+  const result=assessReturnCogsSource(state([{...r,custodyEvidence:broken as typeof r.custodyEvidence}]));
+  assert.equal(result.status,'BLOCKED');
+  assert.ok(result.blockers.includes('RETURN_CUSTODY_EVIDENCE_UNAVAILABLE'));
+  assert.equal(result.sourceCostMinor,null);
+ }
 });
