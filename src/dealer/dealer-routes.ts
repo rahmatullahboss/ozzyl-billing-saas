@@ -64,11 +64,22 @@ export function registerDealerRoutes(app:FastifyInstance,flags:DealerFlags={}){
   // Authenticated capability handshake works even before Dealer schema exists.
   // It never reads private Dealer records or enables any feature by itself.
   app.get('/api/platform/dealer-capabilities',{preHandler:requirePlatformAdmin},
-    async(_request,reply)=>{
+    async(request,reply)=>{
+      let ready=false;
+      if(flags.adminEnabled===true){
+        const actor=await requirePlatformAdmin(request);
+        const evidence=dealerAuthorityForRequest(request,actor.id);
+        try{
+          // Verify actual restricted connection, current session authority and
+          // installed COM-02 schema before exposing the admin UI.
+          await controlTx(evidence,tx=>readConfiguredCommissionSettings(tx,evidence,Date.now()));
+          ready=true;
+        }catch(error){
+          request.log.warn({code:(error as {code?:string})?.code??'DEALER_PROBE_FAILED'},'Dealer capability unavailable');
+        }
+      }
       return reply.headers(noCache).send({
-        adminReady:flags.adminEnabled===true,
-        writesReady:flags.adminEnabled===true,
-        privateContractsReady:flags.adminEnabled===true
+        adminReady:ready,writesReady:ready,privateContractsReady:ready
       });
     });
   app.get('/api/public/dealer-program',async(_request,reply)=>{
