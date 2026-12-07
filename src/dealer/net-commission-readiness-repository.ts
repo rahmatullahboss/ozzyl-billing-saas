@@ -10,12 +10,12 @@ export async function listNetCommissionReadiness(
 ){
  const result=await tx.query(
    'SELECT r.id AS receipt_id,r.allocation_candidate_id,a.id AS activation_id,'+
-   'r.shop_id,p.id AS preview_id,p.dealer_id,'+
+   'r.shop_id,p.id AS preview_id,p.dealer_id,p.commission_rate_bps,'+
    'r.received_minor::text AS gross_minor,'+
    'refunds.refunded_minor::text AS refunded_minor,'+
    'r.verified_settled_at,'+
    '(p.id IS NOT NULL AND x.id IS NOT NULL AND d.id IS NOT NULL AND '+
-   "d.status='ACTIVE' AND c.status='SIGNED' AND c.commission_bps=5000 AND "+
+   "d.status='ACTIVE' AND c.status='SIGNED' AND c.commission_bps=p.commission_rate_bps AND "+
    'c.dealer_id=p.dealer_id AND x.dealer_id=p.dealer_id AND '+
    'x.shop_id=r.shop_id AND x.contract_id=p.contract_id AND '+
    'x.territory_grant_id=p.territory_grant_id AND '+
@@ -54,6 +54,9 @@ export async function listNetCommissionReadiness(
    if(typeof row.attribution_at_settlement!=='boolean')
      throw new Error('CP73_INVALID_ATTRIBUTION_STATUS');
    const net=gross-refunded;
+   const rate=row.commission_rate_bps===null?null:Number(row.commission_rate_bps);
+   if(rate!==null&&(!Number.isInteger(rate)||rate<0||rate>10000))throw Error('CP73_INVALID_COMMISSION_RATE');
+   const exact=rate===null?null:net*BigInt(rate);
    // Half a poisha is never silently rounded into an amount owed.
    // Positive provisional net is NOT verified provider settlement.
    return {
@@ -65,6 +68,9 @@ export async function listNetCommissionReadiness(
      dealerId:row.dealer_id===null?null:String(row.dealer_id),
      grossMinor:grossText,refundedMinor:refundedText,netMinor:net.toString(),
      provisionalHalfFloorMinor:(net/2n).toString(),
+     commissionRateBps:rate,
+     provisionalCommissionFloorMinor:exact===null?null:(exact/10000n).toString(),
+     commissionFractionalBps:exact===null?null:Number(exact%10000n),
      fractionalPaisaBps:Number(net%2n)*5000,
      settledAt:new Date(row.verified_settled_at).toISOString(),
      attributionAtSettlementMatches:row.attribution_at_settlement as boolean,

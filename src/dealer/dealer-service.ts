@@ -660,7 +660,7 @@ export function dealerService(flags:DealerFlags={}){
     },
     async addContract(request:FastifyRequest,id:string,input:{
       version:number;termStart:string;termEnd:string;termsHash:string;feeQuoteMinor:string;
-      commissionBps:5000;status:'DRAFT'|'SIGNED';reason:string;requestKey:string;
+      commissionBps:number;status:'DRAFT'|'SIGNED';reason:string;requestKey:string;
     }){
       return adminWrite(request,input,'DEALER_CONTRACT:'+id,async(tx,actorId)=>{
         await getDealer(tx,id,true);
@@ -668,8 +668,8 @@ export function dealerService(flags:DealerFlags={}){
           conflict('LEGAL_SIGNOFF_REQUIRED','অনুমোদিত লিখিত চুক্তির প্রমাণ ছাড়া সাইন করা যাবে না');
         const r=await tx.query(
           'INSERT INTO dealer_contracts(dealer_id,version,term_start,term_end,terms_hash,fee_quote_minor,commission_bps,status,approved_by) '+
-          'VALUES($1,$2,$3,$4,$5,$6,5000,$7,$8) RETURNING id,version,status',
-          [id,input.version,input.termStart,input.termEnd,input.termsHash,input.feeQuoteMinor,input.status,actorId]);
+          'VALUES($1,$2,$3,$4,$5,$6,$7,$8,$9) RETURNING id,version,status,commission_bps,commission_policy_version,commission_policy_id',
+          [id,input.version,input.termStart,input.termEnd,input.termsHash,input.feeQuoteMinor,input.commissionBps,input.status,actorId]);
         await audit(tx,actorId,'CONTRACT_CREATED',r.rows[0].id,input.reason,{dealerId:id,version:input.version,termsHash:input.termsHash});
         return {contractId:r.rows[0].id as string,dealerId:id,version:input.version,status:input.status};
       });

@@ -16,6 +16,7 @@ const input={
 const receipt={
   previewId:id,allocationCandidateId:source,shopId:shop,dealerId:dealer,
   candidateGrossMinor:'12345',grossHalfFloorMinor:'6172',fractionalPaisaBps:5000,
+  commissionRateBps:5000,commissionFloorMinor:'6172',commissionFractionalBps:5000,
   status:'ELIGIBILITY_PREVIEW',collectionVerified:false,earningPosted:false,
   payoutAuthorized:false
 };
@@ -65,19 +66,36 @@ test('fake approved earnings, payout, wrong 50% or hidden financial fields are r
   for(const v of corrupt)await mocked(async()=>response(201,v),
     async()=>assert.rejects(createCommissionPreview(input),/যাচাই হয়নি/));
 });
+
+test('published contract percent 12.5% uses new source-derived floor while 50% legacy column is unchanged',async()=>{
+ const candidate={...receipt,commissionRateBps:1250,commissionFloorMinor:'1543',commissionFractionalBps:1250};
+ await mocked(async()=>response(201,candidate),async()=>{
+  const result=await createCommissionPreview(input);
+  assert.equal(result.commissionFloorMinor,'1543');
+  assert.equal(result.grossHalfFloorMinor,'6172');
+  assert.equal(result.collectionVerified,false);
+ });
+ for(const patch of [{commissionFloorMinor:'1544'},{commissionFractionalBps:0},{commissionRateBps:10001},{commissionRateBps:12.5}])
+  await mocked(async()=>response(201,{...candidate,...patch}),async()=>assert.rejects(createCommissionPreview(input),/যাচাই হয়নি/));
+});
+
 test('even poisha uses exact 50% with no remainder; forged half is denied',async()=>{
   await mocked(async()=>response(201,{
-    ...receipt,candidateGrossMinor:'20000',grossHalfFloorMinor:'10000',fractionalPaisaBps:0
+    ...receipt,candidateGrossMinor:'20000',grossHalfFloorMinor:'10000',fractionalPaisaBps:0,
+    commissionFloorMinor:'10000',commissionFractionalBps:0
   }),async()=>assert.equal((await createCommissionPreview(input)).fractionalPaisaBps,0));
   await mocked(async()=>response(201,{
-    ...receipt,candidateGrossMinor:'20000',grossHalfFloorMinor:'9999',fractionalPaisaBps:0
+    ...receipt,candidateGrossMinor:'20000',grossHalfFloorMinor:'9999',fractionalPaisaBps:0,
+    commissionFloorMinor:'10000',commissionFractionalBps:0
   }),async()=>assert.rejects(createCommissionPreview(input),/যাচাই হয়নি/));
 });
 test('bounded history validates exact 50% math, scope and no payable/collection fields',async()=>{
   const row={
     id,allocation_candidate_id:source,shop_id:shop,dealer_id:dealer,
     contract_id:contract,candidate_gross_minor:'12345',gross_half_floor_minor:'6172',
-    fractional_paisa_bps:5000,created_at:'2026-11-09T12:00:00Z'
+    fractional_paisa_bps:5000,commission_rate_bps:5000,
+    commission_floor_minor:'6172',commission_fractional_bps:5000,
+    created_at:'2026-11-09T12:00:00Z'
   };
   await mocked(async(url)=>{
     assert.equal(url,'/api/platform/dealer-commission-eligibility-previews?limit=20');

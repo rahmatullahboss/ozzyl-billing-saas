@@ -6,6 +6,8 @@ export type NetCommissionReadinessRow={
  shopId:string;previewId:string|null;dealerId:string|null;
  grossMinor:string;refundedMinor:string;netMinor:string;
  provisionalHalfFloorMinor:string;fractionalPaisaBps:0|5000;
+  commissionRateBps:number|null;provisionalCommissionFloorMinor:string|null;
+  commissionFractionalBps:number|null;
  settledAt:string;attributionAtSettlementMatches:boolean;
  refundReviewRequired:boolean;sourceStatus:'OWNER_REVIEWED_STATEMENT_ONLY';
  externalProviderApiVerified:false;earningPosted:false;payoutAuthorized:false
@@ -58,6 +60,7 @@ export async function loadNetCommissionReadiness(cursor?:string):Promise<NetComm
      'receiptId','allocationCandidateId','activationId','shopId','previewId',
      'dealerId','grossMinor','refundedMinor','netMinor',
      'provisionalHalfFloorMinor','fractionalPaisaBps','settledAt',
+      'commissionRateBps','provisionalCommissionFloorMinor','commissionFractionalBps',
      'attributionAtSettlementMatches','refundReviewRequired','sourceStatus',
      'externalProviderApiVerified','earningPosted','payoutAuthorized'
    ])||!validUuid(row.receiptId)||!validUuid(row.allocationCandidateId)||
@@ -78,6 +81,13 @@ export async function loadNetCommissionReadiness(cursor?:string):Promise<NetComm
      row.earningPosted!==false||row.payoutAuthorized!==false)fail();
    const gross=BigInt(String(row.grossMinor)),refund=BigInt(String(row.refundedMinor)),
      net=BigInt(String(row.netMinor));
+   const rate=row.commissionRateBps===null?null:Number(row.commissionRateBps);
+   const exact=rate===null?null:net*BigInt(rate);
+   if(rate!==null&&(!Number.isInteger(rate)||rate<0||rate>10000)||
+      (rate===null?row.provisionalCommissionFloorMinor!==null||row.commissionFractionalBps!==null:
+       !(typeof row.provisionalCommissionFloorMinor==='string'&&zero.test(row.provisionalCommissionFloorMinor))||
+       (exact!/10000n).toString()!==row.provisionalCommissionFloorMinor||
+       Number(exact!%10000n)!==row.commissionFractionalBps))fail();
    if(refund>gross||gross-refund!==net||
      (net/2n).toString()!==row.provisionalHalfFloorMinor||
      Number(net%2n)*5000!==row.fractionalPaisaBps||

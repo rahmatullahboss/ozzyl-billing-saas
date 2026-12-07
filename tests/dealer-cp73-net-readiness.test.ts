@@ -15,7 +15,7 @@ const row={
  activation_id:activation,shop_id:shop,preview_id:preview,dealer_id:dealer,
  gross_minor:'12345',refunded_minor:'8000',
  verified_settled_at:new Date('2026-11-09T12:00:00.000Z'),
- attribution_at_settlement:true
+ attribution_at_settlement:true,commission_rate_bps:5000
 };
 const reply=(status:number,x:unknown)=>new Response(JSON.stringify(x),{status,headers:{'content-type':'application/json'}});
 async function withFetch<T>(fn:(url:string,init:RequestInit)=>Promise<Response>,task:()=>Promise<T>){
@@ -34,6 +34,7 @@ const expectedRow={
  shopId:shop,previewId:preview,dealerId:dealer,
  grossMinor:'12345',refundedMinor:'8000',netMinor:'4345',
  provisionalHalfFloorMinor:'2172',fractionalPaisaBps:5000,
+ commissionRateBps:5000,provisionalCommissionFloorMinor:'2172',commissionFractionalBps:5000,
  settledAt:'2026-11-09T12:00:00.000Z',
  attributionAtSettlementMatches:true,refundReviewRequired:true,
  sourceStatus:'OWNER_REVIEWED_STATEMENT_ONLY',
@@ -115,6 +116,23 @@ test('CP73 client is GET-only, cursor-bound, exact-money validated and clearly n
  ])await withFetch(async()=>reply(200,variant),
    async()=>assert.rejects(loadNetCommissionReadiness(),/CP73 net source/));
 });
+
+test('net readiness uses signed contract 35% rate and never fabricates payout',async()=>{
+ const custom={...row,commission_rate_bps:3500};
+ const result=await listNetCommissionReadiness(fakeTx([custom]),undefined,20);
+ assert.equal(result.items[0].commissionRateBps,3500);
+ assert.equal(result.items[0].provisionalCommissionFloorMinor,'1520');
+ assert.equal(result.items[0].commissionFractionalBps,7500);
+ assert.equal(result.items[0].provisionalHalfFloorMinor,'2172');
+ assert.equal(result.earningPosted,false);
+ assert.equal(result.payoutAuthorized,false);
+ const client={...page,items:[{...expectedRow,
+  commissionRateBps:3500,provisionalCommissionFloorMinor:'1520',commissionFractionalBps:7500}]};
+ await withFetch(async()=>reply(200,client),async()=>assert.equal((await loadNetCommissionReadiness()).items[0].commissionRateBps,3500));
+ await withFetch(async()=>reply(200,{...client,items:[{...client.items[0],commissionFractionalBps:0}]}),
+  async()=>assert.rejects(loadNetCommissionReadiness(),/CP73 net source/));
+});
+
 test('CP73 unknown or disabled GET never calls a POST and never returns an earning',async()=>{
  await withFetch(async(url,init)=>{
    assert.equal(init.method,'GET');

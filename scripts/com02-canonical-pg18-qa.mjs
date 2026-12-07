@@ -31,7 +31,7 @@ try{
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:'postgres://ozzyl_app:'+appSecret+'@127.0.0.1:'+port+'/'+db,DATABASE_APP_PASSWORD:appSecret,DEALER_PLATFORM_ENABLED:'true',DEALER_DATABASE_URL:'postgres://com02_dealer_login:'+dealerSecret+'@127.0.0.1:'+port+'/'+db});
  const {migrate}=await import('../src/migrate.ts');
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- assert.equal(MIGRATION_FILES.at(-1),'277_dealer_commission_policy_settings.sql');
+ assert.equal(MIGRATION_FILES.at(-1),'278_dealer_contract_variable_percentage.sql');
  await migrate();
  const first=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(first.length,MIGRATION_FILES.length);
@@ -92,5 +92,27 @@ try{
   assert.equal((await app.inject({method:'GET',url,headers})).statusCode,403);
   console.log('COM02_AUTHENTICATED_HTTP_PG18_PASS_OWNERLESS_FULL_APP');
  }finally{await app.close();await closeDealerPool();await pool.end();}
+ // 278: signed contract must snapshot an effective matching partner policy.
+ const activeRules=[{policyId:'global50',terms:{mode:'PERCENT',rateBps:5000},rounding:'HALF_UP'},
+  {policyId:'partner125',partnerId:partner,terms:{mode:'PERCENT',rateBps:1250},rounding:'HALF_UP'}];
+ await client.query("INSERT INTO public.dealer_commission_policy_sets(version,effective_from_ms,actor_id,request_key,reason,rules) VALUES(3,$1,$2,'com02_active_policy_0003','Disposable signed contract policy',$3::jsonb)",
+  [Date.now()-3000,actor,JSON.stringify(activeRules)]);
+ const insertContract=(bps,version,status='SIGNED')=>client.query(
+  "INSERT INTO dealer_contracts(dealer_id,version,term_start,term_end,terms_hash,fee_quote_minor,commission_bps,status,approved_by) "+
+  "VALUES($1,$2,now()-interval '1 day',now()+interval '30 days',$3,0,$4,$5,$6) "+
+  "RETURNING commission_bps,commission_policy_version,commission_policy_id",
+  [partner,version,'c'.repeat(64),bps,status,actor]);
+ await assert.rejects(insertContract(3500,5),/COMMISSION_CONTRACT_RATE_MISMATCH/);
+ const accepted=(await insertContract(1250,6)).rows[0];
+ assert.equal(accepted.commission_bps,1250);
+ assert.equal(String(accepted.commission_policy_version),'3');
+ assert.equal(accepted.commission_policy_id,'partner125');
+ const draft=(await insertContract(0,7,'DRAFT')).rows[0];
+ assert.equal(draft.commission_policy_version,null);
+ const attrs=(await client.query("SELECT column_name FROM information_schema.columns WHERE table_name='dealer_commission_eligibility_previews' AND column_name IN ('gross_half_floor_minor','commission_floor_minor','commission_fractional_bps') ORDER BY column_name")).rows;
+ assert.equal(attrs.length,3);
+ assert.equal((await client.query("SELECT has_table_privilege('ozzyl_app','public.dealer_contracts','UPDATE') AS able")).rows[0].able,false);
+ console.log('COM02_VARIABLE_SIGNED_PERCENT_POLICY_PG18_PASS');
+
 
 }finally{await client?.end().catch(()=>{});if(started)docker(['rm','-f',name]);}

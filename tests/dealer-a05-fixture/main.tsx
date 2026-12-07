@@ -308,12 +308,14 @@ window.fetch=async(input:RequestInfo|URL,init?:RequestInit)=>{
         dealer_id:dealerId,contract_id:'44444444-4444-4444-8444-444444444444',
         candidate_gross_minor:allocationRow.amount_minor,
         gross_half_floor_minor:'6172',fractional_paisa_bps:5000,
+         commission_rate_bps:5000,commission_floor_minor:'6172',commission_fractional_bps:5000,
         created_at:'2026-11-09T12:00:00Z'
       };
       return json(201,{
         previewId:commissionPreviewRow.id,allocationCandidateId:allocationRow.id,
         shopId:allocationRow.shop_id,dealerId, candidateGrossMinor:allocationRow.amount_minor,
         grossHalfFloorMinor:'6172',fractionalPaisaBps:5000,
+         commissionRateBps:5000,commissionFloorMinor:'6172',commissionFractionalBps:5000,
         status:'ELIGIBILITY_PREVIEW',collectionVerified:false,earningPosted:false,
         payoutAuthorized:false
       });
@@ -427,6 +429,9 @@ window.fetch=async(input:RequestInfo|URL,init?:RequestInit)=>{
       netMinor:entitlementRefunded?'4345':'12345',
       provisionalHalfFloorMinor:entitlementRefunded?'2172':'6172',
       fractionalPaisaBps:5000,
+      commissionRateBps:5000,
+      provisionalCommissionFloorMinor:entitlementRefunded?'2172':'6172',
+      commissionFractionalBps:5000,
       settledAt:'2026-11-09T12:00:00.000Z',
       attributionAtSettlementMatches:true,
       refundReviewRequired:entitlementRefunded,

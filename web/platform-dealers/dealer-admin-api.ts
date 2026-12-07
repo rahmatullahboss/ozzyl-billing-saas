@@ -279,7 +279,7 @@ export type ReasonCommand={reason:string;requestKey:string};
 export type DecisionCommand=ReasonCommand&{decision:'APPROVE'|'REJECT'};
 export type DraftContractCommand=ReasonCommand&{
   version:number;termStart:string;termEnd:string;termsHash:string;
-  feeQuoteMinor:string;commissionBps:5000;status:'DRAFT';
+  feeQuoteMinor:string;commissionBps:number;status:'DRAFT';
 };
 // Successful mutation responses are untrusted too. TypeScript generics do not
 // validate JSON. Bind each response to the intended target and exact fields.

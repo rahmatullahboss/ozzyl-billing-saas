@@ -60,7 +60,7 @@ type Operation='register'|'approve'|'suspend'|'territory-grant'|'contract-draft'
 type MutationPayload={reason:string;userId?:string;displayName?:string;legalName?:string;
   phone?:string;email?:string;territoryId?:string;effectiveFrom?:string;effectiveTo?:string;
   exclusive?:boolean;version?:number;termStart?:string;termEnd?:string;
-  termsHash?:string;feeQuoteMinor?:string};
+  termsHash?:string;feeQuoteMinor?:string;commissionBps?:number};
 type MutationResult={dealerId?:string;applicationId?:string;status?:string;userId?:string;
   grantId?:string;territoryId?:string;contractId?:string;version?:number};
 type Guard=ReturnType<typeof createCommandGuard<MutationPayload,MutationResult>>;
@@ -227,6 +227,7 @@ function ScopedDealerAdminDashboard({
   const [draftFrom,setDraftFrom]=useState('');
   const [draftTo,setDraftTo]=useState('');
   const [draftQuoteTaka,setDraftQuoteTaka]=useState('');
+  const [draftCommissionPct,setDraftCommissionPct]=useState('50');
   const [draftTermsHash,setDraftTermsHash]=useState('');
   const [draftHashError,setDraftHashError]=useState('');
   const [draftHashBusy,setDraftHashBusy]=useState(false);
@@ -495,6 +496,7 @@ function ScopedDealerAdminDashboard({
     )){setActionError('ডিলারের নাম, আইনি নাম, বৈধ বাংলাদেশি ফোন ও ইমেইল যাচাই করুন।');return;}
     if(dialog.kind==='contract-draft'&&(!allowPrivateContracts||draftHashBusy||
       !/^[1-9]\d{0,5}$/.test(draftVersion)||takaToMinor(draftQuoteTaka)===null||
+      takaToMinor(draftCommissionPct)===null||BigInt(takaToMinor(draftCommissionPct)??'10001')>10000n||
       !/^[a-f0-9]{64}$/.test(draftTermsHash)||
       !draftFrom||!draftTo||!Number.isFinite(Date.parse(draftFrom))||
       !Number.isFinite(Date.parse(draftTo))||Date.parse(draftFrom)>=Date.parse(draftTo))){
@@ -522,7 +524,7 @@ function ScopedDealerAdminDashboard({
         if(current.kind==='contract-draft')return dealerAdminCommands.draftContract(current.id,{
           version:body.version??0,termStart:body.termStart??'',termEnd:body.termEnd??'',
           termsHash:body.termsHash??'',feeQuoteMinor:body.feeQuoteMinor??'',
-          commissionBps:5000,status:'DRAFT',
+          commissionBps:body.commissionBps??-1,status:'DRAFT',
           reason:body.reason,requestKey:body.requestKey
         });
         if(current.kind==='territory-grant')return dealerAdminCommands.grantTerritory(current.id,{
@@ -565,7 +567,7 @@ function ScopedDealerAdminDashboard({
           ...(current.kind==='contract-draft'?{
             version:Number(draftVersion),termStart:new Date(draftFrom).toISOString(),
             termEnd:new Date(draftTo).toISOString(),termsHash:draftTermsHash,
-            feeQuoteMinor:takaToMinor(draftQuoteTaka)!
+            feeQuoteMinor:takaToMinor(draftQuoteTaka)!,commissionBps:Number(takaToMinor(draftCommissionPct)!)
           }:{}),
           ...(current.kind==='territory-grant'?{
             territoryId,effectiveFrom:new Date(grantFrom).toISOString(),
@@ -928,6 +930,12 @@ function ScopedDealerAdminDashboard({
                 disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
                 onChange={e=>setDraftQuoteTaka(e.target.value)}/>
             </label>
+            <label>কমিশন (%) — প্রকাশিত নীতি ও চুক্তির সঙ্গে মিলতে হবে
+              <input type="number" min={0} max={100} step="0.01" required
+                value={draftCommissionPct}
+                disabled={pendingBusy||!!recoveryRef.current?.guard.hasPending}
+                onChange={e=>setDraftCommissionPct(e.target.value)}/>
+            </label>
             <label>{t('dealerAdmin.pdf')}
               <input type="file" accept=".pdf,application/pdf"
                 disabled={pendingBusy||draftHashBusy||!!recoveryRef.current?.guard.hasPending}
@@ -996,7 +1004,8 @@ function ScopedDealerAdminDashboard({
               (dialog.kind==='contract-draft'&&(
                 !allowPrivateContracts||draftHashBusy||
                 !/^[1-9]\d{0,5}$/.test(draftVersion)||
-                takaToMinor(draftQuoteTaka)===null||!/^[a-f0-9]{64}$/.test(draftTermsHash)||
+                takaToMinor(draftQuoteTaka)===null||takaToMinor(draftCommissionPct)===null||
+                BigInt(takaToMinor(draftCommissionPct)??'10001')>10000n||!/^[a-f0-9]{64}$/.test(draftTermsHash)||
                 !draftFrom||!draftTo||Date.parse(draftFrom)>=Date.parse(draftTo)
               ))||
               (dialog.kind==='territory-grant'&&(

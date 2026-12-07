@@ -49,7 +49,7 @@ export const contractInput = z.strictObject({
   termStart:z.iso.datetime({offset:true}),termEnd:z.iso.datetime({offset:true}),
   termsHash:z.string().regex(/^[a-f0-9]{64}$/),
   feeQuoteMinor:z.string().regex(/^(0|[1-9]\d{0,15})$/),
-  commissionBps:z.literal(5000),
+  commissionBps:z.number().int().min(0).max(10000),
   status:z.enum(['DRAFT','SIGNED']).default('DRAFT'),...adminFields
 }).refine(v=>Date.parse(v.termStart)<Date.parse(v.termEnd),{message:'Invalid contract term'});
 export const transferInput = z.strictObject({

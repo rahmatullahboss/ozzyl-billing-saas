@@ -267,6 +267,7 @@ export const MIGRATION_FILES=[
   '275_inventory_owner_module_preference.sql',
   '276_gl_cogs_reversal_journal_readback_readonly.sql',
   '277_dealer_commission_policy_settings.sql',
+  '278_dealer_contract_variable_percentage.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

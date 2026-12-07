@@ -135,8 +135,8 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
               {t('commissionPreview.internalNet')} ৳{minorToTaka(item.netMinor)}
             </span>
             <span>
-              {t('commissionPreview.provisional')} ৳{minorToTaka(item.provisionalHalfFloorMinor)}
-              {item.fractionalPaisaBps===5000?t('commissionPreview.half'):''}
+              {t('commissionPreview.provisional')} {item.commissionRateBps===null?'—':(item.commissionRateBps/100).toString()+'% · ৳'+minorToTaka(item.provisionalCommissionFloorMinor!)}
+              {item.commissionFractionalBps!==null&&item.commissionFractionalBps>0?' · fractional poisha '+item.commissionFractionalBps+'/10000':''}
             </span>
             <small>
               {t(item.attributionAtSettlementMatches?'commissionPreview.matched':'commissionPreview.unmatched')}।
@@ -156,8 +156,8 @@ export function CommissionEligibilityPreviewPanel({enabled,sessionScope}:{
         {previews?.items.map(p=><article className="od-contract" key={p.id}>
           <strong>{t('commissionPreview.dealer')}: {p.dealer_id}</strong>
           <small>{t('commissionPreview.shop')}: {p.shop_id}</small>
-          <span>{t('commissionPreview.claimed')} ৳{minorToTaka(p.candidate_gross_minor)} · {t('commissionPreview.halfFloor')} ৳{minorToTaka(p.gross_half_floor_minor)}</span>
-          <small>{t(p.fractional_paisa_bps===5000?'commissionPreview.leftHalf':'commissionPreview.noFraction')}; {t('commissionPreview.notEarned')}</small>
+          <span>{t('commissionPreview.claimed')} ৳{minorToTaka(p.candidate_gross_minor)} · কমিশন {p.commission_rate_bps/100}% · ৳{minorToTaka(p.commission_floor_minor)}</span>
+          <small>{p.commission_fractional_bps>0?'Fractional poisha '+p.commission_fractional_bps+'/10000; ':''}{t('commissionPreview.notEarned')}</small>
         </article>)}
         {previews?.items.length===0&&<p>{t('commissionPreview.noPreviews')}</p>}
       </div>
