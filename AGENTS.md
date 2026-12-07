@@ -1,4 +1,8 @@
-# Ozzyl Billing — Agent instructions (updated 2026-12-04)
+# Ozzyl Billing — Agent instructions (updated 2026-12-07)
+
+## Owner directive — G07/G08 system-wide inventory (2026-12-07)
+
+Stock Count and Product Variants are standard features, **default ON for all existing and future shops**, no per-shop operator approval or allowlist. Respect existing Owner-specific opt-out, RBAC, subscription, RLS, and stock/financial integrity. Keep normal Compose `ALL_SHOPS`, both backend switches and both Vite build switches ON, and the restricted Commerce writer; only explicit independent emergency OFF switches or an Owner setting can disable access. Normal Web/Capacitor builds default ON. Preserve the live system-wide overlay when changing the application image. Historical bounded-pilot and image-only scripts which demand OFF are superseded for new releases, not templates to copy or bypass; reconcile the next release to the actual current runtime/source. Existing read-only OPS07 probe recognizes system-wide LIVE, without merchant writes. [Current release evidence](docs/POS-OPS01-G07G08-SYSTEMWIDE-LIVE-20261207-BN.md). No additional approval gate.
 
 ## Mandatory owner roadmap and tracker (2026-12-04)
 
