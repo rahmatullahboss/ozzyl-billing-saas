@@ -88,6 +88,7 @@ function approvedRequestPath(path:string,method:string):void{
   let permitted=false;
   if(method==='GET'){
     if(url.pathname==='/dealer-capabilities'){permitted=true;}
+    else if(url.pathname==='/dealer-commission-settings'){permitted=true;}
     else if(url.pathname==='/dealer-analytics'){permitted=true;keys=['limit'];}
     else if(url.pathname==='/dealer-territories'){permitted=true;keys=['cursor','limit'];}
     else if(url.pathname==='/dealers'){permitted=true;keys=['status','cursor','limit'];}
@@ -100,7 +101,7 @@ function approvedRequestPath(path:string,method:string):void{
       permitted=true;keys=['cursor','limit'];
     }
   }else if(method==='POST'){
-    permitted=url.pathname==='/dealers'||
+    permitted=url.pathname==='/dealer-commission-settings'||url.pathname==='/dealer-commission-settings/preview'||url.pathname==='/dealers'||
       (dealer&&pieces.length===3&&
       ['approve','suspend','contracts','territory-grants'].includes(pieces[2]))||
       (application&&pieces.length===3&&pieces[2]==='decision');
