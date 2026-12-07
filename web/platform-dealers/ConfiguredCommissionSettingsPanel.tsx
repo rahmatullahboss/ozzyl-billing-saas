@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {z} from 'zod';
+import './configured-commission-settings.css';
 import {dealerAdminRequest,loadDealerPage,type DealerSummary} from './dealer-admin-api.js';
 import {minorToTaka,takaToMinor} from './dealer-contract-draft.js';
 import {configuredCommissionRules,configuredCommissionPublishInput,configuredCommissionPreviewInput,type ConfiguredCommissionPublishInput} from '../../src/dealer/configured-commission-schema.js';
@@ -80,7 +81,7 @@ export function ConfiguredCommissionSettingsPanel({enabled,sessionScope}:{enable
   if(parsed.data.effectiveFromMs<=Date.now()){setError('ভবিষ্যতের কার্যকর তারিখ দিন।');return;}
   void send(parsed.data);
  }
- return <section className="od-private od-manual-evidence" aria-label="Commission settings">
+ return <section className="od-private od-manual-evidence od-commission-settings" aria-label="Commission settings">
   <h4>কমিশন সেটিংস / Commission settings</h4>
   <p>Global ও Dealer-specific নিয়মের Version প্রকাশ করুন। এটি শুধুমাত্র নীতিমালা; পুরোনো signed চুক্তি, অর্জিত কমিশন বা পে-আউট পরিবর্তন করে না।</p>
   {!enabled&&<p role="status">বর্তমানে সেটিংস উপলব্ধ নয়।</p>}
@@ -94,7 +95,7 @@ export function ConfiguredCommissionSettingsPanel({enabled,sessionScope}:{enable
    {settings.head&&<p>সর্বশেষ কার্যকর সময় (ঢাকা): {displayTime(settings.head.effectiveFromMs)}</p>}
    <p>কোনো নিয়ম নেই মানে unconfigured; ০% এবং Disabled আলাদা। Plan/Group key এখন preview-only; প্রকৃত catalog সংযোগ বাকি।</p>
    <fieldset disabled={!editable}>
-   {drafts.map((d,i)=><fieldset key={d.policyId} style={{marginBlock:'12px',padding:'12px',border:'1px solid var(--border, #aaa)',borderRadius:8}}>
+   {drafts.map((d,i)=><fieldset key={d.policyId} className="od-commission-rule">
     <legend>নীতি {i+1}</legend>
     <label>Dealer / Global<select value={d.partnerId} onChange={e=>patch(i,{partnerId:e.target.value,groupId:e.target.value?'':d.groupId})}>
      <option value="">Global / Plan / Group</option>
