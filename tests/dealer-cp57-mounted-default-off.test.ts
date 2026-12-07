@@ -15,6 +15,9 @@ test('CP57 production-app Dealer endpoints are mounted fail-closed by default',a
     const closed=[
       {method:'GET',url:'/api/platform/dealers'},
       {method:'GET',url:'/api/platform/dealer-applications'},
+      {method:'GET',url:'/api/platform/dealer-commission-settings'},
+      {method:'POST',url:'/api/platform/dealer-commission-settings',payload:{}},
+      {method:'POST',url:'/api/platform/dealer-commission-settings/preview',payload:{}},
       {method:'GET',url:'/api/dealer/me'},
       {method:'GET',url:'/api/dealer/commissions'},
       {method:'GET',url:'/api/dealer/payouts'},
