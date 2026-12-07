@@ -51,3 +51,24 @@ test('G07/G08 read-only: refuse ambiguous flags and infrastructure identity',()=
   assert.equal(check({pgHealthy:false}).reason,
     'CANONICAL_PRODUCTION_HEALTH_OR_IDENTITY_UNVERIFIED');
 });
+
+const systemwide={rollout:'ALL_SHOPS',migrationCount:262,g07Flag:'true',g08Flag:'true',
+ g07Build:'true',g08Build:'true',g07List:401,g07Snapshot:401,g08List:401,settingsHttp:401,
+ settingsInstalled:true,settingsForceRls:true,writerConfigured:true,ownerCredentialPresent:false,allowlistsEmpty:true};
+test('system-wide live proof requires paired compiled flags, auth and settings authority',()=>{
+ assert.equal(check(systemwide).status,'G07_G08_SYSTEMWIDE_LIVE_CONFIRMED');
+ assert.equal(check({...systemwide,g07Build:'false'}).reason,'SYSTEMWIDE_COMPILED_WEB_FLAG_UNVERIFIED');
+ assert.equal(check({...systemwide,g08Build:undefined}).reason,'SYSTEMWIDE_COMPILED_WEB_FLAG_UNVERIFIED');
+});
+test('system-wide probe rejects stale lists, missing restricted writer or settings RLS',()=>{
+ assert.equal(check({...systemwide,allowlistsEmpty:false}).reason,'STALE_PILOT_ALLOWLIST_PRESENT');
+ for(const bad of [{settingsForceRls:false},{settingsInstalled:false},{writerConfigured:false},{ownerCredentialPresent:true},{settingsHttp:200}]){
+  assert.equal(check({...systemwide,...bad}).reason,'SYSTEMWIDE_SETTINGS_AUTHORITY_UNVERIFIED');
+ }
+});
+test('system-wide independent kill switch is a distinct verified state, not an approval gate',()=>{
+ assert.equal(check({...systemwide,g07Flag:'false',g07List:404,g07Snapshot:404}).status,'G07_G08_SYSTEMWIDE_KILL_SWITCH_CONFIRMED');
+ assert.equal(check({...systemwide,g08Flag:'false',g08List:404}).status,'G07_G08_SYSTEMWIDE_KILL_SWITCH_CONFIRMED');
+ assert.equal(check({...systemwide,g07Flag:'false'}).reason,'SYSTEMWIDE_ROUTE_AUTH_BOUNDARY_UNVERIFIED');
+ assert.equal(check({...systemwide,g08List:200}).reason,'SYSTEMWIDE_ROUTE_AUTH_BOUNDARY_UNVERIFIED');
+});
