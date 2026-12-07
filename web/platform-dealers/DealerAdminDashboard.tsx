@@ -12,6 +12,9 @@ import {
 import {takaToMinor,minorToTaka,pdfTermsDigest} from './dealer-contract-draft.js';
 import './dealer-admin.css';
 import {useLanguage,getStoredLanguage,translate,type TranslationKey} from '../i18n.js';
+const ConfiguredCommissionSettingsPanel=React.lazy(async()=>({
+  default:(await import('./ConfiguredCommissionSettingsPanel.js')).ConfiguredCommissionSettingsPanel
+}));
 const ManualEvidenceAdminPanel=React.lazy(async()=>({
   default:(await import('./ManualEvidenceAdminPanel.js')).ManualEvidenceAdminPanel
 }));
@@ -808,6 +811,10 @@ function ScopedDealerAdminDashboard({
           <button disabled type="button">{t('dealerAdmin.opsPayoutBlocked')}</button>
         </article>
       </div>
+      <React.Suspense fallback={<p role="status">কমিশন সেটিংস লোড হচ্ছে…</p>}>
+        <ConfiguredCommissionSettingsPanel key={'commission-settings-'+sessionScope}
+          enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
       <React.Suspense fallback={<p role="status">ম্যানুয়াল payment evidence লোড হচ্ছে…</p>}>
         <ManualEvidenceAdminPanel key={sessionScope}
           enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
