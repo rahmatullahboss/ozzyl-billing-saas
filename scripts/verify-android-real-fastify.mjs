@@ -39,7 +39,8 @@ if(inventoryOnly){
   const c=JSON.parse(inspected.stdout)[0];
   assert.equal(c.Config.Image,'postgres:18-alpine');
   assert.equal(c.Config.Labels['ozzyl.qa'],'electronics-disposable');
-  assert.deepEqual(c.HostConfig.PortBindings['5432/tcp'],[{HostIp:'127.0.0.1',HostPort:expectedPort}]);
+  assert.deepEqual(c.HostConfig.PortBindings['5432/tcp'],[{HostIp:'127.0.0.1',HostPort:''}]);
+  assert.deepEqual(c.NetworkSettings.Ports['5432/tcp'],[{HostIp:'127.0.0.1',HostPort:expectedPort}]);
   assert.ok(c.HostConfig.Tmpfs['/var/lib/postgresql']);
 }
 for(const u of [owner,app]){
