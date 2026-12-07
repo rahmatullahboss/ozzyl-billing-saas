@@ -79,8 +79,8 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
   return <section id="settings-inventory" className="panel commerce-cap-settings"
     aria-label={tr('ইনভেন্টরি ফিচার সেটিংস','Inventory module settings')}>
     <header><h2>{tr('ইনভেন্টরি ফিচার চালু/বন্ধ','Inventory feature activation')}</h2>
-      <p>{tr('শুধু দোকানের মালিক। Pilot অনুমোদন ও নিরাপদ writer ছাড়া এটি সক্রিয় হবে না।',
-        'Owner only. Requires operator pilot authorization and a restricted settings writer.')}</p>
+      <p>{tr('সব দোকানে উপলভ্য থাকলে ডিফল্ট চালু। শুধু দোকানের মালিক নিজ দোকানের ফিচার চালু বা বন্ধ করতে পারবেন।',
+        'Available by default when released system-wide. Only the shop owner can change these settings.')}</p>
     </header>
     {loading&&<p role="status">{tr('লোড হচ্ছে…','Loading…')}</p>}
     {error&&<p role="alert">{error}</p>}
@@ -97,7 +97,7 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
       <label className="commerce-cap-reason">
         <span>{tr('পরিবর্তনের কারণ (অডিটে সংরক্ষিত হবে)','Reason (recorded in audit)')}</span>
         <input value={reason} maxLength={300} disabled={busy||!!pending}
-          placeholder={tr('যেমন: অনুমোদিত স্টক গণনা পরীক্ষা','Example: Approved stock count trial')}
+          placeholder={tr('যেমন: স্টক গণনা চালু বা বন্ধ','Example: Enable or disable stock count')}
           onChange={e=>setReason(e.target.value)}/>
       </label>
       <div className="commerce-cap-grid">
@@ -116,7 +116,7 @@ export function InventoryOwnerModuleSettings({shopId}:{shopId:string}){
             <span>{module.enabled?tr('চালু পছন্দ','Opted in'):tr('বন্ধ','Off')}</span>
           </label>
           {!module.operatorEligible&&<small>
-            {tr('এই দোকান Pilot তালিকায় নেই','Shop not in the operator pilot list')}
+            {tr('এই ফিচার বর্তমানে সিস্টেমে উপলভ্য নয়','This feature is currently unavailable for this shop')}
           </small>}
         </div>)}
       </div>
