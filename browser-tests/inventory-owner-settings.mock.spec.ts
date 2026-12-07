@@ -60,11 +60,11 @@ test('Owner inventory settings fail closed without writer and retry same CAS/ide
   await page.reload();
   await expect(region.getByRole('checkbox').first()).toBeEnabled();
   await expect(region.getByRole('checkbox').last()).toBeDisabled();
-  await region.getByPlaceholder('যেমন: অনুমোদিত স্টক গণনা পরীক্ষা').fill('Owner approved restricted stock count pilot');
+  await region.getByPlaceholder('যেমন: স্টক গণনা চালু বা বন্ধ').fill('Owner approved restricted stock count pilot');
   await region.getByRole('checkbox').first().click(); // server rejected first write; controlled input stays OFF
   await expect(region.getByRole('alert')).toContainText('INVENTORY_OWNER_WRITER_UNAVAILABLE');
   await expect(region.getByRole('button',{name:'একই অনুরোধ আবার পাঠান'})).toBeVisible();
-  await expect(region.getByPlaceholder('যেমন: অনুমোদিত স্টক গণনা পরীক্ষা')).toBeDisabled();
+  await expect(region.getByPlaceholder('যেমন: স্টক গণনা চালু বা বন্ধ')).toBeDisabled();
   await region.getByRole('button',{name:'একই অনুরোধ আবার পাঠান'}).click();
   await expect(region.getByText('অডিটসহ সংরক্ষিত হয়েছে')).toBeVisible();
   await expect(region.getByRole('checkbox').first()).toBeChecked();
@@ -116,7 +116,7 @@ test('ambiguous committed write preserves immutable retry and failed discard sta
   await page.setViewportSize({width:390,height:844});
   await page.goto('/app/settings');
   const region=page.getByRole('region',{name:'ইনভেন্টরি ফিচার সেটিংস'});
-  const reason=region.getByPlaceholder('যেমন: অনুমোদিত স্টক গণনা পরীক্ষা');
+  const reason=region.getByPlaceholder('যেমন: স্টক গণনা চালু বা বন্ধ');
   await reason.fill('Approved stock count test');
   await region.getByRole('checkbox').first().click();
   await expect(region.getByRole('alert')).toContainText('RESPONSE_LOST');
