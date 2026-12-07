@@ -1,0 +1,7 @@
+services:
+  app:
+    image: ozzyl-billing:ops01-systemwide-85af031053f2
+    environment:
+      ENABLE_G07_CYCLE_COUNT: 'true'
+      ENABLE_G08_PRODUCT_VARIANTS: 'true'
+      OZZYL_INVENTORY_ROLLOUT: ALL_SHOPS
