@@ -71,6 +71,6 @@ test('all Dealer SQL reads must be inside Platform-authenticated transaction',()
   assert.match(source,/return withDealerAuthorityTx\(evidence,/);
   assert.doesNotMatch(service,/requireDealerTx|requirePlatformAdminTx/);
   assert.match(auth,/withDealerAuthorityTx\(evidence,/);
-  // Official app mounts dealer routes with zero feature flags, not merchant on/off.
-  assert.match(app,/registerDealerRoutes\(app,\{\}\);/);
+  // Official app enables only the authenticated admin control plane from the dedicated runtime switch.
+  assert.match(app,/registerDealerRoutes\(app,\{adminEnabled:config\.dealerPlatformEnabled&&!!config\.dealerDatabaseUrl\}\);/);
 });
