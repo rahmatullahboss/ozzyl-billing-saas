@@ -668,7 +668,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerWarrantyRoutes(app);
   registerElectronicsSerialRoutes(app);
   // Dealer CP81/82 runtime remains deliberately default-OFF until separately approved.
-  registerDealerRoutes(app,{});
+  // Dedicated control-plane switch only: public intake, portal and money flows remain disabled.
+  registerDealerRoutes(app,{adminEnabled:config.dealerPlatformEnabled&&!!config.dealerDatabaseUrl});
   app.get('/api/ready', async (_request,reply)=>{
     try {
       const schema=await pool.query("SELECT to_regclass('public.invoices') IS NOT NULL AS invoices, to_regclass('public.users') IS NOT NULL AS users, to_regclass('public.customers') IS NOT NULL AS customers");
