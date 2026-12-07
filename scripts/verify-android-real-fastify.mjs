@@ -18,6 +18,7 @@ import sharp from 'sharp';
 import {config} from '../src/config.js';
 
 const cwd=process.cwd();
+const inventoryOnly=process.env.OZZYL_ANDROID_INVENTORY_QA==='YES';
 const device=process.env.OZZYL_ANDROID_QA_EMULATOR??'emulator-5560';
 assert.match(device,/^emulator-[0-9]{4}$/);
 assert.notEqual(process.env.NODE_ENV,'production');
@@ -53,14 +54,18 @@ const controlUrl=new URL(qaAppUrl);
 controlUrl.username=controlRole;controlUrl.password=controlPassword;
 const sessionUrl=new URL(qaAppUrl);
 sessionUrl.username=sessionRole;sessionUrl.password=sessionPassword;
+const commerceRole='ozzyl_android_commerce_'+tag;
+const commercePassword=randomBytes(32).toString('hex');
+const commerceUrl=new URL(qaAppUrl);commerceUrl.username=commerceRole;commerceUrl.password=commercePassword;
 const env={...process.env,NODE_ENV:'test',DATABASE_OWNER_URL:qaOwnerUrl.toString(),
+  ...(inventoryOnly?{COMMERCE_CAPABILITY_DATABASE_URL:commerceUrl.toString(),ENABLE_G07_CYCLE_COUNT:'true',ENABLE_G08_PRODUCT_VARIANTS:'true',OZZYL_INVENTORY_ROLLOUT:'ALL_SHOPS',OZZYL_G07_PILOT_SHOPS:'',OZZYL_G08_PILOT_SHOPS:''}:{}),
   AUTH_CONTROL_DATABASE_URL:controlUrl.toString(),
   AUTH_SESSION_DATABASE_URL:sessionUrl.toString(),
   DATABASE_URL:qaAppUrl.toString(),ENABLE_LOCAL_SIGNUP:'false',
   OZZYL_INTEGRATION_QA:'1',API_HOST:'127.0.0.1',
   APP_ORIGIN:'http://127.0.0.1:5175'};
 let admin,qaOwner,api,proxy,certDir,mediaDir,proxyPort,reverseAdded=false,dbCreated=false;
-let controlCreated=false,sessionCreated=false;
+let controlCreated=false,sessionCreated=false,commerceCreated=false;
 function run(program,args,opts={}){
   const r=spawnSync(program,args,{cwd:opts.cwd??cwd,
     env:{...process.env,ANDROID_HOME:sdk,JAVA_HOME:process.env.JAVA_HOME??'/usr/lib/jvm/java-21-openjdk-amd64'},
@@ -119,16 +124,17 @@ try {
   // Neither role may SET the protected NOLOGIN role or create additional roles.
   for(const [role,password,group] of [
     [controlRole,controlPassword,'ozzyl_auth_control_writer'],
-    [sessionRole,sessionPassword,'ozzyl_auth_session_writer']
+    [sessionRole,sessionPassword,'ozzyl_auth_session_writer'],
+    ...(inventoryOnly?[[commerceRole,commercePassword,'ozzyl_commerce_capability_writer']]:[])
   ]){
-    assert.match(role,/^ozzyl_android_auth(?:control|session)_[a-f0-9]{12}$/);
+    assert.match(role,/^ozzyl_android_(?:authcontrol|authsession|commerce)_[a-f0-9]{12}$/);
     assert.match(password,/^[a-f0-9]{64}$/);
     await admin.query('CREATE ROLE "'+role+'" LOGIN INHERIT NOSUPERUSER NOBYPASSRLS '+
       "NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD '"+password+"'");
-    if(role===controlRole)controlCreated=true;else sessionCreated=true;
+    if(role===controlRole)controlCreated=true;else if(role===sessionRole)sessionCreated=true;else commerceCreated=true;
     await admin.query('GRANT '+group+' TO "'+role+'" WITH INHERIT TRUE, SET FALSE, ADMIN FALSE');
   }
-  console.log('PASS isolated PG18 migration and two restricted auth writer logins');
+  console.log('PASS isolated PG18 migration and restricted writer logins');
 
   qaOwner=new pg.Client({connectionString:qaOwnerUrl.toString()});
   await qaOwner.connect();
@@ -198,12 +204,12 @@ try {
   if(raw.status!==0)throw Error('QA cert encoding failed');
   const cert64=raw.stdout.toString('base64');
   const gradle=process.platform==='win32'?'gradlew.bat':'./gradlew';
-  run(gradle,[':app:assembleDebug',':app:assembleDebugAndroidTest','--no-daemon'],
+  run(gradle,[':app:assembleDebug',':app:assembleDebugAndroidTest','--offline','--no-daemon','--max-workers=2'],
     {cwd:join(cwd,'android'),timeout:120000});
   run(adb,['-s',device,'install','-r',join(cwd,'android/app/build/outputs/apk/debug/app-debug.apk')],{timeout:45000});
   run(adb,['-s',device,'install','-r',join(cwd,'android/app/build/outputs/apk/androidTest/debug/app-debug-androidTest.apk')],{timeout:45000});
   const output=await runAsync(adb,['-s',device,'shell','am','instrument','-w',
-    '-e','class','com.ozzyl.billing.OzzylFastifyBillingE2ETest,com.ozzyl.billing.OzzylUiBillingE2ETest',
+    '-e','class',inventoryOnly?'com.ozzyl.billing.OzzylFastifyBillingE2ETest#systemwideInventoryWithRealNativeTransport':'com.ozzyl.billing.OzzylFastifyBillingE2ETest,com.ozzyl.billing.OzzylUiBillingE2ETest',
     '-e','qaPort',String(proxyPort),
     '-e','qaCert',cert64,
     '-e','qaPassword',qaPassword,
@@ -216,8 +222,19 @@ try {
     '-e','qaWebp',image.toString('base64'),
     '-e','qaRunId',tag,
     'com.ozzyl.billing.test/androidx.test.runner.AndroidJUnitRunner'],85000);
-  if(!/\bOK \(2 tests\)/.test(output)||/FAILURES!!!|There was [0-9]+ failure/.test(output))
+  if(!(inventoryOnly?/\bOK \(1 test\)/:/\bOK \(2 tests\)/).test(output)||/FAILURES!!!|There was [0-9]+ failure/.test(output))
     throw Error('Android genuine Fastify + React UI E2E rejected: '+output.slice(-3000));
+  if(inventoryOnly){
+    const facts=(await qaOwner.query(`SELECT
+      (SELECT count(*)::int FROM inventory_shop_module_events WHERE shop_id=$1) AS events,
+      (SELECT count(*)::int FROM inventory_shop_module_events WHERE shop_id=$2) AS other_events,
+      (SELECT count(*)::int FROM inventory_cycle_counts WHERE shop_id=$1) AS counts,
+      (SELECT count(*)::int FROM catalog_product_variants WHERE shop_id=$1) AS variants,
+      (SELECT stock_on_hand::text FROM catalog_products WHERE shop_id=$1 AND sku='ANDROID-QA-VARIANT') AS stock,
+      (SELECT count(*)::int FROM invoices) AS invoices`,shops)).rows[0];
+    assert.deepEqual(facts,{events:4,other_events:0,counts:1,variants:1,stock:'9',invoices:0});
+    console.log(JSON.stringify({status:'ANDROID_REAL_INVENTORY_QA_PASS',androidInstrumented:'1/1',verifiedUsers:3,isolatedShops:2,...facts,noProductionChanges:true}));
+  }else{
   const count=await qaOwner.query('SELECT count(*)::int AS count FROM invoices WHERE shop_id=$1',[shops[0]]);
   assert.equal(count.rows[0].count,3,'Owner, cashier and React UI must each post one invoice despite replays');
   const mediaCount=await qaOwner.query('SELECT count(*)::int AS count FROM product_media_events WHERE shop_id=$1',[shops[0]]);
@@ -225,6 +242,7 @@ try {
   console.log(JSON.stringify({status:'ANDROID_REAL_FASTIFY_QA_PASS',androidInstrumented:'2/2',
     verifiedUsers:3,isolatedShops:2,postedInvoices:3,idempotency:'one invoice per owner/cashier/UI request',
     access:'cross-tenant+cashier denied',noProductionChanges:true}));
+  }
 } finally {
   if(reverseAdded)try{run(adb,['-s',device,'reverse','--remove','tcp:'+proxyPort],{timeout:10000});}catch{}
   if(proxy)await closeServer(proxy).catch(()=>{});
@@ -239,7 +257,7 @@ try {
     }
     // Cluster-global SQL roles are not dropped by DROP DATABASE.
     // Always remove only the two randomly named test roles created above.
-    for(const [created,role] of [[sessionCreated,sessionRole],[controlCreated,controlRole]]){
+    for(const [created,role] of [[commerceCreated,commerceRole],[sessionCreated,sessionRole],[controlCreated,controlRole]]){
       if(!created)continue;
       try{await admin.query('DROP ROLE "'+role+'"');}
       catch{console.error('QA auth writer role cleanup FAILED');process.exitCode=1;}
