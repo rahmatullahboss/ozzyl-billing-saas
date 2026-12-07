@@ -16,6 +16,9 @@ const tokenHash='a'.repeat(64);
 
 test('Dealer DB connection can only target same database via distinct login',()=>{
   assert.equal(isSeparateDealerDatabaseTarget(good,targets),true);
+  assert.equal(isSeparateDealerDatabaseTarget(good,{...targets,ownerUrl:null}),true);
+  assert.equal(isSeparateDealerDatabaseTarget(owner,{...targets,ownerUrl:null}),false);
+  assert.equal(isSeparateDealerDatabaseTarget(good.replace('127.0.0.1','127.0.0.2'),{...targets,ownerUrl:null}),false);
   assert.equal(isSeparateDealerDatabaseTarget(null,targets),false);
   assert.equal(isSeparateDealerDatabaseTarget(app,targets),false);
   assert.equal(isSeparateDealerDatabaseTarget(owner,targets),false);
