@@ -59,15 +59,19 @@ test('build-time / runtime flags use exactly the same canonical deployment switc
     ['compose.yml','BILLING'],['compose.pilot.yml','PILOT']
   ]){
     const source=await readFile(new URL('../'+path,import.meta.url),'utf8');
+    assert.ok(source.includes('OZZYL_INVENTORY_ROLLOUT: ${'+prefix+'_INVENTORY_ROLLOUT:-ALL_SHOPS}'));
+    assert.ok(source.includes('COMMERCE_CAPABILITY_DATABASE_URL: ${'+prefix+'_COMMERCE_CAPABILITY_DATABASE_URL:-}'));
     for(const [module,flag] of [['G07','CYCLE_COUNT'],['G08','PRODUCT_VARIANTS']]){
-      const binding='${'+prefix+'_'+module+'_'+flag+'_ENABLED:-false}';
+      const binding='${'+prefix+'_'+module+'_'+flag+'_ENABLED:-true}';
       assert.equal(source.includes('VITE_ENABLE_'+module+'_'+flag+': '+binding),true);
       assert.equal(source.includes('ENABLE_'+module+'_'+flag+': '+binding),true);
     }
   }
   const docker=await readFile(new URL('../Dockerfile.pilot',import.meta.url),'utf8');
-  assert.match(docker,/ARG VITE_ENABLE_G07_CYCLE_COUNT=false/);
-  assert.match(docker,/ARG VITE_ENABLE_G08_PRODUCT_VARIANTS=false/);
+  assert.match(docker,/ARG VITE_ENABLE_G07_CYCLE_COUNT=true/);
+  assert.match(docker,/ARG VITE_ENABLE_G08_PRODUCT_VARIANTS=true/);
+  assert.match(docker,/org\.ozzyl\.inventory\.g07-build=\$\{VITE_ENABLE_G07_CYCLE_COUNT\}/);
+  assert.match(docker,/org\.ozzyl\.inventory\.g08-build=\$\{VITE_ENABLE_G08_PRODUCT_VARIANTS\}/);
 });
 
 test('system-wide release includes existing and future shops without an allowlist, with independent kill switches',()=>{
