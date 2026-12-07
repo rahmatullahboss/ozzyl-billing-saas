@@ -7,7 +7,7 @@ import assert from 'node:assert/strict';
 import {randomBytes} from 'node:crypto';
 import {spawn,spawnSync} from 'node:child_process';
 import {mkdtemp,readFile,rm} from 'node:fs/promises';
-import {tmpdir} from 'node:os';
+import {tmpdir,hostname} from 'node:os';
 import {join} from 'node:path';
 import {createServer as tlsServer} from 'node:https';
 import {request as httpRequest} from 'node:http';
@@ -27,9 +27,24 @@ assert.equal(process.env.OZZYL_A00_ANDROID_REAL_QA,'YES',
 assert.equal(process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA,'YES',
   'Android billing test must use the labeled temporary PG18 wrapper');
 const owner=new URL(config.ownerUrl),app=new URL(config.databaseUrl);
+const expectedPort=inventoryOnly?process.env.OZZYL_ANDROID_INVENTORY_PG_PORT:'55492';
+if(inventoryOnly){
+  assert.equal(hostname(),'pcare');
+  assert.ok(!process.env.GITHUB_ACTIONS&&!process.env.CODESPACES);
+  const name=process.env.OZZYL_ANDROID_INVENTORY_PG_CONTAINER??'';
+  assert.match(name,/^ozzyl-elec-pg18-[a-f0-9]{10}$/);
+  assert.match(expectedPort??'',/^\d{4,5}$/);
+  const inspected=spawnSync('docker',['inspect',name],{encoding:'utf8',timeout:10000});
+  assert.equal(inspected.status,0);
+  const c=JSON.parse(inspected.stdout)[0];
+  assert.equal(c.Config.Image,'postgres:18-alpine');
+  assert.equal(c.Config.Labels['ozzyl.qa'],'electronics-disposable');
+  assert.deepEqual(c.HostConfig.PortBindings['5432/tcp'],[{HostIp:'127.0.0.1',HostPort:expectedPort}]);
+  assert.ok(c.HostConfig.Tmpfs['/var/lib/postgresql']);
+}
 for(const u of [owner,app]){
   assert.equal(u.hostname,'127.0.0.1');
-  assert.equal(u.port,'55492');
+  assert.equal(u.port,expectedPort);
   assert.equal(u.pathname,'/ozzyl_billing');
 }
 assert.equal(owner.username,'ozzyl_owner');
