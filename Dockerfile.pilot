@@ -1,4 +1,4 @@
-# Standalone single-shop pilot. Build and verify locally; no GitHub CI.
+# Shared SaaS application image. Build and verify locally; no GitHub CI.
 FROM node:22-bookworm-slim AS builder
 WORKDIR /app
 COPY package.json package-lock.json ./
@@ -14,13 +14,17 @@ COPY web ./web
 # Vite is compiled at image-build time. Use the SAME canonical per-module
 # deploy switches for frontend build args and backend runtime environment.
 # Compiled UI never overrides the shop-scoped API authorization guard.
-ARG VITE_ENABLE_G07_CYCLE_COUNT=false
-ARG VITE_ENABLE_G08_PRODUCT_VARIANTS=false
+ARG VITE_ENABLE_G07_CYCLE_COUNT=true
+ARG VITE_ENABLE_G08_PRODUCT_VARIANTS=true
 ENV VITE_ENABLE_G07_CYCLE_COUNT=${VITE_ENABLE_G07_CYCLE_COUNT}
 ENV VITE_ENABLE_G08_PRODUCT_VARIANTS=${VITE_ENABLE_G08_PRODUCT_VARIANTS}
 RUN npm run build
 
 FROM node:22-bookworm-slim AS runtime
+ARG VITE_ENABLE_G07_CYCLE_COUNT=true
+ARG VITE_ENABLE_G08_PRODUCT_VARIANTS=true
+LABEL org.ozzyl.inventory.g07-build=${VITE_ENABLE_G07_CYCLE_COUNT} \
+      org.ozzyl.inventory.g08-build=${VITE_ENABLE_G08_PRODUCT_VARIANTS}
 ENV NODE_ENV=production
 WORKDIR /app
 COPY package.json package-lock.json ./
