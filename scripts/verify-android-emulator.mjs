@@ -56,11 +56,12 @@ checkedInstrumentation('OzzylUsbHostSmokeTest#usbHostManifestAndTransportAreAvai
 checkedInstrumentation('OzzylUsbHostSmokeTest#bundledWebviewCallsNativeUsbDiscoveryWithoutAnAttachedPrinter');
 checkedInstrumentation('OzzylCameraActivityTest#nativeCameraIsAboveProductListWithoutSoftwareKeyboard');
 checkedInstrumentation('OzzylStartupUiTest#renderedLoginScreenAndPublicApiAreUsable');
+checkedInstrumentation('OzzylStartupUiTest#bundledSystemwideInventoryHonorsOwnerAvailability');
 checkedInstrumentation('OzzylGuestInvoiceUiTest#guestEditorDraftSurvivesWebviewRestartWithoutLogin');
 checkedInstrumentation('OzzylGuestInvoiceUiTest#guestPrintAndShareRejectCallsOutsidePublicInvoiceRoute');
 checkedInstrumentation('OzzylGuestInvoiceUiTest#savedPdfShareRequiresExplicitAndroidDocumentPicker');
 console.log(JSON.stringify({status:'ANDROID_QA_PASS',device,policy:'JVM policy PASS',
   cookie:'2/2 restart instrumentation PASS',syntheticLogin:'1/1 native HTTPS round-trip PASS',
-  webview:'1/1 login screen + read-only API PASS',
+  webview:'1/1 login screen + read-only API PASS',inventory:'1/1 installed bundled catalog with synthetic API PASS',
   guestInvoice:'3/3 guest draft, route guard and SAF picker instrumentation PASS',
   note:'No merchant/real Fastify Android authentication, billing write, or physical printer was tested'}));
