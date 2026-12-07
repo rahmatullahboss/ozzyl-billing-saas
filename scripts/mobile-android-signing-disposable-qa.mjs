@@ -3,14 +3,16 @@
  */
 import assert from 'node:assert/strict';
 import {mkdtempSync,existsSync,statSync,rmSync,readdirSync} from 'node:fs';
-import {tmpdir} from 'node:os';
+import {tmpdir,hostname} from 'node:os';
 import {join,resolve} from 'node:path';
 import {randomBytes} from 'node:crypto';
 import {spawnSync} from 'node:child_process';
 
 assert.equal(process.env.A00_ANDROID_SIGNING_DISPOSABLE_QA,'YES');
 assert.equal(process.env.NODE_ENV,'test');
-assert.ok(!process.env.CI&&!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
+// The managed pcare terminal sets CI=1 even for local-only QA.
+assert.equal(hostname(),'pcare');
+assert.ok(!process.env.CODESPACES&&!process.env.GITHUB_ACTIONS);
 for(const name of ['OZZYL_ANDROID_RELEASE_KEYSTORE_PATH','OZZYL_ANDROID_RELEASE_STORE_PASSWORD',
  'OZZYL_ANDROID_RELEASE_KEY_ALIAS','OZZYL_ANDROID_RELEASE_KEY_PASSWORD'])
  assert.ok(!process.env[name],'Owner signing environment must not be used in disposable QA');
@@ -46,7 +48,7 @@ try {
   OZZYL_ANDROID_RELEASE_STORE_PASSWORD:password,
   OZZYL_ANDROID_RELEASE_KEY_ALIAS:alias,
   OZZYL_ANDROID_RELEASE_KEY_PASSWORD:password};
- run('./gradlew',[':app:assembleRelease','--no-daemon'],{cwd:android,env,timeout:105000,label:'signed QA release compile'});
+ run('./gradlew',[':app:assembleRelease','--offline','--no-daemon','--max-workers=2'],{cwd:android,env,timeout:105000,label:'signed QA release compile'});
  createdApk=existsSync(apk);
  assert.ok(createdApk&&statSync(apk).size>100000,'QA signed release APK missing');
  run(apksigner,['verify','--verbose','--print-certs',apk],{label:'actual signed APK verification'});
