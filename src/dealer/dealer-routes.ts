@@ -18,7 +18,10 @@ import {saasSettlementProofRequestInput} from './saas-settlement-proof-request-s
 import {saasSettlementEvidenceInput} from './saas-settlement-evidence-schema.js';
 import {saasEvidenceIndependentReviewInput} from './saas-evidence-independent-review-schema.js';
 import { dealerService, dealerIntakeReady, type DealerFlags } from './dealer-service.js';
-import { requirePlatformAdmin } from './dealer-auth.js';
+import { requirePlatformAdmin, dealerAuthorityForRequest } from './dealer-auth.js';
+import {controlTx,type ControlTx} from './dealer-repository.js';
+import {configuredCommissionPublishInput,configuredCommissionPreviewInput} from './configured-commission-schema.js';
+import {readConfiguredCommissionSettings,publishConfiguredCommissionSettings,previewStoredCommissionSettings} from './configured-commission-repository.js';
 
 /**
  * Integration handoff: A00 calls registerDealerRoutes(app, A00-approved flags).
@@ -229,6 +232,36 @@ export function registerDealerRoutes(app:FastifyInstance,flags:DealerFlags={}){
     const input=manualAllocationInput.parse(request.body);
     return reply.headers(noCache).code(201).send(
       await safe(()=>dealer.createAllocationCandidate(request,input)));
+  });
+  // COM-02: settings-only, existing Dealer admin authority. Not receipt or money posting.
+  // Before migration admission, the absent functions return unavailable, never fall back to a rate.
+  async function configuredCommissionAdmin<T>(request:import('fastify').FastifyRequest,
+    fn:(tx:ControlTx,identity:{actorId:string;tokenHash:string})=>Promise<T>):Promise<T>{
+    if(flags.adminEnabled!==true)closed();
+    const actor=await requirePlatformAdmin(request);
+    const evidence=dealerAuthorityForRequest(request,actor.id);
+    try{return await controlTx(evidence,tx=>fn(tx,evidence));}
+    catch(error){
+      const code=(error as {code?:string})?.code;
+      if(code==='42883'||code==='42P01')throw new HttpError(503,'DEALER_NOT_AVAILABLE','কমিশন সেটিংস এখনো চালু নেই');
+      if(code==='42501')throw new HttpError(403,'FORBIDDEN','এই সেটিংসের অনুমতি নেই');
+      if(code==='22023')throw new HttpError(400,'INVALID_COMMISSION_POLICY','কমিশন নীতিমালা বা কার্যকর তারিখ সঠিক নয়');
+      if(code==='40001')throw new HttpError(409,'CONFLICT','সেটিংস পরিবর্তিত হয়েছে। পুনরায় লোড করুন');
+      const message=(error as Error)?.message;
+      if(typeof message==='string'&&/^(AMBIGUOUS_COMMISSION_POLICY|COMMISSION_EXCEEDS_ELIGIBLE_BASE|INVALID_COMMISSION_.*)$/.test(message))
+        throw new HttpError(400,'INVALID_COMMISSION_POLICY','কমিশন নীতিমালা বা পরিমাণ সঠিক নয়');
+      throw error;
+    }
+  }
+  app.get('/api/platform/dealer-commission-settings',{preHandler:adminGate},async(request,reply)=>
+    reply.headers(noCache).send(await safe(()=>configuredCommissionAdmin(request,(tx,identity)=>readConfiguredCommissionSettings(tx,identity,Date.now())))));
+  app.post('/api/platform/dealer-commission-settings',{preHandler:adminGate},async(request,reply)=>{
+    const input=configuredCommissionPublishInput.parse(request.body);
+    return reply.headers(noCache).send(await safe(()=>configuredCommissionAdmin(request,(tx,identity)=>publishConfiguredCommissionSettings(tx,identity,input))));
+  });
+  app.post('/api/platform/dealer-commission-settings/preview',{preHandler:adminGate},async(request,reply)=>{
+    const input=configuredCommissionPreviewInput.parse(request.body);
+    return reply.headers(noCache).send(await safe(()=>configuredCommissionAdmin(request,(tx,identity)=>previewStoredCommissionSettings(tx,identity,input))));
   });
   // CP66: Finance-only gross 50% eligibility PREVIEW. Never a payable.
   app.get('/api/platform/dealer-commission-eligibility-previews',{preHandler:adminGate},async(request,reply)=>{
