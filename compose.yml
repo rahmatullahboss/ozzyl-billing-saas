@@ -22,8 +22,8 @@ services:
       context: .
       dockerfile: Dockerfile.pilot
       args:
-        VITE_ENABLE_G07_CYCLE_COUNT: ${BILLING_G07_CYCLE_COUNT_ENABLED:-false}
-        VITE_ENABLE_G08_PRODUCT_VARIANTS: ${BILLING_G08_PRODUCT_VARIANTS_ENABLED:-false}
+        VITE_ENABLE_G07_CYCLE_COUNT: ${BILLING_G07_CYCLE_COUNT_ENABLED:-true}
+        VITE_ENABLE_G08_PRODUCT_VARIANTS: ${BILLING_G08_PRODUCT_VARIANTS_ENABLED:-true}
     image: ozzyl-billing:public
     command: ["node","dist/server/migrate.js"]
     restart: "no"
@@ -46,8 +46,8 @@ services:
       context: .
       dockerfile: Dockerfile.pilot
       args:
-        VITE_ENABLE_G07_CYCLE_COUNT: ${BILLING_G07_CYCLE_COUNT_ENABLED:-false}
-        VITE_ENABLE_G08_PRODUCT_VARIANTS: ${BILLING_G08_PRODUCT_VARIANTS_ENABLED:-false}
+        VITE_ENABLE_G07_CYCLE_COUNT: ${BILLING_G07_CYCLE_COUNT_ENABLED:-true}
+        VITE_ENABLE_G08_PRODUCT_VARIANTS: ${BILLING_G08_PRODUCT_VARIANTS_ENABLED:-true}
     image: ozzyl-billing:public
     restart: unless-stopped
     init: true
@@ -71,10 +71,12 @@ services:
       RESEND_FROM: ${RESEND_FROM:?Missing verified sender}
       API_HOST: 0.0.0.0
       API_PORT: 8788
-      # Shop-scoped pilot: global mount alone is insufficient authorization.
-      # The Vite bundle uses the same two canonical switches at build time.
-      ENABLE_G07_CYCLE_COUNT: ${BILLING_G07_CYCLE_COUNT_ENABLED:-false}
-      ENABLE_G08_PRODUCT_VARIANTS: ${BILLING_G08_PRODUCT_VARIANTS_ENABLED:-false}
+      # Owner-directed system-wide release; explicit Owner overrides and tenant RBAC remain.
+      # Build and runtime use the same per-module emergency switches.
+      ENABLE_G07_CYCLE_COUNT: ${BILLING_G07_CYCLE_COUNT_ENABLED:-true}
+      ENABLE_G08_PRODUCT_VARIANTS: ${BILLING_G08_PRODUCT_VARIANTS_ENABLED:-true}
+      OZZYL_INVENTORY_ROLLOUT: ${BILLING_INVENTORY_ROLLOUT:-ALL_SHOPS}
+      COMMERCE_CAPABILITY_DATABASE_URL: ${BILLING_COMMERCE_CAPABILITY_DATABASE_URL:-}
       OZZYL_G07_PILOT_SHOPS: ${BILLING_G07_PILOT_SHOPS:-}
       OZZYL_G08_PILOT_SHOPS: ${BILLING_G08_PILOT_SHOPS:-}
       ENABLE_PUBLIC_SIGNUP: ${BILLING_PUBLIC_SIGNUP_ENABLED:-false}
