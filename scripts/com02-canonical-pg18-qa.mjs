@@ -66,15 +66,19 @@ try{
  const hash=t=>createHash('sha256').update(t).digest('hex');
  await client.query("INSERT INTO public.users(id,email,display_name,password_hash,email_verified_at) VALUES($1,'ordinary@example.invalid','Ordinary QA','qa-only',now())",[ordinary]);
  await client.query("INSERT INTO public.sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour'),($3,$4,now()+interval '1 hour')",[hash(adminCookie),actor,hash(ordinaryCookie),ordinary]);
- const Fastify=(await import('fastify')).default,cookie=(await import('@fastify/cookie')).default;
- const {registerDealerRoutes}=await import('../src/dealer/dealer-routes.ts');
+ // Production HTTP container intentionally has no DATABASE_OWNER_URL.
+ delete process.env.DATABASE_OWNER_URL;
+ const {buildApp}=await import('../src/app.ts');
  const {closeDealerPool}=await import('../src/dealer/platform-db.ts');
  const {pool}=await import('../src/db.ts');
- const app=Fastify({logger:false});
+ const app=await buildApp();
  const url='/api/platform/dealer-commission-settings';
  const headers={cookie:'ozzyl_session='+adminCookie,'x-ozzyl-client':'1'};
  try{
-  await app.register(cookie);registerDealerRoutes(app,{adminEnabled:true});
+  const capability=await app.inject({method:'GET',url:'/api/platform/dealer-capabilities',headers});
+  assert.equal(capability.statusCode,200,capability.body);assert.deepEqual(capability.json(),{adminReady:true,writesReady:true,privateContractsReady:true});
+  const publicInfo=await app.inject({method:'GET',url:'/api/public/dealer-program'});assert.equal(publicInfo.json().applicationEnabled,false);assert.equal(publicInfo.json().dealerPortalEnabled,false);
+  assert.equal((await app.inject({method:'POST',url:'/api/platform/manual-subscription-claims',headers,payload:{}})).statusCode,503);
   assert.equal((await app.inject({method:'GET',url})).statusCode,401);
   assert.equal((await app.inject({method:'GET',url,headers:{cookie:'ozzyl_session='+ordinaryCookie}})).statusCode,403);
   const get=await app.inject({method:'GET',url,headers});assert.equal(get.statusCode,200,get.body);assert.equal(get.json().head.version,1);
@@ -86,7 +90,7 @@ try{
   assert.equal((await app.inject({method:'POST',url,headers,payload:{...next,requestKey:'com02_stale_http_request'}})).statusCode,409);
   await client.query('UPDATE public.platform_admins SET enabled=false WHERE user_id=$1',[actor]);
   assert.equal((await app.inject({method:'GET',url,headers})).statusCode,403);
-  console.log('COM02_AUTHENTICATED_HTTP_PG18_PASS');
+  console.log('COM02_AUTHENTICATED_HTTP_PG18_PASS_OWNERLESS_FULL_APP');
  }finally{await app.close();await closeDealerPool();await pool.end();}
 
 }finally{await client?.end().catch(()=>{});if(started)docker(['rm','-f',name]);}
