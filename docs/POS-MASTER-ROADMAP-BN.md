@@ -13,6 +13,8 @@
 
 ## 2. Prioritized work packages
 
+**2026-12-07 owner commercial update:** [Commercial Growth & Settings-driven Contract](POS-COMMERCIAL-GROWTH-PLAN-20261207-BN.md). Reuse existing Dealer, subscription, payment, G15 and hardware modules. Commercial P0 prioritizes pricing/renewal, partner settings, QR/provider discovery, safe offline and quick onboarding; existing operational P0 and GL work continue in parallel.
+
 | ID | Priority | Scope and completion acceptance |
 |---|---|---|
 | OPS-01 | P0 | Owner activation, setup/presets, role isolation; reuse settings and signed shop/session checks; connected checkout smoke, correct capability disclosure. |
@@ -21,6 +23,8 @@
 | OPS-04 | P0 | Connected E2E: ordinary sale/hold/due/return/exchange/void; reservation/partial delivery; cash shift/refund, supplier purchase/GRN/return, branch transfer and financial reports; exact money, stock and idempotency. Reuse valid PG18/browser evidence; targeted gaps only. |
 | OPS-05 | P0 | Actual device usability: printer, scanner, receipt, reconnect, paper profile and cash drawer where supported; operator self-test already exists; separate physical acceptance from debug/emulator tests. |
 | OPS-06 | P0 | Android QA package and signed distribution: existing Capacitor shared bundle, version bump, owner-controlled normal signing, physical installation/update; public release/Play if intended. |
+| COM-01 | P0 | Extend existing Subscription Control Center with versioned configurable plans, prices, trial/renewal and entitlements; preserve current merchant access/history. |
+| COM-02 | P0 | Extend existing Dealer/CP66–73 with versioned global/per-partner/plan/event commission settings, exact preview, signed legacy contract compatibility, verified receipt accrual and payout; no second ledger. |
 | OPS-07 | P0 | Repository/issue hygiene, backup-role reconciliation, recovery evidence custody; do not run new backups/restores for docs-only work. No production checkout or dirty worktree deletion. |
 | GL-01 | P1 | G16 canonical source readiness / historical gaps: no invented financial facts. |
 | GL-02 | P1 | Shop-level chart of accounts, session-proven permissions and revisions; fiscal calendar configuration; no journal activation yet. |
