@@ -3,6 +3,7 @@ import {CalendarClock,CheckCircle2,ChevronLeft,ChevronRight,Clock3,History,
   Search,ShieldCheck,Store,RefreshCw,AlertTriangle,X,Save,ArrowRight,Users} from 'lucide-react';
 import './platform.css';
 import {PlatformSettingsCard,ShopAccessDialog} from './PlatformControls.js';
+import {SubscriptionPlanSettingsCard} from './SubscriptionPlanSettingsCard.js';
 import {PlatformGoogleConfig} from './PlatformGoogleConfig.js';
 import {useLanguage,getStoredLanguage,translate} from './i18n.js';
 
@@ -160,6 +161,7 @@ export function PlatformSubscriptionDashboard(){
       <Metric label={t('platform.adminDisabled')} value={overview.disabled} description={t('platform.manually')} icon={<ShieldCheck size={19}/>} accent="platform-metric-expired"/>
     </div>
     <PlatformSettingsCard onSaved={refresh}/>
+    <SubscriptionPlanSettingsCard/>
     <PlatformGoogleConfig/>
     <div className="platform-content-head">
       <div><h2>{t('platform.shopSubscriptions')}</h2><p>{t('platform.newLast30')}: {plural(overview.newLast30Days)}</p></div>

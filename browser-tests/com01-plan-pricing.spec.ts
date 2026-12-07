@@ -1,0 +1,40 @@
+import{test,expect}from'@playwright/test';
+const contract={paymentVerified:false,renewalApplied:false,entitlementsChanged:false};
+test('360px Settings-driven 3/12 month price publish and exact retry',async({page})=>{
+ const writes:unknown[]=[];let head:any=null;
+ await page.route('**/api/platform/subscription-plan-settings',async route=>{
+  const method=route.request().method();
+  if(method==='GET')return route.fulfill({json:{active:null,head,...contract}});
+  const data=route.request().postDataJSON();writes.push(data);
+  if(writes.length===1)return route.abort('failed');
+  head={version:1,effectiveFromMs:data.effectiveFromMs,plans:data.plans};
+  return route.fulfill({json:{version:1,effectiveFromMs:data.effectiveFromMs,...contract}});
+ });
+ await page.goto('/browser-tests/com01-plan-pricing-fixture.html');
+ await expect(page.getByText(/Latest Version:/)).toBeVisible();
+ await page.getByRole('button',{name:'+ Add Plan'}).click();
+ const field=page.getByRole('group',{name:'Plan 1'});
+ await field.getByLabel('Plan Key').fill('starter');
+ await field.getByLabel('Plan Name').fill('Starter');
+ await field.getByLabel('New pricing catalog-এ Enable').check();
+ await field.getByLabel('মূল্য (৳)').fill('199.00');
+ await field.getByRole('button',{name:'+ Billing Period'}).click();
+ const price=field.getByLabel('মূল্য (৳)');await price.nth(1).fill('2100.00');
+ await page.getByLabel('পরিবর্তনের কারণ').fill('Synthetic plan pricing publication');
+ await page.getByRole('button',{name:'Price Version Publish'}).click();
+ await expect(page.getByRole('button',{name:'একই Request Retry'})).toBeVisible();
+ await page.getByRole('button',{name:'একই Request Retry'}).click();
+ await expect(page.getByText(/Price Version প্রকাশিত/)).toBeVisible();
+ expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
+ const sent=writes[1] as any;
+ expect(sent.plans[0].prices).toEqual([{months:1,amountMinor:'19900'},{months:12,amountMinor:'210000'}]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await page.getByRole('button',{name:'Reload'}).click();
+ await expect(page.getByText(/Latest Version:/)).toBeVisible();
+});
+test('unavailable server fails closed and exposes no publisher',async({page})=>{
+ await page.route('**/api/platform/subscription-plan-settings',route=>route.fulfill({status:503,json:{code:'SERVICE_OFF'}}));
+ await page.goto('/browser-tests/com01-plan-pricing-fixture.html');
+ await expect(page.getByRole('alert')).toBeVisible();
+ await expect(page.getByRole('button',{name:'Price Version Publish'})).toHaveCount(0);
+});

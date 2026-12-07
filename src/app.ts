@@ -17,6 +17,8 @@ import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
 import {resolveBillRecoveryEvidence} from './bill-recovery-policy.js';
 import {authControlClient,revokeAuthenticatedSession} from './auth-control-db.js';
+import {subscriptionPlanPublish} from './subscription-plan-settings-schema.js';
+import {readSubscriptionPlanSettings,publishSubscriptionPlanSettings} from './subscription-plan-settings-repository.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -842,6 +844,33 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     return {user:{...actor,hasPassword:identity.rows[0].has_password,googleConnected:identity.rows[0].google_connected},shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until,
       createdAt:x.created_at,trialDaysGranted:x.trial_days_granted,subscriptionMode:x.subscription_mode,
       subscriptionKind:x.subscription_kind,subscriptionDisabledAt:x.subscription_disabled_at})),isPlatformAdmin:!!platform.rowCount};
+  });
+  // COM-01: settings-only subscription catalog, never a payment, entitlement or access writer.
+  app.get('/api/platform/subscription-plan-settings',async(request,reply)=>{
+    const actor=await requirePlatformAdmin(request);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      const result=await readSubscriptionPlanSettings(client,{actorId:actor.id,tokenHash},Date.now());
+      return reply.header('cache-control','no-store').send(result);
+    }finally{client.release();}
+  });
+  app.post('/api/platform/subscription-plan-settings',async(request,reply)=>{
+    const actor=await requirePlatformAdmin(request);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const input=subscriptionPlanPublish.parse(request.body);
+    const client=await authControlClient();
+    try{
+      const result=await publishSubscriptionPlanSettings(client,{actorId:actor.id,tokenHash},input);
+      return reply.header('cache-control','no-store').send(result);
+    }catch(error){
+      const code=(error as {code?:string})?.code;
+      if(code==='40001'||code==='23505')
+        throw new HttpError(409,'SUBSCRIPTION_PLAN_CONFLICT','নীতিমালা বদলেছে বা একই Request ID পুনর্ব্যবহার হয়েছে');
+      if(code==='22023')throw new HttpError(422,'SUBSCRIPTION_PLAN_INVALID','পরিকল্পনার হার, মেয়াদ বা কার্যকর সময় অবৈধ');
+      if(code==='42501')throw new HttpError(403,'FORBIDDEN','এই Settings-এর অনুমতি নেই');
+      throw error;
+    }finally{client.release();}
   });
   // Platform control plane: subscription metadata only. Payment is never auto-charged.
   app.get('/api/platform/settings',async(request)=>{

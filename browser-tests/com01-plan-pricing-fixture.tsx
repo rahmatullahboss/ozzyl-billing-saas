@@ -1,0 +1,2 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{SubscriptionPlanSettingsCard}from'../web/SubscriptionPlanSettingsCard.js';import'../web/platform.css';
+createRoot(document.getElementById('root')!).render(<main className="platform-workspace"><h1>COM01 synthetic QA only</h1><SubscriptionPlanSettingsCard/></main>);

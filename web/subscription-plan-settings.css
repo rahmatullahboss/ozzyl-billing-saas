@@ -1,0 +1,13 @@
+.com01-plan-settings{min-width:0}
+.com01-plan-settings .com01-plan-form,.com01-plan-settings fieldset{min-width:0;max-width:100%;box-sizing:border-box}
+.com01-plan-settings .com01-plan-form{display:grid;gap:14px}
+.com01-plan-settings fieldset{display:grid;gap:10px;grid-template-columns:minmax(0,1fr);padding:0;border:0;margin:0}
+.com01-plan-settings .com01-plan-row{border:1px solid var(--border,#ccd6dc);border-radius:10px;padding:14px}
+.com01-plan-settings legend{font-weight:700;padding:0 5px}
+.com01-plan-settings label{display:grid;gap:5px;min-width:0}
+.com01-plan-settings label.com01-plan-toggle{display:flex;align-items:center;flex-wrap:wrap}
+.com01-plan-settings :is(input,textarea){box-sizing:border-box;min-width:0;max-width:100%;font:inherit}
+.com01-plan-settings .com01-price-row{display:grid;grid-template-columns:minmax(65px,1fr) minmax(95px,2fr) auto;align-items:end;gap:8px}
+.com01-plan-settings .com01-actions{display:flex;flex-wrap:wrap;gap:8px}
+.com01-plan-settings button{max-width:100%;white-space:normal;overflow-wrap:anywhere;justify-self:start}
+@media(max-width:600px){.com01-plan-settings .com01-price-row{grid-template-columns:minmax(0,1fr) minmax(0,1fr)}.com01-plan-settings .com01-price-row button{grid-column:1/-1}.com01-plan-settings .com01-plan-row{padding:10px}}
