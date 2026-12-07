@@ -15,6 +15,7 @@ import {spawnSync} from 'node:child_process';
 import {randomBytes} from 'node:crypto';
 import {existsSync} from 'node:fs';
 import {createServer} from 'node:net';
+import {hostname} from 'node:os';
 import pg from 'pg';
 import {waitForLocalMailpit} from './a00-g11-mailpit-ready.mjs';
 
@@ -50,7 +51,9 @@ if(!Object.hasOwn(suites,suite)&&!nativeShard&&!r10Mode&&!catalogMode){
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
 // is required even there; production and GitHub Actions always remain blocked.
-if(process.env.NODE_ENV==='production'||process.env.CI||process.env.CODESPACES||process.env.GITHUB_ACTIONS||
+const localInventoryQa=suite==='android-inventory'&&hostname()==='pcare';
+if(process.env.NODE_ENV==='production'||(process.env.CI&&!localInventoryQa)||process.env.CODESPACES||process.env.GITHUB_ACTIONS||
+   (suite==='android-inventory'&&!localInventoryQa)||
    process.env.OZZYL_ELECTRONICS_DISPOSABLE_QA!=='YES')
   throw Error('LOCAL_QA_EXPLICIT_OPT_IN_REQUIRED');
 // Android's Capacitor Gradle plugin bindings are generated locally, not present
