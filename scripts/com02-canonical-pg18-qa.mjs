@@ -3,7 +3,7 @@
  * No production target, credentials, network service or actual merchant data.
  */
 import assert from 'node:assert/strict';
-import {randomBytes} from 'node:crypto';
+import {randomBytes,createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
 import {setTimeout as delay} from 'node:timers/promises';
 import pg from 'pg';
@@ -11,7 +11,7 @@ if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIO
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE','G16_DATABASE_URL','DEALER_DATABASE_URL'])
  if(process.env[k])throw Error('EXTERNAL_TARGET_DENIED '+k);
 const tag=randomBytes(6).toString('hex'),name='pos-com02-migrate-'+tag,db='com02qa';
-const secret=randomBytes(24).toString('hex'),appSecret=randomBytes(24).toString('hex');
+const secret=randomBytes(24).toString('hex'),appSecret=randomBytes(24).toString('hex'),dealerSecret=randomBytes(24).toString('hex');
 const docker=(args)=>execFileSync('docker',args,{encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout:30000}).trim();
 let started=false,client;
 const actor='11111111-1111-4111-8111-111111111111',partner='33333333-3333-4333-8333-333333333333';
@@ -28,7 +28,7 @@ try{
  const proof=(await client.query("SELECT current_database() AS db,current_setting('server_version_num')::int AS v,to_regclass('public.schema_migrations') AS existing")).rows[0];
  assert.equal(proof.db,db);assert.equal(Math.floor(proof.v/10000),18);assert.equal(proof.existing,null);
  await client.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
- Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:'postgres://ozzyl_app:'+appSecret+'@127.0.0.1:'+port+'/'+db,DATABASE_APP_PASSWORD:appSecret});
+ Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:'postgres://ozzyl_app:'+appSecret+'@127.0.0.1:'+port+'/'+db,DATABASE_APP_PASSWORD:appSecret,DEALER_PLATFORM_ENABLED:'true',DEALER_DATABASE_URL:'postgres://com02_dealer_login:'+dealerSecret+'@127.0.0.1:'+port+'/'+db});
  const {migrate}=await import('../src/migrate.ts');
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
  assert.equal(MIGRATION_FILES.at(-1),'277_dealer_commission_policy_settings.sql');
@@ -59,4 +59,34 @@ try{
  assert.equal((await client.query('SELECT count(*)::int AS n FROM public.dealer_commission_policy_sets')).rows[0].n,1);
  assert.equal((await client.query('SELECT count(*)::int AS n FROM public.dealer_commission_eligibility_previews')).rows[0].n,0);
  console.log('COM02_CANONICAL_REPOSITORY_AND_ROLE_PASS');
+ // Actual authenticated Fastify HTTP routes, separate restricted LOGIN, actual PG18.
+ await client.query("CREATE ROLE com02_dealer_login LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEDB NOCREATEROLE PASSWORD '"+dealerSecret+"'");
+ await client.query('GRANT ozzyl_dealer_platform TO com02_dealer_login WITH INHERIT TRUE');
+ const ordinary='22222222-2222-4222-8222-222222222222',adminCookie='com02-synthetic-admin',ordinaryCookie='com02-synthetic-ordinary';
+ const hash=t=>createHash('sha256').update(t).digest('hex');
+ await client.query("INSERT INTO public.users(id,email,display_name,password_hash,email_verified_at) VALUES($1,'ordinary@example.invalid','Ordinary QA','qa-only',now())",[ordinary]);
+ await client.query("INSERT INTO public.sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour'),($3,$4,now()+interval '1 hour')",[hash(adminCookie),actor,hash(ordinaryCookie),ordinary]);
+ const Fastify=(await import('fastify')).default,cookie=(await import('@fastify/cookie')).default;
+ const {registerDealerRoutes}=await import('../src/dealer/dealer-routes.ts');
+ const {closeDealerPool}=await import('../src/dealer/platform-db.ts');
+ const {pool}=await import('../src/db.ts');
+ const app=Fastify({logger:false});
+ const url='/api/platform/dealer-commission-settings';
+ const headers={cookie:'ozzyl_session='+adminCookie,'x-ozzyl-client':'1'};
+ try{
+  await app.register(cookie);registerDealerRoutes(app,{adminEnabled:true});
+  assert.equal((await app.inject({method:'GET',url})).statusCode,401);
+  assert.equal((await app.inject({method:'GET',url,headers:{cookie:'ozzyl_session='+ordinaryCookie}})).statusCode,403);
+  const get=await app.inject({method:'GET',url,headers});assert.equal(get.statusCode,200,get.body);assert.equal(get.json().head.version,1);
+  const next={expectedVersion:1,effectiveFromMs:get.json().head.effectiveFromMs+60000,requestKey:'com02_canonical_http_2',reason:'Synthetic HTTP version 2',rules:[{policyId:'global',terms:{mode:'PERCENT',rateBps:5000},rounding:'HALF_UP'},{policyId:'partner',partnerId:partner,terms:{mode:'PERCENT',rateBps:3500},rounding:'HALF_UP'}]};
+  const publish=await app.inject({method:'POST',url,headers,payload:next});assert.equal(publish.statusCode,200,publish.body);assert.equal(publish.json().version,2);
+  assert.equal((await app.inject({method:'POST',url,headers,payload:next})).json().version,2);
+  const preview=await app.inject({method:'POST',url:url+'/preview',headers,payload:{partnerId:partner,groupIds:[],planId:'business',event:'RENEWAL',settledAtMs:next.effectiveFromMs,eligibleMinor:'149900'}});
+  assert.equal(preview.statusCode,200,preview.body);assert.equal(preview.json().commissionMinor,'52465');assert.equal(preview.json().earningPosted,false);
+  assert.equal((await app.inject({method:'POST',url,headers,payload:{...next,requestKey:'com02_stale_http_request'}})).statusCode,409);
+  await client.query('UPDATE public.platform_admins SET enabled=false WHERE user_id=$1',[actor]);
+  assert.equal((await app.inject({method:'GET',url,headers})).statusCode,403);
+  console.log('COM02_AUTHENTICATED_HTTP_PG18_PASS');
+ }finally{await app.close();await closeDealerPool();await pool.end();}
+
 }finally{await client?.end().catch(()=>{});if(started)docker(['rm','-f',name]);}
