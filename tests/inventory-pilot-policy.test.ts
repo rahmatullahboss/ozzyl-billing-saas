@@ -69,3 +69,15 @@ test('build-time / runtime flags use exactly the same canonical deployment switc
   assert.match(docker,/ARG VITE_ENABLE_G07_CYCLE_COUNT=false/);
   assert.match(docker,/ARG VITE_ENABLE_G08_PRODUCT_VARIANTS=false/);
 });
+
+test('system-wide release includes existing and future shops without an allowlist, with independent kill switches',()=>{
+  const all={NODE_ENV:'production',OZZYL_INVENTORY_ROLLOUT:'ALL_SHOPS',
+    ENABLE_G07_CYCLE_COUNT:'true',ENABLE_G08_PRODUCT_VARIANTS:'true'};
+  for(const shop of [a,b,'33333333-3333-4333-8333-333333333333']){
+    for(const module of ['G07','G08'] as const)assert.equal(inventoryPilotShopEnabled(module,shop,all),true);
+  }
+  assert.equal(inventoryPilotShopEnabled('G07','invalid',all),false);
+  assert.equal(inventoryPilotShopEnabled('G07',a,{...all,ENABLE_G07_CYCLE_COUNT:'false'}),false);
+  assert.equal(inventoryPilotShopEnabled('G08',b,{...all,ENABLE_G08_PRODUCT_VARIANTS:'false'}),false);
+  assert.equal(inventoryPilotShopEnabled('G07',a,{...all,OZZYL_INVENTORY_ROLLOUT:'all_shops'}),false);
+});
