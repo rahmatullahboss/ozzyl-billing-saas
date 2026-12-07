@@ -1,5 +1,5 @@
-/** Pure, no-I/O deployment boundary for legacy G07/G08 module activation.
- * A successful OFF check never authorizes turning a global feature on. */
+/** Pure, no-I/O readback of current system-wide and historical G07/G08 boundaries.
+ * Reports observed configuration; does not grant permissions or authorize deployment. */
 export function evaluateG07G08LiveBoundary(state){
   const hold=reason=>({status:'G07_G08_ACTIVATION_HOLD',reason,activationAuthorized:false});
   if(!state?.appHealthy||!state.pgHealthy||!state.composeVerified)
@@ -15,6 +15,21 @@ export function evaluateG07G08LiveBoundary(state){
     return hold('FEATURE_FLAG_VALUE_UNRECOGNIZED');
   const active=flags.map(flag=>flag==='true');
   const routes=[state.g07List,state.g07Snapshot,state.g08List];
+  if(state.rollout==='ALL_SHOPS'){
+    if(!state.settingsInstalled||!state.settingsForceRls||!state.writerConfigured||state.ownerCredentialPresent||state.settingsHttp!==401)
+      return hold('SYSTEMWIDE_SETTINGS_AUTHORITY_UNVERIFIED');
+    if(!state.allowlistsEmpty)return hold('STALE_PILOT_ALLOWLIST_PRESENT');
+    // An intentional independent emergency OFF switch must remove its API route.
+    const expected=[active[0]?401:404,active[0]?401:404,active[1]?401:404];
+    if(routes.some((code,i)=>code!==expected[i]))return hold('SYSTEMWIDE_ROUTE_AUTH_BOUNDARY_UNVERIFIED');
+    // A mounted feature needs a matching compiled UI. A runtime kill switch can
+    // hide a previously compiled UI through authenticated availability readback.
+    if((active[0]&&state.g07Build!=='true')||(active[1]&&state.g08Build!=='true'))
+      return hold('SYSTEMWIDE_COMPILED_WEB_FLAG_UNVERIFIED');
+    return {status:active.every(Boolean)?'G07_G08_SYSTEMWIDE_LIVE_CONFIRMED':'G07_G08_SYSTEMWIDE_KILL_SWITCH_CONFIRMED',
+      reason:active.every(Boolean)?'ALL_SHOPS_DEFAULT_ON_AUTH_BOUNDARY_VERIFIED':'EXPLICIT_RUNTIME_SWITCH_BOUNDARY_VERIFIED',
+      activationAuthorized:false};
+  }
   if(!active.some(Boolean)){
     if(routes.some(code=>code!==404))
       return hold('ROUTE_EXPOSED_WHILE_GLOBAL_FLAG_OFF');
