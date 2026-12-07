@@ -8,7 +8,7 @@ import {actorFromRequest,shopActor,activeSubscription} from '../auth.js';
 import {scopedTx,scopedCommerceCapabilityTx} from '../db.js';
 import {config} from '../config.js';
 import {HttpError} from '../http-error.js';
-import {inventoryPilotShopEnabled,type InventoryPilotModule}
+import {inventoryPilotShopEnabled,inventorySystemWide,type InventoryPilotModule}
   from '../../shared/inventory-pilot-policy.js';
 
 type Tx=Pick<PoolClient,'query'>;
@@ -36,6 +36,20 @@ export async function inventoryOwnerEnabled(
   tx:Tx,shopId:string,module:InventoryPilotModule,lock=false
 ):Promise<boolean>{
   if(!await ready(tx))return false;
+  if(inventorySystemWide(process.env)){
+    // Default-on has no preference row to lock. Serialize writes with the
+    // existing Settings command's shop-row lock before reading the override.
+    // FOR UPDATE also matches the existing variant writer's shop lock, avoiding
+    // a SHARE-to-UPDATE upgrade race. No implicit preference/audit row is written.
+    if(lock){
+      const guard=await tx.query('SELECT id FROM shops WHERE id=$1 AND id=NULLIF(current_setting(\'app.shop_id\',true),\'\')::uuid FOR UPDATE',[shopId]);
+      if(!guard.rowCount)return false;
+    }
+    const state=await tx.query<{enabled:boolean}>(`SELECT COALESCE((SELECT enabled FROM inventory_shop_module_preferences
+      WHERE shop_id=s.id AND module=$2),true) AS enabled FROM shops s
+      WHERE s.id=$1 AND s.id=NULLIF(current_setting('app.shop_id',true),'')::uuid`,[shopId,module]);
+    return state.rows[0]?.enabled===true;
+  }
   const r=await tx.query<{enabled:boolean}>(
     'SELECT inventory_shop_module_active($1,$2,$3) AS enabled',
     [shopId,module,lock]);
@@ -94,9 +108,10 @@ export function registerInventoryOwnerSettingsRoutes(app:FastifyInstance):void{
         modules:(['G07','G08'] as const).map(id=>{
         const row=byName.get(id);
         const operatorEligible=inventoryPilotShopEnabled(id,shopId,process.env);
-        return {id,name:pilotName[id],enabled:row?.enabled??false,
+        const enabled=row?.enabled??inventorySystemWide(process.env);
+        return {id,name:pilotName[id],enabled,
           version:row?Number(row.version):0,
-          operatorEligible,available:schemaReady&&operatorEligible&&row?.enabled===true};
+          operatorEligible,available:schemaReady&&operatorEligible&&enabled};
       })};
     },{readOnly:true});
     return state;
