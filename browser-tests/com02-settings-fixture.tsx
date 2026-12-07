@@ -1,0 +1,3 @@
+import React,{useState} from 'react';import {createRoot} from 'react-dom/client';import {ConfiguredCommissionSettingsPanel} from '../web/platform-dealers/ConfiguredCommissionSettingsPanel.js';import '../web/platform-dealers/dealer-admin.css';
+function Fixture(){const [enabled,setEnabled]=useState(true);const [scope,setScope]=useState('synthetic-a');return <main className="od-root"><h1>COM02 SYNTHETIC QA ONLY</h1><button onClick={()=>setEnabled(v=>!v)}>QA toggle access</button><button onClick={()=>setScope(v=>v==='synthetic-a'?'synthetic-b':'synthetic-a')}>QA switch session</button><ConfiguredCommissionSettingsPanel key={scope} enabled={enabled} sessionScope={scope}/></main>}
+createRoot(document.getElementById('root')!).render(<Fixture/>);
