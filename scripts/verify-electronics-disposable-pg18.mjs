@@ -41,10 +41,11 @@ const suites=Object.freeze({
   g13:['OZZYL_G13_EVIDENCE_ENABLED','scripts/verify-g13-isolated-qa.ts'],
   elec06:['OZZYL_ELEC06_QA_LOCAL_ONLY','tests/pos-elec06-chromium-pg-qa.mjs'],
   'android-real':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs'],
+  'android-inventory':['OZZYL_A00_ANDROID_REAL_QA','scripts/verify-android-real-fastify.mjs'],
   'skipped-acceptance':['OZZYL_A00_SKIPPED_ACCEPTANCE_QA','scripts/verify-weighted-stock-qa.mjs']
 });
 if(!Object.hasOwn(suites,suite)&&!nativeShard&&!r10Mode&&!catalogMode){
-  console.error('Use migration, capability, serial, sms, emi, storefront, margin, inventory, g02, smartpack, media, audit, ri57, g13, r10-browser, r10-specialized, elec06, android-real, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
+  console.error('Use migration, capability, serial, sms, emi, storefront, margin, inventory, g02, smartpack, media, audit, ri57, g13, r10-browser, r10-specialized, elec06, android-real, android-inventory, skipped-acceptance, native-1..6 or native-4a/4b/5a/5b/6a/6b');
   process.exit(2);
 }
 // Managed development terminals may set CI=1. A deliberate one-shot opt-in
@@ -55,7 +56,7 @@ if(process.env.NODE_ENV==='production'||process.env.CI||process.env.CODESPACES||
 // Android's Capacitor Gradle plugin bindings are generated locally, not present
 // in fresh Git worktrees. Fail BEFORE creating any disposable database instead
 // of misreporting the missing cordova.variables.gradle as an Android failure.
-if(suite==='android-real'&&!existsSync(
+if(['android-real','android-inventory'].includes(suite)&&!existsSync(
   'android/capacitor-cordova-android-plugins/cordova.variables.gradle'))
   throw Error('ANDROID_REAL_CAPACITOR_SYNC_REQUIRED: run npm run mobile:android:sync first');
 const label='ozzyl.qa=electronics-disposable';
@@ -179,6 +180,7 @@ try{
     ...(r10Mode?{OZZYL_RETAIL_NATIVE_QA_PART:'B',OZZYL_RETAIL_NATIVE_QA_FOCUS:'R10',
       R10_BROWSER_QA:suite==='r10-browser'?'1':'0',
       R10_SPECIALIZED_QA:suite==='r10-specialized'?'1':'0'}:{}),
+    OZZYL_ANDROID_INVENTORY_QA:suite==='android-inventory'?'YES':'NO',
     [flag]:catalogMode?'catalog-import':nativeShard ? nativeShard[1]+'/6' : r10Mode?'6/6':suite==='emi'?'1':suite==='audit'?'1':'YES',
     ...(dynamicEmiPort?{EMI_QA_CONTAINER:name,EMI_QA_PORT:String(port)}:{}),
     ORDER_AGENT01_QA_PORT:'55492'};
@@ -216,6 +218,14 @@ try{
         assert.match(out,/NATIVE QA SHARD 6\/6 — 1\/291 test files/);
         console.log('AGENT5_R10_FOCUSED_'+(suite==='r10-browser'?'CHROMIUM':'SPECIALIZED')+'_PASS');
       }
+    }else if(suite==='android-inventory'){
+      const line=out.split('\n').find(l=>l.includes('"status":"ANDROID_REAL_INVENTORY_QA_PASS"'));
+      assert.ok(line,'actual Android native inventory integration must pass');
+      const e=JSON.parse(line);
+      assert.equal(e.androidInstrumented,'1/1');assert.equal(e.verifiedUsers,3);assert.equal(e.isolatedShops,2);
+      assert.equal(e.events,4);assert.equal(e.other_events,0);assert.equal(e.counts,1);assert.equal(e.variants,1);assert.equal(e.stock,'9');assert.equal(e.invoices,0);assert.equal(e.noProductionChanges,true);
+      assert.match(out,/PASS disposed QA database/);
+      console.log('A00_ANDROID_REAL_INVENTORY_EVIDENCE '+JSON.stringify(e));
     }else if(suite==='android-real'){
       const resultLine=out.split('\n').find(line=>
         line.includes('"status":"ANDROID_REAL_FASTIFY_QA_PASS"'));
