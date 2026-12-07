@@ -69,6 +69,7 @@ const ownerPassword=randomBytes(24).toString('hex');
 const appPassword=randomBytes(24).toString('hex');
 let port=55492;
 const dynamicEmiPort=suite==='emi'&&process.env.OZZYL_LOCAL_CI==='1'&&process.env.OZZYL_LOCAL_CI_HOST==='pcare'&&Boolean(process.env.OZZYL_LOCAL_CI_RUN_ID);
+const dynamicPgPort=dynamicEmiPort||localInventoryQa;
 let started=false;
 let mailStarted=false;
 let r10MailHttpPort=0,r10MailSmtpPort=0;
@@ -103,10 +104,10 @@ async function connected(url){
   throw Error('DISPOSABLE_PG18_NOT_READY');
 }
 try{
-  if(!dynamicEmiPort)await assertFreePort();
+  if(!dynamicPgPort)await assertFreePort();
   docker(['run','--detach','--rm','--pull=never',
     '--name',name,'--label',label,
-    '--publish',dynamicEmiPort?'127.0.0.1::5432':'127.0.0.1:'+port+':5432',
+    '--publish',dynamicPgPort?'127.0.0.1::5432':'127.0.0.1:'+port+':5432',
     '--tmpfs','/var/lib/postgresql:rw,size=1536m',
     '--env','POSTGRES_USER=ozzyl_owner',
     '--env','POSTGRES_DB=ozzyl_billing',
@@ -114,10 +115,10 @@ try{
     'postgres:18-alpine']);
   started=true;
   assert.equal(docker(['inspect','-f','{{index .Config.Labels "ozzyl.qa"}}',name]),'electronics-disposable');
-  if(dynamicEmiPort){
+  if(dynamicPgPort){
     const binding=docker(['port',name,'5432/tcp']);
     const match=/^127\.0\.0\.1:(\d+)$/.exec(binding);
-    assert.ok(match,'EMI_QA_LOOPBACK_ONLY');
+    assert.ok(match,'DISPOSABLE_QA_LOOPBACK_ONLY');
     port=Number(match[1]);assert.notEqual(port,55492);
   }
   const owner='postgres://ozzyl_owner:'+ownerPassword+'@127.0.0.1:'+port+'/ozzyl_billing';
@@ -184,6 +185,7 @@ try{
       R10_BROWSER_QA:suite==='r10-browser'?'1':'0',
       R10_SPECIALIZED_QA:suite==='r10-specialized'?'1':'0'}:{}),
     OZZYL_ANDROID_INVENTORY_QA:suite==='android-inventory'?'YES':'NO',
+    ...(localInventoryQa?{OZZYL_ANDROID_INVENTORY_PG_CONTAINER:name,OZZYL_ANDROID_INVENTORY_PG_PORT:String(port)}:{}),
     [flag]:catalogMode?'catalog-import':nativeShard ? nativeShard[1]+'/6' : r10Mode?'6/6':suite==='emi'?'1':suite==='audit'?'1':'YES',
     ...(dynamicEmiPort?{EMI_QA_CONTAINER:name,EMI_QA_PORT:String(port)}:{}),
     ORDER_AGENT01_QA_PORT:'55492'};
