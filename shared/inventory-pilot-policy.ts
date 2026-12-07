@@ -2,7 +2,9 @@
  * G07/G08 operator-scoped pilot rollout. An image-wide deployment flag alone
  * NEVER grants a merchant access to mutable stock/variant endpoints.
  *
- * This is a first, bounded rollout layer—not Owner self-service Settings,
+ * A system-wide release is explicitly selected, without enumerating tenants.
+ * The legacy bounded mode remains available for rollback/test compatibility.
+ * This is not Owner self-service Settings,
  * a finance authority, or a replacement for session/RLS checks.
  */
 export type InventoryPilotModule='G07'|'G08';
@@ -28,11 +30,18 @@ function isolatedQaWildcard(environment:InventoryPilotEnvironment):boolean{
   }catch{return false;}
 }
 
+export function inventorySystemWide(environment:InventoryPilotEnvironment):boolean{
+  return environment.OZZYL_INVENTORY_ROLLOUT==='ALL_SHOPS';
+}
+
 export function inventoryPilotShopEnabled(
   module:InventoryPilotModule,shopId:string,environment:InventoryPilotEnvironment
 ):boolean{
   const names=flags[module];
   if(environment[names.backend]!=='true'||!uuid.test(shopId))return false;
+  if(inventorySystemWide(environment))return true;
+  // A misspelled/unknown explicit rollout mode never broadens access.
+  if(environment.OZZYL_INVENTORY_ROLLOUT!==undefined&&environment.OZZYL_INVENTORY_ROLLOUT!=='BOUNDED')return false;
   const raw=environment[names.shops];
   if(!raw||raw.length>4096)return false;
   // A wildcard is legal only inside the exact disposable PG18 integration
