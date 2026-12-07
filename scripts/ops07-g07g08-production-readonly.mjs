@@ -1,4 +1,4 @@
-/** OPS-07 canonical production G07/G08 OFF/readiness boundary.
+/** OPS-07 canonical production G07/G08 system-wide/readiness boundary.
  * This script only inspects Docker metadata, schema metadata, and anonymous GET
  * with invented UUIDs. It never logs secrets, inspects merchant rows, writes,
  * activates flags, changes containers or invokes a release command.
@@ -29,8 +29,11 @@ const listener=ports.length===1&&ports[0].HostIp==='127.0.0.1'&&
 if(!project||!listener)throw Error('OPS07_UNEXPECTED_PRODUCTION_DOCKER_IDENTITY');
 const flags=Object.fromEntries((app.Config.Env??[])
   .filter(e=>e.startsWith('ENABLE_G07_CYCLE_COUNT=')||
-    e.startsWith('ENABLE_G08_PRODUCT_VARIANTS='))
+    e.startsWith('ENABLE_G08_PRODUCT_VARIANTS=')||e.startsWith('OZZYL_INVENTORY_ROLLOUT=')||
+    e.startsWith('OZZYL_G07_PILOT_SHOPS=')||e.startsWith('OZZYL_G08_PILOT_SHOPS='))
   .map(e=>{const at=e.indexOf('=');return [e.slice(0,at),e.slice(at+1)];}));
+const writerConfigured=(app.Config.Env??[]).some(e=>e.startsWith('COMMERCE_CAPABILITY_DATABASE_URL=')&&e.length>'COMMERCE_CAPABILITY_DATABASE_URL='.length);
+const ownerCredentialPresent=(app.Config.Env??[]).some(e=>e.startsWith('DATABASE_OWNER_URL='));
 const metadata=docker(['exec','ozzyl-billing-postgres-1','psql',
   '-X','-qAt','-U','ozzyl_owner','-d','ozzyl_billing','-v','ON_ERROR_STOP=1',
   '-c',`BEGIN READ ONLY;
@@ -43,7 +46,9 @@ const metadata=docker(['exec','ozzyl-billing-postgres-1','psql',
     'g07ForceRls',(SELECT coalesce(c.relrowsecurity AND c.relforcerowsecurity,false)
        FROM pg_class c WHERE c.oid=to_regclass('public.inventory_cycle_counts')),
     'g08ForceRls',(SELECT coalesce(c.relrowsecurity AND c.relforcerowsecurity,false)
-       FROM pg_class c WHERE c.oid=to_regclass('public.catalog_product_variants'))
+       FROM pg_class c WHERE c.oid=to_regclass('public.catalog_product_variants')),
+    'settingsInstalled',(SELECT EXISTS(SELECT 1 FROM public.schema_migrations WHERE filename='275_inventory_owner_module_preference.sql')),
+    'settingsForceRls',(SELECT count(*)=3 FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('inventory_shop_module_preferences','inventory_shop_module_events','inventory_shop_module_commands') AND c.relrowsecurity AND c.relforcerowsecurity)
   )::text;
   ROLLBACK;`]);
 const sqlLine=metadata.split(/\r?\n/).find(s=>s.startsWith('{'));
@@ -59,12 +64,13 @@ async function anonymousGet(path){
   await response.body?.cancel();
   return response.status;
 }
-const [health,control,g07List,g07Snapshot,g08List]=await Promise.all([
+const [health,control,g07List,g07Snapshot,g08List,settingsHttp]=await Promise.all([
   anonymousGet('/api/health'),
   anonymousGet('/api/shops/'+a+'/products'),
   anonymousGet('/api/shops/'+a+'/stock-counts'),
   anonymousGet('/api/shops/'+a+'/stock-counts/products/'+b+'/snapshot'),
-  anonymousGet('/api/shops/'+a+'/variant-groups')
+  anonymousGet('/api/shops/'+a+'/variant-groups'),
+  anonymousGet('/api/shops/'+a+'/inventory/pilot-modules/settings')
 ]);
 const result=evaluateG07G08LiveBoundary({
   composeVerified:project&&listener,
@@ -73,7 +79,12 @@ const result=evaluateG07G08LiveBoundary({
   ...schema,
   health,control,g07List,g07Snapshot,g08List,
   g07Flag:flags.ENABLE_G07_CYCLE_COUNT,
-  g08Flag:flags.ENABLE_G08_PRODUCT_VARIANTS
+  g08Flag:flags.ENABLE_G08_PRODUCT_VARIANTS,
+  rollout:flags.OZZYL_INVENTORY_ROLLOUT,
+  allowlistsEmpty:!flags.OZZYL_G07_PILOT_SHOPS&&!flags.OZZYL_G08_PILOT_SHOPS,
+  writerConfigured,ownerCredentialPresent,settingsHttp,
+  g07Build:app.Config.Labels?.['org.ozzyl.inventory.g07-build'],
+  g08Build:app.Config.Labels?.['org.ozzyl.inventory.g08-build']
 });
 console.log(JSON.stringify({
   ...result,readOnly:true,productionChanged:false,merchantDataRead:false,
@@ -83,6 +94,10 @@ console.log(JSON.stringify({
     g08ForceRls:schema.g08ForceRls},
   backendFlags:{g07:flags.ENABLE_G07_CYCLE_COUNT??'unset',
     g08:flags.ENABLE_G08_PRODUCT_VARIANTS??'unset'},
-  anonymousHttp:{health,control,g07List,g07Snapshot,g08List}
+  rollout:flags.OZZYL_INVENTORY_ROLLOUT??'legacy',
+  allowlistsEmpty:!flags.OZZYL_G07_PILOT_SHOPS&&!flags.OZZYL_G08_PILOT_SHOPS,
+  writerConfigured,ownerCredentialPresent,settingsInstalled:schema.settingsInstalled,settingsForceRls:schema.settingsForceRls,
+  compiledFlags:{g07:app.Config.Labels?.['org.ozzyl.inventory.g07-build']??'unverified',g08:app.Config.Labels?.['org.ozzyl.inventory.g08-build']??'unverified'},
+  anonymousHttp:{health,control,g07List,g07Snapshot,g08List,settingsHttp}
 }));
-if(result.status!=='G07_G08_PRODUCTION_DISABLED_CONFIRMED')process.exitCode=2;
+if(!['G07_G08_PRODUCTION_DISABLED_CONFIRMED','G07_G08_SYSTEMWIDE_LIVE_CONFIRMED','G07_G08_SYSTEMWIDE_KILL_SWITCH_CONFIRMED'].includes(result.status))process.exitCode=2;
