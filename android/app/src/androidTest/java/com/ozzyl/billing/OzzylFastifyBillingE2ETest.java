@@ -169,4 +169,75 @@ public final class OzzylFastifyBillingE2ETest {
             clearSession();
         }
     }
+
+    private static String key(){return java.util.UUID.randomUUID().toString();}
+    private JSONObject json(String method,String path,int status,JSONObject body,String idem) throws Exception {
+        OzzylNativeHttpTransport.Result response=req(method,path,body==null?null:body.toString(),idem);
+        assertEquals(method+" "+path.replaceAll("[0-9a-f-]{36}",":id"),status,response.status);
+        return new JSONObject(response.data);
+    }
+    private void availability(String path,boolean g07,boolean g08) throws Exception {
+        JSONObject access=json("GET",path+"/inventory/pilot-modules",200,null,null);
+        assertEquals(g07,access.getBoolean("g07"));assertEquals(g08,access.getBoolean("g08"));
+    }
+    @Test public void systemwideInventoryWithRealNativeTransport() throws Exception {
+        setup();
+        try {
+            assertEquals(401,req("GET","/api/me",null,null).status);
+            login(requiredArg("ownerAEmail"));
+            String a=new JSONObject(req("GET","/api/me",null,null).data).getJSONArray("shops").getJSONObject(0).getString("id");
+            String b=requiredArg("shopB"),pa="/api/shops/"+a,pb="/api/shops/"+b;
+            String settings="/inventory/pilot-modules/settings";
+            assertNotEquals(a,b);
+            availability(pa,true,true);
+            JSONObject initial=json("GET",pa+settings,200,null,null);
+            assertTrue(initial.getBoolean("schemaReady"));assertTrue(initial.getBoolean("writerConfigured"));
+            for(int i=0;i<initial.getJSONArray("modules").length();i++){
+                JSONObject m=initial.getJSONArray("modules").getJSONObject(i);
+                assertTrue(m.getBoolean("enabled"));assertEquals(0,m.getInt("version"));
+            }
+            assertEquals(403,req("GET",pb+"/stock-counts",null,null).status);
+            assertEquals(403,req("GET",pb+"/variant-groups",null,null).status);
+            JSONObject group=new JSONObject().put("name","Android QA Variants").put("unitCode","PCS").put("categoryId",JSONObject.NULL);
+            String parent=json("POST",pa+"/variant-groups",201,group,key()).getString("parentId");
+            JSONObject variant=new JSONObject().put("size","M").put("color","Red").put("sku","ANDROID-QA-VARIANT").put("unitPriceMinor",1000).put("costPriceMinor",500).put("initialStockQuantity","10").put("active",true);
+            String product=json("POST",pa+"/variant-groups/"+parent+"/variants",201,variant,key()).getString("productId");
+            JSONObject snapshot=json("GET",pa+"/stock-counts/products/"+product+"/snapshot",200,null,null);
+            JSONObject count=new JSONObject().put("productId",product).put("countedQuantity","9")
+                .put("observedBaseUnits",snapshot.get("physicalBaseUnits")).put("observedStockRevision",snapshot.get("stockRevision"))
+                .put("reservedBaseUnits",snapshot.get("reservedBaseUnits")).put("varianceReason","Android isolated QA count");
+            String id=json("POST",pa+"/stock-counts",201,count,key()).getString("countId");
+            String approval=pa+"/stock-counts/"+id+"/approve",approvalKey=key();
+            assertEquals("9",json("POST",approval,200,new JSONObject(),approvalKey).getString("stockOnHandBaseUnits"));
+            assertTrue(json("POST",approval,200,new JSONObject(),approvalKey).getBoolean("replayed"));
+            JSONObject disable=new JSONObject().put("enabled",false).put("expectedVersion",0).put("reason","Android isolated owner opt-out");
+            for(String module:new String[]{"G07","G08"}){
+                String idem=key();
+                json("PUT",pa+settings+"/"+module,200,disable,idem);
+                assertTrue(json("PUT",pa+settings+"/"+module,200,disable,idem).getBoolean("replayed"));
+            }
+            availability(pa,false,false);
+            assertEquals(404,req("GET",pa+"/stock-counts",null,null).status);
+            assertEquals(404,req("GET",pa+"/variant-groups",null,null).status);
+            assertEquals(200,req("POST","/api/auth/logout","{}",null).status);
+            assertEquals(401,req("GET","/api/me",null,null).status);
+            login(requiredArg("ownerBEmail"));availability(pb,true,true);
+            assertEquals(200,req("GET",pb+"/stock-counts",null,null).status);
+            assertEquals(200,req("GET",pb+"/variant-groups",null,null).status);
+            assertEquals(403,req("PUT",pa+settings+"/G07",disable.toString(),key()).status);
+            assertEquals(0,json("GET",pb+settings+"/history",200,null,null).getJSONArray("events").length());
+            assertEquals(200,req("POST","/api/auth/logout","{}",null).status);
+            login(requiredArg("cashierAEmail"));availability(pa,false,false);
+            assertEquals(403,req("PUT",pa+settings+"/G07",disable.toString(),key()).status);
+            assertEquals(403,req("GET",pa+"/stock-counts",null,null).status);
+            assertEquals(200,req("POST","/api/auth/logout","{}",null).status);
+            login(requiredArg("ownerAEmail"));
+            JSONObject enable=new JSONObject().put("enabled",true).put("expectedVersion",1).put("reason","Android isolated owner re-enable");
+            for(String module:new String[]{"G07","G08"})json("PUT",pa+settings+"/"+module,200,enable,key());
+            availability(pa,true,true);
+            assertEquals(4,json("GET",pa+settings+"/history",200,null,null).getJSONArray("events").length());
+            assertEquals(200,req("POST","/api/auth/logout","{}",null).status);
+            assertEquals(401,req("GET","/api/me",null,null).status);
+        } finally {clearSession();}
+    }
 }
