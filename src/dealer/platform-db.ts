@@ -17,7 +17,7 @@ import {config} from '../config.js';
 export type DealerAuthority=
   | {kind:'PLATFORM_ADMIN';actorId:string;tokenHash:string}
   | {kind:'DEALER_MEMBER';actorId:string;tokenHash:string;dealerId:string};
-type DbTarget={databaseUrl:string;ownerUrl:string;cashRefundDatabaseUrl:string|null};
+type DbTarget={databaseUrl:string;ownerUrl:string|null;cashRefundDatabaseUrl:string|null};
 
 export class DealerDatabaseUnavailable extends Error{
   readonly code='DEALER_PLATFORM_DB_UNAVAILABLE';
@@ -36,11 +36,11 @@ export function isSeparateDealerDatabaseTarget(dealerUrl:string|null,targets:DbT
   if(!dealerUrl)return false;
   try{
     const dealer=new URL(dealerUrl),app=new URL(targets.databaseUrl),
-      owner=new URL(targets.ownerUrl);
+      owner=targets.ownerUrl?new URL(targets.ownerUrl):null;
     const cash=targets.cashRefundDatabaseUrl?new URL(targets.cashRefundDatabaseUrl):null;
     if(!['postgres:','postgresql:'].includes(dealer.protocol)||!dealer.password||
-      !dealer.username||!sameDatabase(dealer,app)||!sameDatabase(dealer,owner)||
-      dealer.username===app.username||dealer.username===owner.username||
+      !dealer.username||!sameDatabase(dealer,app)||(owner&&!sameDatabase(dealer,owner))||
+      dealer.username===app.username||(owner&&dealer.username===owner.username)||dealer.username==='ozzyl_owner'||
       dealer.username==='ozzyl_dealer_platform'||dealer.username==='ozzyl_app'||
       (cash&&dealer.username===cash.username)||dealerUrl===targets.databaseUrl||
       dealerUrl===targets.ownerUrl||dealerUrl===targets.cashRefundDatabaseUrl)
@@ -61,7 +61,7 @@ let dealerPool:pg.Pool|null=null;
 function connection():pg.Pool{
   if(!config.dealerPlatformEnabled||
     !isSeparateDealerDatabaseTarget(config.dealerDatabaseUrl,{
-      databaseUrl:config.databaseUrl,ownerUrl:config.ownerUrl,
+      databaseUrl:config.databaseUrl,ownerUrl:process.env.DATABASE_OWNER_URL?config.ownerUrl:null,
       cashRefundDatabaseUrl:config.cashRefundDatabaseUrl
     }))throw new DealerDatabaseUnavailable();
   // Construct only on first authenticated Dealer request; never on POS boot.
