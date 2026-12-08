@@ -58,7 +58,7 @@ const copy:Record<Status,string>={
 const purchaseApCopy:Record<PurchaseApStatus,string>={
  CANDIDATE_NOT_INSTALLED:'Purchase Receipt–AP source review চালু হয়নি',
  PURCHASE_SOURCE_SCAN_OVERFLOW:'Purchase Receipt source scan নিরাপদ সীমা ছাড়িয়েছে',
- NO_RECORDED_PURCHASE_RECEIPTS:'এই accounting day-তে Purchase Receipt নেই',
+ NO_RECORDED_PURCHASE_RECEIPTS:'এই cutoff পর্যন্ত Recorded Purchase Receipt পাওয়া যায়নি',
  PURCHASE_RECEIPT_OR_AP_SOURCE_CONFLICT:'Purchase Receipt, valuation বা Payable source-এ অসংগতি',
  PURCHASE_RECEIPT_WITHOUT_RECORDED_AP:'Purchase Receipt-এর matching payable এই দিন পর্যন্ত পাওয়া যায়নি',
  PURCHASE_SETTLEMENT_OR_RETURN_UNRECONCILED:'Supplier payment/return আছে; আলাদা reconciliation প্রয়োজন',
