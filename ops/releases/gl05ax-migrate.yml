@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:gl05ax-owner-ap-config-only-20261208
