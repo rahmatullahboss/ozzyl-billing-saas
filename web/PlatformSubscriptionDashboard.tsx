@@ -4,6 +4,7 @@ import {CalendarClock,CheckCircle2,ChevronLeft,ChevronRight,Clock3,History,
 import './platform.css';
 import {PlatformSettingsCard,ShopAccessDialog} from './PlatformControls.js';
 import {SubscriptionPlanSettingsCard} from './SubscriptionPlanSettingsCard.js';
+import {PlatformUnpaidPlanQueue} from './PlatformUnpaidPlanQueue.js';
 import {PlatformGoogleConfig} from './PlatformGoogleConfig.js';
 import {useLanguage,getStoredLanguage,translate} from './i18n.js';
 
@@ -162,6 +163,7 @@ export function PlatformSubscriptionDashboard(){
     </div>
     <PlatformSettingsCard onSaved={refresh}/>
     <SubscriptionPlanSettingsCard/>
+    <PlatformUnpaidPlanQueue/>
     <PlatformGoogleConfig/>
     <div className="platform-content-head">
       <div><h2>{t('platform.shopSubscriptions')}</h2><p>{t('platform.newLast30')}: {plural(overview.newLast30Days)}</p></div>

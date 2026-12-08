@@ -272,6 +272,7 @@ export const MIGRATION_FILES=[
   '280_dealer_portal_verified_member_choices.sql',
   '281_platform_public_effective_subscription_plans.sql',
   '282_shop_subscription_plan_selection_requests.sql',
+  '283_platform_unpaid_subscription_requests_reader.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

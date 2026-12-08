@@ -21,6 +21,8 @@ import {subscriptionPlanPublish,subscriptionPlanSet} from './subscription-plan-s
 import {readSubscriptionPlanSettings,publishSubscriptionPlanSettings} from './subscription-plan-settings-repository.js';
 import {shopPlanQuery,shopPlanRequestInput} from './merchant-subscription-plan-schema.js';
 import {submitMerchantPlanRequest,listMerchantPlanRequests} from './merchant-subscription-plan-repository.js';
+import {platformUnpaidPlanQuery} from './platform-unpaid-plan-schema.js';
+import {readPlatformUnpaidPlanRequests} from './platform-unpaid-plan-repository.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -864,6 +866,23 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(plans.some(p=>p.enabled!==true))throw new Error('DISABLED_PLAN_LEAK');
     return {status:'PUBLISHED' as const,version,effectiveFromMs:from,plans,
       paymentVerified:false as const,autoRenewalEnabled:false as const};
+  });
+  // Platform read-only quote review. Never infer verified collection or activation.
+  app.get('/api/platform/subscription-plan-requests',async(request,reply)=>{
+    const actor=await requirePlatformAdmin(request);
+    const options=platformUnpaidPlanQuery.parse(request.query);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      const result=await readPlatformUnpaidPlanRequests(client,{actorId:actor.id,tokenHash},options,options.limit);
+      return reply.header('cache-control','no-store').send(result);
+    }catch(error){
+      if((error as {code?:string})?.code==='42501')
+        throw new HttpError(403,'SUBSCRIPTION_PLAN_ADMIN_REQUIRED','এই তালিকা দেখার অনুমতি নেই');
+      if((error as {code?:string})?.code==='22023')
+        throw new HttpError(422,'SUBSCRIPTION_PLAN_PAGE_INVALID','অনুরোধ পৃষ্ঠার সীমা অবৈধ');
+      throw error;
+    }finally{client.release();}
   });
   // COM01: immutable shop-owner plan choice, explicitly UNPAID and not a renewal.
   app.get('/api/shops/:shopId/subscription-plan-requests',async(request,reply)=>{

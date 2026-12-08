@@ -1,0 +1,10 @@
+.com01-admin-plan-requests{min-width:0;overflow-wrap:anywhere}
+.com01-admin-plan-heading{display:flex;justify-content:space-between;gap:15px;align-items:flex-start;flex-wrap:wrap}
+.com01-admin-plan-heading h2{margin:0 0 5px;font-size:1.16rem}
+.com01-admin-plan-heading p{margin:0;max-width:700px}
+.com01-admin-plan-list{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,310px),1fr));gap:10px;margin:14px 0}
+.com01-admin-plan-item{border:1px solid var(--border,#d5e0e5);border-radius:10px;padding:12px;min-width:0;display:grid;gap:7px;line-height:1.45}
+.com01-admin-plan-item>div:first-child{display:grid;gap:3px}
+.com01-admin-plan-item small{font-size:.75rem;overflow-wrap:anywhere}
+.com01-plan-queue-error{color:var(--danger,#af2222)}
+@media(max-width:480px){.com01-admin-plan-list{grid-template-columns:minmax(0,1fr)}.com01-admin-plan-heading>button{width:100%}}

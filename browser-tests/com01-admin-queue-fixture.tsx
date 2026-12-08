@@ -1,0 +1,2 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{LanguageProvider}from'../web/i18n.js';import{PlatformUnpaidPlanQueue}from'../web/PlatformUnpaidPlanQueue.js';
+createRoot(document.getElementById('root')!).render(<LanguageProvider><main className="platform-workspace"><PlatformUnpaidPlanQueue/></main></LanguageProvider>);
