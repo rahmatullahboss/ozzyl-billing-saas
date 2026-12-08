@@ -4,7 +4,9 @@ type Status='RECEIPT_NOT_FOUND'|'RECEIPT_AP_MISSING'|
  'RECORDED_AP_JOURNAL_NOT_POSTED'|'SOURCE_AMOUNT_MISMATCH'|
  'STORED_JOURNAL_AUDIT_CONFLICT'|
  'STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED'|
- 'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED';
+ 'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED'|
+ 'POSTED_GRN_SOURCE_DIGEST_MATCHED'|'POSTED_GRN_SOURCE_DIGEST_MISMATCH'|
+ 'POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED';
 type Readback={
  mode:'ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY';receiptId:string;status:Status;
  receiptAmountMinor:string|null;payableAmountMinor:string|null;
@@ -12,7 +14,9 @@ type Readback={
  journal:null|{journalId:string;day:string;debitMinor:string;creditMinor:string;
   sourceDigest:string;receiptDigest:string};
  bookedAmountAndStoredAuditMatch:boolean;
- currentSourceDigestRecomputed:false;journalReceiptIndependentlyRecomputed:false;
+ currentSourceDigestRecomputed:boolean;
+ currentSourceDigestMatches?:boolean;currentSourceEventCount?:string|null;
+ sourceDigestReason?:string|null;journalReceiptIndependentlyRecomputed:false;
  supplierBankDisbursementVerified:false;adjustmentsCovered:false;
  supplierApAccountBalanceCertified:false;fullSourceToJournalReconciliationCertified:false;
  canPostJournal:false;
@@ -26,7 +30,10 @@ const copy:Record<Status,string>={
  SOURCE_AMOUNT_MISMATCH:'Receipt ও payable-এর অঙ্ক মিলছে না',
  STORED_JOURNAL_AUDIT_CONFLICT:'Stored Journal, audit বা recorded amount-এর অমিল আছে',
  STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED:'Stored Journal ও audit amount মিলেছে; বর্তমান Source Digest পুনরায় যাচাই হয়নি',
- STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED:'Stored Journal মিলেছে, কিন্তু পরবর্তী payment/return-এর compensating journal যাচাই হয়নি'
+ STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED:'Stored Journal মিলেছে, কিন্তু পরবর্তী payment/return-এর compensating journal যাচাই হয়নি',
+ POSTED_GRN_SOURCE_DIGEST_MATCHED:'মূল GRN ও physical COGS source-এর digest posted journal-এর সঙ্গে মেলেছে; পূর্ণ AP reconciliation নয়',
+ POSTED_GRN_SOURCE_DIGEST_MISMATCH:'বর্তমান GRN source digest ও posted journal source digest মেলেনি',
+ POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED:'মূল GRN বা physical COGS source evidence পুনঃযাচাইয়ে অসম্পূর্ণ'
 };
 function taka(value:string|null){
  if(value===null||!money.test(value))return 'পাওয়া যায়নি';
@@ -36,7 +43,7 @@ function valid(v:Readback,expected:string){
  if(!v||v.mode!=='ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY'||
    v.receiptId.toLowerCase()!==expected.toLowerCase()||
    !Object.hasOwn(copy,v.status)||v.canPostJournal!==false||
-   v.currentSourceDigestRecomputed!==false||
+   typeof v.currentSourceDigestRecomputed!=='boolean'||
    v.journalReceiptIndependentlyRecomputed!==false||
    v.supplierBankDisbursementVerified!==false||
    v.adjustmentsCovered!==false||
@@ -48,6 +55,21 @@ function valid(v:Readback,expected:string){
  if(v.status==='STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED'&&
    (!v.bookedAmountAndStoredAuditMatch||v.journal===null||
     v.recordedPaymentCount!=='0'||v.recordedReturnCount!=='0'))return false;
+ if(v.currentSourceDigestMatches!==undefined&&typeof v.currentSourceDigestMatches!=='boolean')return false;
+ if(v.currentSourceEventCount!==undefined&&v.currentSourceEventCount!==null&&
+   !/^(0|[1-9][0-9]*)$/.test(v.currentSourceEventCount))return false;
+ if(v.sourceDigestReason!==undefined&&v.sourceDigestReason!==null&&
+  !/^[A-Z][A-Z0-9_]{2,90}$/.test(v.sourceDigestReason))return false;
+ if(v.status==='POSTED_GRN_SOURCE_DIGEST_MATCHED'&&
+   (!v.currentSourceDigestRecomputed||v.currentSourceDigestMatches!==true||
+    !v.bookedAmountAndStoredAuditMatch||!v.journal||
+    v.recordedPaymentCount!=='0'||v.recordedReturnCount!=='0'))return false;
+ if(v.status==='POSTED_GRN_SOURCE_DIGEST_MISMATCH'&&
+   (!v.currentSourceDigestRecomputed||v.currentSourceDigestMatches!==false||
+    !v.bookedAmountAndStoredAuditMatch))return false;
+ if(v.status==='POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED'&&
+   (v.currentSourceDigestRecomputed||v.currentSourceDigestMatches!==false||
+    !v.bookedAmountAndStoredAuditMatch))return false;
  if(v.journal){
   if(!uuid.test(v.journal.journalId)||
     !/^\d{4}-\d{2}-\d{2}$/.test(v.journal.day)||
@@ -106,8 +128,11 @@ export function GLGrnApJournalReadback({shopId}:{shopId:string}){
      Credit: {taka(data.journal.creditMinor)}</p>}
     <p className="g17-fiscal-note">Stored journal/audit amount match:
      {data.bookedAmountAndStoredAuditMatch?' YES (source digest unchecked)':' NO'} ·
-     Independent Source Digest: NO · Bank Payout Verification: NO ·
+     Current Source Digest Recomputed: {data.currentSourceDigestRecomputed?'YES':'NO'} ·
+     Source Digest Match: {data.currentSourceDigestMatches===true?'YES':'NO'} ·
+     Bank Payout Verification: NO ·
      Adjustments Covered: NO · Posting: OFF।</p>
+    {data.sourceDigestReason&&<p>Source check: {data.sourceDigestReason}</p>}
    </div>}
   </details>
  </section>
