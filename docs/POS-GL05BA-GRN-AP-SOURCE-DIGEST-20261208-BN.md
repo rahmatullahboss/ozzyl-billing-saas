@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-08  
 **Workstream:** GL-05 (Ozzyl Billing POS)  
-**Scope:** read-only Owner Receipt ID inspection, not a journal writer or bank-payment certification.  
+**Status:** **LIVE VERIFIED** (SQL291 + COM01-preserving app-only cutover) — read-only Owner Receipt ID inspection, not a journal writer or bank-payment certification.  
 **Source baseline:** Main COM01 SQL290 renewal evidence, **276 canonical migrations**. GL05BA uses the next reserved **SQL291**, never reuses/re-writes COM01 SQL290.
 
 ## Problem solved
@@ -31,3 +31,7 @@ GL05AZ could show equal GRN/AP booked Journal amounts and immutable source audit
 This is a **read-only feature**, not an authorization to post GRN/AP journals. An actual Production deployment must compare the **current** Main, live app image, canonical migration count, exact SQL290/SQL291 checksums, unchanged Docker Compose stack/config and existing flags, and recent encrypted PostgreSQL **plus private-media paired restore evidence**. Do not use an old GL05AZ/AX app as image base after COM01 goes live. Build from the exact currently healthy COM01 image and apply SQL291 forward-only before Owner UI/API image cutover. Do not delete SQL290 or roll back production migration history. If backup expires, another agent migrates or Main advances, **stop** and rebase. App-only rollback is possible; SQL291 history is forward-only.
 
 **Still incomplete:** actual supplier disbursement verification, source-locked user-facing financial POST, payment and supplier-return compensating journals, independent journal receipt recomputation, full payable/Inventory Asset and financial statements reconciliation. GL05AW global posting gate remains **NO_GO**.
+
+## 2026-12-08 Production confirmation
+
+SQL291 is live as canonical receipt **277**, original COM01 renewal-evidence SQL290 remains immutable, current app image is `ozzyl-billing:gl05ba-original-grn-source-digest-20261208` **healthy**, unchanged full 81 production Compose overlays and environment. Anonymous Owner readback is HTTP 401; generic app journal writer EXECUTE and Journal INSERT remain denied. Production contains **zero** GL journal rows and **zero** journal audit rows. Independent GL05AW readiness remains **NO_GO** for source-to-posting, supplier bank disbursement, returns/payment compensation and certified finance. Read [Production release evidence](POS-GL05BA-READONLY-PRODUCTION-RELEASE-20261208-BN.md). No merchant original source SHA was independently evidenced in Production because no merchant GRN/AP/journal source records were available; verified positive cases were disposable PG18 QA only.
