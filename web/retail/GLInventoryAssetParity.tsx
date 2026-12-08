@@ -4,6 +4,20 @@ type Status='SOURCE_SCAN_INCOMPLETE'|'ACCOUNT_MAPPING_MISSING'|'ACCOUNT_MAPPING_
  'BOOKED_JOURNAL_SCAN_OVERFLOW'|'NO_BOOKED_INVENTORY_ASSET'|
  'POSTED_JOURNAL_AUDIT_MISSING'|'COGS_POSTED_IN_OTHER_INVENTORY_ACCOUNTS'|
  'NUMERIC_DIFFERENCE'|'NUMERIC_PARITY_ONLY_UNCERTIFIED';
+type SupplierSettlementStatus='NO_RECORDED_SUPPLIER_AP'|
+ 'RECORDED_AP_SOURCE_CONFLICT'|'RECORDED_AP_NO_ADJUSTMENT_GL_UNCERTIFIED'|
+ 'RECORDED_AP_ADJUSTMENTS_GL_UNCERTIFIED'|'SOURCE_SCAN_OVERFLOW';
+type SupplierSettlement={
+ mode:'SUPPLIER_AP_SETTLEMENT_SOURCE_READONLY';status:SupplierSettlementStatus;
+ payableCount:string|null;validPayableCount:string|null;conflictPayableCount:string|null;
+ paymentCount:string|null;returnCount:string|null;
+ originalMinor:string|null;paidMinor:string|null;returnCreditMinor:string|null;
+ apOffsetMinor:string|null;refundReceivableAllocationMinor:string|null;
+ recordedDueMinor:string|null;scanOverflow:boolean;
+ recordedEvidenceOnly:true;cashOrBankDisbursementVerified:false;
+ supplierApJournalCovered:false;inventoryAssetJournalCovered:false;
+ refundReceiptsReconciled:false;canPostJournal:false
+};
 type Result={mode:'INVENTORY_ASSET_NUMERIC_PARITY_READONLY';status:Status;
  through:string;scope:'SHOP_GLOBAL_TRACKED_COHORT';sourceScanState:string;
  completeDay:boolean;trackedProducts:string;unknownProducts:number|null;
@@ -14,7 +28,7 @@ type Result={mode:'INVENTORY_ASSET_NUMERIC_PARITY_READONLY';status:Status;
  allSourceProductsVerified:boolean;bookedAmountVsSourceEqual:boolean;
  inventoryAssetBalanceReconciled:false;sourceJournalsFullyCovered:false;
  returnsCovered:false;openingLedgerImported:false;financialStatementsCertified:false;
- canPostJournal:false};
+ canPostJournal:false;supplierSettlementSourceReview:SupplierSettlement};
 const copy:Record<Status,string>={
  SOURCE_SCAN_INCOMPLETE:'Stock valuation-এর সম্পূর্ণ Source Evidence পাওয়া যায়নি',
  ACCOUNT_MAPPING_MISSING:'Inventory Asset account এখনো Settings-এ Map করা হয়নি',
@@ -26,6 +40,48 @@ const copy:Record<Status,string>={
  NUMERIC_DIFFERENCE:'Stock valuation ও Booked Inventory Asset-এর টাকার অঙ্কে পার্থক্য রয়েছে',
  NUMERIC_PARITY_ONLY_UNCERTIFIED:'Stock valuation ও Booked Asset-এর অঙ্ক সমান; পূর্ণ Accounting Reconciliation নয়'
 };
+const supplierSettlementCopy:Record<SupplierSettlementStatus,string>={
+ NO_RECORDED_SUPPLIER_AP:'এই cutoff পর্যন্ত কোনো recorded Supplier Payable নেই',
+ RECORDED_AP_SOURCE_CONFLICT:'Payment/Return source বা AP balance-এর অমিল রয়েছে',
+ RECORDED_AP_NO_ADJUSTMENT_GL_UNCERTIFIED:'Recorded AP আছে; settlement বা GL adjustment নেই',
+ RECORDED_AP_ADJUSTMENTS_GL_UNCERTIFIED:'Recorded payment/return allocation মিলেছে; GL posting যাচাইকৃত নয়',
+ SOURCE_SCAN_OVERFLOW:'Supplier AP source scan সীমা ছাড়িয়েছে; অঙ্ক দেখানো হয়নি'
+};
+function validSupplierSettlement(v:SupplierSettlement|undefined){
+ if(v===undefined)return true;
+ if(v.mode!=='SUPPLIER_AP_SETTLEMENT_SOURCE_READONLY'||
+  !Object.prototype.hasOwnProperty.call(supplierSettlementCopy,v.status)||
+  v.recordedEvidenceOnly!==true||
+  v.cashOrBankDisbursementVerified!==false||
+  v.supplierApJournalCovered!==false||
+  v.inventoryAssetJournalCovered!==false||
+  v.refundReceiptsReconciled!==false||v.canPostJournal!==false||
+  typeof v.scanOverflow!=='boolean')return false;
+ const counts=[v.payableCount,v.validPayableCount,v.conflictPayableCount,
+  v.paymentCount,v.returnCount];
+ const amounts=[v.originalMinor,v.paidMinor,v.returnCreditMinor,
+  v.apOffsetMinor,v.refundReceivableAllocationMinor,v.recordedDueMinor];
+ const overflow=v.status==='SOURCE_SCAN_OVERFLOW';
+ if(v.scanOverflow!==overflow)return false;
+ if(overflow)return [...counts,...amounts].every(x=>x===null);
+ if(!counts.every(x=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x)&&
+  BigInt(x)<=1000n))return false;
+ const [total,valid,conflict,payments,returns]=counts.map(x=>BigInt(x!));
+ if(total>100n||valid+conflict!==total||payments>1000n||returns>1000n)return false;
+ if(v.status==='RECORDED_AP_SOURCE_CONFLICT')
+  return conflict>0n&&amounts.every(x=>x===null);
+ if(conflict!==0n||!amounts.every(x=>typeof x==='string'&&
+  /^(0|[1-9][0-9]*)$/.test(x)&&BigInt(x)<=9223372036854775807n))return false;
+ const [original,paid,credit,offset,receivable,due]=amounts.map(x=>BigInt(x!));
+ if(credit!==offset+receivable||paid+offset>original||due!==original-paid-offset)return false;
+ if(v.status==='NO_RECORDED_SUPPLIER_AP')
+  return total===0n&&payments===0n&&returns===0n&&original===0n;
+ if(v.status==='RECORDED_AP_NO_ADJUSTMENT_GL_UNCERTIFIED')
+  return total>0n&&payments===0n&&returns===0n;
+ if(v.status==='RECORDED_AP_ADJUSTMENTS_GL_UNCERTIFIED')
+  return total>0n&&(payments>0n||returns>0n);
+ return false;
+}
 const money=/^(0|-?[1-9][0-9]*)$/;
 function asTaka(x:string|null){
  if(x===null||!money.test(x))return 'যাচাই হয়নি';
@@ -45,6 +101,7 @@ function verified(r:Result){
   typeof r.accountValid==='boolean'&&
   [r.verifiedOnlySourceAssetMinor,r.bookedInventoryAssetMinor,r.differenceMinor]
    .every(v=>v===null||money.test(v))&&
+  validSupplierSettlement(r.supplierSettlementSourceReview)&&
   (r.status!=='NUMERIC_PARITY_ONLY_UNCERTIFIED'||
     r.differenceMinor==='0'&&r.allSourceProductsVerified&&r.accountValid);
 }
@@ -84,6 +141,27 @@ export function GLInventoryAssetParity({shopId}:{shopId:string}){
     <p>Difference: {asTaka(data.differenceMinor)}</p>
     <p>Mapped Journal Count: {data.postedInventoryJournalCount??'যাচাই হয়নি'} ·
      Audit Count: {data.postedAuditedCount??'যাচাই হয়নি'}</p>
+    {data.supplierSettlementSourceReview&&
+     <section aria-label="supplier AP payment and return allocation source review">
+      <p><strong>Supplier AP — Payment ও Return Allocation:</strong>{' '}
+       {supplierSettlementCopy[data.supplierSettlementSourceReview.status]}</p>
+      {data.supplierSettlementSourceReview.payableCount!==null&&
+       <p>Payables: {data.supplierSettlementSourceReview.payableCount} ·
+        Source-valid AP: {data.supplierSettlementSourceReview.validPayableCount} ·
+        Conflicts: {data.supplierSettlementSourceReview.conflictPayableCount} ·
+        Recorded payments: {data.supplierSettlementSourceReview.paymentCount} ·
+        Recorded returns: {data.supplierSettlementSourceReview.returnCount}</p>}
+      {data.supplierSettlementSourceReview.recordedDueMinor!==null&&
+       <p>Original AP: {asTaka(data.supplierSettlementSourceReview.originalMinor)} ·
+        Paid (recorded): {asTaka(data.supplierSettlementSourceReview.paidMinor)} ·
+        Return credit: {asTaka(data.supplierSettlementSourceReview.returnCreditMinor)} ·
+        AP offset: {asTaka(data.supplierSettlementSourceReview.apOffsetMinor)} ·
+        Refund receivable allocation: {asTaka(data.supplierSettlementSourceReview.refundReceivableAllocationMinor)} ·
+        Remaining recorded AP: {asTaka(data.supplierSettlementSourceReview.recordedDueMinor)}</p>}
+      <p className="g17-fiscal-note">এগুলো শুধু internal recorded evidence।
+       Refund receipt বা supplier bank disbursement যাচাই হয়নি।
+       Supplier AP journal: NO · Inventory Asset journal: NO · Posting: OFF।</p>
+     </section>}
     <p className="g17-fiscal-note">Inventory Asset balance certified: NO ·
      Opening GL imported: NO · All source journals covered: NO ·
      Return/Exchange reconciliation: NO · Journal Posting: OFF</p>
