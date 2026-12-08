@@ -84,7 +84,7 @@ export async function collectLiveSupplierApFacts(){
   "  WHERE source_kind ~ '(SUPPLIER|PAYABLE|PURCHASE)' LIMIT 10001) t),",
   " 'apNamedFunctions',(SELECT count(*)::text FROM (SELECT p.oid FROM pg_catalog.pg_proc p",
   "  JOIN pg_catalog.pg_namespace n ON n.oid=p.pronamespace WHERE n.nspname='public'",
-  "  AND p.proname ~ '^g17_.*(supplier|payable).*post' LIMIT 101) t),",
+  "  AND p.proname ~ '^g17_.*(supplier|payable|purchase_ap|grn_ap).*' LIMIT 101) t),",
   " 'mappingRows',(SELECT count(*)::text FROM (SELECT revision",
   "  FROM public.gl_payment_mapping_revisions",
   "  WHERE slots ? 'SUPPLIER_AP_PAYABLE' LIMIT 101) t),",
