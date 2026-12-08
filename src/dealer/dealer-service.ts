@@ -9,6 +9,7 @@ import {
 } from './dealer-repository.js';
 import type { ControlTx } from './dealer-repository.js';
 import type { Application, LeadInput } from './dealer-schema.js';
+import {dealerPublicInquiryCredentialReady,submitPublicDealerInquiry} from './public-ingress-db.js';
 import type { ManualClaimInput,ManualReviewInput } from './manual-evidence-schema.js';
 import {saveManualClaim,reviewManualClaim,listManualClaims} from './manual-evidence-repository.js';
 import type {ManualFinanceInput} from './manual-finance-schema.js';
@@ -110,9 +111,17 @@ const secretFrom=(flags:DealerFlags)=>{
   if(!flags.fingerprintSecret || flags.fingerprintSecret.length<32)unavailable();
   return flags.fingerprintSecret!;
 };
-/** A00-provided flags are NOT legal proof; all independent release evidence is still required. */
-/** Unverified public Dealer PII intake remains disabled in this release. */
-export function dealerIntakeReady(_flags:DealerFlags={}):boolean{return false;}
+/** A00-provided flags are NOT legal proof. Release only after independent legal,
+ * contact, ingress, privacy and backup evidence is recorded and approved. */
+export function dealerIntakeReady(flags:DealerFlags={}):boolean{
+ return flags.publicEnabled===true&&flags.applicationEnabled===true&&
+  flags.privacyLegalApproved===true&&flags.abuseControlsVerified===true&&
+  flags.approvedPrivacyVersion==='dealer-inquiry-v1-2026-11-07'&&
+  typeof flags.fingerprintSecret==='string'&&flags.fingerprintSecret.length>=32&&
+  Number.isInteger(flags.applicationRetentionDays)&&
+  (flags.applicationRetentionDays??0)>=1&&(flags.applicationRetentionDays??0)<=365&&
+  dealerPublicInquiryCredentialReady();
+}
 export function dealerService(flags:DealerFlags={}){
   async function adminWrite<T>(request:FastifyRequest,input:{requestKey:string},kind:string,
       execute:(tx:ControlTx,actorId:string)=>Promise<T>):Promise<T>{
@@ -139,11 +148,12 @@ export function dealerService(flags:DealerFlags={}){
         privacyConsentVersion:'dealer-inquiry-v1-2026-11-07',
         dealerPortalEnabled:flags.portalEnabled===true};
     },
-    async submitApplication(input:Application){
+    async submitApplication(input:Application,sourceIp=''){
       if(!dealerIntakeReady(flags))unavailable();
-      // Public intake requires a separate restricted ingress identity and
-      // independently verified lawful consent; no unauthenticated platform TX.
-      unavailable();
+      // Public form data goes ONLY through a separate contact-only PG login;
+      // no anonymous Dealer Admin transaction or generic POS DML.
+      return submitPublicDealerInquiry(input,sourceIp,
+        secretFrom(flags),flags.applicationRetentionDays!);
     },
     async dealerMe(request:FastifyRequest){
       if(!flags.portalEnabled)unavailable();

@@ -53,6 +53,12 @@ export function registerDealerRoutes(app:FastifyInstance,flags:DealerFlags={}){
     try{return await fn();}
     catch(error){
       const code=(error as {code?:string})?.code;
+      if(code==='DEALER_PUBLIC_RATE_LIMITED'||code==='53300')
+        throw new HttpError(429,'DEALER_INQUIRY_RATE_LIMITED','অনেকবার আবেদন করা হয়েছে, পরে আবার চেষ্টা করুন');
+      if(code==='DEALER_PUBLIC_INGRESS_UNAVAILABLE'||code==='42501')
+        throw new HttpError(503,'DEALER_NOT_AVAILABLE','ডিলার আবেদন সাময়িকভাবে বন্ধ');
+      if(code==='22023')
+        throw new HttpError(422,'INVALID_APPLICATION','আবেদনের তথ্য বা সম্মতি অবৈধ');
       if(code==='DEALER_PLATFORM_DB_UNAVAILABLE')
         throw new HttpError(503,'DEALER_NOT_AVAILABLE','ডিলার সেবা এখন চালু নেই');
       if(code==='DEALER_PLATFORM_AUTH_REVOKED')
@@ -93,7 +99,7 @@ export function registerDealerRoutes(app:FastifyInstance,flags:DealerFlags={}){
     {preHandler:applicationGate,config:{rateLimit:{max:4,timeWindow:'1 hour'}}},
     async(request,reply)=>{
       const input=applicationInput.parse(request.body);
-      const result=await safe(()=>dealer.submitApplication(input));
+      const result=await safe(()=>dealer.submitApplication(input,request.ip));
       return reply.headers(noCache).code(202).send(result);
     });
   app.get('/api/dealer/memberships',async(request,reply)=>{

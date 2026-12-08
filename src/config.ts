@@ -21,6 +21,14 @@ export const config = {
   commerceCapabilityDatabaseUrl: process.env.COMMERCE_CAPABILITY_DATABASE_URL ?? null,
   // Explicit server-only Dealer platform pool, never a fallback to POS DB login.
   dealerDatabaseUrl: process.env.DEALER_DATABASE_URL ?? null,
+  // Independent public contact-only writer: no POS/Admin/Dealer credential fallback.
+  dealerPublicIntakeDatabaseUrl: process.env.DEALER_PUBLIC_INTAKE_DATABASE_URL ?? null,
+  dealerPublicApplicationEnabled: process.env.DEALER_PUBLIC_APPLICATION_ENABLED === 'true',
+  dealerPublicPrivacyApproved: process.env.DEALER_PUBLIC_PRIVACY_LEGAL_APPROVED === 'true',
+  dealerPublicAbuseApproved: process.env.DEALER_PUBLIC_ABUSE_CONTROLS_VERIFIED === 'true',
+  dealerPublicPrivacyVersion: process.env.DEALER_PUBLIC_APPROVED_PRIVACY_VERSION ?? null,
+  dealerPublicRetentionDays: Number(process.env.DEALER_PUBLIC_RETENTION_DAYS ?? '0'),
+  dealerPublicFingerprintKey: process.env.DEALER_PUBLIC_FINGERPRINT_KEY ?? null,
   dealerPlatformEnabled: process.env.DEALER_PLATFORM_ENABLED === 'true',
   ownerUrl: process.env.DATABASE_OWNER_URL ?? 'postgres://ozzyl_owner:ozzyl_local_owner_pw@127.0.0.1:55492/ozzyl_billing',
   appPassword: process.env.DATABASE_APP_PASSWORD ?? 'ozzyl_local_app_pw',

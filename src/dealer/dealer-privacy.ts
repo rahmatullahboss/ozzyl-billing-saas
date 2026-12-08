@@ -51,6 +51,32 @@ export async function previewExpiredDealerApplications(tx:PurgeTx,approval:Purge
  * Never expose this function through a Fastify route or call it automatically.
  * It does not delete backups; A00 must complete the independent backup policy.
  */
+/**
+ * Rate-limit HMAC buckets are pseudonymous abuse-control metadata, not a
+ * lawful permanent contact database. Explicit operator-only expired cleanup.
+ * No scheduler, public endpoint, or POS login gets DELETE capability.
+ */
+export async function purgeExpiredDealerRateBuckets(tx:PurgeTx,approval:PurgeApproval){
+  checkApproval(approval);
+  await verifyOperator(tx,approval);
+  const r=await tx.query(`
+    WITH candidates AS (
+      SELECT fingerprint,period_start
+      FROM public.dealer_public_inquiry_rate_buckets
+      WHERE expires_at<clock_timestamp()
+      ORDER BY expires_at,fingerprint,period_start
+      LIMIT $1 FOR UPDATE SKIP LOCKED
+    ),removed AS (
+      DELETE FROM public.dealer_public_inquiry_rate_buckets b
+      USING candidates c
+      WHERE b.fingerprint=c.fingerprint AND b.period_start=c.period_start
+      RETURNING b.fingerprint
+    )
+    SELECT count(*)::integer AS count FROM removed
+  `,[approval.maxRows]);
+  return {deletedCount:Number(r.rows[0]?.count??0),maximumBatch:approval.maxRows};
+}
+
 export async function purgeExpiredDealerApplications(tx:PurgeTx,approval:PurgeApproval){
   checkApproval(approval);
   await verifyOperator(tx,approval);
