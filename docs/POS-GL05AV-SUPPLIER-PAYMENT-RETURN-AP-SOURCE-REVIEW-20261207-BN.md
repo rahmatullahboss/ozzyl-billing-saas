@@ -1,7 +1,7 @@
 # GL-05AV — Supplier Payment, Return Credit ও Recorded AP Reconciliation
 
 **তারিখ:** ৭ ডিসেম্বর ২০২৬  
-**স্থিতি (৮ ডিসেম্বর ২০২৬):** latest Main-based integration branch; source-only unit tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, exact production Purchase/Supplier migrations 032/033/035/039 isolated PG18 integration **1/1 PASS**, isolated strict TypeScript checks for new reader + existing Inventory Asset API + historical valuation dependency and Owner TSX **PASS**, Owner Chromium mock Desktop/Mobile **10/10 PASS**। Full canonical-migration PG acceptance, real authenticated Owner HTTP, full Web/API build, Main merge ও Production activation **এখনো যাচাই/সম্পন্ন নয়**।
+**স্থিতি (৮ ডিসেম্বর ২০২৬):** latest Main-based integration branch; source-only unit tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, exact production Purchase/Supplier migrations 032/033/035/039 isolated PG18 integration **1/1 PASS**, isolated strict TypeScript checks for new reader + existing Inventory Asset API + historical valuation dependency and Owner TSX **PASS**, Owner Chromium mock Desktop/Mobile **10/10 PASS**। Full canonical-migration PG acceptance, real authenticated Owner HTTP, full application Web/API build, Main merge ও Production activation **এখনো যাচাই/সম্পন্ন নয়**।
 
 ## Ownership, scope and dependencies
 
@@ -71,6 +71,8 @@ node --import /data/pos/pos-gl05ah-main-integrated-qa-20261207/node_modules/tsx/
 **Exact Purchase/Supplier migration replay:** **1/1 PASS** in a separate isolated real PostgreSQL 18 database using repository SQL `032_purchase_goods_receiving.sql`, `033_purchase_supplier_payables.sql`, `035_purchase_supplier_returns.sql` and `039_supplier_paid_return_receivables.sql` with minimal supporting legacy prerequisites. Checked SQL migration apply, actual immutable AP split trigger (payment 900 + return credit 200 -> AP offset 100 + refund receivable 100 on original AP 1000), created refund claim and recorded receipt, shop FORCE RLS isolation, runtime UPDATE denial, duplicate allocation rejection and later-than-cutoff payment exclusion. Database removed by test cleanup. Portable committed test: `tests/gl05av-purchase-migrations-pg.integration.mjs`. This is **four exact migration SQL files, not the complete migration manifest or live deployment**.
 
 **Main-based focused TypeScript:** PASS for exact branch reader, Inventory Asset endpoint projection, historical valuation source and Owner TSX. QA fixture stubs only the unrelated existing `validateFinancePeriod` declaration and resolves React/PG types from the installed test environment. This is not the full app build.
+
+**Isolated production Vite build of the exact Owner component:** **PASS**, using installed React/Vite dependencies and a standalone QA entrypoint; it is not the full application Web/API build.
 
 **Main-based Owner Chromium test:** 10/10 PASS on **390px** and **1280px** using exact GitHub branch component with mocked Owner GET. Checked recorded AP, paid and credit split, false GL/bank assertions, missing AP projection, forged GL coverage, impossible net AP arithmetic and overflow hiding amounts. Portable tests: `browser-tests/gl05av-supplier.mock.spec.ts`, config `browser-tests/gl05av-supplier.mock.config.ts`, entrypoint `web/gl05av-supplier-preview.*`. QA was run in an independent temporary Vite/Playwright harness; main app was not deployed or restarted.
 
