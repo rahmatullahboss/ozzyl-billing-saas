@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:gl05ay-restricted-grn-ap-engine-20261208
