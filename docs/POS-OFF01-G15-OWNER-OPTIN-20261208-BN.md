@@ -1,6 +1,6 @@
 # OFF-01 — Shop-scoped G15 Offline Draft Opt-in
 **Date:** 2026-12-08
-**Feature state:** QA PASS. No offline financial sale or cash collection.
+**Feature state:** LIVE owner-configurable G15 draft-only infrastructure; per-shop default OFF. No offline financial sale or cash collection.
 
 ## Reuses instead of duplicates
 - Existing G15 IndexedDB ID-and-quantity-only local draft and explicit G12 server Hold flow; same Web and Capacitor client, no separate checkout backend.
@@ -23,3 +23,12 @@
 
 ## Deliberate limits
 This is **OFF-01 Phase A: nonfinancial local draft / reviewed Hold**. It does not claim full offline cash sale. Missing for Phase B: independently approved permitted cash SKU scope, signed pricing/authorization snapshot, durable encrypted money outbox, canonical exactly-once invoice+payment+stock commit, crash/restart/revocation/cross-device stock race handling, refund/credit restrictions, real Android/printer merchant acceptance. Never print a paid receipt from G15 local draft or treat an unverified device cash record as a posted invoice.
+
+## Production Release — 8 December 2026
+- Main feature SHA: `c30a1cd808a6bc6fcbfe0c0f3245bfa2c0c0389f`; additional real G12 Hold idempotency QA Main SHA: `3f631b59a8306d7c8d23ae3fbb28c9a14ed33ca1`. Scoped release scripts/build commit `c4088e769a9160ee64bf5420bcec341fe2a5fd75` on `release/off01-g15-shop-optin-20261208`.
+- Previous healthy GL05AV read-only image `ozzyl-billing:gl05av-owner-ap-review-20261208` preserved as base. Running image `ozzyl-billing:off01-g15-shop-optin-20261208` **Healthy**. Preflight compared **74 previous Compose overlays**; only app/migrator image and the two explicitly admitted nonfinancial flags `OZZYL_G12_HOLD_ENABLED=true` and `OZZYL_G15_OFFLINE_ENABLED=true` were changed. Other runtime values, GL05AV report, COM01, COM02, G07/G08 ALL_SHOPS and PostgreSQL container remain unchanged.
+- Forward-only SQL285 canonical migrator applied after fresh paired DB+private-media recovery marker check; migration ledger **270→271**, exact file checksum verified. Shop settings and audit tables have FORCE RLS; generic POS app and restricted Auth Control login cannot update rows directly.
+- Live G12 Held Cart nonfinancial endpoint and G15 opt-in infrastructure are available. All shops default **OFF**; Owner must enable in Account Settings. Cashier cannot change setting. App/Dealer private routes unauthorized 401; public Dealer application still OFF; public pricing UNCONFIGURED.
+- Real isolated PostgreSQL18 **271 apply/replay PASS**, Owner/Cashier/revoked session/cross-shop/CAS/request retry/immutable audit PASS; real authenticated Fastify Hold create HTTP201, exact UUID retry HTTP200, no invoice/payment entries. Chromium 360px **5/5 PASS**, G15 IndexedDB **6/6 PASS**, React state isolation **7/7 PASS**, G15 unit/concurrency/recovery **41/41 PASS**, TypeScript and Web/API build with G07/G08 PASS.
+- Live Storefront 2/2 published-product parity PASS. Production after release: **0** `shop_g15_draft_preferences`, **0** G15 audit events and **0** G12 held carts; 0 Dealer, public Dealer applications, published plan price versions or SaaS manual receipts. No synthetic transaction introduced. **Production authenticated Owner browser UAT still pending** until a real shop Owner opts in and verifies their own device.
+- Remaining OFF01 Phase B is real offline **cash sale posting** with signed permissible SKU/price authority, durable encrypted money outbox, exactly-once transaction + stock/cash/audit, conflict reconciliation and physically tested Android/printer behavior. Nothing in this Phase A creates or prints a paid invoice offline.
