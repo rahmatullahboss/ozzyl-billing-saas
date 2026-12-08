@@ -1,0 +1,21 @@
+# GL-05BB — Original Supplier GRN/AP Journal Receipt SHA256 Readback
+
+**2026-12-08 · Engineering:** source-linked original GRN/AP journal **receipt digest** independently recalculated; isolated PostgreSQL 18 and Owner UI acceptance PASS. Scope: read-only / normal POS journal writer remains OFF.
+
+## Boundary
+
+GL05BA proved SQL287's original purchase source digest independently. But its Owner result did **not** recalculate the independently stored immutable **journal receipt** from GL257. GL05BB adds `sql/292_gl_recompute_grn_ap_journal_receipt_readonly.sql`: `g17_recompute_grn_ap_journal_receipt(shop_uuid,receipt_uuid)`, `STABLE SECURITY DEFINER`, existing cryptographic Owner proof and tenant scope, app EXECUTE only on this one read function. It recomputes SHA256 from stored original GRN/AP journal header, fiscal/mapping revisions, original source digest, effective date and the immutable Chart-account line snapshots exactly as GL257 normalizes them. It also verifies original source audit identity/cardinality (1), debit/credit equal positive amount, two distinct Inventory Asset debit and Supplier AP Liability credit snapshots. The original SQL287 posting engine remains NO-EXECUTE to `ozzyl_app`; generic journal DML remains denied with FORCE RLS; no new POST, Cash, Bank, Supplier Payment or Return writer.
+
+The existing Owner-only `GET /api/shops/:shopId/accounting/grn-ap-journal/:receiptId` uses the same 7-second, `REPEATABLE READ READ ONLY`, no-store, cryptographically proven Owner path and returns separate source digest, journal receipt recomputation and stored audit verification. Distinguishes `POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED`, `POSTED_GRN_JOURNAL_RECEIPT_MISMATCH`, `POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID` and all original GL05AZ/BA statuses. Source/receipt SHA matched **does not** imply supplier bank disbursement, journal posting eligibility, return/payment compensation, full AP balance, opening asset or statements certified.
+
+## Actual engineering verification
+
+- Disposable real PostgreSQL18 canonical **278/278 fresh apply + no-op replay PASS**; includes COM01 SQL290 and GL05BA SQL291 unchanged.
+- Synthetic single original tracked PCS GRN with verified stock movement, matching COGS asset, payable and two-line original journal: SQL292 independent hash **exactly matches GL257 journal receipt digest** and one immutable audit. Ordinary Owner authorized; Cashier, anonymous, foreign Owner and cross-shop sessions fail closed.
+- Tampered journal receipt and altered line snapshots each fail closed. Negative tests used explicit **rollback-only transactions on a disposable PG18 database** to simulate otherwise-trigger-protected history; immutable trigger and data remained intact after rollback; live Production was never modified.
+- Supplier/UI desktop + mobile 390/1280px **40/40 Chromium PASS**, including positive source plus receipt verification, changed journal and forged response denial. Owner Chart Chromium **13/13 PASS**; combined GL05AU/AW/AZ/BA/BB Node unit/safety **20/20 PASS**; full TypeScript, API esbuild and complete G07/G08-enabled Vite production build PASS.
+- No actual merchant GRN/AP rows or journal rows in last Production observation; positive posting tests are isolated fixtures only.
+
+## Release conditions
+
+Current last independently observed live app was `ozzyl-billing:gl05ba-original-grn-source-digest-20261208`, canonical schema **277**. The previous verified encrypted PostgreSQL plus private-media R2 restore evidence from **2026-12-08 03:25 UTC** was already older than the 12-hour admission window at engineering completion. Therefore SQL292 and app image **must not be deployed** on that expired evidence; require a new real paired encrypted DB/media offsite download/checksum and independent restore, exact currently healthy app image and all Compose overlays, no Main/migration conflicts, immutable SQL291 and SQL292 checksums, and same Owner/role/financial-write denial. Use schema-only SQL292 **277→278** then app image-only deployment with prior healthy image as rollback; no financial writer call or production merchant finance write during release. GL05AW independent AP accounting readiness remains **NO_GO** despite original source and receipt hashing.
