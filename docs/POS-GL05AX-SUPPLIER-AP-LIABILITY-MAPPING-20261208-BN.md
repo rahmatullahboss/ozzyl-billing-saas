@@ -1,7 +1,7 @@
 # GL-05AX — Supplier AP Liability Mapping (Owner Settings, 9th Slot)
 
 **Date:** 2026-12-08  
-**Status at initial acceptance:** **ENGINEERING VERIFIED / MAIN INTEGRATION PENDING / NOT DEPLOYED**.  
+**Current status:** **LIVE VERIFIED / CONFIGURATION ONLY**. Engineering Main SHA `1503e7693c62c6520d5ef11046ef5ee19ff68578`; verified [release receipt](POS-GL05AX-CONFIG-ONLY-PRODUCTION-RELEASE-20261208-BN.md).  
 **Repository:** `rahmatullahboss/ozzyl-billing-saas`  
 **QA workspace:** `/data/pos/pos-gl05ax-mapping-qa-20261208`.
 
@@ -35,3 +35,7 @@ Continue GL-05AU/AV and GL-05AW **without** creating a Supplier AP journal/posti
 - **No financial authorization:** `canPostJournal=false`; no AP post function, no supplier-bank settlement proof, no financial statement or booked Inventory Asset reconciliation.
 
 **Next slice after release:** GL-05AY source-locked GRN/AP journal design and separate finance approval. Until then GL-05AW readiness stays **NO-GO**.
+
+## Live reconciliation — 2026-12-08
+
+Production SQL286 applied as 272nd canonical migration, exact checksum verified, and `ozzyl-billing:gl05ax-owner-ap-config-only-20261208` is healthy. Same PostgreSQL container, existing G07/G08/G12/G15/CP79 flags and older GL-05AU/AV source readers retained; no financial writer added. Independent GL-05AW audit stays **NO-GO** for AP journals/independent bank payments. Real merchant Owner UAT is the remaining business acceptance, not a demonstrated pass.
