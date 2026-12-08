@@ -37,7 +37,7 @@ async function open(page:import('@playwright/test').Page,value:Record<string,unk
   return route.fulfill({status:404,json:{code:'NOT_IN_GL05AV_MOCK'}});
  });
  await page.goto('/gl05av-supplier-preview.html');
- await page.locator('summary').click();
+ await page.locator('summary').first().click();
  await page.getByRole('button',{name:'Check Inventory Asset Numbers'}).click();
 }
 for(const width of [390,1280]){
@@ -153,5 +153,69 @@ for(const width of [390,1280]){
   const section=page.getByRole('region',{name:'purchase receipt supplier payable source review'});
   await expect(section).toContainText('সীমা ছাড়িয়েছে');
   await expect(section).not.toContainText('Receipts:');
+ });
+}
+
+
+const azReceipt='11111111-1111-4111-8111-111111111111';
+const azBase={
+ mode:'ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY',receiptId:azReceipt,
+ status:'STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED',
+ receiptAmountMinor:'1000',payableAmountMinor:'1000',
+ recordedPaymentCount:'0',recordedReturnCount:'0',
+ journal:{journalId:'22222222-2222-4222-8222-222222222222',
+  day:'2026-12-08',debitMinor:'1000',creditMinor:'1000',
+  sourceDigest:'a'.repeat(64),receiptDigest:'b'.repeat(64)},
+ bookedAmountAndStoredAuditMatch:true,currentSourceDigestRecomputed:false,
+ journalReceiptIndependentlyRecomputed:false,supplierBankDisbursementVerified:false,
+ adjustmentsCovered:false,supplierApAccountBalanceCertified:false,
+ fullSourceToJournalReconciliationCertified:false,canPostJournal:false
+};
+async function openAz(page:import('@playwright/test').Page,value:Record<string,unknown>){
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()==='GET'&&url.pathname===
+   '/api/shops/'+shop+'/accounting/grn-ap-journal/'+azReceipt)
+    return route.fulfill({status:200,json:value,
+     headers:{'Cache-Control':'private, no-store'}});
+  return route.fulfill({status:404});
+ });
+ await page.goto('/gl05av-supplier-preview.html');
+ await page.getByText('Purchase Receipt → AP Journal Audit (Read-only)').click();
+ const section=page.getByRole('region',{name:'owner grn ap journal readback'});
+ await section.getByLabel('GRN AP receipt ID').fill(azReceipt);
+ await section.getByRole('button',{name:'Check GRN/AP Journal'}).click();
+ return section;
+}
+for(const width of [390,1280]){
+ test('GL05AZ '+width+'px stored journal audit readback never claims full source certification',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,azBase);
+  await expect(section.getByRole('status')).toContainText('Stored Journal ও audit amount মিলেছে');
+  await expect(section).toContainText('Receipt total: ৳10.00');
+  await expect(section).toContainText('Recorded Supplier AP: ৳10.00');
+  await expect(section).toContainText('Debit: ৳10.00');
+  await expect(section).toContainText('Credit: ৳10.00');
+  await expect(section).toContainText('Independent Source Digest: NO');
+  await expect(section).toContainText('Bank Payout Verification: NO');
+  await expect(section).toContainText('Posting: OFF');
+  await expect(section.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+   document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ });
+ test('GL05AZ '+width+'px missing AP and recorded payments remain clearly unverified',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const v={...azBase,status:'RECEIPT_AP_MISSING',payableAmountMinor:null,
+   journal:null,bookedAmountAndStoredAuditMatch:false};
+  const section=await openAz(page,v);
+  await expect(section.getByRole('status')).toContainText('matching Supplier Payable নেই');
+  await expect(section).not.toContainText('Stored Journal:');
+  await expect(section).toContainText('Posting: OFF');
+ });
+ test('GL05AZ '+width+'px fabricated posting permission is rejected',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,canPostJournal:true});
+  await expect(section.getByRole('alert')).toContainText('evidence অসম্পূর্ণ');
+  await expect(section.getByRole('status')).toHaveCount(0);
  });
 }
