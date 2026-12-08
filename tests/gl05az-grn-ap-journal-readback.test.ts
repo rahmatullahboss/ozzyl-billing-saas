@@ -1,6 +1,6 @@
 import{test}from'node:test';
 import assert from'node:assert/strict';
-import{projectGrnApJournalReadback,attachRecomputedGrnApDigest,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
+import{projectGrnApJournalReadback,attachRecomputedGrnApDigest,attachGrnApJournalReceipt,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
 const receipt='11111111-1111-4111-8111-111111111111',payable='22222222-2222-4222-8222-222222222222';
 const journal='33333333-3333-4333-8333-333333333333',asset='44444444-4444-4444-8444-444444444444',ap='55555555-5555-4555-8555-555555555555';
 const lines=[
@@ -123,6 +123,43 @@ test('GL05BA forged recompute booleans, amounts, counts and digest rejected',()=
   }else assert.throws(()=>attachRecomputedGrnApDigest(original,candidate));
  }
 });
+
+test('GL05BB source plus journal receipt SHA and stored audit match without financial posting',()=>{
+ const source=attachRecomputedGrnApDigest(projectGrnApJournalReadback(receipt,base()),{
+  sourceVerified:true,recomputedDigest:'a'.repeat(64),storedDigest:'a'.repeat(64),
+  digestMatches:true,sourceAmountMinor:'1000',sourceEventCount:'1',reason:null});
+ const journalProof={journalFound:true,recomputedReceiptDigest:'b'.repeat(64),
+  storedReceiptDigest:'b'.repeat(64),receiptDigestMatches:true,
+  storedSourceDigest:'a'.repeat(64),bookedAmountMinor:'1000',
+  auditCount:'1',auditMatches:true,journalLinesValid:true,reason:null};
+ const verified=attachGrnApJournalReceipt(source,journalProof);
+ assert.equal(verified.status,'POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED');
+ assert.equal(verified.journalReceiptIndependentlyRecomputed,true);
+ assert.equal(verified.journalReceiptMatches,true);
+ assert.equal(verified.journalReceiptAuditMatches,true);
+ assert.equal(verified.supplierBankDisbursementVerified,false);
+ assert.equal(verified.canPostJournal,false);
+ const changed=attachGrnApJournalReceipt(source,{...journalProof,
+  recomputedReceiptDigest:'c'.repeat(64),receiptDigestMatches:false,
+  reason:'JOURNAL_RECEIPT_SHA256_MISMATCH'});
+ assert.equal(changed.status,'POSTED_GRN_JOURNAL_RECEIPT_MISMATCH');
+ assert.equal(changed.journalReceiptMatches,false);
+ const corrupted=attachGrnApJournalReceipt(source,{...journalProof,
+  recomputedReceiptDigest:null,receiptDigestMatches:false,
+  journalLinesValid:false,reason:'JOURNAL_LINE_SNAPSHOT_INVALID'});
+ assert.equal(corrupted.status,'POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID');
+ assert.equal(corrupted.journalReceiptMatches,false);
+ for(const tampered of [
+  {journalFound:false},{auditCount:'2'},{auditMatches:true,auditCount:'0'},
+  {storedReceiptDigest:'c'.repeat(64)},
+  {storedSourceDigest:'c'.repeat(64)},{bookedAmountMinor:'999'},
+  {recomputedReceiptDigest:'corrupt'},
+  {reason:'untrusted space'}
+ ]){
+  assert.throws(()=>attachGrnApJournalReceipt(source,{...journalProof,...tampered}));
+ }
+});
+
 test('GL05BA no journal or uncompensated supplier payment never becomes certified',()=>{
  const withPayment=projectGrnApJournalReadback(receipt,{
   ...base(),paymentCount:'1'});
