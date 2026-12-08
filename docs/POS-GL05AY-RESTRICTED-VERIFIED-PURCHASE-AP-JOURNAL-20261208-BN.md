@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-08  
 **Repository:** `rahmatullahboss/ozzyl-billing-saas`  
-**Phase:** **ENGINEERING / SOURCE-LOCKED RESTRICTED WRITER / NO APPLICATION GRANT**. This is **not** a Supplier AP auto-posting release, bank settlement attestation or full GL certification.
+**Phase:** **LIVE VERIFIED RESTRICTED SCHEMA / SOURCE-LOCKED ENGINE / NO APPLICATION GRANT**. See [Production SQL287 release receipt](POS-GL05AY-SCHEMA-ONLY-RELEASE-20261208-BN.md). This is **not** a Supplier AP auto-posting release, bank settlement attestation or full GL certification.
 
 ## Why this slice exists
 
@@ -30,3 +30,7 @@ The existing Owner `GL05AU` physical Purchase Receipt ↔ Supplier AP source aud
 Installing migration **287** would install a **migration-owner-only function**; it would **not execute it**, auto-post a journal or grant `ozzyl_app` access. Before live schema installation compare exact Main and current live image; verify isolated 273 schema, current paired DB/private-media cold-restore marker, no concurrent migration, existing 272 ledger checksum, shop and journal row invariants, current Compose flags, app/DB container identity. Separate from application deployment. If newer Main/schema appears, stop and rebase; never force-reset or delete a migration. A rollback to a 272-only app while schema is 273 must not be treated as a DB rollback.
 
 **Next authorization slice (GL05AZ):** verified Owner-only, source-scoped write command + recording/return compensation and independent journal-to-source readback. No merchant financial posting is authorized merely by merging this migration.
+
+## Production status — 2026-12-08
+
+The restricted SQL287 function is now installed as canonical migration **273**, SHA256 independently matched. The live GL05AX app remains healthy and unchanged, generic `ozzyl_app` has **no function EXECUTE or Journal INSERT/SELECT**, and Production still contains **0 posted GRN/AP journals**. Only a disposable PG18 environment actually executed positive journal writes. GL05AW audit remains explicitly **NO_GO** for source-to-journal coverage, general posting, refund/payout and banking claims.
