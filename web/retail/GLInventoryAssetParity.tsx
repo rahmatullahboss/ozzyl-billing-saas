@@ -4,6 +4,20 @@ type Status='SOURCE_SCAN_INCOMPLETE'|'ACCOUNT_MAPPING_MISSING'|'ACCOUNT_MAPPING_
  'BOOKED_JOURNAL_SCAN_OVERFLOW'|'NO_BOOKED_INVENTORY_ASSET'|
  'POSTED_JOURNAL_AUDIT_MISSING'|'COGS_POSTED_IN_OTHER_INVENTORY_ACCOUNTS'|
  'NUMERIC_DIFFERENCE'|'NUMERIC_PARITY_ONLY_UNCERTIFIED';
+type PurchaseApStatus='CANDIDATE_NOT_INSTALLED'|'PURCHASE_SOURCE_SCAN_OVERFLOW'|
+ 'NO_RECORDED_PURCHASE_RECEIPTS'|'PURCHASE_RECEIPT_OR_AP_SOURCE_CONFLICT'|
+ 'PURCHASE_RECEIPT_WITHOUT_RECORDED_AP'|
+ 'PURCHASE_SETTLEMENT_OR_RETURN_UNRECONCILED'|
+ 'INTERNAL_GRN_AP_LINKED_GL_UNCERTIFIED';
+type PurchaseAp={
+ mode:'PURCHASE_RECEIPT_AP_SOURCE_SCOPE_READONLY';status:PurchaseApStatus;
+ receiptCount:string|null;linkedReceiptCount:string|null;
+ matchedPayableCount:string|null;missingPayableCount:string|null;
+ sourceConflictCount:string|null;settlementOrReturnCount:string|null;
+ scanOverflow:boolean;purchaseInventoryJournalsCovered:false;
+ supplierApJournalsCovered:false;inventoryAssetReconciled:false;
+ canPostJournal:false
+};
 type SupplierSettlementStatus='NO_RECORDED_SUPPLIER_AP'|
  'RECORDED_AP_SOURCE_CONFLICT'|'RECORDED_AP_NO_ADJUSTMENT_GL_UNCERTIFIED'|
  'RECORDED_AP_ADJUSTMENTS_GL_UNCERTIFIED'|'SOURCE_SCAN_OVERFLOW';
@@ -28,7 +42,8 @@ type Result={mode:'INVENTORY_ASSET_NUMERIC_PARITY_READONLY';status:Status;
  allSourceProductsVerified:boolean;bookedAmountVsSourceEqual:boolean;
  inventoryAssetBalanceReconciled:false;sourceJournalsFullyCovered:false;
  returnsCovered:false;openingLedgerImported:false;financialStatementsCertified:false;
- canPostJournal:false;supplierSettlementSourceReview:SupplierSettlement};
+ canPostJournal:false;purchaseReceiptApSourceScope:PurchaseAp;
+ supplierSettlementSourceReview:SupplierSettlement};
 const copy:Record<Status,string>={
  SOURCE_SCAN_INCOMPLETE:'Stock valuation-এর সম্পূর্ণ Source Evidence পাওয়া যায়নি',
  ACCOUNT_MAPPING_MISSING:'Inventory Asset account এখনো Settings-এ Map করা হয়নি',
@@ -40,6 +55,49 @@ const copy:Record<Status,string>={
  NUMERIC_DIFFERENCE:'Stock valuation ও Booked Inventory Asset-এর টাকার অঙ্কে পার্থক্য রয়েছে',
  NUMERIC_PARITY_ONLY_UNCERTIFIED:'Stock valuation ও Booked Asset-এর অঙ্ক সমান; পূর্ণ Accounting Reconciliation নয়'
 };
+const purchaseApCopy:Record<PurchaseApStatus,string>={
+ CANDIDATE_NOT_INSTALLED:'Purchase Receipt–AP source review চালু হয়নি',
+ PURCHASE_SOURCE_SCAN_OVERFLOW:'Purchase Receipt source scan নিরাপদ সীমা ছাড়িয়েছে',
+ NO_RECORDED_PURCHASE_RECEIPTS:'এই accounting day-তে Purchase Receipt নেই',
+ PURCHASE_RECEIPT_OR_AP_SOURCE_CONFLICT:'Purchase Receipt, valuation বা Payable source-এ অসংগতি',
+ PURCHASE_RECEIPT_WITHOUT_RECORDED_AP:'Purchase Receipt-এর matching payable এই দিন পর্যন্ত পাওয়া যায়নি',
+ PURCHASE_SETTLEMENT_OR_RETURN_UNRECONCILED:'Supplier payment/return আছে; আলাদা reconciliation প্রয়োজন',
+ INTERNAL_GRN_AP_LINKED_GL_UNCERTIFIED:'Receipt, physical valuation ও payable internal source মিলেছে; GL posting যাচাই হয়নি'
+};
+function validPurchaseAp(v:PurchaseAp|undefined){
+ if(v===undefined)return false;
+ if(v.mode!=='PURCHASE_RECEIPT_AP_SOURCE_SCOPE_READONLY'||
+  !Object.prototype.hasOwnProperty.call(purchaseApCopy,v.status)||
+  v.purchaseInventoryJournalsCovered!==false||
+  v.supplierApJournalsCovered!==false||
+  v.inventoryAssetReconciled!==false||v.canPostJournal!==false||
+  typeof v.scanOverflow!=='boolean')return false;
+ const names=['receiptCount','linkedReceiptCount','matchedPayableCount',
+  'missingPayableCount','sourceConflictCount','settlementOrReturnCount'] as const;
+ const unavailable=['CANDIDATE_NOT_INSTALLED','PURCHASE_SOURCE_SCAN_OVERFLOW'].includes(v.status);
+ if(unavailable!==names.every(k=>v[k]===null)||
+  v.scanOverflow!==(v.status==='PURCHASE_SOURCE_SCAN_OVERFLOW'))return false;
+ if(unavailable)return v.status==='PURCHASE_SOURCE_SCAN_OVERFLOW';
+ if(names.some(k=>v[k]===null||!/^(0|[1-9][0-9]*)$/.test(v[k]!)||
+  BigInt(v[k]!)>100n))return false;
+ const [total,linked,ap,missing,conflict,paymentOrReturn]=names.map(k=>BigInt(v[k]!));
+ if(linked>total||ap>total||missing>total||conflict>total||
+  paymentOrReturn>total||ap+missing>total||
+  ap+missing+conflict<total)return false;
+ if(v.status==='NO_RECORDED_PURCHASE_RECEIPTS')
+  return total===0n&&linked===0n&&ap===0n&&missing===0n&&
+   conflict===0n&&paymentOrReturn===0n;
+ if(v.status==='PURCHASE_RECEIPT_OR_AP_SOURCE_CONFLICT')
+  return conflict>0n;
+ if(v.status==='PURCHASE_RECEIPT_WITHOUT_RECORDED_AP')
+  return conflict===0n&&missing>0n;
+ if(v.status==='PURCHASE_SETTLEMENT_OR_RETURN_UNRECONCILED')
+  return conflict===0n&&missing===0n&&paymentOrReturn>0n;
+ if(v.status==='INTERNAL_GRN_AP_LINKED_GL_UNCERTIFIED')
+  return total>0n&&linked===total&&ap===total&&
+   missing===0n&&conflict===0n&&paymentOrReturn===0n;
+ return false;
+}
 const supplierSettlementCopy:Record<SupplierSettlementStatus,string>={
  NO_RECORDED_SUPPLIER_AP:'এই cutoff পর্যন্ত কোনো recorded Supplier Payable নেই',
  RECORDED_AP_SOURCE_CONFLICT:'Payment/Return source বা AP balance-এর অমিল রয়েছে',
@@ -101,6 +159,7 @@ function verified(r:Result){
   typeof r.accountValid==='boolean'&&
   [r.verifiedOnlySourceAssetMinor,r.bookedInventoryAssetMinor,r.differenceMinor]
    .every(v=>v===null||money.test(v))&&
+  validPurchaseAp(r.purchaseReceiptApSourceScope)&&
   validSupplierSettlement(r.supplierSettlementSourceReview)&&
   (r.status!=='NUMERIC_PARITY_ONLY_UNCERTIFIED'||
     r.differenceMinor==='0'&&r.allSourceProductsVerified&&r.accountValid);
@@ -141,6 +200,22 @@ export function GLInventoryAssetParity({shopId}:{shopId:string}){
     <p>Difference: {asTaka(data.differenceMinor)}</p>
     <p>Mapped Journal Count: {data.postedInventoryJournalCount??'যাচাই হয়নি'} ·
      Audit Count: {data.postedAuditedCount??'যাচাই হয়নি'}</p>
+    {data.purchaseReceiptApSourceScope&&
+     <section aria-label="purchase receipt supplier payable source review">
+      <p><strong>Purchase Receipt → Supplier Payable:</strong>{' '}
+       {purchaseApCopy[data.purchaseReceiptApSourceScope.status]}</p>
+      {data.purchaseReceiptApSourceScope.receiptCount!==null&&
+       <p>Receipts: {data.purchaseReceiptApSourceScope.receiptCount} ·
+        Physical source-linked: {data.purchaseReceiptApSourceScope.linkedReceiptCount} ·
+        Matching AP: {data.purchaseReceiptApSourceScope.matchedPayableCount} ·
+        Missing AP: {data.purchaseReceiptApSourceScope.missingPayableCount} ·
+        Source conflicts: {data.purchaseReceiptApSourceScope.sourceConflictCount} ·
+        Payment/Return review: {data.purchaseReceiptApSourceScope.settlementOrReturnCount}</p>}
+      <p className="g17-fiscal-note">Purchase Inventory Asset journals covered: NO ·
+       Supplier AP journals covered: NO · Posting: OFF।
+       GRN ও Payable-এর internal source মেলাকে financial journal posting,
+       supplier settlement বা সম্পূর্ণ Inventory Asset reconciliation বলা যায় না।</p>
+     </section>}
     {data.supplierSettlementSourceReview&&
      <section aria-label="supplier AP payment and return allocation source review">
       <p><strong>Supplier AP — Payment ও Return Allocation:</strong>{' '}
