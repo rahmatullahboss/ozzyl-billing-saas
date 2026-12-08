@@ -32,3 +32,12 @@ An enabled form collects names, phone numbers and other personal data. Real live
 6. After those steps, authorize legal publication and deliberately activate runtime + frontend gates. The exact frontend code intentionally does **not** display a live application link in this slice.
 
 No Production request, payment, commission or payout should be fabricated to test this path.
+
+## Actual Production release — 8 December 2026
+- Main feature: `e9868150a5d303d77b13e1d5769d0da6e28fb579`. Exact scoped COM01 Admin Dashboard live-base source: `143a17dd867728cd3105ce4a414ad32ddd45a052`. Operator release scripts: `c9823f419741ac8ce868db00a88a175d30a41dac`, branch `release/com02-restricted-public-inquiry-20261208`.
+- Running image: `ozzyl-billing:com02-public-intake-guard-20261208` **Healthy**. Preserved original **72 Compose overlays** (app/migrator image-only diffs); no previous environment, merchant G07/G08 ALL_SHOPS, Dealer Portal, COM01 Pricing/Owner/Admin request workflow or PostgreSQL container altered.
+- Canonical SQL284 installed after verified fresh paired database/media recovery evidence. Ledger **269→270**, exact source checksum readback PASS; group `ozzyl_dealer_public_ingress` remains **NOLOGIN**, ordinary app cannot execute contact ingress, no public LOGIN credential provisioned.
+- Live `/api/public/dealer-program` reports `applicationEnabled:false`, `dealerPortalEnabled:true`; public application POST with CSRF-safe header gives **HTTP 503** and creates no row. Anonymous private Dealer/Admin request APIs remain 401; public subscription pricing stays UNCONFIGURED. Read-only Storefront publication parity **2/2 PASS**, app `/api/ready` HTTP200.
+- First release script smoke sent a POST without the global CSRF header and observed HTTP403 (correct CSRF rejection). It rolled back to the previous Healthy app, then was corrected and re-run. Final release was **PASS**. Do not interpret the first test mismatch as a successful feature activation.
+- Live PG readback: **270 migration receipts; 0 Dealer applications, application receipts, rate buckets, Dealer accounts, commission previews, published plan versions, shop plan requests, SaaS collections or entitlement activations**.
+- This is a **default-OFF** infrastructure release, not public Partner registration. In this image, A00 has intentionally NOT wired an active public application release credential into the route. Real Privacy/Terms/Contact publication, legal/retention approval, trusted edge, backup deletion and explicit subsequent reviewed activation remain blocking.
