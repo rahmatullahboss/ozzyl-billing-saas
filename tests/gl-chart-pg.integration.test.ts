@@ -106,8 +106,6 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
       ADD COLUMN returned_base_units bigint,
       ADD COLUMN stock_before bigint,
       ADD COLUMN stock_after bigint;
-    ALTER TABLE purchase_supplier_return_allocations
-      ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
     ALTER TABLE stock_movements ADD COLUMN purchase_supplier_return_id uuid;
     -- GL05AV source reader references these immutable original supplier fields
     -- even on an empty payable set. Keep this isolated PG fixture current.
