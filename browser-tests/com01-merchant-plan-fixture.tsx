@@ -1,0 +1,2 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{LanguageProvider}from'../web/i18n.js';import{MerchantPlanSelection}from'../web/MerchantPlanSelection.js';
+createRoot(document.getElementById('root')!).render(<LanguageProvider><main className="account-settings-page"><MerchantPlanSelection shopId="44444444-4444-4444-8444-444444444444"/></main></LanguageProvider>);

@@ -19,6 +19,8 @@ import {resolveBillRecoveryEvidence} from './bill-recovery-policy.js';
 import {authControlClient,revokeAuthenticatedSession} from './auth-control-db.js';
 import {subscriptionPlanPublish,subscriptionPlanSet} from './subscription-plan-settings-schema.js';
 import {readSubscriptionPlanSettings,publishSubscriptionPlanSettings} from './subscription-plan-settings-repository.js';
+import {shopPlanQuery,shopPlanRequestInput} from './merchant-subscription-plan-schema.js';
+import {submitMerchantPlanRequest,listMerchantPlanRequests} from './merchant-subscription-plan-repository.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -862,6 +864,40 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(plans.some(p=>p.enabled!==true))throw new Error('DISABLED_PLAN_LEAK');
     return {status:'PUBLISHED' as const,version,effectiveFromMs:from,plans,
       paymentVerified:false as const,autoRenewalEnabled:false as const};
+  });
+  // COM01: immutable shop-owner plan choice, explicitly UNPAID and not a renewal.
+  app.get('/api/shops/:shopId/subscription-plan-requests',async(request,reply)=>{
+    const {shopId}=shopPlanQuery.parse(request.params);
+    const actor=await requireShop(request,shopId,true);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      return reply.header('cache-control','no-store').send(
+        await listMerchantPlanRequests(client,{shopId,actorId:actor.id,tokenHash}));
+    }catch(error){
+      if((error as {code?:string})?.code==='42501')
+        throw new HttpError(403,'SUBSCRIPTION_PLAN_OWNER_REQUIRED','শুধু যাচাইকৃত দোকান মালিক এই তথ্য দেখতে পারবেন');
+      throw error;
+    }finally{client.release();}
+  });
+  app.post('/api/shops/:shopId/subscription-plan-requests',{
+    config:{rateLimit:{max:12,timeWindow:'1 hour'}}
+  },async(request,reply)=>{
+    const {shopId}=shopPlanQuery.parse(request.params);
+    const actor=await requireShop(request,shopId,true);
+    const input=shopPlanRequestInput.parse(request.body);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      return reply.header('cache-control','no-store').code(201).send(
+        await submitMerchantPlanRequest(client,{shopId,actorId:actor.id,tokenHash},input));
+    }catch(error){
+      const code=(error as {code?:string})?.code;
+      if(code==='42501')throw new HttpError(403,'SUBSCRIPTION_PLAN_OWNER_REQUIRED','এই দোকানের অনুমতি নেই');
+      if(code==='23505'||code==='40001')throw new HttpError(409,'SUBSCRIPTION_PLAN_REQUEST_CONFLICT','মূল্যতালিকা বদলেছে বা একই অনুরোধে ভিন্ন তথ্য');
+      if(code==='22023')throw new HttpError(422,'SUBSCRIPTION_PLAN_SELECTION_INVALID','নির্বাচিত প্যাকেজ বা মেয়াদ বর্তমানে পাওয়া যাচ্ছে না');
+      throw error;
+    }finally{client.release();}
   });
   // COM-01: settings-only subscription catalog, never a payment, entitlement or access writer.
   app.get('/api/platform/subscription-plan-settings',async(request,reply)=>{

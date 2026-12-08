@@ -3,6 +3,7 @@ import {ArrowRight,CalendarClock,KeyRound,Palette,ShieldCheck,ShoppingBag} from 
 import {AccountSecurity,type SecurityUser} from './AccountSecurity.js';
 import {RefundPolicySettings} from './retail/RefundDialog.js';
 import {SubscriptionNotice,type SubscribedShop} from './SubscriptionNotice.js';
+import {MerchantPlanSelection} from './MerchantPlanSelection.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 import {CommerceCapabilitiesSettings} from './CommerceCapabilitiesSettings.js';
@@ -41,6 +42,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
           <div><h2>{t('settings.subscription')}</h2><p>{t('settings.subscriptionDetail')}</p></div>
         </div>
         <SubscriptionNotice shop={shop}/>
+        {owner&&<MerchantPlanSelection key={shop.id} shopId={shop.id}/>}
       </section>
       <section id="settings-login" className="panel account-settings-section account-settings-login" aria-label={t('settings.login')}>
         <div className="account-settings-section-head">

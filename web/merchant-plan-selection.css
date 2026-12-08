@@ -1,0 +1,19 @@
+.merchant-plan-selection{margin-top:16px;border-top:1px solid var(--border,#d4dee3);padding-top:16px;min-width:0;overflow-wrap:anywhere}
+.merchant-plan-heading{display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap}
+.merchant-plan-heading h3{margin:0;font-size:1.06rem}
+.merchant-plan-selection p{margin:9px 0;line-height:1.5}
+.merchant-plan-form{display:grid;gap:12px;max-width:470px;margin-block:12px}
+.merchant-plan-form label{display:grid;gap:5px;font-weight:650;min-width:0}
+.merchant-plan-form select{box-sizing:border-box;width:100%;max-width:100%;min-height:39px;border:1px solid var(--border,#bcc9d0);border-radius:8px;padding:6px 8px;background:var(--surface,#fff);color:inherit;font:inherit}
+.merchant-plan-selection button{max-width:100%;overflow-wrap:anywhere;white-space:normal}
+.merchant-plan-amount{display:flex;align-items:baseline;gap:9px;flex-wrap:wrap}
+.merchant-plan-amount strong{font-size:1.5rem}
+.merchant-plan-actions{display:flex;flex-wrap:wrap;gap:8px;margin:12px 0}
+.merchant-plan-error{color:var(--danger,#ad2323)}
+.merchant-plan-success{color:var(--success,#147345)}
+.merchant-plan-history{margin-top:20px}
+.merchant-plan-history h4{margin:0 0 8px}
+.merchant-plan-history ul{list-style:none;padding:0;margin:0;display:grid;gap:8px}
+.merchant-plan-history li{border:1px solid var(--border,#d7e0e6);border-radius:8px;padding:10px;line-height:1.5}
+.merchant-plan-history small{font-size:.8rem}
+@media(max-width:480px){.merchant-plan-form{max-width:100%}.merchant-plan-form button{width:100%}}
