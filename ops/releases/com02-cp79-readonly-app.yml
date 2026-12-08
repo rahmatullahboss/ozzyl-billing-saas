@@ -1,0 +1,5 @@
+services:
+  app:
+    image: ozzyl-billing:com02-cp79-commission-audit-20261208
+    environment:
+      DEALER_COMMISSION_AUDIT_ENABLED: "true"
