@@ -1,0 +1,123 @@
+import assert from 'node:assert/strict';
+import {randomBytes,createHash} from 'node:crypto';
+import{execFileSync}from'node:child_process';
+import{setTimeout as pause}from'node:timers/promises';
+import pg from'pg';
+if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIONS||process.env.CODESPACES)
+ throw Error('ISOLATED_PG18_ONLY');
+for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
+ if(process.env[k])throw Error('EXTERNAL_DB_TARGET_FORBIDDEN_'+k);
+const name='com01-lifecycle-'+randomBytes(5).toString('hex');
+const passwd=randomBytes(24).toString('hex'),
+ appPass=randomBytes(24).toString('hex'),authPass=randomBytes(24).toString('hex');
+const docker=args=>execFileSync('docker',args,{encoding:'utf8',
+ stdio:['ignore','pipe','pipe'],timeout:30000}).trim();
+const owner='11111111-1111-4111-8111-111111111111';
+const cashier='22222222-2222-4222-8222-222222222222';
+const foreign='33333333-3333-4333-8333-333333333333';
+const shop='44444444-4444-4444-8444-444444444444';
+const otherShop='55555555-5555-4555-8555-555555555555';
+const cookies={owner:'com01_lifecycle_owner_cookie',cashier:'com01_lifecycle_cashier_cookie',
+ foreign:'com01_lifecycle_foreign_cookie'};
+const hash=s=>createHash('sha256').update(s).digest('hex');
+let started=false,client;
+try{
+ docker(['run','--rm','-d','--pull=never','--name',name,'--publish','127.0.0.1::5432',
+  '-e','POSTGRES_DB=lifecycleqa','-e','POSTGRES_PASSWORD='+passwd,'postgres:18']);
+ started=true;
+ const port=/^127\.0\.0\.1:(\d+)$/.exec(docker(['port',name,'5432/tcp']))?.[1];assert.ok(port);
+ const ownerUrl='postgres://postgres:'+passwd+'@127.0.0.1:'+port+'/lifecycleqa';
+ for(let i=0;i<100;i++){
+  const c=new pg.Client({connectionString:ownerUrl,connectionTimeoutMillis:1000});
+  try{await c.connect();client=c;break;}catch{await c.end().catch(()=>{});await pause(200);}
+ }
+ assert.ok(client);
+ assert.equal((await client.query("SELECT to_regclass('public.schema_migrations') AS existing")).rows[0].existing,null);
+ await client.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
+ Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,
+  DATABASE_URL:'postgres://ozzyl_app:'+appPass+'@127.0.0.1:'+port+'/lifecycleqa',
+  DATABASE_APP_PASSWORD:appPass,
+  AUTH_CONTROL_DATABASE_URL:'postgres://com01_lifecycle_role:'+authPass+'@127.0.0.1:'+port+'/lifecycleqa'});
+ const {migrate}=await import('../src/migrate.ts');
+ const{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
+ assert.equal(MIGRATION_FILES.at(-1),'289_shop_owner_subscription_lifecycle_readonly.sql');
+ await migrate();
+ const history=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+ assert.equal(history.length,MIGRATION_FILES.length);
+ await migrate();
+ assert.deepEqual((await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,history);
+ console.log('COM01_LIFECYCLE_PG18_CANONICAL_MIGRATION_REPLAY_PASS',history.length);
+ for(const[id,email]of[[owner,'owner@example.invalid'],[cashier,'cash@example.invalid'],[foreign,'foreign@example.invalid']])
+  await client.query('INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,$3,$4,now())',
+   [id,email,'Synthetic Owner','qa']);
+ for(const[key,id]of[[cookies.owner,owner],[cookies.cashier,cashier],[cookies.foreign,foreign]])
+  await client.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",
+   [hash(key),id]);
+ await client.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until,trial_days_granted,subscription_kind,subscription_mode) VALUES($1,'lifecycle-shop','Synthetic Shop',$3,now()+interval '7 days',15,'TRIAL','FIXED'),($2,'lifecycle-other','Other Shop',$4,now()+interval '7 days',15,'TRIAL','FIXED')",
+ [shop,otherShop,owner,foreign]);
+ await client.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)",
+ [shop,owner,cashier,otherShop,foreign]);
+ const signature='public.platform_owner_subscription_lifecycle(uuid,text,uuid)';
+ const permissions=(await client.query('SELECT has_function_privilege(\'ozzyl_app\',$1,\'EXECUTE\') app,has_function_privilege(\'ozzyl_auth_control_writer\',$1,\'EXECUTE\') control',[signature])).rows[0];
+ assert.deepEqual(permissions,{app:false,control:true});
+ const {readOwnerSubscriptionLifecycle,parseOwnerLifecycle}=await import('../src/owner-subscription-lifecycle-repository.ts');
+ await client.query('SET ROLE ozzyl_auth_control_writer');
+ try{
+  const auth={shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)};
+  const read=await readOwnerSubscriptionLifecycle(client,auth);
+  assert.equal(read.status,'TRIAL_ACTIVE');
+  assert.equal(read.trialDaysGranted,15);
+  assert.equal(read.autoRenewalEnabled,false);
+  assert.equal(read.providerPaymentVerified,false);
+  assert.equal(read.latestApprovedActivation,null);
+  assert.ok(read.remainingDays>=6&&read.remainingDays<=7);
+  await assert.rejects(readOwnerSubscriptionLifecycle(client,{...auth,actorId:cashier,tokenHash:hash(cookies.cashier)}),
+   /SUBSCRIPTION_LIFECYCLE_OWNER_REQUIRED/);
+  await assert.rejects(readOwnerSubscriptionLifecycle(client,{...auth,actorId:foreign,tokenHash:hash(cookies.foreign)}),
+   /SUBSCRIPTION_LIFECYCLE_OWNER_REQUIRED/);
+  await assert.rejects(readOwnerSubscriptionLifecycle(client,{...auth,tokenHash:hash('wrong')}),
+   /SUBSCRIPTION_LIFECYCLE_OWNER_REQUIRED/);
+  assert.throws(()=>parseOwnerLifecycle(shop,{subscription_mode:'FIXED',subscription_kind:'TRIAL',
+   trial_days_granted:15,subscription_disabled:false,active_until:'bad',as_of:new Date()}));
+ }finally{await client.query('RESET ROLE');}
+ // Updating synthetic control source does not trigger entitlement/payment,
+ // and the read-only lifecycle must classify changes without mutating them.
+ await client.query("UPDATE shops SET active_until=now()-interval '2 days' WHERE id=$1",[shop]);
+ await client.query('SET ROLE ozzyl_auth_control_writer');
+ try{
+  const value=await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)});
+  assert.equal(value.status,'TRIAL_EXPIRED');assert.equal(value.remainingDays,0);
+ }finally{await client.query('RESET ROLE');}
+ await client.query("UPDATE shops SET subscription_mode='ONGOING',subscription_kind='MANAGED' WHERE id=$1",[shop]);
+ await client.query('SET ROLE ozzyl_auth_control_writer');
+ try{assert.equal((await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)})).status,'ONGOING');}
+ finally{await client.query('RESET ROLE');}
+ await client.query("UPDATE shops SET subscription_disabled_at=now() WHERE id=$1",[shop]);
+ await client.query('SET ROLE ozzyl_auth_control_writer');
+ try{assert.equal((await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)})).status,'DISABLED');}
+ finally{await client.query('RESET ROLE');}
+ await client.query("CREATE ROLE com01_lifecycle_role LOGIN INHERIT NOSUPERUSER NOBYPASSRLS NOCREATEROLE NOCREATEDB PASSWORD '"+authPass+"'");
+ await client.query('GRANT ozzyl_auth_control_writer TO com01_lifecycle_role WITH INHERIT TRUE');
+ delete process.env.DATABASE_OWNER_URL;
+ const {buildApp}=await import('../src/app.ts'),{pool}=await import('../src/db.ts');
+ const app=await buildApp();
+ const url='/api/shops/'+shop+'/subscription-lifecycle';
+ const headers={cookie:'ozzyl_session='+cookies.owner,'x-ozzyl-client':'1'};
+ try{
+  assert.equal((await app.inject({method:'GET',url})).statusCode,401);
+  assert.equal((await app.inject({method:'GET',url,headers:{cookie:'ozzyl_session='+cookies.cashier}})).statusCode,403);
+  assert.equal((await app.inject({method:'GET',url,headers:{cookie:'ozzyl_session='+cookies.foreign}})).statusCode,403);
+  const ok=await app.inject({method:'GET',url,headers});
+  assert.equal(ok.statusCode,200,ok.body);
+  assert.equal(ok.json().status,'DISABLED');
+  assert.equal(ok.json().providerPaymentVerified,false);
+  assert.equal(ok.json().accessOrExpiryChanged,false);
+  assert.equal(ok.headers['cache-control'],'no-store');
+  await client.query('DELETE FROM sessions WHERE token_hash=$1',[hash(cookies.owner)]);
+  assert.equal((await app.inject({method:'GET',url,headers})).statusCode,401);
+  console.log('COM01_LIFECYCLE_FASTIFY_AUTHORIZATION_STATES_PASS');
+ }finally{await app.close();await pool.end();}
+ assert.equal((await client.query('SELECT count(*)::integer n FROM saas_manual_collection_receipts')).rows[0].n,0);
+ assert.equal((await client.query('SELECT count(*)::integer n FROM saas_subscription_entitlement_activations')).rows[0].n,0);
+ assert.equal((await client.query('SELECT count(*)::integer n FROM platform_subscription_plan_requests')).rows[0].n,0);
+}finally{await client?.end().catch(()=>{});if(started)docker(['rm','-f',name]);}

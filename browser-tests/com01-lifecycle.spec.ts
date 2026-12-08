@@ -1,0 +1,38 @@
+import{test,expect}from'@playwright/test';
+const url='/browser-tests/com01-lifecycle-fixture.html';
+const exp='2026-12-20T00:00:00.000Z';
+const base={shopId:'44444444-4444-4444-8444-444444444444',
+ subscriptionMode:'FIXED',subscriptionKind:'TRIAL',trialDaysGranted:15,
+ activeUntil:exp,asOf:'2026-12-08T12:30:00.000Z',disabled:false,
+ status:'TRIAL_ACTIVE',remainingDays:12,latestApprovedActivation:null,
+ autoRenewalEnabled:false,providerPaymentVerified:false,
+ pendingRequestDoesNotChangeSubscription:true,accessOrExpiryChanged:false};
+test('360px trial status and unpaid plan explanation render, no Pay or Renew button',async({page})=>{
+ await page.route('**/api/shops/*/subscription-lifecycle',r=>r.fulfill({json:base}));
+ await page.goto(url);
+ await expect(page.getByText('ট্রায়াল চালু')).toBeVisible();
+ await expect(page.getByText(/নিবন্ধনের সময় দেওয়া ট্রায়াল/)).toBeVisible();
+ await expect(page.getByText(/প্যাকেজ নির্বাচনের আবেদন আর অর্থপ্রদান বা রিনিউয়াল এক নয়/)).toBeVisible();
+ await expect(page.getByRole('button',{name:/Pay|Renew|পেমেন্ট|রিনিউ/i})).toHaveCount(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('expired trial status and old approved activation remain separate',async({page})=>{
+ await page.route('**/api/shops/*/subscription-lifecycle',r=>r.fulfill({json:{
+  ...base,remainingDays:0,status:'TRIAL_EXPIRED',
+  latestApprovedActivation:{id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',
+   approvedAt:'2026-12-01T11:00:00.000Z',approvedUntil:'2026-12-03T11:00:00.000Z'}}}));
+ await page.goto(url);
+ await expect(page.getByText('ট্রায়াল শেষ')).toBeVisible();
+ await expect(page.getByText(/সর্বশেষ রেকর্ডভুক্ত Owner-approved মেয়াদ/)).toBeVisible();
+});
+test('403 or forged paid response clears private data and fails closed',async({page})=>{
+ await page.route('**/api/shops/*/subscription-lifecycle',r=>r.fulfill({status:403,json:{code:'FORBIDDEN'}}));
+ await page.goto(url);
+ await expect(page.getByRole('alert')).toBeVisible();
+ await expect(page.getByText('ট্রায়াল চালু')).toHaveCount(0);
+ await page.route('**/api/shops/*/subscription-lifecycle',
+  r=>r.fulfill({json:{...base,providerPaymentVerified:true}}));
+ await page.getByRole('button',{name:'রিফ্রেশ'}).click();
+ await expect(page.getByRole('alert')).toBeVisible();
+ await expect(page.getByText('ট্রায়াল চালু')).toHaveCount(0);
+});

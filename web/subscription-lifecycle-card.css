@@ -1,0 +1,6 @@
+.com01-lifecycle{padding:12px 0;margin-top:10px;border-top:1px solid var(--border,#d6e0e5);min-width:0;overflow-wrap:anywhere}
+.com01-lifecycle-head{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.com01-lifecycle h3{margin:0;font-size:1.02rem}
+.com01-lifecycle p{margin:9px 0;line-height:1.55}
+.com01-lifecycle-caution{font-size:.86rem;max-width:70ch}
+@media(max-width:440px){.com01-lifecycle-head button{max-width:100%}}

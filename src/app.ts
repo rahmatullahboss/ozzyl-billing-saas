@@ -21,6 +21,8 @@ import {subscriptionPlanPublish,subscriptionPlanSet} from './subscription-plan-s
 import {readSubscriptionPlanSettings,publishSubscriptionPlanSettings} from './subscription-plan-settings-repository.js';
 import {shopPlanQuery,shopPlanRequestInput} from './merchant-subscription-plan-schema.js';
 import {submitMerchantPlanRequest,listMerchantPlanRequests} from './merchant-subscription-plan-repository.js';
+import {lifecycleShopParams} from './owner-subscription-lifecycle-schema.js';
+import {readOwnerSubscriptionLifecycle} from './owner-subscription-lifecycle-repository.js';
 import {platformUnpaidPlanQuery} from './platform-unpaid-plan-schema.js';
 import {readPlatformUnpaidPlanRequests} from './platform-unpaid-plan-repository.js';
 import {g15ShopParams,g15OfflineDraftPublish} from './g15-shop-setting-schema.js';
@@ -901,6 +903,22 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         throw new HttpError(403,'SUBSCRIPTION_PLAN_ADMIN_REQUIRED','এই তালিকা দেখার অনুমতি নেই');
       if((error as {code?:string})?.code==='22023')
         throw new HttpError(422,'SUBSCRIPTION_PLAN_PAGE_INVALID','অনুরোধ পৃষ্ঠার সীমা অবৈধ');
+      throw error;
+    }finally{client.release();}
+  });
+  // COM01: authenticated owner lifecycle read, not a money/renewal writer.
+  app.get('/api/shops/:shopId/subscription-lifecycle',async(request,reply)=>{
+    const {shopId}=lifecycleShopParams.parse(request.params);
+    const actor=await requireShop(request,shopId,true);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      return reply.header('cache-control','no-store').send(
+        await readOwnerSubscriptionLifecycle(client,{shopId,actorId:actor.id,tokenHash}));
+    }catch(error){
+      if((error as{code?:string})?.code==='42501')
+        throw new HttpError(403,'SUBSCRIPTION_LIFECYCLE_OWNER_REQUIRED',
+          'Subscription lifecycle দেখার অনুমতি নেই');
       throw error;
     }finally{client.release();}
   });
