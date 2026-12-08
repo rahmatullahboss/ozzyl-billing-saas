@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-08  
 **Source Main feature:** `5015ed4bb44f4d86de84f63247e3879c9908529d`  
-**Initial release state:** STAGED; actual cutover receipt is appended only after verified execution.  
+**Current release state:** **LIVE VERIFIED — READ-ONLY SOURCE-DIGEST INSPECTION / FINANCIAL POSTING OFF**.  
 **Exact healthy parent:** `ozzyl-billing:com01-renewal-evidence-20261208`  
 **Candidate:** `ozzyl-billing:gl05ba-original-grn-source-digest-20261208`  
 **Operator worktree:** `/data/pos/pos-gl05ba-release-20261208`.
@@ -23,3 +23,15 @@ Only SQL291 `g17_recompute_grn_ap_source_digest(uuid,uuid)` and updated Owner re
 Isolated real PostgreSQL18 **277/277 fresh apply & no-op replay PASS**, synthetic original physically verified GRN/AP posted only on disposable QA engine, independent SHA256 equals stored original SQL287 source digest, changed payable/product source, missing physical and adjustment fail closed. Anonymous, Cashier and foreign Owner denied. **19/19** source/safety tests, **34/34** mobile/desktop Supplier Chromium, **13/13** Chart Chromium, full TypeScript, API and Web G07/G08 build PASS. These are not signed real merchant Owner UAT and do not prove supplier payouts or Inventory Asset closing parity.
 
 **Remaining explicit NO-GO:** Owner-authorized financial posting command, compensated supplier payments/returns/refunds, independent journal receipt recomputation, bank/cash disbursement proof, opening balances, full AP/stock valuation reconciliation. Never mislabel original source SHA256 matching as certified Supplier AP or posted money.
+
+## Actual Production Release Receipt — 2026-12-08
+
+- Engineering merged non-force Main `5015ed4bb44f4d86de84f63247e3879c9908529d`, release scripts/Compose image-only overlays and independent safety-audit lineage merged non-force Main `2f06228846705d5bf1cb5f8ff3221dee4f10c447`. No concurrent Main overwrite.
+- Fresh **`GL05BA_SOURCE_DIGEST_READONLY_PREFLIGHT_PASS`** immediately before migration: current live COM01 SQL290 app healthy, all **81** existing Compose overlays, app/migrator image-only diff, actual SQL290 checksum verified, SQL291 image SHA256 `0ab81633ff27c7537f244a5ee9d73c3fa02dbe4a885ab579c13ec5000997b5d9`, paired encrypted PostgreSQL+private-media isolated restore marker valid (**11.42h age** at final admission), source/audit read-only, no production changes.
+- Executed **`GL05BA_SCHEMA_RELEASE=YES node scripts/gl05ba-live-migrate.mjs`**: `GL05BA_SQL291_READONLY_SCHEMA_RELEASE_PASS`, exactly **276→277** canonical receipts; SQL291 exact hash verified. New Owner-only source-recompute function granted to app; original restricted GRN/AP journal writer `g17_post_verified_purchase_ap_engine` EXECUTE denied, generic Journal INSERT/SELECT denied, FORCE RLS true. Receipt/AP/stock/payment/return/journal/mapping row counts all unchanged. Existing COM01 application and PostgreSQL containers were unchanged by schema release.
+- Executed **`GL05BA_APP_RELEASE=YES node scripts/gl05ba-live-app-deploy.mjs`**: `GL05BA_OWNER_SOURCE_DIGEST_APP_RELEASE_PASS`, actual runtime image **`ozzyl-billing:gl05ba-original-grn-source-digest-20261208` healthy**, `/api/ready` HTTP 200. Only app image replaced, prior COM01/CP79/G07/G08/G12/G15 environment and 81 overlays unchanged, PostgreSQL container unchanged, public Dealer application remains disabled, Owner readback anonymous HTTP **401**. No rollback required.
+- Independent post-cutover SQL check: schema migration ledger **277**, `gl_journal_entries=0`, `gl_journal_source_audit=0`, normal app source-digest **READ function EXECUTE=true**, original restricted **POST function EXECUTE=false**, direct journal INSERT=false.
+- Independent `GL05AW` read-only audit recognizes SQL291 and returns **NO_GO** (expected exit 2): no real merchant AP receipts/journals, no independently certified bank disbursement or source-to-posting/compensating settlements. No Production supplier journal/financial writer was called.
+- Source-matching positive journal tests were performed **only on disposable real PG18 QA**; there were no signed real-merchant Owner Journal UAT records in Production. This deploy does not create merchant GL opening balances, pay suppliers, authorize a journal POST, or certify financial statements.
+
+**Operational rollback:** exact prior healthy COM01 image `ozzyl-billing:com01-renewal-evidence-20261208` and release workspace `/data/pos/pos-gl05ba-release-20261208` retained; forward-only applied SQL291 is not deleted by app-only rollback. Other agents should use canonical migration **277** as the new baseline.
