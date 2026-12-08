@@ -1,0 +1,8 @@
+**
+!dist/
+!dist/server/
+!dist/server/**
+!dist/web/
+!dist/web/**
+!sql/
+!sql/292_gl_recompute_grn_ap_journal_receipt_readonly.sql
