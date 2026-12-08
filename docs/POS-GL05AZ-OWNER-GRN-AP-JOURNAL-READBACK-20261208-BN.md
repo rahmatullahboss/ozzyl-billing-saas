@@ -1,7 +1,7 @@
 # GL-05AZ — Owner GRN/AP Journal Readback (Read-only)
 
 **Date:** 2026-12-08  
-**Phase:** **ENGINEERING QA VERIFIED / MAIN INTEGRATION PENDING / PRODUCTION NOT DEPLOYED**  
+**Phase:** **LIVE VERIFIED — READ-ONLY OWNER INSPECTION / FINANCIAL POSTING OFF**  
 **Repository:** `rahmatullahboss/ozzyl-billing-saas`  
 **QA workspace:** `/data/pos/pos-gl05az-readback-qa-20261208`.
 
@@ -27,3 +27,7 @@ GL05AX created the optional `SUPPLIER_AP_PAYABLE` Liability mapping. GL05AY SQL2
 Any Production release must be **schema SQL288 first, app-only image second**, with zero financial writes, exact current 273 ledger/source checksum, owner-approved latest Main and unchanged full Compose overlays/CP79/G12/G15/G07/G08 flags. Verify today’s offsite encrypted PostgreSQL/private-media paired restore marker and preflight before migration. SQL288 changes **only a read function**; image overlay must inherit the exact healthy current GL05AX app. Prior app image is the scoped rollback; SQL migration remains forward-only even on app rollback. Do not deploy if competing migration or current Main changes.
 
 GL05AZ is an admission **readback**, not an Owner posting command. A genuine Owner-only POST with source-locked journal authorization and compensating supplier returns/payments would require separate protocol/permissions and signed real merchant acceptance. GL05AW AP journal/bank release gate stays **NO_GO** until all those future conditions are verified.
+
+## Actual 2026-12-08 Production verification
+
+SQL288 installed as canonical migration **274**, SHA256 verified, new Owner-only readback function can be called by the app role only with a valid Owner bearer/shop scope; restricted SQL287 writer EXECUTE remains denied. Owner UI/API image `ozzyl-billing:gl05az-owner-ap-journal-readback-20261208` is **healthy**, existing CP79/G07/G08/G12/G15 preserved, anonymous audit endpoint HTTP 401. Independent live DB: **0** journal rows, **0** journal-source audit rows. GL05AW version-aware audit is **NO_GO**, because no independently verified real merchant AP journal/bank settlement/return reconciliation exists. [Production release receipt](POS-GL05AZ-OWNER-READBACK-PRODUCTION-RELEASE-20261208-BN.md). A real Owner authenticated UAT remains pending.
