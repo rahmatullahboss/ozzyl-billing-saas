@@ -1,15 +1,16 @@
 # GL-05AV — Supplier Payment, Return Credit ও Recorded AP Reconciliation
 
 **তারিখ:** ৭ ডিসেম্বর ২০২৬  
-**স্থিতি:** GitHub task branch — implementation staged; isolated source-only tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, isolated new-module TypeScript typecheck **PASS**, Owner JSX syntax **PASS**। Canonical-migration/full application PG integration, Owner HTTP, Chromium, full Web/API build, Main merge ও Production activation **এখনো যাচাই/সম্পন্ন নয়**।
+**স্থিতি (৮ ডিসেম্বর ২০২৬):** latest Main-based integration branch; source-only unit tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, isolated strict TypeScript checks for new reader + existing Inventory Asset API + historical valuation dependency and Owner TSX **PASS**, Owner Chromium mock Desktop/Mobile **10/10 PASS**। Full canonical-migration PG acceptance, real authenticated Owner HTTP, full Web/API build, Main merge ও Production activation **এখনো যাচাই/সম্পন্ন নয়**।
 
 ## Ownership, scope and dependencies
 
 - Roadmap: GL-05, read-only AP settlement slice after GL-05AU.
-- Branch: `task/gl05av-main-based-readonly-20261208`; base commit `12e70d67dff44d6102b5b1aa60a06f7f7291757f`.
+- Branch: `task/gl05av-main-based-readonly-20261208`; base commit `12e70d67dff44d6102b5b1aa60a06f7f7291757f` (current Main-based, no 192-commit GL05AU overlay).
+- This is intentionally independent of unmerged GL05AU/GL05AL–AT. Later integration must reconcile both Owner read-only sections without dropping either source contract.
 - Source: `src/retail/gl-supplier-settlement-review.ts`.
 - Integration: existing `loadInventoryAssetParityTx` in `src/retail/gl-inventory-asset-parity.ts`; Owner React report `web/retail/GLInventoryAssetParity.tsx`.
-- Tests: `tests/gl05av-supplier-settlement-review.test.ts`.
+- Tests: `tests/gl05av-supplier-settlement-review.test.ts`, `tests/gl05av-supplier-settlement-pg.integration.mjs`, `browser-tests/gl05av-supplier.mock.spec.ts` with Vite fixture and browser config.
 - Existing `gl-opening-supplier-payables.ts` retains its established recorded-AP opening-balance authority. This review does not replace, write into or back-post from it.
 - GL05AU verifies receipt-to-payable linkage independently. **Zero recorded payables in GL05AV does not prove there are zero unpaid/unrecorded purchase receipts.**
 
@@ -67,13 +68,19 @@ node --import /data/pos/pos-gl05ah-main-integrated-qa-20261207/node_modules/tsx/
 
 **Actual PostgreSQL 18 result:** 1/1 PASS using an isolated throwaway database with FORCE RLS and minimal exact table interfaces. The test exercised actual SELECT SQL, no AP, matching GRN/AP, payment, split return+physical stock movement, source conflict, after-cutoff exclusion, duplicate allocation, cross-shop RLS and 101-payable overflow. The throwaway database was dropped. The portable regression is saved as `tests/gl05av-supplier-settlement-pg.integration.mjs`; the local-only adapted runner is `tests/gl05av-real-pg18.mjs` under QA root.
 
-**Local TS and UI syntax:** TypeScript strict typecheck of new GL05AV module and test passed; the exact GitHub Owner JSX file transpile/syntax check passed. These are *not* a full app TypeScript, Web build, API or Chromium run.
+**Main-based focused TypeScript:** PASS for exact branch reader, Inventory Asset endpoint projection, historical valuation source and Owner TSX. QA fixture stubs only the unrelated existing `validateFinancePeriod` declaration and resolves React/PG types from the installed test environment. This is not the full app build.
+
+**Main-based Owner Chromium test:** 10/10 PASS on **390px** and **1280px** using exact GitHub branch component with mocked Owner GET. Checked recorded AP, paid and credit split, false GL/bank assertions, missing AP projection, forged GL coverage, impossible net AP arithmetic and overflow hiding amounts. Portable tests: `browser-tests/gl05av-supplier.mock.spec.ts`, config `browser-tests/gl05av-supplier.mock.config.ts`, entrypoint `web/gl05av-supplier-preview.*`. QA was run in an independent temporary Vite/Playwright harness; main app was not deployed or restarted.
 
 ## Pending integration and release
 
 1. Re-run PostgreSQL 18 integration against the **current full canonical migration schema**, including refundable receivable schema and real Owner authenticated HTTP path, plus any affected rollback/transaction negatives. The passed minimal-schema PG18 fixture is not canonical-schema admission.
-2. Run affected TypeScript, Owner GET (full snapshot), Chromium desktop/mobile and build checks; inspect branch/Main divergence and migration compatibility.
+2. Run exact Main-based full TypeScript/Web/API build and authenticated Owner GET in an isolated canonical PG18 instance. The focused source TS and Playwright mock tests are PASS; full application build and real HTTP are not yet covered.
 3. Confirm credit note/refund receipt/actual cash or bank confirmation separately; no implicit payout or GL journal assertion.
 4. Review safe non-force integration and exact deployment readiness; no production mutation while these are unverified. Update the canonical GL-05 tracker after acceptance.
 
 **Deferred on purpose:** Supplier refund-receipt reconciliation, Full Return/Stock Adjustment financial treatment, Opening Inventory immutable journal admission, exact GL debit/credit posting, bank settlement certification and all-shop Inventory Asset reconciliation.
+
+## Integration note (2026-12-08)
+
+A new branch was created directly from then-current Main rather than merging a diverged GL05AU task branch. The GL05AV integration has only this reader, two existing Owner report files, focused tests/browser fixture and documentation. It includes **no SQL migration, new GL journal writer, posted source kind or Production mutation**. Existing Main's inventory section remains intact. GL05AU is still independently unmerged and requires its own reviewed integration.
