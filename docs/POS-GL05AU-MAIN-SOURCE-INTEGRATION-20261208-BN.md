@@ -1,7 +1,7 @@
 # GL-05AU — Main-based Purchase GRN ↔ Physical COGS ↔ Supplier AP Source Review
 
 **Date:** 2026-12-08  
-**State (2026-12-08):** **MERGED / NOT DEPLOYED**. Non-force Main SHA `9a7f2a36fa9d0a2921f645a18307b6c9dd5fbd17`.  
+**State (2026-12-08):** **LIVE_VERIFIED / READ-ONLY**. Non-force engineering Main SHA `9a7f2a36fa9d0a2921f645a18307b6c9dd5fbd17`; verified production [release receipt](POS-GL05AU-IMAGE-ONLY-RELEASE-20261208-BN.md).  
 **Base:** `ff2f3510504e036e80f848f83d635fbb9126d0c5` (concurrent OFF-01/G15 source already included).  
 **Ownership:** GL-05 inventory and supplier read-only evidence, existing Owner `GET /api/shops/:shopId/accounting/inventory-asset-parity`.
 
@@ -37,3 +37,7 @@ The prior GL05AU SQL-function candidate was **not** installed. On the refreshed 
 - Vendor invoice independent proof, externally settled bank/cash, supplier refund receipt verification, booked Inventory Asset and AP journals, historical opening GL and full stock asset reconciliation remain **outside** GL05AU. No claim of certified books.
 
 **QA workspace:** `/data/pos/pos-gl05au-main-qa-20261208` (isolated, other agents' dirty worktrees preserved).
+
+## Release reconciliation (2026-12-08)
+
+The separate guarded release installed `ozzyl-billing:gl05au-owner-grn-ap-readonly-20261208` as **app-image-only** over the newer OFF01/G15 production image. Independent health and DB readback verified: healthy app, `/api/ready` 200, 271 unchanged migrations, prior GL05AV+G07/G08+G12/G15 retained. No merchant financial writer or database migration was performed. Production authenticated merchant Owner UAT is still pending, and source linkage does not certify journal posting.
