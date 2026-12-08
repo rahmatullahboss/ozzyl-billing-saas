@@ -1,0 +1,6 @@
+services:
+  app:
+    image: ozzyl-billing:off01-g15-shop-optin-20261208
+    environment:
+      OZZYL_G12_HOLD_ENABLED: "true"
+      OZZYL_G15_OFFLINE_ENABLED: "true"
