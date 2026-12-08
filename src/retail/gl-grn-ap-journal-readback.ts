@@ -95,6 +95,55 @@ export function projectGrnApJournalReadback(receiptId:string,row:GrnApReadbackRo
   canPostJournal:false as const
  };
 }
+
+export type GrnApSourceDigestProof={
+ sourceVerified:boolean;recomputedDigest:string|null;storedDigest:string|null;
+ digestMatches:boolean;sourceAmountMinor:string|null;
+ sourceEventCount:string;reason:string|null
+};
+export function attachRecomputedGrnApDigest(
+ base:ReturnType<typeof projectGrnApJournalReadback>,proof:GrnApSourceDigestProof|null
+){
+ if(proof===null)return {...base,currentSourceDigestMatches:false as const,
+  currentSourceEventCount:null as string|null,sourceDigestReason:null as string|null};
+ if(typeof proof.sourceVerified!=='boolean'||typeof proof.digestMatches!=='boolean'||
+  !bounded(proof.sourceEventCount)||BigInt(proof.sourceEventCount)>100n||
+  (proof.recomputedDigest!==null&&!sha.test(proof.recomputedDigest))||
+  (proof.storedDigest!==null&&!sha.test(proof.storedDigest))||
+  (proof.sourceAmountMinor!==null&&!bounded(proof.sourceAmountMinor))||
+  (proof.reason!==null&&(typeof proof.reason!=='string'||
+   !/^[A-Z][A-Z0-9_]{2,90}$/.test(proof.reason)))||
+  (proof.sourceVerified&&(!proof.recomputedDigest||!proof.sourceAmountMinor||
+    proof.sourceEventCount==='0'))||
+  (!proof.sourceVerified&&(proof.recomputedDigest!==null||
+    proof.sourceAmountMinor!==null||proof.sourceEventCount!=='0'||proof.digestMatches))||
+  (proof.digestMatches&&(!proof.sourceVerified||
+    proof.recomputedDigest!==proof.storedDigest||proof.reason!==null)))
+  throw Error('GL05BA_SOURCE_DIGEST_PROOF_INVALID');
+ const supported=base.journal!==null&&base.bookedAmountAndStoredAuditMatch;
+ const amountValid=proof.sourceVerified&&proof.sourceAmountMinor===base.receiptAmountMinor;
+ const storedValid=base.journal!==null&&proof.storedDigest===base.journal.sourceDigest;
+ const matching=Boolean(supported&&amountValid&&storedValid&&proof.digestMatches&&
+  proof.recomputedDigest===base.journal?.sourceDigest&&
+  base.recordedPaymentCount==='0'&&base.recordedReturnCount==='0');
+ let status:GrnApReadbackStatus| 'POSTED_GRN_SOURCE_DIGEST_MATCHED'|
+  'POSTED_GRN_SOURCE_DIGEST_MISMATCH'|'POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED'=base.status;
+ if(base.status==='STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED'){
+  status=matching?'POSTED_GRN_SOURCE_DIGEST_MATCHED':
+    proof.sourceVerified?'POSTED_GRN_SOURCE_DIGEST_MISMATCH':
+     'POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED';
+ }
+ return {...base,status,currentSourceDigestRecomputed:proof.sourceVerified,
+  currentSourceDigestMatches:matching,
+  currentSourceEventCount:proof.sourceEventCount,sourceDigestReason:proof.reason,
+  journalReceiptIndependentlyRecomputed:false as const,
+  supplierBankDisbursementVerified:false as const,
+  supplierApAccountBalanceCertified:false as const,
+  fullSourceToJournalReconciliationCertified:false as const,
+  canPostJournal:false as const
+ };
+}
+
 export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,receiptId:string){
  if(!uuid.test(shopId)||!uuid.test(receiptId))throw Error('GL05AZ_INVALID_SCOPE');
  const sql=[
@@ -113,5 +162,17 @@ export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,rec
  ].join(' ');
  const q=await tx.query<GrnApReadbackRow>(sql,[shopId,receiptId]);
  if(q.rows.length!==1)throw Error('GL05AZ_READBACK_NOT_SINGLE_ROW');
- return projectGrnApJournalReadback(receiptId,q.rows[0]);
+
+ const base=projectGrnApJournalReadback(receiptId,q.rows[0]);
+ if(base.journal===null)return attachRecomputedGrnApDigest(base,null);
+ const proof=await tx.query<GrnApSourceDigestProof>([
+  'SELECT source_verified AS "sourceVerified",',
+  'recomputed_digest AS "recomputedDigest",',
+  'stored_digest AS "storedDigest",digest_matches AS "digestMatches",',
+  'source_amount_minor AS "sourceAmountMinor",',
+  'source_event_count::text AS "sourceEventCount",reason',
+  'FROM public.g17_recompute_grn_ap_source_digest($1::uuid,$2::uuid)'
+ ].join(' '),[shopId,receiptId]);
+ if(proof.rows.length!==1)throw Error('GL05BA_SOURCE_DIGEST_PROOF_NOT_SINGLE');
+ return attachRecomputedGrnApDigest(base,proof.rows[0]);
 }
