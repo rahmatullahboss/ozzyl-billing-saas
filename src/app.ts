@@ -17,7 +17,7 @@ import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
 import {resolveBillRecoveryEvidence} from './bill-recovery-policy.js';
 import {authControlClient,revokeAuthenticatedSession} from './auth-control-db.js';
-import {subscriptionPlanPublish} from './subscription-plan-settings-schema.js';
+import {subscriptionPlanPublish,subscriptionPlanSet} from './subscription-plan-settings-schema.js';
 import {readSubscriptionPlanSettings,publishSubscriptionPlanSettings} from './subscription-plan-settings-repository.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
@@ -845,6 +845,23 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     return {user:{...actor,hasPassword:identity.rows[0].has_password,googleConnected:identity.rows[0].google_connected},shops:r.rows.map(x=>({id:x.shop_id,name:x.name,role:x.role,activeUntil:x.active_until,
       createdAt:x.created_at,trialDaysGranted:x.trial_days_granted,subscriptionMode:x.subscription_mode,
       subscriptionKind:x.subscription_kind,subscriptionDisabledAt:x.subscription_disabled_at})),isPlatformAdmin:!!platform.rowCount};
+  });
+  app.get('/api/public/subscription-plans',async(_request,reply)=>{
+    // Only current effective Owner-published rows. Never expose future policy,
+    // private audit, draft amounts, verified payments or merchant entitlements.
+    const r=await pool.query(
+      'SELECT version::text,effective_from_ms::text,plans FROM public.platform_public_active_subscription_plans()');
+    reply.header('cache-control','no-store');
+    if(!r.rowCount)return {status:'UNCONFIGURED' as const,version:null,plans:[],
+      paymentVerified:false as const,autoRenewalEnabled:false as const};
+    const row=r.rows[0];
+    const version=Number(row.version),from=Number(row.effective_from_ms);
+    if(!Number.isSafeInteger(version)||version<1||!Number.isSafeInteger(from)||
+      from>Date.now())throw new Error('INVALID_PUBLISHED_PLAN_POLICY');
+    const plans=subscriptionPlanSet.parse(row.plans);
+    if(plans.some(p=>p.enabled!==true))throw new Error('DISABLED_PLAN_LEAK');
+    return {status:'PUBLISHED' as const,version,effectiveFromMs:from,plans,
+      paymentVerified:false as const,autoRenewalEnabled:false as const};
   });
   // COM-01: settings-only subscription catalog, never a payment, entitlement or access writer.
   app.get('/api/platform/subscription-plan-settings',async(request,reply)=>{

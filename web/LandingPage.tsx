@@ -5,6 +5,8 @@ import {
   ShieldCheck, ShoppingBag, Sparkles, Users
 } from 'lucide-react';
 import './landing.css';
+import './public-subscription-pricing.css';
+import {subscriptionPlanSet,type SubscriptionPlan} from '../src/subscription-plan-settings-schema.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 
@@ -50,12 +52,28 @@ const steps = [
 export function LandingPage() {
   const {t,language,number}=useLanguage();
   const [trialDays,setTrialDays]=useState(15);
+  const [publishedPlans,setPublishedPlans]=useState<{version:number;plans:SubscriptionPlan[]}|null>(null);
   useEffect(()=>{
     let alive=true;
     void fetch('/api/public-config',{cache:'no-store'}).then(r=>r.json()).then(x=>{
       if(alive&&Number.isInteger(x.trialDays)&&x.trialDays>=1&&x.trialDays<=90)setTrialDays(x.trialDays);
     }).catch(()=>undefined);
     return ()=>{alive=false;};
+  },[]);
+  useEffect(()=>{
+    let live=true;
+    void fetch('/api/public/subscription-plans',{credentials:'same-origin',cache:'no-store'})
+      .then(r=>{if(!r.ok)throw Error('Pricing unavailable');return r.json();})
+      .then((data:unknown)=>{
+        if(!live||!data||typeof data!=='object')return;
+        const x=data as Record<string,unknown>;
+        if(x.status!=='PUBLISHED'||x.paymentVerified!==false||x.autoRenewalEnabled!==false||
+          !Number.isSafeInteger(x.version)||Number(x.version)<1)return;
+        const result=subscriptionPlanSet.safeParse(x.plans);
+        if(result.success&&result.data.length>0&&result.data.every(p=>p.enabled))
+          setPublishedPlans({version:x.version as number,plans:result.data});
+      }).catch(()=>{if(live)setPublishedPlans(null);});
+    return ()=>{live=false;};
   },[]);
   const trial=number(trialDays);
   return <div className="lp">
@@ -69,6 +87,7 @@ export function LandingPage() {
           <a href="#features">{t('landing.features')}</a>
           <a href="#how-it-works">{t('landing.how')}</a>
           <a href="#faq">{t('landing.faq')}</a>
+          {publishedPlans&&<a href="#pricing">{language==='bn'?'প্যাকেজ ও মূল্য':'Pricing'}</a>}
           <a href="/dealers">{t('landing.dealerProgram')}</a>
         </nav>
         <div className="lp-header-actions"><LanguageSwitcher compact/>
@@ -159,6 +178,20 @@ export function LandingPage() {
         </div>
       </section>
 
+      {publishedPlans&&<section className="lp-section com01-public-pricing" id="pricing" aria-label="Published Ozzyl subscription pricing">
+        <div className="lp-container">
+          <div className="lp-section-intro"><h2>{language==='bn'?'অনুমোদিত সাবস্ক্রিপশন প্যাকেজ':'Published subscription plans'}</h2>
+          <p>{language==='bn'?'প্রকাশিত মূল্যতালিকা। কোনো স্বয়ংক্রিয় চার্জ বা রিনিউয়াল চালু নেই।':'Only owner-published prices. No automatic charge or renewal.'}</p></div>
+          <div className="com01-public-pricing-grid">{publishedPlans.plans.map(plan=><article key={plan.planId} className="com01-public-plan">
+            <h3>{plan.name}</h3>{plan.prices.map(price=><p key={price.months}>
+              <strong>৳{(BigInt(price.amountMinor)/100n).toString()}.{(BigInt(price.amountMinor)%100n).toString().padStart(2,'0')}</strong>
+              <span> / {number(price.months)} {language==='bn'?'মাস':'months'}</span>
+            </p>)}
+            <small>{language==='bn'?'মূল্য দেখানো হচ্ছে, পেমেন্ট নেওয়া হচ্ছে না':'Price display only — no payment collected'}</small>
+          </article>)}</div>
+          <p className="com01-public-pricing-note">{language==='bn'?'সেবার সক্ষমতা ও সাবস্ক্রিপশন অ্যাক্টিভেশন আলাদা যাচাইসাপেক্ষ।':'Plan features and activation are verified separately.'}</p>
+        </div>
+      </section>}
       <section className="lp-section lp-steps-section" id="how-it-works" aria-labelledby="lp-steps-title">
         <div className="lp-container">
           <div className="lp-section-intro">

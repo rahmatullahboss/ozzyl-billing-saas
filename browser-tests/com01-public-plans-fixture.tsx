@@ -1,0 +1,2 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{LanguageProvider}from'../web/i18n.js';import{LandingPage}from'../web/LandingPage.js';
+createRoot(document.getElementById('root')!).render(<LanguageProvider><LandingPage/></LanguageProvider>);

@@ -29,7 +29,7 @@ try{
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:'postgres://ozzyl_app:'+appPwd+'@127.0.0.1:'+port+'/'+db,DATABASE_APP_PASSWORD:appPwd,AUTH_CONTROL_DATABASE_URL:'postgres://com01_control_login:'+controlPwd+'@127.0.0.1:'+port+'/'+db});
  const {migrate}=await import('../src/migrate.ts');
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- assert.equal(MIGRATION_FILES.at(-1),'279_platform_subscription_plan_price_sets.sql');
+ assert.equal(MIGRATION_FILES.at(-1),'281_platform_public_effective_subscription_plans.sql');
  await migrate();
  const before=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(before.length,MIGRATION_FILES.length);
@@ -95,6 +95,32 @@ try{
   assert.equal((await app.inject({method:'POST',url:api,headers,payload:input})).json().version,2);
   assert.equal((await app.inject({method:'POST',url:api,headers,payload:{...input,requestKey:'com01_http_stale_00003'}})).statusCode,409);
   assert.equal((await app.inject({method:'POST',url:api,headers,payload:{...input,expectedVersion:2,requestKey:'com01_http_bad_plan_004',plans:[{planId:'x',name:'Too short',enabled:true,prices:[{months:12,amountMinor:'-1'}]}]}})).statusCode,422);
+  const anonymous=await app.inject({method:'GET',url:'/api/public/subscription-plans'});
+  assert.equal(anonymous.statusCode,200,anonymous.body);
+  assert.deepEqual(anonymous.json(),{status:'UNCONFIGURED',version:null,plans:[],paymentVerified:false,autoRenewalEnabled:false});
+  // QA-only: manually inject a past effective policy after testing future
+  // versions. This cannot be published retroactively through the real API.
+  await client.query("INSERT INTO platform_subscription_plan_sets(version,effective_from_ms,actor_id,request_key,reason,plans) VALUES(3,$1,$2,'com01_past_synthetic_003','QA-only published catalog',$3::jsonb)",
+    [Date.now()-60000,actor,JSON.stringify([
+      {planId:'starter',name:'Starter',enabled:true,prices:[{months:1,amountMinor:'19900'}]},
+      {planId:'disabled',name:'Not Available',enabled:false,prices:[{months:1,amountMinor:'999900'}]}
+    ])]);
+  const published=await app.inject({method:'GET',url:'/api/public/subscription-plans'});
+  assert.equal(published.statusCode,200,published.body);
+  assert.equal(published.json().status,'PUBLISHED');
+  assert.equal(published.json().version,3);
+  assert.equal(published.json().plans.length,1);
+  assert.equal(published.json().plans[0].prices[0].amountMinor,'19900');
+  assert.equal(published.json().paymentVerified,false);
+  assert.equal(published.json().autoRenewalEnabled,false);
+  assert.equal(JSON.stringify(published.json()).includes(actor),false);
+  await client.query('SET ROLE ozzyl_app');
+  try{
+    assert.equal((await client.query("SELECT count(*)::int AS n FROM public.platform_public_active_subscription_plans()")).rows[0].n,1);
+    assert.equal((await client.query("SELECT has_table_privilege('ozzyl_app','public.platform_subscription_plan_sets','SELECT')")).rows[0].has_table_privilege,false);
+  }finally{await client.query('RESET ROLE');}
+  console.log('COM01_PUBLIC_EFFECTIVE_PRICING_ONLY_HTTP_PASS');
+
   await client.query('UPDATE platform_admins SET enabled=false WHERE user_id=$1',[actor]);
   assert.equal((await app.inject({method:'GET',url:api,headers})).statusCode,403);
   console.log('COM01_REAL_FASTIFY_AUTH_CONTROL_HTTP_PASS');
