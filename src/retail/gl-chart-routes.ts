@@ -14,6 +14,7 @@ import {projectPostedJournalAccounts,type JournalAccountRow} from './gl-journal-
 import {loadCogsSourceAdmissionTx} from './gl-cogs-source-admission.js';
 import {loadCogsJournalReconciliationTx} from './gl-cogs-journal-reconciliation.js';
 import {loadInventoryAssetParityTx} from './gl-inventory-asset-parity.js';
+import {loadGrnApJournalReadbackTx} from './gl-grn-ap-journal-readback.js';
 import {loadReturnCogsSourceTx} from './gl-return-cogs-source.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
@@ -215,6 +216,18 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
         async tx=>loadInventoryAssetParityTx(tx,shopId),true);
       }catch(error){return errorMapping(error);}
     });
+  // GL05AZ: exact Purchase Receipt original AP journal storage/audit readback.
+  // This is NOT journal writer permission or current-source SHA256 certification.
+  app.get('/api/shops/:shopId/accounting/grn-ap-journal/:receiptId',
+   {config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
+    reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+    const {shopId,receiptId}=z.strictObject({shopId:uuid,receiptId:uuid}).parse(request.params);
+    await assertOwner(request,shopId);
+    try{return await authTransaction(request,shopId,async tx=>{
+      await tx.query("SELECT set_config('statement_timeout','7000',true)");
+      return loadGrnApJournalReadbackTx(tx,shopId,receiptId);
+    },true);}catch(error){return errorMapping(error);}
+   });
   // GL05Q: physically returned original COGS source only; no reversal write.
   // Original SALE cost and linked RESTOCK both must have immutable provenance.
   app.get('/api/shops/:shopId/accounting/return-cogs-source/:invoiceId',
