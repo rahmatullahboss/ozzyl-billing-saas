@@ -5,6 +5,7 @@
 import type {PoolClient} from 'pg';
 import {loadHistoricalOpeningInventory} from './cogs-historical-valuation.js';
 import {loadSupplierSettlementReviewTx} from './gl-supplier-settlement-review.js';
+import {loadPurchaseReceiptApSourceScopeTx} from './gl-purchase-receipt-ap-source-scope.js';
 export type InventoryBookRow={
  accountId:string|null;accountRevision:string|null;mappingRevision:string|null;
  accountValid:boolean;hasMapping:boolean;journalCount:string|null;
@@ -94,6 +95,8 @@ export async function loadInventoryAssetParityTx(tx:PoolClient,shopId:string){
   FROM public.g17_inventory_asset_posted_position($1::uuid,$2::date)`,[shopId,date]);
  if(mapped.rows.length!==1)throw Error('GL05P_BOOKED_POSITION_INCONSISTENT');
  const supplierSettlement=await loadSupplierSettlementReviewTx(tx,shopId,date);
+ const purchaseAp=await loadPurchaseReceiptApSourceScopeTx(tx,shopId,date);
  return {...projectInventoryAssetParity(physical,mapped.rows[0]),
-  supplierSettlementSourceReview:supplierSettlement};
+  supplierSettlementSourceReview:supplierSettlement,
+  purchaseReceiptApSourceScope:purchaseAp};
 }
