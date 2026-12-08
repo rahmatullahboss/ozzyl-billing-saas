@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:gl05az-owner-ap-journal-readback-20261208
