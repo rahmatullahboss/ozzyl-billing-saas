@@ -196,7 +196,8 @@ for(const width of [390,1280]){
   await expect(section).toContainText('Recorded Supplier AP: ৳10.00');
   await expect(section).toContainText('Debit: ৳10.00');
   await expect(section).toContainText('Credit: ৳10.00');
-  await expect(section).toContainText('Independent Source Digest: NO');
+  await expect(section).toContainText('Current Source Digest Recomputed: NO');
+  await expect(section).toContainText('Source Digest Match: NO');
   await expect(section).toContainText('Bank Payout Verification: NO');
   await expect(section).toContainText('Posting: OFF');
   await expect(section.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
@@ -215,6 +216,39 @@ for(const width of [390,1280]){
  test('GL05AZ '+width+'px fabricated posting permission is rejected',async({page})=>{
   await page.setViewportSize({width,height:844});
   const section=await openAz(page,{...azBase,canPostJournal:true});
+  await expect(section.getByRole('alert')).toContainText('evidence অসম্পূর্ণ');
+  await expect(section.getByRole('status')).toHaveCount(0);
+ });
+}
+
+
+for(const width of [390,1280]){
+ test('GL05BA '+width+'px verified original GRN digest is explicitly not bank/settlement certification',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,status:'POSTED_GRN_SOURCE_DIGEST_MATCHED',
+   currentSourceDigestRecomputed:true,currentSourceDigestMatches:true,
+   currentSourceEventCount:'1',sourceDigestReason:null});
+  await expect(section.getByRole('status')).toContainText('source-এর digest posted journal-এর সঙ্গে মেলেছে');
+  await expect(section).toContainText('Current Source Digest Recomputed: YES');
+  await expect(section).toContainText('Source Digest Match: YES');
+  await expect(section).toContainText('Bank Payout Verification: NO');
+  await expect(section).toContainText('Posting: OFF');
+  await expect(section.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ });
+ test('GL05BA '+width+'px changed physical evidence is explicitly not verified',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,status:'POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED',
+   currentSourceDigestRecomputed:false,currentSourceDigestMatches:false,
+   currentSourceEventCount:'0',sourceDigestReason:'ORIGINAL_RECEIPT_LINE_INVALID'});
+  await expect(section.getByRole('status')).toContainText('source evidence পুনঃযাচাইয়ে অসম্পূর্ণ');
+  await expect(section).toContainText('Source Digest Match: NO');
+  await expect(section).toContainText('Posting: OFF');
+ });
+ test('GL05BA '+width+'px forged source digest verified without source proof rejected',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,status:'POSTED_GRN_SOURCE_DIGEST_MATCHED',
+   currentSourceDigestRecomputed:false,currentSourceDigestMatches:true});
   await expect(section.getByRole('alert')).toContainText('evidence অসম্পূর্ণ');
   await expect(section.getByRole('status')).toHaveCount(0);
  });
