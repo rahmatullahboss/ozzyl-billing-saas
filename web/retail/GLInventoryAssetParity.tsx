@@ -1,5 +1,6 @@
 import React,{useState} from 'react';
 import './gl-fiscal-calendar.css';
+import {GLGrnApJournalReadback} from './GLGrnApJournalReadback.js';
 type Status='SOURCE_SCAN_INCOMPLETE'|'ACCOUNT_MAPPING_MISSING'|'ACCOUNT_MAPPING_STALE'|
  'BOOKED_JOURNAL_SCAN_OVERFLOW'|'NO_BOOKED_INVENTORY_ASSET'|
  'POSTED_JOURNAL_AUDIT_MISSING'|'COGS_POSTED_IN_OTHER_INVENTORY_ACCOUNTS'|
@@ -242,5 +243,6 @@ export function GLInventoryAssetParity({shopId}:{shopId:string}){
      Return/Exchange reconciliation: NO · Journal Posting: OFF</p>
    </div>}
   </details>
+  <GLGrnApJournalReadback shopId={shopId}/>
  </section>;
 }
