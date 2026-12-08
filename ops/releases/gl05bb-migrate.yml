@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:gl05bb-journal-receipt-digest-20261208
