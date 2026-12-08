@@ -1,7 +1,7 @@
 # COM-02 — Verified Dealer Portal Member Selection, 8 December 2026
 
 ## Status
-**Verified local only.** Does not enable public Dealer applications, lead creation, finance, earnings or payout.
+**Production LIVE — verified read-only Dealer Portal selection.** Public Dealer applications, lead creation, finance, earnings and payout remain OFF.
 
 ## Reuse
 Existing `/dealer` React route, shared Ozzyl login, DealerPortalEntry, DealerDashboard, Dealer-specific restrictive PG18 login and `dealer_lock_member_authority` are retained. No second authentication module, portal, or data store.
@@ -21,3 +21,10 @@ Existing `/dealer` React route, shared Ozzyl login, DealerPortalEntry, DealerDas
 
 ## Production release requirements
 Preserve exact COM01 live image and Compose 67+ overlays, G07/G08 ALL_SHOPS. Forward-only SQL280 via canonical migrator with fresh paired R2 backup check and existing checksum verification. Scoped app image overlay after migration. Live smoke must verify no-user 401, merchant session with no membership 403, public Dealer application OFF, no payout, app/storefront health and zero production dealer records. Do not enable Partner commission or payout as a side effect.
+
+## Verified production release — 8 December 2026
+- Main feature SHA: `fe5f4488777326531088d4e9d48255adfd070d99`; exact live-base image source `8c45d20d64b9aae2bed070da6984162a5bb2c0b7`. Scoped operator admission scripts `0589d03b`, branch `release/com02-portal-live-20261208`.
+- New image `ozzyl-billing:com02-member-portal-20261208` **Healthy** on exact previous COM01 Pricing image. Compose dry-run confirmed **68 previous overlays** retained and only migrator/app image changed; G07/G08 ALL_SHOPS, COM01 Pricing, COM02 Settings environment unchanged. No PostgreSQL container replacement.
+- Canonical additive SQL280 applied after fresh paired R2 DB + private-media backup check; **265→266** migration ledger, SQL checksum readback PASS. No previous migration modified, no merchant or Dealer rows modified.
+- Anonymous `/api/dealer/memberships`, `/api/dealer/me`, Pricing Settings and Commission Settings HTTP **401**; public Dealer Program 200 with portal `true`, public applications `false`. Real synthetic QA separately verified active member, two-membership choice, wrong dealer 403, stale token deny and logout revoke. Production Dealer members **0** so no active member browser UAT possible without actual enrolment.
+- Storefront public read-only parity: **2 published/2 visible PASS**; production Dealer, member, commission preview and Pricing policy counts **0**. POS and PG remain healthy. No payout/earning/permission for merchant POS enabled.
