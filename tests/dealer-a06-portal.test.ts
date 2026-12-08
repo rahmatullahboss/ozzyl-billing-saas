@@ -2,7 +2,7 @@ import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {readFileSync} from 'node:fs';
 import {
-  dealerRead,DealerPortalError,loadDealerMe,loadDealerPage,
+  dealerRead,DealerPortalError,loadDealerMe,loadDealerMembershipChoices,loadDealerPage,
   loadUnavailableFinance
 } from '../web/dealer-portal/dealer-portal-api.js';
 
@@ -17,6 +17,33 @@ async function withFetch<T>(
   globalThis.fetch=async(url,options)=>mocked(String(url),options??{});
   try{return await run();}finally{globalThis.fetch=old;}
 }
+test('member choices strictly reject PII and duplicate IDs; selector remains reauthorized server-side',async()=>{
+ const other='22222222-2222-4222-8222-222222222222';
+ await withFetch(async(url,init)=>{
+  assert.equal(url,'/api/dealer/memberships');
+  assert.equal((init.headers as Record<string,string>)['x-dealer-id'],undefined);
+  return response(200,{choices:[{dealerId:id,name:'First'},{dealerId:other,name:'Second'}]});
+ },async()=>{
+  const rows=await loadDealerMembershipChoices();
+  assert.deepEqual(rows.map(x=>x.dealerId),[id,other]);
+ });
+ for(const choices of [
+  [{dealerId:id,name:'Valid',customerPhone:'PRIVATE'}],
+  [{dealerId:id,name:'Valid'},{dealerId:id,name:'Duplicate'}],
+  [{dealerId:'invalid',name:'Rejected'}]
+ ]){
+  await withFetch(async()=>response(200,{choices}),
+   async()=>assert.rejects(loadDealerMembershipChoices(),
+    e=>e instanceof DealerPortalError&&e.code==='INVALID_RESPONSE'));
+ }
+ await assert.rejects(dealerRead('/me','not-a-uuid'),/selector/);
+ await withFetch(async(url,init)=>{
+  assert.equal(url,'/api/dealer/me');
+  assert.equal((init.headers as Record<string,string>)['x-dealer-id'],id);
+  return response(200,{dealerId:id,name:'Own',user:{id,name:'Member'},status:'ACTIVE',revoked:false});
+ },async()=>assert.equal((await loadDealerMe(id)).dealerId,id));
+});
+
 test('read-only API uses current same-origin cookie and no cache',async()=>{
   await withFetch(async(url,init)=>{
     assert.equal(url,'/api/dealer/me');
@@ -86,7 +113,7 @@ test('commission and payout remain unavailable rather than inventing zeros',asyn
 test('source-only: portal and login never activate payment, lead writes or dealer selection',()=>{
   const src=readFileSync('web/dealer-portal/DealerDashboard.tsx','utf8');
   assert.match(src,/authorized=false,sessionScope,enabled=false/);
-  assert.match(src,/key=\{sessionScope\}/);
+  assert.match(src,/key=\{sessionScope\+':'\+selectedDealerId\}/);
   assert.doesNotMatch(src,/\/api\/shops\/|\/api\/invoices/);
   assert.doesNotMatch(src,/dealerAdminCommands|createLead\(|transfer\(/);
   assert.match(src,/কমিশন হিসাব, পেআউট এবং স্টেটমেন্ট চালু নয়/);
@@ -129,7 +156,7 @@ test('A06 security: unknown subscription codes and malformed cursor fail closed'
 test('A06 UI source has a safe identity retry after 503 but not a local authority bypass',()=>{
   const src=readFileSync('web/dealer-portal/DealerDashboard.tsx','utf8');
   assert.match(src,/identityRetry/);
-  assert.match(src,/loadDealerMe\(\)/);
+  assert.match(src,/loadDealerMe\(selectedDealerId\)/);
   assert.match(src,/setIdentityBusy\(false\)/);
   assert.match(src,/ডিলার পরিচয় পুনরায় যাচাই/);
   assert.match(src,/authorized=false,sessionScope,enabled=false/);

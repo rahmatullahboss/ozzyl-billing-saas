@@ -110,6 +110,42 @@ export async function withDealerAuthorityTx<T>(
   }finally{client.release();}
 }
 
+/**
+ * Bootstrap only: disclose the user's own active dealer choices after the
+ * current HttpOnly cookie session has been verified again inside PostgreSQL.
+ * Never accepts a dealer ID or turns a choice into authority for other reads.
+ */
+export async function verifiedDealerMembershipChoices(
+  actorId:string,tokenHash:string
+):Promise<{dealerId:string;name:string}[]>{
+  if(!uuidPattern.test(actorId)||!hashPattern.test(tokenHash))
+    throw new DealerAuthorityRevoked();
+  const client=await connection().connect();
+  let began=false;
+  try{
+    await client.query('BEGIN');began=true;
+    const role=await client.query<{allowed:boolean}>(`
+      SELECT current_user=session_user AND
+       current_user NOT IN ('ozzyl_app','ozzyl_owner','ozzyl_dealer_platform')
+       AND r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolbypassrls
+       AND NOT r.rolcreaterole AND NOT r.rolcreatedb
+       AND pg_has_role(current_user,'ozzyl_dealer_platform','USAGE') AS allowed
+      FROM pg_roles r WHERE r.rolname=current_user`);
+    if(role.rows[0]?.allowed!==true)throw new DealerDatabaseUnavailable();
+    const result=await client.query<{dealer_id:string;dealer_name:string}>(
+      'SELECT dealer_id::text,dealer_name FROM public.dealer_portal_member_choices($1,$2)',
+      [actorId,tokenHash]);
+    if(result.rows.length>20)throw new DealerAuthorityRevoked();
+    const rows=result.rows.map(r=>({dealerId:r.dealer_id,name:r.dealer_name}));
+    await client.query('COMMIT');began=false;
+    return rows;
+  }catch(error){
+    if(began)await client.query('ROLLBACK').catch(()=>undefined);
+    if((error as {code?:string})?.code==='42501')throw new DealerAuthorityRevoked();
+    throw error;
+  }finally{client.release();}
+}
+
 /** Explicit cleanup for local tests and clean process shutdown. */
 export async function closeDealerPool():Promise<void>{
   const existing=dealerPool;

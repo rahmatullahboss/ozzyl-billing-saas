@@ -20,6 +20,9 @@ import {saasEvidenceIndependentReviewInput} from './saas-evidence-independent-re
 import { dealerService, dealerIntakeReady, type DealerFlags } from './dealer-service.js';
 import { requirePlatformAdmin, dealerAuthorityForRequest } from './dealer-auth.js';
 import {controlTx,type ControlTx} from './dealer-repository.js';
+import {verifiedDealerMembershipChoices} from './platform-db.js';
+import {requireVerifiedActor} from './dealer-auth.js';
+import {cookieName,sessionTokenHash} from '../auth.js';
 import {configuredCommissionPublishInput,configuredCommissionPreviewInput} from './configured-commission-schema.js';
 import {readConfiguredCommissionSettings,publishConfiguredCommissionSettings,previewStoredCommissionSettings} from './configured-commission-repository.js';
 
@@ -93,6 +96,14 @@ export function registerDealerRoutes(app:FastifyInstance,flags:DealerFlags={}){
       const result=await safe(()=>dealer.submitApplication(input));
       return reply.headers(noCache).code(202).send(result);
     });
+  app.get('/api/dealer/memberships',async(request,reply)=>{
+    if(flags.portalEnabled!==true)closed();
+    const actor=await requireVerifiedActor(request);
+    const token=request.cookies[cookieName];
+    if(!token)throw new HttpError(401,'NOT_AUTHENTICATED','লগইন করুন');
+    const choices=await safe(()=>verifiedDealerMembershipChoices(actor.id,sessionTokenHash(token)));
+    return reply.headers(noCache).send({choices});
+  });
   app.get('/api/dealer/me',async(request,reply)=>{
     return reply.headers(noCache).send(await safe(()=>dealer.dealerMe(request)));
   });

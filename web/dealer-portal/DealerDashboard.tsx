@@ -48,17 +48,20 @@ type Props={
   sessionScope?:string;
   /** Keep disabled until A03 routes, PG grants and session QA are accepted. */
   enabled?:boolean;
+  /** Server-returned choice; PostgreSQL checks current active membership again. */
+  selectedDealerId?:string;
 };
-export function DealerDashboard({authorized=false,sessionScope,enabled=false}:Props){
-  const allowed=authorized&&enabled&&typeof sessionScope==='string'&&sessionScope.trim().length>=12;
+export function DealerDashboard({authorized=false,sessionScope,enabled=false,selectedDealerId}:Props){
+  const allowed=authorized&&enabled&&typeof sessionScope==='string'&&sessionScope.trim().length>=12&&
+    typeof selectedDealerId==='string';
   if(!allowed)return <main className="odp-root" role="status">
     <h1>ডিলার পোর্টাল — পরীক্ষাধীন</h1>
     <p>পরিচয়, database permission ও privacy/security verification সম্পূর্ণ না হওয়ায় ডিলার তথ্য লোড করা হচ্ছে না।</p>
     <p>কমিশন, পেআউট, নতুন লিড ও দোকান attribution পরিবর্তন বন্ধ রয়েছে।</p>
   </main>;
-  return <ScopedDashboard key={sessionScope} />;
+  return <ScopedDashboard key={sessionScope+':'+selectedDealerId} selectedDealerId={selectedDealerId!}/>;
 }
-function ScopedDashboard(){
+function ScopedDashboard({selectedDealerId}:{selectedDealerId:string}){
   const [me,setMe]=useState<DealerMe|null>(null);
   const [identityBusy,setIdentityBusy]=useState(true);
   const [identityRetry,setIdentityRetry]=useState(0);
@@ -81,22 +84,22 @@ function ScopedDashboard(){
   useEffect(()=>{
     let live=true;
     setIdentityBusy(true);setError('');setMe(null);setRows(null);
-    void loadDealerMe().then(data=>{if(live)setMe(data);})
+    void loadDealerMe(selectedDealerId).then(data=>{if(live)setMe(data);})
       .catch(e=>{if(live)onFailure(e);})
       .finally(()=>{if(live)setIdentityBusy(false);});
     return ()=>{live=false;};
-  },[identityRetry]);
+  },[identityRetry,selectedDealerId]);
   useEffect(()=>{
     if(denied||!me)return;
     let live=true;
     setRows(null);setError('');setLoading(true);setHasNext(false);setNextCursor(null);
-    void loadDealerPage(tab,cursors[pageNo]).then(data=>{
+    void loadDealerPage(tab,cursors[pageNo],20,selectedDealerId).then(data=>{
       if(!live)return;
       setRows(normalizedRows(data));setHasNext(data.hasNext);setNextCursor(data.nextCursor);
     }).catch(e=>{if(live)onFailure(e);})
       .finally(()=>{if(live)setLoading(false);});
     return ()=>{live=false;};
-  },[me?.dealerId,tab,pageNo,cursors,reload,denied]);
+  },[me?.dealerId,tab,pageNo,cursors,reload,denied,selectedDealerId]);
   function selectTab(next:PortalPage){
     setTab(next);setCursors([undefined]);setPageNo(0);
     setRows(null);setError('');

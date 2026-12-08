@@ -39,7 +39,8 @@ test('CP82 public PII, legal and contact flags remain literal OFF in imported so
     assert.match(sourceText,new RegExp('export const '+name+'=false'));
   }
   const backend=source('src/app.ts');
-  assert.match(backend,/registerDealerRoutes\(app,\{\}\)/);
+  assert.match(backend,/registerDealerRoutes\(app,\{adminEnabled:config\.dealerPlatformEnabled/);
+  assert.match(backend,/portalEnabled:config\.dealerPlatformEnabled&&!!config\.dealerDatabaseUrl/);
   assert.doesNotMatch(backend,/registerDealerRoutes\(app,\{[^}]*Enabled:true/);
 });
 test('CP82 private Dealer portal is a session-scoped server-verified boundary',()=>{
@@ -50,7 +51,8 @@ test('CP82 private Dealer portal is a session-scoped server-verified boundary',(
   assert.match(main,/if\(!session&&authHash\)return <SecureAuth/);
   assert.match(main,/normalizeProductBarcode/);
   const entry=source('web/dealer-portal/DealerPortalEntry.tsx');
-  assert.match(entry,/loadDealerMe\(\)/);
+  assert.match(entry,/loadDealerMembershipChoices\(\)/);
+  assert.match(entry,/loadDealerMe\(selected\)/);
   assert.match(entry,/me\.user\.id!==sessionUserId/);
   assert.match(entry,/verified\.scope===sessionScope/);
   assert.doesNotMatch(entry,/localStorage|sessionStorage/);

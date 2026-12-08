@@ -35,10 +35,10 @@ const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[1-8][0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]
 const hasOnly=(v:Record<string,unknown>,keys:readonly string[])=>
   Object.keys(v).every(key=>keys.includes(key));
 const noData=():never=>{throw new DealerPortalError(502,'INVALID_RESPONSE','সার্ভারের ডিলার তথ্য নিরাপদে যাচাই করা যায়নি।');};
-const allowedUrls=new Set(['/me','/shops','/territories','/leads','/commissions','/payouts']);
+const allowedUrls=new Set(['/me','/memberships','/shops','/territories','/leads','/commissions','/payouts']);
 function pathFor(kind:string,cursor?:string,limit=20):string{
   if(!allowedUrls.has(kind))throw new Error('Dealer API path not allowed');
-  if(kind==='/me')return kind;
+  if(kind==='/me'||kind==='/memberships')return kind;
   if(!Number.isSafeInteger(limit)||limit<1||limit>50)throw Error('Invalid page limit');
   const q=new URLSearchParams({limit:String(limit)});
   if(cursor){
@@ -47,7 +47,8 @@ function pathFor(kind:string,cursor?:string,limit=20):string{
   }
   return kind+'?'+q;
 }
-export async function dealerRead(path:string):Promise<unknown>{
+export async function dealerRead(path:string,selectedDealerId?:string):Promise<unknown>{
+  if(selectedDealerId!==undefined&&!uuid.test(selectedDealerId))throw new Error('Unverified dealer selector format');
   if(!path.startsWith('/')||path.startsWith('//')||path.includes('#'))
     throw new Error('Invalid dealer path');
   const url=new URL(path,'https://dealer.local');
@@ -61,7 +62,7 @@ export async function dealerRead(path:string):Promise<unknown>{
   // This client accepts only bounded list pagination; /me cannot carry params.
   const listQuery=['limit','cursor'];
   const seen=new Set<string>();
-  if((url.pathname==='/me'&&url.search!=='' )||
+  if((['/me','/memberships'].includes(url.pathname)&&url.search!=='' )||
     [...url.searchParams.entries()].some(([key,value])=>{
       if(!listQuery.includes(key)||seen.has(key))return true;
       seen.add(key);
@@ -72,7 +73,8 @@ export async function dealerRead(path:string):Promise<unknown>{
   try{
     response=await fetch('/api/dealer'+path,{
       credentials:'same-origin',cache:'no-store',redirect:'error',
-      headers:{Accept:'application/json','x-ozzyl-client':'1'}
+      headers:{Accept:'application/json','x-ozzyl-client':'1',
+        ...(selectedDealerId?{'x-dealer-id':selectedDealerId}:{})}
     });
   }catch{
     throw new DealerPortalError(0,'NETWORK_UNAVAILABLE','ডিলার সেবা পাওয়া যাচ্ছে না; কোনো তথ্য নিশ্চিত করা হয়নি।');
@@ -92,8 +94,25 @@ export async function dealerRead(path:string):Promise<unknown>{
   if(!obj(data))noData();
   return data;
 }
-export async function loadDealerMe():Promise<DealerMe>{
-  const d=await dealerRead('/me');
+export type DealerMembershipChoice={dealerId:string;name:string};
+export async function loadDealerMembershipChoices():Promise<DealerMembershipChoice[]>{
+  const data=await dealerRead('/memberships');
+  if(!obj(data)||!hasOnly(data,['choices'])||!Array.isArray(data.choices)||
+     data.choices.length>20)noData();
+  const seen=new Set<string>();
+  const choices=(data as {choices:unknown[]}).choices;
+  return choices.map(v=>{
+    if(!obj(v))return noData();
+    const id=v.dealerId,name=v.name;
+    if(!hasOnly(v,['dealerId','name'])||!str(id)||!uuid.test(id)||
+       !str(name)||name.length<1||name.length>180||seen.has(id))return noData();
+    seen.add(id);
+    return {dealerId:id,name};
+  });
+}
+
+export async function loadDealerMe(selectedDealerId?:string):Promise<DealerMe>{
+  const d=await dealerRead('/me',selectedDealerId);
   if(!obj(d)||!hasOnly(d,['dealerId','name','user','status','revoked'])||
       !str(d.dealerId)||!uuid.test(d.dealerId)||!str(d.name)||!obj(d.user)||
       !hasOnly(d.user,['id','name'])||
@@ -134,13 +153,13 @@ const lead=(v:unknown):v is DealerLead=>obj(v)&&
   hasOnly(v,['id','prospect_name','preferred_area','business_name','status','created_at'])&&
   str(v.id)&&uuid.test(v.id)&&str(v.prospect_name)&&str(v.preferred_area)&&
   (v.business_name===null||str(v.business_name))&&str(v.status)&&str(v.created_at);
-export function loadDealerPage(kind:'shops',cursor?:string,limit?:number):Promise<Page<DealerShop,'shops'>>;
-export function loadDealerPage(kind:'territories',cursor?:string,limit?:number):Promise<Page<DealerTerritory,'territories'>>;
-export function loadDealerPage(kind:'leads',cursor?:string,limit?:number):Promise<Page<DealerLead,'leads'>>;
-export function loadDealerPage(kind:PortalPage,cursor?:string,limit?:number):Promise<
+export function loadDealerPage(kind:'shops',cursor?:string,limit?:number,selectedDealerId?:string):Promise<Page<DealerShop,'shops'>>;
+export function loadDealerPage(kind:'territories',cursor?:string,limit?:number,selectedDealerId?:string):Promise<Page<DealerTerritory,'territories'>>;
+export function loadDealerPage(kind:'leads',cursor?:string,limit?:number,selectedDealerId?:string):Promise<Page<DealerLead,'leads'>>;
+export function loadDealerPage(kind:PortalPage,cursor?:string,limit?:number,selectedDealerId?:string):Promise<
   Page<DealerShop,'shops'>|Page<DealerTerritory,'territories'>|Page<DealerLead,'leads'>>;
-export async function loadDealerPage(kind:PortalPage,cursor?:string,limit=20){
-  const data=await dealerRead(pathFor('/'+kind,cursor,limit));
+export async function loadDealerPage(kind:PortalPage,cursor?:string,limit=20,selectedDealerId?:string){
+  const data=await dealerRead(pathFor('/'+kind,cursor,limit),selectedDealerId);
   if(kind==='shops')return page(data,'shops',shop);
   if(kind==='territories')return page(data,'territories',territory);
   return page(data,'leads',lead);

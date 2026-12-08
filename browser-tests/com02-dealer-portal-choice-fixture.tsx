@@ -1,0 +1,2 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{DealerPortalEntry}from'../web/dealer-portal/DealerPortalEntry.js';
+createRoot(document.getElementById('root')!).render(<DealerPortalEntry sessionUserId="22222222-2222-4222-8222-222222222222" sessionScope="com02-tests-verified-session-scope"/>);
