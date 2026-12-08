@@ -1,6 +1,6 @@
 import{test}from'node:test';
 import assert from'node:assert/strict';
-import{projectGrnApJournalReadback,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
+import{projectGrnApJournalReadback,attachRecomputedGrnApDigest,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
 const receipt='11111111-1111-4111-8111-111111111111',payable='22222222-2222-4222-8222-222222222222';
 const journal='33333333-3333-4333-8333-333333333333',asset='44444444-4444-4444-8444-444444444444',ap='55555555-5555-4555-8555-555555555555';
 const lines=[
@@ -72,4 +72,64 @@ test('GL05AZ rejects malformed source or orphan journal instead of fabricating p
  }
  const missing={...base(),journalId:null,auditCount:'1'};
  assert.throws(()=>projectGrnApJournalReadback(receipt,missing),/GL05AZ_ORPHAN_AUDIT/);
+});
+
+
+test('GL05BA independently recomputed source digest matches but never certifies AP settlement',()=>{
+ const row=base(),initial=projectGrnApJournalReadback(receipt,row);
+ const actual=attachRecomputedGrnApDigest(initial,{
+  sourceVerified:true,recomputedDigest:'a'.repeat(64),storedDigest:'a'.repeat(64),
+  digestMatches:true,sourceAmountMinor:'1000',sourceEventCount:'1',reason:null});
+ assert.equal(actual.status,'POSTED_GRN_SOURCE_DIGEST_MATCHED');
+ assert.equal(actual.currentSourceDigestRecomputed,true);
+ assert.equal(actual.currentSourceDigestMatches,true);
+ assert.equal(actual.currentSourceEventCount,'1');
+ assert.equal(actual.supplierBankDisbursementVerified,false);
+ assert.equal(actual.journalReceiptIndependentlyRecomputed,false);
+ assert.equal(actual.supplierApAccountBalanceCertified,false);
+ assert.equal(actual.canPostJournal,false);
+});
+test('GL05BA post-source hash mismatch and missing evidence never look matched',()=>{
+ const initial=projectGrnApJournalReadback(receipt,base());
+ const altered=attachRecomputedGrnApDigest(initial,{
+  sourceVerified:true,recomputedDigest:'b'.repeat(64),storedDigest:'a'.repeat(64),
+  digestMatches:false,sourceAmountMinor:'1000',sourceEventCount:'1',
+  reason:'STORED_SOURCE_DIGEST_MISMATCH'});
+ assert.equal(altered.status,'POSTED_GRN_SOURCE_DIGEST_MISMATCH');
+ assert.equal(altered.currentSourceDigestMatches,false);
+ const missing=attachRecomputedGrnApDigest(initial,{
+  sourceVerified:false,recomputedDigest:null,storedDigest:'a'.repeat(64),
+  digestMatches:false,sourceAmountMinor:null,sourceEventCount:'0',
+  reason:'PHYSICAL_COGS_EVIDENCE_CONFLICT'});
+ assert.equal(missing.status,'POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED');
+ assert.equal(missing.currentSourceDigestRecomputed,false);
+});
+test('GL05BA forged recompute booleans, amounts, counts and digest rejected',()=>{
+ const original=projectGrnApJournalReadback(receipt,base());
+ const valid={sourceVerified:true,recomputedDigest:'a'.repeat(64),
+  storedDigest:'a'.repeat(64),digestMatches:true,sourceAmountMinor:'1000',
+  sourceEventCount:'1',reason:null};
+ for(const broken of [
+  {sourceVerified:false},{sourceEventCount:'999'},
+  {sourceAmountMinor:'-1000'},{recomputedDigest:'not-sha'},
+  {digestMatches:false,reason:null,storedDigest:'b'.repeat(64)},
+  {sourceVerified:false,sourceEventCount:'0',sourceAmountMinor:null,
+   recomputedDigest:null,digestMatches:true}
+ ]){
+  const candidate={...valid,...broken};
+  if(broken.storedDigest){
+   const result=attachRecomputedGrnApDigest(original,candidate);
+   assert.equal(result.currentSourceDigestMatches,false);
+  }else assert.throws(()=>attachRecomputedGrnApDigest(original,candidate));
+ }
+});
+test('GL05BA no journal or uncompensated supplier payment never becomes certified',()=>{
+ const withPayment=projectGrnApJournalReadback(receipt,{
+  ...base(),paymentCount:'1'});
+ const settled=attachRecomputedGrnApDigest(withPayment,{
+  sourceVerified:true,recomputedDigest:'a'.repeat(64),storedDigest:'a'.repeat(64),
+  digestMatches:true,sourceAmountMinor:'1000',sourceEventCount:'1',reason:null});
+ assert.equal(settled.status,'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED');
+ assert.equal(settled.currentSourceDigestMatches,false);
+ assert.equal(settled.canPostJournal,false);
 });
