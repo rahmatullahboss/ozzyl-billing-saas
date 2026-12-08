@@ -109,6 +109,20 @@ try{
   assert.equal(enabledCatalog.json().postingAllowed,false);
   assert.equal(enabledCatalog.json().requiresFreshCheckoutQuote,true);
   assert.deepEqual(enabledCatalog.json().products,[]);
+  const holdUrl='/api/shops/'+shop+'/held-carts';
+  const hold={id:'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa',editor:{
+    rows:[{id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+      productId:'cccccccc-cccc-4ccc-8ccc-cccccccccccc',
+      description:'Synthetic nonfinancial offline Hold',quantity:'1',price:'10.00'}],
+    customer:{name:'',phone:'',address:''},discountMode:'NONE',discountValue:'',method:'CASH'}};
+  const held=await app.inject({method:'POST',url:holdUrl,headers:ownHeaders,payload:hold});
+  assert.equal(held.statusCode,201,held.body);
+  assert.equal(held.json().draft.financialState,'DRAFT_ONLY');
+  assert.equal(held.json().draft.postingAllowed,false);
+  const heldRetry=await app.inject({method:'POST',url:holdUrl,headers:ownHeaders,payload:hold});
+  assert.equal(heldRetry.statusCode,200,heldRetry.body);
+  assert.equal(heldRetry.json().draft.id,held.json().draft.id);
+  assert.equal((await client.query('SELECT count(*)::int n FROM commerce_held_carts')).rows[0].n,1);
   const retry=await app.inject({method:'POST',url:path,headers:ownHeaders,payload:input});
   assert.equal(retry.statusCode,200,retry.body);
   assert.equal(retry.json().version,post.json().version);

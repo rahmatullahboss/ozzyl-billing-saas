@@ -17,7 +17,7 @@
 ## QA evidence
 - Real isolated PostgreSQL18 fresh/replay **271 canonical migrations PASS**.
 - Role/transaction checks: app/Control direct table DML denied, live session lock, Owner/Cashier separation, cross-shop unauthorized, revoked cookie, version CAS, exact-key replay, conflicting-body refusal, immutable audit. PASS.
-- Real authenticated Fastify GET/POST 401/403, Owner enable and retry, stale version 409, forged field 422, revoked session 401. G15 product reconnect **403 without shop opt-in**, then read-only 200 after opt-in. No invoice/payment rows created.
+- Real authenticated Fastify GET/POST 401/403, Owner enable and retry, stale version 409, forged field 422, revoked session 401. G15 product reconnect **403 without shop opt-in**, then read-only 200 after opt-in. G12 server-held **DRAFT_ONLY** POST 201 and exact same-body UUID retry 200, no duplicate Hold. No invoice/payment rows created.
 - React Chromium 360px **5/5 PASS** including uncertain network response retry, OFF deployment disabled, forged policy fail closed, airplane mode support, online revocation and user-visible no-sale notice.
 - Existing G15 core concurrency/recovery **41/41 PASS**, IndexedDB Chromium **6/6 PASS**, React account-switch/PII memory isolation **7/7 PASS**; TypeScript and G07/G08-enabled Web/API build PASS.
 
