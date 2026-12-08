@@ -1,7 +1,7 @@
 # GL-05AZ — Owner Original GRN/AP Readback Production Release
 
 **Date:** 2026-12-08  
-**Initial release state:** **STAGED / PRODUCTION UNCHANGED**.  
+**Current release state:** **LIVE VERIFIED — READ-ONLY OWNER GRN/AP JOURNAL INSPECTION**.  
 **Main feature SHA:** `aa9de9c9440a2ab4d54339f9122a4c04c9c6c2de`  
 **Previous healthy app:** `ozzyl-billing:gl05ax-owner-ap-config-only-20261208`  
 **Candidate:** `ozzyl-billing:gl05az-owner-ap-journal-readback-20261208`  
@@ -25,3 +25,18 @@ Disposable real PG18 **274/274 fresh migration and second no-op replay PASS**; a
 ## Owner release limitations
 
 Existing merchant data remain untouched by release procedures; no real merchant authenticated Owner UAT has been performed. A posted stored journal receipt and an equal booked amount **do not** independently prove current source SHA256, supplier bank remittance, opening balance or complete accounts payable settlement. GL05AW **NO_GO** remains in effect. A separate cross-source/digest recomputation and compensating payment/return approval is needed before any normal Owner-facing financial posting action. Keep both release worktree and prior healthy image for rollback; never delete canonical SQL receipts.
+
+## Actual Production cutover receipt — 2026-12-08
+
+- Main feature commit `aa9de9c9440a2ab4d54339f9122a4c04c9c6c2de`; release scripts merged non-force at `9984dbaa02b6a8d9fc37701abe46b1ebb7b6cbc5`.
+- Fresh read-only `GL05AZ_OWNER_READBACK_RELEASE_PREFLIGHT_PASS`: previous GL05AX app healthy, **78** existing Compose overlays, image-only app and migrate diffs, ledger **273**, SQL287 historical and SQL288 candidate/image hashes validated. Paired encrypted PostgreSQL + private-media restore marker **9.51 h** old at admission, accepted under 12-hour gate. No financial mutation by preflight.
+- Executed `GL05AZ_SCHEMA_RELEASE=YES node scripts/gl05az-live-migrate.mjs`: **`GL05AZ_SQL288_READONLY_SCHEMA_RELEASE_PASS`**, canonical migration receipts **273 → 274**, SHA256 `783e62c349c5e6cc8d620f3e025c5f3ca6a2bf17d3022e0b8712f1c3e45b3a4a`. Owner read-function EXECUTE granted to app; SQL287 restricted journal writer still denied to app; generic journal DML denied, FORCE RLS preserved. Purchase/stock/payable/payment/return/journal and mapping row counts unchanged; app/PG container identities unchanged.
+- Executed `GL05AZ_APP_RELEASE=YES node scripts/gl05az-live-app-deploy.mjs`: **`GL05AZ_OWNER_READBACK_APP_RELEASE_PASS`**. Actual image now `ozzyl-billing:gl05az-owner-ap-journal-readback-20261208` **healthy**, `/api/ready` HTTP 200, **274** schema receipts. Only app image changed; environment flags unchanged, DB instance unchanged, inherited G07/G08/G12/G15, GL05AU/AV/AX and CP79 maintained, public Dealer application OFF. Anonymous Owner Receipt Audit and prior accounting API HTTP 401; no release rollback needed.
+- Independent post-cutover database readback: ledger **274**, `gl_journal_entries=0`, `gl_journal_source_audit=0`, `ozzyl_app` EXECUTE on new read-only function **true**, EXECUTE on GL05AY writer **false**, direct Journal INSERT **false**.
+- GL05AW independent read-only audit updated on Main `761141d025` to recognize **274 / SQL288** and still deliberately returns **`NO_GO`** (exit 2). It sees two named restricted/readback functions but cannot certify source-to-journal coverage, supplier payout, refund/return compensation or bank attestation; its 6/6 negative safety tests PASS.
+- All tests reported as PG18 source/Owner authentication are **isolated disposable QA**, not signed real-merchant Owner UAT. **No GL journal/financial posting was executed against Production**. The restricted writer remains unavailable to normal POS users. The actual current image and source worktrees are retained for safe future app-only rollback.
+
+### Operational status
+
+**Completed:** individual Owner Receipt ID readback, schema/API/UI integration, exact permission boundary, migration, Main release and post-cutover health/security validation.  
+**Not completed:** independently recomputed SQL287 source SHA256/receipt digest, actual merchant Owner UAT with real GRN/AP rows, app-side financial POST authorization, supplier payment/return compensating journals, bank payout verification, complete inventory/AP reconciliation. No revenue/inventory accounting certification is claimed.
