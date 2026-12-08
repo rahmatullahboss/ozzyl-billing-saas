@@ -70,7 +70,8 @@ export async function collectLiveSupplierApFacts(){
    ['274','288_gl_grn_ap_journal_readback_readonly.sql'],
    ['275','289_shop_owner_subscription_lifecycle_readonly.sql'],
    ['276','290_platform_plan_renewal_evidence_readonly.sql'],
-   ['277','291_gl_recompute_original_grn_ap_source_digest_readonly.sql']];
+   ['277','291_gl_recompute_original_grn_ap_source_digest_readonly.sql'],
+    ['278','292_gl_recompute_grn_ap_journal_receipt_readonly.sql']];
  const expectedSha=Object.fromEntries(liveBases.map(([n,file])=>[n,
   createHash('sha256').update(readFileSync(resolve(root,'sql/'+file))).digest('hex')]));
  const sql=[
@@ -108,7 +109,7 @@ export async function collectLiveSupplierApFacts(){
  const result=JSON.parse(row);
  return {
   ...result,
-  approvedApMappingSlot:['272','273','274','275','276','277'].includes(result.migrations)&&
+  approvedApMappingSlot:['272','273','274','275','276','277','278'].includes(result.migrations)&&
     mapping.includes("'SUPPLIER_AP_PAYABLE'"),
   approvedApPostingContract:false,
   // A later source/migration change requires independent re-review.
