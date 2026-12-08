@@ -133,25 +133,25 @@ const legacyMappingSlots=z.strictObject({
 });
 const mappingSlots=legacyMappingSlots.extend({SALES_REVENUE:mappingAccount.optional(),SALES_TAX_PAYABLE:mappingAccount.optional()});
 const mappingInput=z.strictObject({requestId:uuid,expectedRevision:z.number().int().safe().min(0).max(9007199254740990),slots:mappingSlots});
-const allMappingSlots=mappingSlots.extend({INVENTORY_ASSET:mappingAccount.optional(),COGS_EXPENSE:mappingAccount.optional()});
+const allMappingSlots=mappingSlots.extend({INVENTORY_ASSET:mappingAccount.optional(),COGS_EXPENSE:mappingAccount.optional(),SUPPLIER_AP_PAYABLE:mappingAccount.nullable().optional()});
 const allMappingInput=mappingInput.extend({slots:allMappingSlots});
 const legacyMappingInput=mappingInput.extend({slots:legacyMappingSlots});
 type MappingRow={requestId:string;revision:string;slots:z.infer<typeof allMappingSlots>;configuredAt:string};
 function legacyMapping(row:MappingRow|null):MappingRow|null{
   if(!row)return null;
-  const {SALES_REVENUE,SALES_TAX_PAYABLE,INVENTORY_ASSET,COGS_EXPENSE,...slots}=row.slots;
+  const {SALES_REVENUE,SALES_TAX_PAYABLE,INVENTORY_ASSET,COGS_EXPENSE,SUPPLIER_AP_PAYABLE,...slots}=row.slots;
   return {...row,slots};
 }
 function sixSlotMapping(row:MappingRow|null):MappingRow|null{
   if(!row)return null;
-  const {INVENTORY_ASSET,COGS_EXPENSE,...slots}=row.slots;
+  const {INVENTORY_ASSET,COGS_EXPENSE,SUPPLIER_AP_PAYABLE,...slots}=row.slots;
   return {...row,slots};
 }
 const mappingSelected='request_id AS "requestId",revision::text AS revision,slots,configured_at AS "configuredAt"';
 async function mappingReply(tx:PoolClient,shopId:string,mapping:MappingRow|null){
   const rows=await tx.query<OpeningAccount>(`SELECT ${selected} FROM public.g17_chart_accounts_list($1::uuid)`,[shopId]);
   const staleSlots=Object.entries(mapping?.slots??{}).filter(([key,slot])=>!slot||
-    !rows.rows.some(a=>a.id===slot.accountId&&a.active&&a.kind===(key==='SALES_REVENUE'?'REVENUE':key==='SALES_TAX_PAYABLE'?'LIABILITY':key==='COGS_EXPENSE'?'EXPENSE':'ASSET')&&a.revision===slot.accountRevision)).map(([key])=>key);
+    !rows.rows.some(a=>a.id===slot.accountId&&a.active&&a.kind===(key==='SALES_REVENUE'?'REVENUE':(key==='SALES_TAX_PAYABLE'||key==='SUPPLIER_AP_PAYABLE')?'LIABILITY':key==='COGS_EXPENSE'?'EXPENSE':'ASSET')&&a.revision===slot.accountRevision)).map(([key])=>key);
   return {mode:'PAYMENT_MAPPING_CONFIG_ONLY' as const,mapping,staleSlots,
     canPostJournal:false as const,settlementVerified:false as const};
 }
