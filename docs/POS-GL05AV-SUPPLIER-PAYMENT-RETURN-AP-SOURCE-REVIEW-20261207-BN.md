@@ -1,7 +1,7 @@
 # GL-05AV — Supplier Payment, Return Credit ও Recorded AP Reconciliation
 
 **তারিখ:** ৭ ডিসেম্বর ২০২৬  
-**স্থিতি (৮ ডিসেম্বর ২০২৬):** latest Main-based integration branch; source-only unit tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, exact production Purchase/Supplier migrations 032/033/035/039 isolated PG18 integration **1/1 PASS**, isolated strict TypeScript checks for new reader + existing Inventory Asset API + historical valuation dependency and Owner TSX **PASS**, Owner Chromium mock Desktop/Mobile **10/10 PASS**। Full canonical-migration PG acceptance, real authenticated Owner HTTP, full application Web/API build, Main merge ও Production activation **এখনো যাচাই/সম্পন্ন নয়**।
+**স্থিতি (৮ ডিসেম্বর ২০২৬):** latest Main-based integration branch; source-only unit tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, exact production Purchase/Supplier migrations 032/033/035/039 isolated PG18 integration **1/1 PASS**, isolated strict TypeScript checks for new reader + existing Inventory Asset API + historical valuation dependency and Owner TSX **PASS**, Owner Chromium mock Desktop/Mobile **10/10 PASS**। Full canonical-migration PG acceptance, real authenticated Owner HTTP, full application Web/API build ও Production deployment **এখনো যাচাই/সম্পন্ন নয়**। **Main merge verified** at `02128e8297` (non-force).
 
 ## Ownership, scope and dependencies
 
@@ -81,10 +81,17 @@ node --import /data/pos/pos-gl05ah-main-integrated-qa-20261207/node_modules/tsx/
 1. Run whole current PostgreSQL migration-manifest replay and authenticated Owner HTTP GET against a **disposable full canonical schema**. Exact 032/033/035/039 supplier migrations and minimal-schema isolated PG18 already passed, but do not establish full manifest admission.
 2. Run exact Main-based full TypeScript/Web/API build and authenticated Owner GET in an isolated canonical PG18 instance. The focused source TS and Playwright mock tests are PASS; full application build and real HTTP are not yet covered.
 3. Confirm credit note/refund receipt/actual cash or bank confirmation separately; no implicit payout or GL journal assertion.
-4. Review safe non-force integration and exact deployment readiness; no production mutation while these are unverified. Update the canonical GL-05 tracker after acceptance.
+4. Main fast-forward was completed and independently read back as `02128e8297`; GL-05 tracker was updated to **MERGED / NOT DEPLOYED**. Finish release readiness, perform a guarded deployment and verify actual Owner HTTP/PG source readback. Do not equate Main merge with live deployment.
 
 **Deferred on purpose:** Supplier refund-receipt reconciliation, Full Return/Stock Adjustment financial treatment, Opening Inventory immutable journal admission, exact GL debit/credit posting, bank settlement certification and all-shop Inventory Asset reconciliation.
 
 ## Integration note (2026-12-08)
 
 A new branch was created directly from then-current Main rather than merging a diverged GL05AU task branch. The GL05AV integration has only this reader, two existing Owner report files, focused tests/browser fixture and documentation. It includes **no SQL migration, new GL journal writer, posted source kind or Production mutation**. Existing Main's inventory section remains intact. GL05AU is still independently unmerged and requires its own reviewed integration.
+
+## Verified Main integration (2026-12-08)
+
+- Non-force Main fast-forward commit: [`02128e8297`](https://github.com/rahmatullahboss/ozzyl-billing-saas/commit/02128e8297af7d070d8b963702b58e3c537a6250).
+- GitHub comparison immediately after merge: `identical`, 0 ahead, 0 behind.
+- Canonical tracker follow-up commit: `5aa49f6a0f34` records **MERGED / NOT DEPLOYED**.
+- Production was not changed, no live merchant source or financial journal created, and no new canonical migration was added.
