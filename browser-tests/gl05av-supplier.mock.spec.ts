@@ -157,6 +157,49 @@ for(const width of [390,1280]){
 }
 
 
+
+for(const width of [390,1280]){
+ test('GL05BB '+width+'px Owner sees separately verified original source and journal receipt, never payment',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,
+   status:'POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED',
+   currentSourceDigestRecomputed:true,currentSourceDigestMatches:true,
+   currentSourceEventCount:'1',sourceDigestReason:null,
+   journalReceiptIndependentlyRecomputed:true,journalReceiptMatches:true,
+   journalReceiptAuditMatches:true,journalReceiptReason:null});
+  await expect(section.getByRole('status')).toContainText('Journal receipt SHA');
+  await expect(section).toContainText('Source Digest Match: YES');
+  await expect(section).toContainText('Journal Receipt Recomputed: YES');
+  await expect(section).toContainText('Journal Receipt Match: YES');
+  await expect(section).toContainText('Bank Payout Verification: NO');
+  await expect(section).toContainText('Posting: OFF');
+  await expect(section.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+   document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ });
+ test('GL05BB '+width+'px tampered journal receipt digest displays mismatch',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,
+   status:'POSTED_GRN_JOURNAL_RECEIPT_MISMATCH',
+   currentSourceDigestRecomputed:true,currentSourceDigestMatches:true,
+   journalReceiptIndependentlyRecomputed:true,journalReceiptMatches:false,
+   journalReceiptAuditMatches:true,journalReceiptReason:'JOURNAL_RECEIPT_SHA256_MISMATCH'});
+  await expect(section.getByRole('status')).toContainText('Journal receipt SHA256');
+  await expect(section).toContainText('Journal Receipt Match: NO');
+  await expect(section).toContainText('Posting: OFF');
+ });
+ test('GL05BB '+width+'px forged fully verified response without journal receipt evidence is rejected',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,
+   status:'POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED',
+   currentSourceDigestRecomputed:true,currentSourceDigestMatches:true,
+   journalReceiptIndependentlyRecomputed:false,journalReceiptMatches:true,
+   journalReceiptAuditMatches:true});
+  await expect(section.getByRole('alert')).toContainText('evidence অসম্পূর্ণ');
+  await expect(section.getByRole('status')).toHaveCount(0);
+ });
+}
+
 const azReceipt='11111111-1111-4111-8111-111111111111';
 const azBase={
  mode:'ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY',receiptId:azReceipt,
