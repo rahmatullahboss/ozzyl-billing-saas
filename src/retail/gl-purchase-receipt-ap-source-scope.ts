@@ -200,7 +200,7 @@ export async function loadPurchaseReceiptApSourceScopeTx(
   }else{
    const amount=numeric(row.payableMinor);
    if(amount===null||amount!==rec||!dateOk(row.receiptAt)||
-      row.payableAt.getTime()<row.receiptAt.getTime()){
+      row.payableAt!.getTime()<row.receiptAt.getTime()){
     payableConflict=true;
    }else{
     matched++;
