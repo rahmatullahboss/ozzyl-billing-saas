@@ -62,10 +62,12 @@ const docker=args=>execFileSync('docker',args,{
 export async function collectLiveSupplierApFacts(){
  const app=JSON.parse(docker(['inspect','ozzyl-billing-app-1']))[0];
  const pg=JSON.parse(docker(['inspect','ozzyl-billing-postgres-1']))[0];
- const mapping=readFileSync(resolve(root,'sql/266_gl_inventory_cogs_mapping_config_only.sql'),'utf8');
+ const mapping=readFileSync(resolve(root,'sql/286_gl_supplier_ap_liability_mapping_config_only.sql'),'utf8');
  const manifest=readFileSync(resolve(root,'src/migration-manifest.ts'),'utf8');
- const lastSql=readFileSync(resolve(root,'sql/285_g15_shop_offline_draft_optin.sql'));
- const lastSha=createHash('sha256').update(lastSql).digest('hex');
+ const liveBases=[['271','285_g15_shop_offline_draft_optin.sql'],
+  ['272','286_gl_supplier_ap_liability_mapping_config_only.sql']];
+ const expectedSha=Object.fromEntries(liveBases.map(([n,file])=>[n,
+  createHash('sha256').update(readFileSync(resolve(root,'sql/'+file))).digest('hex')]));
  const sql=[
   'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;',
   'SELECT json_build_object(',
@@ -101,13 +103,13 @@ export async function collectLiveSupplierApFacts(){
  const result=JSON.parse(row);
  return {
   ...result,
-  approvedApMappingSlot:mapping.includes("'SUPPLIER_AP_PAYABLE'"),
+  approvedApMappingSlot:result.migrations==='272'&&mapping.includes("'SUPPLIER_AP_PAYABLE'"),
   approvedApPostingContract:false,
   // A later source/migration change requires independent re-review.
-  sourceChecksumMatched:manifest.includes("'285_g15_shop_offline_draft_optin.sql'")&&
-   result.migrations==='271'&&
-   result.lastMigrationFile==='285_g15_shop_offline_draft_optin.sql'&&
-   result.lastMigrationChecksum===lastSha,
+  sourceChecksumMatched:liveBases.some(([n,file])=>
+    result.migrations===n&&result.lastMigrationFile===file&&
+    result.lastMigrationChecksum===expectedSha[n]&&
+    manifest.includes("'"+file+"'")),
   appHealthy:app.State?.Health?.Status==='healthy',
   postgresHealthy:pg.State?.Health?.Status==='healthy'
  };
