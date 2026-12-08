@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:gl05ba-original-grn-source-digest-20261208
