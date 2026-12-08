@@ -1,7 +1,7 @@
 # GL-05AX — Owner Supplier AP Liability Mapping Production Release
 
 **Date:** 2026-12-08  
-**Initial release state:** **STAGED / PRODUCTION NOT YET MODIFIED**.  
+**Release state:** **LIVE VERIFIED — CONFIGURATION ONLY**. Production schema + app release completed on 2026-12-08.  
 **Feature Main SHA:** `1503e7693c62c6520d5ef11046ef5ee19ff68578`  
 **Previous healthy Production image:** `ozzyl-billing:com02-cp79-commission-audit-20261208` (parent revision `73e2e3d53d237a50436e3570e40dccdf08161c98`).  
 **Candidate:** `ozzyl-billing:gl05ax-owner-ap-config-only-20261208`.  
@@ -32,3 +32,12 @@ Forward-only `sql/286_gl_supplier_ap_liability_mapping_config_only.sql` **only r
 The AP Liability mapping is still only configuration. Production Owner authenticated UAT with a real Liability account has not happened before activation. A rollback to an old eight-slot application can fail an edit because its strict request schema does not understand AP, but the database preserves AP and refuses silently destructive changes. Do not remove the release checkout because the live Compose image override references it. Prior CP79 image must remain available. The source audit (GL05AW) stays NO-GO for Supplier AP journal and bank disbursement even after a successful mapping release.
 
 **Release is not a GL finance certification or Supplier payment approval.**
+
+## Actual Production cutover receipt — 2026-12-08
+
+- Release scripts and guarded evidence merged non-force Main `748c8b00429276f993f18d80669f711283181859`.
+- Actual preflight: `GL05AX_CONFIG_ONLY_PREFLIGHT_PASS`, 77 unchanged inherited Compose overlays, app/migrator **image only** differences, paired encrypted DB/private-media restore marker validated, backup age 7.45 hours at admission, G07/G08/G12/G15 + COM02/CP79 preserved, source SQL286 SHA256 `d9e54fe77e2df790f2acfc5d029ac88e08f737d43ae935bde88f7d48a427dddd`.
+- `GL05AX_SCHEMA_RELEASE=YES node scripts/gl05ax-live-migrate.mjs` **PASS**: canonical forward-only `286_gl_supplier_ap_liability_mapping_config_only.sql`, actual production migration ledger **271 → 272**, same app and PostgreSQL containers; no change to recorded Supplier Payables, Payments, Returns, existing mappings or Journals; no generic app Journal DML grant.
+- `GL05AX_APP_RELEASE=YES node scripts/gl05ax-live-app-deploy.mjs` **PASS**, runtime image now `ozzyl-billing:gl05ax-owner-ap-config-only-20261208`, app healthy. Independent `/api/ready` HTTP 200, ledger **272** with SQL286 last. All app environment values unchanged, no DB replacement, prior 77 Compose overlays preserved plus image-only new overlay, CP79 & G12/G15 & G07/G08 retained, Dealer public application remains OFF, no Finance/Dealer unauthorized access opened. No rollback required.
+- GL-05AW **independent live read-only audit** after cutover correctly gives **`NO_GO`** (exit 2): `NO_SOURCE_LOCKED_AP_POSTING_CONTRACT`, `NO_RECORDED_AP_SOURCE_FOR_REAL_RECONCILIATION`, `AP_JOURNAL_RECEIPT_AND_BANK_PAYOUT_NOT_INDEPENDENTLY_ATTESTED`. It recognizes SQL286 version 272 and now no longer flags the mapping capability itself as absent.
+- No actual Supplier AP journal, cash/bank payment, supplier refund reconciliation or full Inventory Asset certification was enabled; no merchant-specific authenticated Owner UAT was performed. Keep the release checkout and previous CP79 image for app rollback.
