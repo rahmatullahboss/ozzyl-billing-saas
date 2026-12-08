@@ -17,3 +17,11 @@ Extends the existing **Account Settings → Subscription** using the canonical `
 
 ## Next required independent workflows
 - Owner-approved publication of actual package price/version/feature entitlements (not sample values); consented merchant payment contract/verified PSP or independently certified SaaS manual source; receipt-to-immutable subscription extension, idempotent renewal and approved downgrade/grace rules. No auto-charge or commissions until verified inputs exist.
+
+## Actual Production release — 8 December 2026
+- Source Main feature `4fa2ad4636dbb18ff6454e2056d314985767574d`; scoped operator build/rollback commit `9734ee381b13cfda9596ce67208079dd8ea91ebe`. Running image `ozzyl-billing:com01-owner-lifecycle-20261208` **Healthy**.
+- GL-05AZ Owner read-only GRN/AP SQL288 was admitted by a separate agent first. This release used **forward-only SQL289** and canonical migration **274→275** after fresh paired DB/private-media recovery evidence. SQL289 checksum matched; ordinary app `EXECUTE` denied; restricted Auth Control can execute owner-authenticated reader. Migration did not replace PostgreSQL or old app container.
+- Previous production `ozzyl-billing:gl05az-owner-ap-journal-readback-20261208` kept as rollback/base. Preflight compared all **79 earlier Compose overlays**; app and migration image only changed. GL-05AZ, G07/G08 ALL_SHOPS, G12/G15 shop opt-in, Dealer Portal and COM01 pricing settings preserved, all env values unchanged.
+- Live app `/api/ready` 200, new owner lifecycle private API unauthenticated HTTP401 and all existing private Dealer/Subscription gates HTTP401. Public Dealer Registration remains OFF; Public Subscription Price Catalog still `UNCONFIGURED`. Live Storefront published-product parity **2/2 PASS**.
+- Actual PG readback: **275 migrations, zero published price sets, zero shop plan requests, zero original SaaS collection receipts, zero owner-approved entitlement activations, zero Dealers, zero G15 opt-ins**. No financial, payout, expiry or trial data altered. Real authenticated owner browser acceptance pending because no owner login/session has been used for Production UAT.
+- This completes **lifecycle visibility only**. It does not complete automatic subscription payment/renewal, upgrade/downgrade authorization, package feature entitlement, PSP settlement or Dealer commission accrual.
