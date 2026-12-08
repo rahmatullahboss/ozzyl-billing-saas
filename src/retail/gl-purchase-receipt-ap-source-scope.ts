@@ -128,7 +128,7 @@ export async function loadPurchaseReceiptApSourceScopeTx(
   " WHERE r.shop_id=$1 AND r.created_at<$2 LIMIT 1001) s)::text AS lines"
  ].join(' '),params);
  const caps=cap.rows[0];
- if(!caps||!numeric(caps.receipts)||!numeric(caps.lines))
+ if(!caps||numeric(caps.receipts)===null||numeric(caps.lines)===null)
   throw Error('GL05AU_SOURCE_CAP_MISSING');
  if(BigInt(caps.receipts)>100n||BigInt(caps.lines)>1000n)return overflow();
  const sql=[
@@ -195,7 +195,7 @@ export async function loadPurchaseReceiptApSourceScopeTx(
    count>0n&&bad===0n&&line===rec&&dateOk(row.receiptAt);
   if(physical)linked++;
   let payableConflict=false;
-  if(!row.payableId||!dateOk(row.payableAt)||row.payableAt!>=m.cutoff){
+  if(!row.payableId||!dateOk(row.payableAt)||row.payableAt.getTime()>=m.cutoff.getTime()){
    missing++;
   }else{
    const amount=numeric(row.payableMinor);
