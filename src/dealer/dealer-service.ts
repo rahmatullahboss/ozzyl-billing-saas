@@ -46,6 +46,7 @@ import type {CommissionPreviewInput} from './commission-eligibility-preview-sche
 import {createCommissionEligibilityPreview,listCommissionEligibilityPreviews}
   from './commission-eligibility-preview-repository.js';
 import {listNetCommissionReadiness} from './net-commission-readiness-repository.js';
+import {listCommissionReleaseAudit} from './commission-release-audit.js';
 import {createManualAllocationCandidate,listManualAllocationCandidates}
   from './manual-allocation-repository.js';
 import {hasManualFinanceAuthority,recordFinanceAttestation,listFinanceAttestations,listFinanceQueue}
@@ -99,6 +100,8 @@ export type DealerFlags={
   /** CP73: INTERNAL source-only net commission readiness; no external
    * verified PSP collection, earned liability, approval or payout. OFF. */
   netCommissionReadinessEnabled?:boolean;
+  /** CP79 audit is READ-ONLY, independent of all money/entitlement gates. */
+  commissionReleaseAuditEnabled?:boolean;
   /** Secret must be provided by A00 through secure runtime environment, not git/config defaults. */
   fingerprintSecret?:string;
   /** Must match approved privacy notice and operator-run deletion procedure. */
@@ -333,6 +336,15 @@ export function dealerService(flags:DealerFlags={}){
         await audit(tx,actorId,'DEALER_COMMISSION_ELIGIBILITY_PREVIEWED',
           result.previewId,input.reason,{allocationCandidateId:input.allocationCandidateId});
         return result;
+      });
+    },
+    async commissionReleaseAudit(request:FastifyRequest,cursor:string|undefined,limit:number){
+      if(flags.commissionReleaseAuditEnabled!==true)unavailable();
+      const actor=await requirePlatformAdmin(request);
+      return adminRead(request,async tx=>{
+        if(!await hasManualFinanceAuthority(tx,actor.id))
+          throw new HttpError(403,'FINANCE_PERMISSION_REQUIRED','Finance অনুমতি নেই');
+        return listCommissionReleaseAudit(tx,cursor,limit);
       });
     },
     async netCommissionReadiness(request:FastifyRequest,cursor:string|undefined,limit:number){

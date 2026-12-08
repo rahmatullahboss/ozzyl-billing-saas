@@ -688,6 +688,9 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // Dedicated control-plane switch only: public intake, portal and money flows remain disabled.
   registerDealerRoutes(app,{adminEnabled:config.dealerPlatformEnabled&&!!config.dealerDatabaseUrl,
     portalEnabled:config.dealerPlatformEnabled&&!!config.dealerDatabaseUrl,
+    // This exposes only blocked internal-source preflight, never earned funds.
+    commissionReleaseAuditEnabled:process.env.DEALER_COMMISSION_AUDIT_ENABLED==='true'&&
+      config.dealerPlatformEnabled&&!!config.dealerDatabaseUrl,
     publicEnabled:config.dealerPublicApplicationEnabled,
     applicationEnabled:config.dealerPublicApplicationEnabled,
     privacyLegalApproved:config.dealerPublicPrivacyApproved,

@@ -308,6 +308,14 @@ export function registerDealerRoutes(app:FastifyInstance,flags:DealerFlags={}){
     return reply.headers(noCache).code(201).send(
       await safe(()=>dealer.createCommissionEligibilityPreview(request,input)));
   });
+  // CP79: bounded Finance-only blockers. No payable, processor settlement, or money writer.
+  app.get('/api/platform/dealer-commission-release-audit',{preHandler:adminGate},
+    async(request,reply)=>{
+      if(flags.commissionReleaseAuditEnabled!==true)closed();
+      const {cursor,limit}=listQuery.parse(request.query);
+      return reply.headers(noCache).send(
+        await safe(()=>dealer.commissionReleaseAudit(request,cursor,limit)));
+    });
   // CP73: Finance-only read of owner-reviewed INTERNAL net SaaS sources.
   // No PSP verification, earned commission or payout. Never reads merchant POS.
   app.get('/api/platform/dealer-net-commission-readiness',{preHandler:adminGate},

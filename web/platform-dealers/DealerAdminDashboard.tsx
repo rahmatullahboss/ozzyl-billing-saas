@@ -54,6 +54,9 @@ const SaasEvidenceIndependentReviewPanel=React.lazy(async()=>({
 const ProviderAuthRiskReadinessPanel=React.lazy(async()=>({
   default:(await import('./ProviderAuthRiskReadinessPanel.js')).ProviderAuthRiskReadinessPanel
 }));
+const CommissionReleaseAuditPanel=React.lazy(async()=>({
+  default:(await import('./CommissionReleaseAuditPanel.js')).CommissionReleaseAuditPanel
+}));
 
 type Tab='overview'|'dealers'|'applications'|'operations';
 type Operation='register'|'approve'|'suspend'|'territory-grant'|'contract-draft'|'application-approve'|'application-reject';
@@ -868,6 +871,10 @@ function ScopedDealerAdminDashboard({
       <React.Suspense fallback={<p role="status">Provider risk permission যাচাই হচ্ছে…</p>}>
         <ProviderAuthRiskReadinessPanel key={'provider-auth-risk-'+sessionScope}
           enabled={enableWrites&&!denied&&!unresolved} sessionScope={sessionScope}/>
+      </React.Suspense>
+      <React.Suspense fallback={<p role="status">Commission source blockers যাচাই হচ্ছে…</p>}>
+        <CommissionReleaseAuditPanel key={'commission-audit-'+sessionScope}
+          enabled={!denied&&!unresolved} sessionScope={sessionScope}/>
       </React.Suspense>
     </section>}
 
