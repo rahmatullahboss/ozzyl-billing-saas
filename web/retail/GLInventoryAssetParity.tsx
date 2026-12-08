@@ -48,7 +48,7 @@ const supplierSettlementCopy:Record<SupplierSettlementStatus,string>={
  SOURCE_SCAN_OVERFLOW:'Supplier AP source scan সীমা ছাড়িয়েছে; অঙ্ক দেখানো হয়নি'
 };
 function validSupplierSettlement(v:SupplierSettlement|undefined){
- if(v===undefined)return true;
+ if(v===undefined)return false;
  if(v.mode!=='SUPPLIER_AP_SETTLEMENT_SOURCE_READONLY'||
   !Object.prototype.hasOwnProperty.call(supplierSettlementCopy,v.status)||
   v.recordedEvidenceOnly!==true||
