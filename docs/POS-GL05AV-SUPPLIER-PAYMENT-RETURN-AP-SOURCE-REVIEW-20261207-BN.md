@@ -1,7 +1,7 @@
 # GL-05AV — Supplier Payment, Return Credit ও Recorded AP Reconciliation
 
 **তারিখ:** ৭ ডিসেম্বর ২০২৬  
-**স্থিতি (৮ ডিসেম্বর ২০২৬):** latest Main-based integration branch; source-only unit tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, isolated strict TypeScript checks for new reader + existing Inventory Asset API + historical valuation dependency and Owner TSX **PASS**, Owner Chromium mock Desktop/Mobile **10/10 PASS**। Full canonical-migration PG acceptance, real authenticated Owner HTTP, full Web/API build, Main merge ও Production activation **এখনো যাচাই/সম্পন্ন নয়**।
+**স্থিতি (৮ ডিসেম্বর ২০২৬):** latest Main-based integration branch; source-only unit tests **6/6 PASS**, real isolated PostgreSQL 18 minimal-schema integration **1/1 PASS**, exact production Purchase/Supplier migrations 032/033/035/039 isolated PG18 integration **1/1 PASS**, isolated strict TypeScript checks for new reader + existing Inventory Asset API + historical valuation dependency and Owner TSX **PASS**, Owner Chromium mock Desktop/Mobile **10/10 PASS**। Full canonical-migration PG acceptance, real authenticated Owner HTTP, full Web/API build, Main merge ও Production activation **এখনো যাচাই/সম্পন্ন নয়**।
 
 ## Ownership, scope and dependencies
 
@@ -66,7 +66,9 @@ node --import /data/pos/pos-gl05ah-main-integrated-qa-20261207/node_modules/tsx/
 
 **Source-only result:** 6/6 PASS, 0 FAIL. Cases cover split identity, zero-AP/no-adjustment, conflict/chronology, over-credit, integer/duplicate/bounds, same shop/cutoff read-only SELECT calls, transaction-mode denial and overflow.
 
-**Actual PostgreSQL 18 result:** 1/1 PASS using an isolated throwaway database with FORCE RLS and minimal exact table interfaces. The test exercised actual SELECT SQL, no AP, matching GRN/AP, payment, split return+physical stock movement, source conflict, after-cutoff exclusion, duplicate allocation, cross-shop RLS and 101-payable overflow. The throwaway database was dropped. The portable regression is saved as `tests/gl05av-supplier-settlement-pg.integration.mjs`; the local-only adapted runner is `tests/gl05av-real-pg18.mjs` under QA root.
+**Actual PostgreSQL 18 minimal source result:** 1/1 PASS using an isolated throwaway database with FORCE RLS and minimal exact table interfaces. The test exercised actual SELECT SQL, no AP, matching GRN/AP, payment, split return+physical stock movement, source conflict, after-cutoff exclusion, duplicate allocation, cross-shop RLS and 101-payable overflow. The throwaway database was dropped. The portable regression is saved as `tests/gl05av-supplier-settlement-pg.integration.mjs`; the local-only adapted runner is `tests/gl05av-real-pg18.mjs` under QA root.
+
+**Exact Purchase/Supplier migration replay:** **1/1 PASS** in a separate isolated real PostgreSQL 18 database using repository SQL `032_purchase_goods_receiving.sql`, `033_purchase_supplier_payables.sql`, `035_purchase_supplier_returns.sql` and `039_supplier_paid_return_receivables.sql` with minimal supporting legacy prerequisites. Checked SQL migration apply, actual immutable AP split trigger (payment 900 + return credit 200 -> AP offset 100 + refund receivable 100 on original AP 1000), created refund claim and recorded receipt, shop FORCE RLS isolation, runtime UPDATE denial, duplicate allocation rejection and later-than-cutoff payment exclusion. Database removed by test cleanup. Portable committed test: `tests/gl05av-purchase-migrations-pg.integration.mjs`. This is **four exact migration SQL files, not the complete migration manifest or live deployment**.
 
 **Main-based focused TypeScript:** PASS for exact branch reader, Inventory Asset endpoint projection, historical valuation source and Owner TSX. QA fixture stubs only the unrelated existing `validateFinancePeriod` declaration and resolves React/PG types from the installed test environment. This is not the full app build.
 
@@ -74,7 +76,7 @@ node --import /data/pos/pos-gl05ah-main-integrated-qa-20261207/node_modules/tsx/
 
 ## Pending integration and release
 
-1. Re-run PostgreSQL 18 integration against the **current full canonical migration schema**, including refundable receivable schema and real Owner authenticated HTTP path, plus any affected rollback/transaction negatives. The passed minimal-schema PG18 fixture is not canonical-schema admission.
+1. Run whole current PostgreSQL migration-manifest replay and authenticated Owner HTTP GET against a **disposable full canonical schema**. Exact 032/033/035/039 supplier migrations and minimal-schema isolated PG18 already passed, but do not establish full manifest admission.
 2. Run exact Main-based full TypeScript/Web/API build and authenticated Owner GET in an isolated canonical PG18 instance. The focused source TS and Playwright mock tests are PASS; full application build and real HTTP are not yet covered.
 3. Confirm credit note/refund receipt/actual cash or bank confirmation separately; no implicit payout or GL journal assertion.
 4. Review safe non-force integration and exact deployment readiness; no production mutation while these are unverified. Update the canonical GL-05 tracker after acceptance.
