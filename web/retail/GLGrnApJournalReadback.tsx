@@ -6,7 +6,10 @@ type Status='RECEIPT_NOT_FOUND'|'RECEIPT_AP_MISSING'|
  'STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED'|
  'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED'|
  'POSTED_GRN_SOURCE_DIGEST_MATCHED'|'POSTED_GRN_SOURCE_DIGEST_MISMATCH'|
- 'POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED';
+ 'POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED'|
+ 'POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED'|
+ 'POSTED_GRN_JOURNAL_RECEIPT_MISMATCH'|
+ 'POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID';
 type Readback={
  mode:'ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY';receiptId:string;status:Status;
  receiptAmountMinor:string|null;payableAmountMinor:string|null;
@@ -16,7 +19,9 @@ type Readback={
  bookedAmountAndStoredAuditMatch:boolean;
  currentSourceDigestRecomputed:boolean;
  currentSourceDigestMatches?:boolean;currentSourceEventCount?:string|null;
- sourceDigestReason?:string|null;journalReceiptIndependentlyRecomputed:false;
+ sourceDigestReason?:string|null;journalReceiptIndependentlyRecomputed:boolean;
+ journalReceiptMatches?:boolean;journalReceiptAuditMatches?:boolean;
+ journalReceiptReason?:string|null;
  supplierBankDisbursementVerified:false;adjustmentsCovered:false;
  supplierApAccountBalanceCertified:false;fullSourceToJournalReconciliationCertified:false;
  canPostJournal:false;
@@ -33,7 +38,10 @@ const copy:Record<Status,string>={
  STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED:'Stored Journal মিলেছে, কিন্তু পরবর্তী payment/return-এর compensating journal যাচাই হয়নি',
  POSTED_GRN_SOURCE_DIGEST_MATCHED:'মূল GRN ও physical COGS source-এর digest posted journal-এর সঙ্গে মেলেছে; পূর্ণ AP reconciliation নয়',
  POSTED_GRN_SOURCE_DIGEST_MISMATCH:'বর্তমান GRN source digest ও posted journal source digest মেলেনি',
- POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED:'মূল GRN বা physical COGS source evidence পুনঃযাচাইয়ে অসম্পূর্ণ'
+ POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED:'মূল GRN বা physical COGS source evidence পুনঃযাচাইয়ে অসম্পূর্ণ',
+ POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED:'Original GRN source SHA ও Journal receipt SHA, audit ও booked amount মিলে গেছে; পূর্ণ AP settlement নয়',
+ POSTED_GRN_JOURNAL_RECEIPT_MISMATCH:'Journal receipt SHA256 বা audit booked record-এর সঙ্গে মেলেনি',
+ POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID:'Journal receipt line snapshot বা audit পুনঃযাচাইয়ে অসম্পূর্ণ'
 };
 function taka(value:string|null){
  if(value===null||!money.test(value))return 'পাওয়া যায়নি';
@@ -44,7 +52,7 @@ function valid(v:Readback,expected:string){
    v.receiptId.toLowerCase()!==expected.toLowerCase()||
    !Object.hasOwn(copy,v.status)||v.canPostJournal!==false||
    typeof v.currentSourceDigestRecomputed!=='boolean'||
-   v.journalReceiptIndependentlyRecomputed!==false||
+   typeof v.journalReceiptIndependentlyRecomputed!=='boolean'||
    v.supplierBankDisbursementVerified!==false||
    v.adjustmentsCovered!==false||
    v.supplierApAccountBalanceCertified!==false||
@@ -70,6 +78,21 @@ function valid(v:Readback,expected:string){
  if(v.status==='POSTED_GRN_SOURCE_EVIDENCE_UNVERIFIED'&&
    (v.currentSourceDigestRecomputed||v.currentSourceDigestMatches!==false||
     !v.bookedAmountAndStoredAuditMatch))return false;
+ if(v.journalReceiptMatches!==undefined&&typeof v.journalReceiptMatches!=='boolean')return false;
+ if(v.journalReceiptAuditMatches!==undefined&&typeof v.journalReceiptAuditMatches!=='boolean')return false;
+ if(v.journalReceiptReason!==undefined&&v.journalReceiptReason!==null&&
+  !/^[A-Z][A-Z0-9_]{2,90}$/.test(v.journalReceiptReason))return false;
+ if(v.status==='POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED'&&
+   (!v.journalReceiptIndependentlyRecomputed||v.journalReceiptMatches!==true||
+    v.journalReceiptAuditMatches!==true||!v.currentSourceDigestMatches||
+    !v.bookedAmountAndStoredAuditMatch||v.recordedPaymentCount!=='0'||
+    v.recordedReturnCount!=='0'||!v.journal))return false;
+ if(v.status==='POSTED_GRN_JOURNAL_RECEIPT_MISMATCH'&&
+   (!v.journalReceiptIndependentlyRecomputed||v.journalReceiptMatches!==false||
+    !v.currentSourceDigestMatches))return false;
+ if(v.status==='POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID'&&
+   (v.journalReceiptIndependentlyRecomputed||v.journalReceiptMatches!==false||
+    !v.currentSourceDigestMatches))return false;
  if(v.journal){
   if(!uuid.test(v.journal.journalId)||
     !/^\d{4}-\d{2}-\d{2}$/.test(v.journal.day)||
@@ -130,9 +153,12 @@ export function GLGrnApJournalReadback({shopId}:{shopId:string}){
      {data.bookedAmountAndStoredAuditMatch?' YES (source digest unchecked)':' NO'} ·
      Current Source Digest Recomputed: {data.currentSourceDigestRecomputed?'YES':'NO'} ·
      Source Digest Match: {data.currentSourceDigestMatches===true?'YES':'NO'} ·
+     Journal Receipt Recomputed: {data.journalReceiptIndependentlyRecomputed?'YES':'NO'} ·
+     Journal Receipt Match: {data.journalReceiptMatches===true?'YES':'NO'} ·
      Bank Payout Verification: NO ·
      Adjustments Covered: NO · Posting: OFF।</p>
     {data.sourceDigestReason&&<p>Source check: {data.sourceDigestReason}</p>}
+    {data.journalReceiptReason&&<p>Journal receipt check: {data.journalReceiptReason}</p>}
    </div>}
   </details>
  </section>
