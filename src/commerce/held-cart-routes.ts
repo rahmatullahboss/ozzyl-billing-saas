@@ -27,6 +27,8 @@ export interface HeldCartRouteDeps{
   runShopTx:<T>(shopId:string,fn:(tx:PoolClient)=>Promise<T>)=>Promise<T>;
   /** Independent flag. Only read-only G15 catalog evidence is exposed. */
   enableG15ReconnectProducts?:boolean;
+  /** Independently revalidates shop-Owner opt-in against live session. */
+  isG15ShopEnabled?:(request:FastifyRequest,shopId:string)=>Promise<boolean>;
 }
 async function auth(req:FastifyRequest,shopId:string,deps:HeldCartRouteDeps,write:boolean){
   const actor=await deps.requireShop(req,shopId,false);
@@ -84,6 +86,8 @@ export function registerHeldCartRoutes(app:FastifyInstance,deps:HeldCartRouteDep
         const query=z.strictObject({ids:z.string().min(36).max(1849)}).parse(req.query);
         const ids=z.array(uuid).min(1).max(50).parse(query.ids.split(','));
         const actor=await auth(req,shopId,deps,false);
+        if(!deps.isG15ShopEnabled||!(await deps.isG15ShopEnabled(req,shopId)))
+          throw new HeldCartError(403,'G15_SHOP_NOT_ENABLED');
         const products=await scopedHold(req,shopId,deps,
           tx=>readG15ReconnectProducts(tx,actor,ids));
         return {products,postingAllowed:false,requiresFreshCheckoutQuote:true};

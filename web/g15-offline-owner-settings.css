@@ -1,0 +1,8 @@
+.g15-owner-setting{min-width:0;overflow-wrap:anywhere}
+.g15-owner-toggle{display:flex;gap:9px;align-items:flex-start;font-weight:650;margin:12px 0}
+.g15-owner-toggle input{width:18px;height:18px;flex:none}
+.g15-owner-note{font-size:.84rem;line-height:1.5;margin-top:10px}
+.g15-owner-error{color:var(--danger,#aa2424)}
+.g15-owner-success{color:var(--success,#176d46)}
+.g15-owner-actions{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:480px){.g15-owner-actions button{max-width:100%;white-space:normal}}

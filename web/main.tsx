@@ -63,7 +63,7 @@ import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './co
 import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
 // G15 is separately gated for Web and bundled Capacitor, no automatic sync.
 const G15_OFFLINE_ENABLED=import.meta.env.VITE_OZZYL_G15_OFFLINE_ENABLED==='true';
-const G15ConnectedOfflinePanel=React.lazy(async()=>({default:(await import('./commerce/G15ConnectedOfflinePanel.js')).G15ConnectedOfflinePanel}));
+const G15ConnectedOfflinePanel=React.lazy(async()=>({default:(await import('./commerce/G15ConnectedOfflineGate.js')).G15ConnectedOfflineGate}));
 import type {G11CheckoutQuote,G11CheckoutLine} from './G11CouponCheckoutField.js';
 import {normalizeProductBarcode} from './retail/barcode-capture.js';
 import {addSmartScanQuantity} from '../shared/smart-pack-contract.js';

@@ -23,6 +23,8 @@ import {shopPlanQuery,shopPlanRequestInput} from './merchant-subscription-plan-s
 import {submitMerchantPlanRequest,listMerchantPlanRequests} from './merchant-subscription-plan-repository.js';
 import {platformUnpaidPlanQuery} from './platform-unpaid-plan-schema.js';
 import {readPlatformUnpaidPlanRequests} from './platform-unpaid-plan-repository.js';
+import {g15ShopParams,g15OfflineDraftPublish} from './g15-shop-setting-schema.js';
+import {readG15Setting,writeG15Setting,g15DeploymentReady} from './g15-shop-setting-repository.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -631,7 +633,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // FORCE RLS and app-role grants have been certified. No financial writer here.
   if(process.env.OZZYL_G12_HOLD_ENABLED==='true'){
     registerHeldCartRoutes(app,{requireShop,requireActive,
-      enableG15ReconnectProducts:process.env.OZZYL_G15_OFFLINE_ENABLED==='true',
+      enableG15ReconnectProducts:g15DeploymentReady(),
+      isG15ShopEnabled:async(request,shopId)=>{
+        const actor=await requireShop(request,shopId,false);
+        const client=await authControlClient();
+        try{
+          const setting=await readG15Setting(client,{shopId,actorId:actor.id,
+            tokenHash:sessionTokenHash(request.cookies[cookieName]??'')});
+          return setting.enabled&&setting.deploymentReady;
+        }finally{client.release();}
+      },
       runShopTx:(shopId,fn)=>scopedTx(shopId,fn)});
     // Explicit Owner-only, bounded PII retention; no cron or global sweep.
     registerG12ExpiryRoutes(app,{requireShop,
@@ -921,6 +932,47 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if(code==='42501')throw new HttpError(403,'SUBSCRIPTION_PLAN_OWNER_REQUIRED','এই দোকানের অনুমতি নেই');
       if(code==='23505'||code==='40001')throw new HttpError(409,'SUBSCRIPTION_PLAN_REQUEST_CONFLICT','মূল্যতালিকা বদলেছে বা একই অনুরোধে ভিন্ন তথ্য');
       if(code==='22023')throw new HttpError(422,'SUBSCRIPTION_PLAN_SELECTION_INVALID','নির্বাচিত প্যাকেজ বা মেয়াদ বর্তমানে পাওয়া যাচ্ছে না');
+      throw error;
+    }finally{client.release();}
+  });
+  // OFF-01: Owner opt-in for nonfinancial, local-only G15 drafts.
+  // No sale/receipt/payment/stock authority. Always double-check live session.
+  app.get('/api/shops/:shopId/g15-offline-draft-setting',async(request,reply)=>{
+    const {shopId}=g15ShopParams.parse(request.params);
+    const actor=await requireShop(request,shopId,false);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      return reply.header('cache-control','no-store').send(
+        await readG15Setting(client,{shopId,actorId:actor.id,tokenHash}));
+    }catch(error){
+      if((error as{code?:string})?.code==='42501')
+        throw new HttpError(403,'G15_ACCESS_DENIED','Offline Draft-এর অনুমতি নেই');
+      throw error;
+    }finally{client.release();}
+  });
+  app.post('/api/shops/:shopId/g15-offline-draft-setting',{
+    config:{rateLimit:{max:12,timeWindow:'1 hour'}}
+  },async(request,reply)=>{
+    const {shopId}=g15ShopParams.parse(request.params);
+    const actor=await requireShop(request,shopId,true);
+    requireActive(actor);
+    if(!g15DeploymentReady())
+      throw new HttpError(503,'G15_NOT_AVAILABLE','Offline Draft এখন চালু নেই');
+    const input=g15OfflineDraftPublish.parse(request.body);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      return reply.header('cache-control','no-store').send(
+        await writeG15Setting(client,{shopId,actorId:actor.id,tokenHash},input));
+    }catch(error){
+      const code=(error as{code?:string})?.code;
+      if(code==='42501')
+        throw new HttpError(403,'G15_OWNER_REQUIRED','শুধু যাচাইকৃত Owner চালু বা বন্ধ করতে পারেন');
+      if(code==='23505'||code==='40001')
+        throw new HttpError(409,'G15_SETTING_CONFLICT','একই Request বদলেছে অথবা সেটিংস পরিবর্তিত হয়েছে');
+      if(code==='22023')
+        throw new HttpError(422,'G15_SETTING_INVALID','Offline Draft Setting অবৈধ');
       throw error;
     }finally{client.release();}
   });
