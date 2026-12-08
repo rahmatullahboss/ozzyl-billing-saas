@@ -6,6 +6,7 @@ import {PlatformSettingsCard,ShopAccessDialog} from './PlatformControls.js';
 import {SubscriptionPlanSettingsCard} from './SubscriptionPlanSettingsCard.js';
 import {PlatformUnpaidPlanQueue} from './PlatformUnpaidPlanQueue.js';
 import {PlatformRenewalEvidencePanel} from './PlatformRenewalEvidencePanel.js';
+import {PlatformManualReceiptLinkPanel} from './PlatformManualReceiptLinkPanel.js';
 import {PlatformGoogleConfig} from './PlatformGoogleConfig.js';
 import {useLanguage,getStoredLanguage,translate} from './i18n.js';
 
@@ -166,6 +167,7 @@ export function PlatformSubscriptionDashboard(){
     <SubscriptionPlanSettingsCard/>
     <PlatformUnpaidPlanQueue/>
     <PlatformRenewalEvidencePanel/>
+    <PlatformManualReceiptLinkPanel/>
     <PlatformGoogleConfig/>
     <div className="platform-content-head">
       <div><h2>{t('platform.shopSubscriptions')}</h2><p>{t('platform.newLast30')}: {plural(overview.newLast30Days)}</p></div>
