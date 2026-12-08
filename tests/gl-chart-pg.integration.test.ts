@@ -99,11 +99,23 @@ test('GL252 PG18: shop chart is owner-only, bearer-authenticated, replay-safe, n
     CREATE INDEX ON cogs_stock_events(shop_id,product_id,valuation_version);
     CREATE UNIQUE INDEX ON cogs_stock_events(shop_id,stock_movement_id);
     GRANT SELECT ON cogs_stock_events,purchase_order_lines TO ozzyl_app;
+    ALTER TABLE purchase_supplier_payments
+      ADD COLUMN recorded_only BOOLEAN NOT NULL DEFAULT true;
+    ALTER TABLE purchase_supplier_returns
+      ADD COLUMN product_id uuid,
+      ADD COLUMN returned_base_units bigint,
+      ADD COLUMN stock_before bigint,
+      ADD COLUMN stock_after bigint;
+    ALTER TABLE purchase_supplier_return_allocations
+      ADD COLUMN created_at timestamptz NOT NULL DEFAULT now();
+    ALTER TABLE stock_movements ADD COLUMN purchase_supplier_return_id uuid;
+    -- GL05AV source reader references these immutable original supplier fields
+    -- even on an empty payable set. Keep this isolated PG fixture current.
     GRANT SELECT ON purchase_receipts,purchase_receipt_lines,purchase_payables,purchase_supplier_payments,
       purchase_supplier_returns,purchase_supplier_return_allocations,catalog_products,stock_movements,cogs_opening_evidence TO ozzyl_app;
   `);
   await isolated.query(await readFile(new URL('./fixtures/gl05-return-review-schema.sql',import.meta.url),'utf8'));
-  assert.deepEqual(MIGRATION_FILES.slice(-25),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql','267_gl_opening_evidence_integrity_readonly.sql','268_gl_owner_source_amount_attestation_only.sql','269_gl_verified_original_cogs_post_engine_restricted.sql','270_gl_cogs_journal_reconciliation_readonly.sql','271_gl_recompute_original_cogs_digest_readonly.sql','272_gl_recompute_original_invoice_digest_readonly.sql','273_gl_inventory_asset_position_readonly.sql','274_gl_full_immediate_cogs_reversal_restricted.sql','275_inventory_owner_module_preference.sql','276_gl_cogs_reversal_journal_readback_readonly.sql']);
+  assert.deepEqual(MIGRATION_FILES.filter(file=>{const n=Number(file.slice(0,3));return n>=252&&n<=276;}),['252_gl_owner_chart_config_only.sql','253_gl_fiscal_calendar_config_only.sql','254_gl_opening_draft_persistence_only.sql','255_gl_opening_reference_review_only.sql','256_gl_payment_mapping_config_only.sql','257_gl_immutable_journal_storage_only.sql','258_gl_revenue_tax_mapping_config_only.sql','259_gl_opening_external_document_fingerprint_only.sql','260_gl_accounting_period_control.sql','261_gl_journal_readonly_reporting.sql','262_gl_immediate_invoice_post_engine_restricted.sql','263_gl_recorded_payment_post_engine_restricted.sql','264_gl_full_immediate_refund_post_engine_restricted.sql','265_gl_opening_document_custody.sql','266_gl_inventory_cogs_mapping_config_only.sql','267_gl_opening_evidence_integrity_readonly.sql','268_gl_owner_source_amount_attestation_only.sql','269_gl_verified_original_cogs_post_engine_restricted.sql','270_gl_cogs_journal_reconciliation_readonly.sql','271_gl_recompute_original_cogs_digest_readonly.sql','272_gl_recompute_original_invoice_digest_readonly.sql','273_gl_inventory_asset_position_readonly.sql','274_gl_full_immediate_cogs_reversal_restricted.sql','275_inventory_owner_module_preference.sql','276_gl_cogs_reversal_journal_readback_readonly.sql']);
   await isolated.query(await readFile(new URL('../sql/252_gl_owner_chart_config_only.sql',
     import.meta.url),'utf8'));
   await isolated.query(await readFile(new URL('../sql/253_gl_fiscal_calendar_config_only.sql',
