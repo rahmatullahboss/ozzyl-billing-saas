@@ -65,7 +65,8 @@ try{
     'ozzyl_g16_expiry_executor','ozzyl_g16_pharmacy_claim_attr_writer',
     'ozzyl_g16_pharmacy_verifier','ozzyl_g16_refund_allocation_writer',
     'ozzyl_g16_shift_handover_writer','ozzyl_g16_supplier_cash_writer',
-    'ozzyl_marketing_writer','ozzyl_pos_sms_admin','ozzyl_pos_sms_dispatcher'
+    'ozzyl_marketing_writer','ozzyl_pos_sms_admin','ozzyl_pos_sms_dispatcher',
+    'ozzyl_dealer_commission_runtime','ozzyl_dealer_public_ingress'
   ]){
     run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
       '-v','ON_ERROR_STOP=1','-c',
