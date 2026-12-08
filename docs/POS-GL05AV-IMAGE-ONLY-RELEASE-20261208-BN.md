@@ -4,7 +4,7 @@
 **Source runtime:** `487b2cb50a51168ab012fc48b91322aaf60f5913` (the succeeding Main `4e7f08070f35` adds only the GL05AV QA harness and fixture update).  
 **Previous live image:** `ozzyl-billing:com02-public-intake-guard-20261208`.  
 **Release candidate:** `ozzyl-billing:gl05av-owner-ap-review-20261208`.  
-**Deployment state at documentation creation:** **STAGED / NOT YET DEPLOYED**.
+**Deployment state:** **LIVE VERIFIED — app image-only**, ৮ ডিসেম্বর ২০২৬। Synthetic Owner authorization verified; live merchant Owner UAT remains outstanding.
 
 ## Scope and invariants
 
@@ -37,3 +37,15 @@ GL05AV_IMAGE_RELEASE=YES node scripts/gl05av-live-image-deploy.mjs
 The release script checks app health, SQL270 count, PostgreSQL container identity, exact unchanged runtime environment, G07/G08, restricted Dealer/Admin anonymous HTTP 401, anonymous GL05AV 401, and public Dealer application still disabled. It makes no live merchant payment, stock, invoice or journal write.
 
 **Boundaries:** synthetic Owner HTTP QA is not actual merchant UAT; no bank disbursement verification, refund receipt accounting certification, supplier AP journal coverage or complete Inventory Asset reconciliation is claimed. Source GL05AU review remains independently pending.
+
+## Actual live deployment receipt — 2026-12-08
+
+- Source/release scripts integrated to Main in `d60276ed9d3b`. Guarded production operator executed `GL05AV_IMAGE_RELEASE=YES node scripts/gl05av-live-image-deploy.mjs`; result **`GL05AV_OWNER_READONLY_IMAGE_RELEASE_PASS`**.
+- Running image: `ozzyl-billing:gl05av-owner-ap-review-20261208`; independent Docker inspect confirms **healthy**.
+- Runtime-source image label: `487b2cb50a51168ab012fc48b91322aaf60f5913`; build labels for **G07=true, G08=true** confirmed.
+- Same 73 pre-existing Compose overlays + a **single app-image-only** overlay. All preceding environment variables unchanged. No PostgreSQL container recreation, schema migration or migration checksum change; independent live readback confirmed **270** migration receipts.
+- `GET /api/ready` returned `{"ok":true}`. Anonymous accounting/Dealer/Admin request endpoints denied; COM02 public Partner application remained OFF, Dealer Portal preserved.
+- The release script issued no merchant payment, invoice, stock, supplier AP or GL journal write. Normal concurrent merchant activity was not frozen and is **not** claimed to be zero.
+- No rollback was required. Prior known-good image `ozzyl-billing:com02-public-intake-guard-20261208` remains the scoped rollback target; retain the release-worktree overlay path while active.
+- This is live deployment evidence, not merchant-specific authenticated Owner screen acceptance. GL05AV remains a recorded-evidence-only AP source; `supplierApJournalCovered=false`, `inventoryAssetJournalCovered=false`, `cashOrBankDisbursementVerified=false`, `canPostJournal=false`.
+- The full monorepo TypeScript typecheck timed out at 120 seconds in local QA; this is not represented as a PASS. Focused TS and complete API/Web bundling passed.
