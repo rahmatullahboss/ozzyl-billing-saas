@@ -144,6 +144,77 @@ export function attachRecomputedGrnApDigest(
  };
 }
 
+
+export type GrnApJournalReceiptProof={
+ journalFound:boolean;recomputedReceiptDigest:string|null;
+ storedReceiptDigest:string|null;receiptDigestMatches:boolean;
+ storedSourceDigest:string|null;bookedAmountMinor:string|null;
+ auditCount:string;auditMatches:boolean;journalLinesValid:boolean;
+ reason:string|null
+};
+export function attachGrnApJournalReceipt(
+ base:ReturnType<typeof attachRecomputedGrnApDigest>,
+ proof:GrnApJournalReceiptProof|null
+){
+ if(proof===null){
+  if(base.journal!==null)throw Error('GL05BB_MISSING_POSTED_JOURNAL_PROOF');
+  return {...base,journalReceiptMatches:false as const,journalReceiptAuditMatches:false as const,
+    journalReceiptReason:null as string|null};
+ }
+ if(typeof proof.journalFound!=='boolean'||
+  typeof proof.receiptDigestMatches!=='boolean'||
+  typeof proof.auditMatches!=='boolean'||
+  typeof proof.journalLinesValid!=='boolean'||
+  !bounded(proof.auditCount)||BigInt(proof.auditCount)>100n||
+  (proof.recomputedReceiptDigest!==null&&!sha.test(proof.recomputedReceiptDigest))||
+  (proof.storedReceiptDigest!==null&&!sha.test(proof.storedReceiptDigest))||
+  (proof.storedSourceDigest!==null&&!sha.test(proof.storedSourceDigest))||
+  (proof.bookedAmountMinor!==null&&!bounded(proof.bookedAmountMinor))||
+  (proof.reason!==null&&(typeof proof.reason!=='string'||
+    !/^[A-Z][A-Z0-9_]{2,90}$/.test(proof.reason)))||
+  (proof.receiptDigestMatches&&(proof.recomputedReceiptDigest===null||
+    proof.recomputedReceiptDigest!==proof.storedReceiptDigest||
+    !proof.journalLinesValid))||
+  (proof.auditMatches&&proof.auditCount!=='1')||
+  (!proof.journalFound&&(proof.recomputedReceiptDigest!==null||
+    proof.storedReceiptDigest!==null||proof.storedSourceDigest!==null||
+    proof.bookedAmountMinor!==null||proof.receiptDigestMatches||
+    proof.journalLinesValid||proof.auditMatches||proof.auditCount!=='0'))||
+  (proof.journalFound&&(!proof.storedReceiptDigest||!proof.storedSourceDigest||
+    !proof.bookedAmountMinor))||
+  (proof.receiptDigestMatches&&proof.auditMatches&&proof.reason!==null))
+  throw Error('GL05BB_JOURNAL_RECEIPT_PROOF_INVALID');
+ if(!proof.journalFound||base.journal===null||
+  proof.storedReceiptDigest!==base.journal.receiptDigest||
+  proof.storedSourceDigest!==base.journal.sourceDigest||
+  proof.bookedAmountMinor!==base.journal.debitMinor)
+  throw Error('GL05BB_JOURNAL_RECEIPT_DIFFERENT_SOURCE');
+ const digestRecomputed=proof.recomputedReceiptDigest!==null&&proof.journalLinesValid;
+ const matches=Boolean(digestRecomputed&&proof.receiptDigestMatches&&
+   proof.auditMatches&&proof.auditCount==='1'&&
+   proof.recomputedReceiptDigest===base.journal.receiptDigest&&
+   proof.bookedAmountMinor===base.journal.creditMinor);
+ let status:typeof base.status|
+  'POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED'|
+  'POSTED_GRN_JOURNAL_RECEIPT_MISMATCH'|
+  'POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID'=base.status;
+ if(base.status==='POSTED_GRN_SOURCE_DIGEST_MATCHED'){
+  status=matches?'POSTED_GRN_SOURCE_AND_JOURNAL_RECEIPTS_MATCHED':
+    digestRecomputed?'POSTED_GRN_JOURNAL_RECEIPT_MISMATCH':
+     'POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID';
+ }
+ return {...base,status,
+  journalReceiptIndependentlyRecomputed:Boolean(digestRecomputed),
+  journalReceiptMatches:matches,journalReceiptAuditMatches:proof.auditMatches,
+  journalReceiptReason:proof.reason,
+  supplierBankDisbursementVerified:false as const,
+  adjustmentsCovered:false as const,
+  supplierApAccountBalanceCertified:false as const,
+  fullSourceToJournalReconciliationCertified:false as const,
+  canPostJournal:false as const
+ };
+}
+
 export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,receiptId:string){
  if(!uuid.test(shopId)||!uuid.test(receiptId))throw Error('GL05AZ_INVALID_SCOPE');
  const sql=[
@@ -164,7 +235,7 @@ export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,rec
  if(q.rows.length!==1)throw Error('GL05AZ_READBACK_NOT_SINGLE_ROW');
 
  const base=projectGrnApJournalReadback(receiptId,q.rows[0]);
- if(base.journal===null)return attachRecomputedGrnApDigest(base,null);
+ if(base.journal===null)return attachGrnApJournalReceipt(attachRecomputedGrnApDigest(base,null),null);
  const proof=await tx.query<GrnApSourceDigestProof>([
   'SELECT source_verified AS "sourceVerified",',
   'recomputed_digest AS "recomputedDigest",',
@@ -174,5 +245,18 @@ export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,rec
   'FROM public.g17_recompute_grn_ap_source_digest($1::uuid,$2::uuid)'
  ].join(' '),[shopId,receiptId]);
  if(proof.rows.length!==1)throw Error('GL05BA_SOURCE_DIGEST_PROOF_NOT_SINGLE');
- return attachRecomputedGrnApDigest(base,proof.rows[0]);
+ const source=attachRecomputedGrnApDigest(base,proof.rows[0]);
+ const receipt=await tx.query<GrnApJournalReceiptProof>([
+  'SELECT journal_found AS "journalFound",',
+  'recomputed_receipt_digest AS "recomputedReceiptDigest",',
+  'stored_receipt_digest AS "storedReceiptDigest",',
+  'receipt_digest_matches AS "receiptDigestMatches",',
+  'stored_source_digest AS "storedSourceDigest",',
+  'booked_amount_minor AS "bookedAmountMinor",',
+  'audit_count::text AS "auditCount",audit_matches AS "auditMatches",',
+  'journal_lines_valid AS "journalLinesValid",reason',
+  'FROM public.g17_recompute_grn_ap_journal_receipt($1::uuid,$2::uuid)'
+ ].join(' '),[shopId,receiptId]);
+ if(receipt.rows.length!==1)throw Error('GL05BB_JOURNAL_RECEIPT_NOT_SINGLE');
+ return attachGrnApJournalReceipt(source,receipt.rows[0]);
 }
