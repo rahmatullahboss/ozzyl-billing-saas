@@ -1,0 +1,10 @@
+.com01-renewal-review{min-width:0;overflow-wrap:anywhere}
+.com01-renewal-review-head{display:flex;align-items:flex-start;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.com01-renewal-review-head h2{margin:0 0 6px;font-size:1.08rem}
+.com01-renewal-review-head p{margin:0;font-size:.88rem;line-height:1.5}
+.com01-renewal-evidence-list{display:grid;gap:9px;margin-top:12px}
+.com01-renewal-evidence-item{border:1px solid var(--border,#d6e0e5);border-radius:8px;padding:12px;min-width:0}
+.com01-renewal-evidence-item>small{display:block;word-break:break-all}
+.com01-renewal-evidence-item p{margin:8px 0;line-height:1.5}
+.com01-renewal-blocker{font-size:.85rem}
+@media(max-width:480px){.com01-renewal-review button{max-width:100%}}

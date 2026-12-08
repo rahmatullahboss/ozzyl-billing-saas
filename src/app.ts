@@ -25,6 +25,8 @@ import {lifecycleShopParams} from './owner-subscription-lifecycle-schema.js';
 import {readOwnerSubscriptionLifecycle} from './owner-subscription-lifecycle-repository.js';
 import {platformUnpaidPlanQuery} from './platform-unpaid-plan-schema.js';
 import {readPlatformUnpaidPlanRequests} from './platform-unpaid-plan-repository.js';
+import {renewalEvidenceQuery} from './renewal-evidence-schema.js';
+import {readRenewalEvidence} from './renewal-evidence-repository.js';
 import {g15ShopParams,g15OfflineDraftPublish} from './g15-shop-setting-schema.js';
 import {readG15Setting,writeG15Setting,g15DeploymentReady} from './g15-shop-setting-repository.js';
 import { config } from './config.js';
@@ -888,6 +890,25 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(plans.some(p=>p.enabled!==true))throw new Error('DISABLED_PLAN_LEAK');
     return {status:'PUBLISHED' as const,version,effectiveFromMs:from,plans,
       paymentVerified:false as const,autoRenewalEnabled:false as const};
+  });
+  // COM01 Finance-only comparison of *candidate* internal receipts to unpaid
+  // requests; never an authoritative link, paid charge, renewal or commission.
+  app.get('/api/platform/subscription-renewal-evidence',async(request,reply)=>{
+    const actor=await requirePlatformAdmin(request);
+    const input=renewalEvidenceQuery.parse(request.query);
+    const tokenHash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      return reply.header('cache-control','no-store').send(
+        await readRenewalEvidence(client,{actorId:actor.id,tokenHash},input,input.limit));
+    }catch(error){
+      const code=(error as {code?:string})?.code;
+      if(code==='42501')throw new HttpError(403,'RENEWAL_FINANCE_REQUIRED',
+        'এই প্রমাণ তুলনা দেখতে স্বাধীন Finance অনুমতি প্রয়োজন');
+      if(code==='22023')throw new HttpError(422,'RENEWAL_PAGE_INVALID',
+        'Renewal evidence page অবৈধ');
+      throw error;
+    }finally{client.release();}
   });
   // Platform read-only quote review. Never infer verified collection or activation.
   app.get('/api/platform/subscription-plan-requests',async(request,reply)=>{
