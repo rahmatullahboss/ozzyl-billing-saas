@@ -1,6 +1,6 @@
 # GL-05BB — Original Supplier GRN/AP Journal Receipt SHA256 Readback
 
-**2026-12-08 · Engineering:** source-linked original GRN/AP journal **receipt digest** independently recalculated; isolated PostgreSQL 18 and Owner UI acceptance PASS. Scope: read-only / normal POS journal writer remains OFF.
+**2026-12-08 · LIVE VERIFIED:** source-linked original GRN/AP journal **receipt digest** independently recalculated; SQL292 Owner-only readback Production deployed, isolated PostgreSQL 18 and Owner UI acceptance PASS. Scope: read-only / normal POS journal writer remains OFF.
 
 ## Boundary
 
@@ -19,3 +19,7 @@ The existing Owner-only `GET /api/shops/:shopId/accounting/grn-ap-journal/:recei
 ## Release conditions
 
 Current last independently observed live app was `ozzyl-billing:gl05ba-original-grn-source-digest-20261208`, canonical schema **277**. The previous verified encrypted PostgreSQL plus private-media R2 restore evidence from **2026-12-08 03:25 UTC** was already older than the 12-hour admission window at engineering completion. Therefore SQL292 and app image **must not be deployed** on that expired evidence; require a new real paired encrypted DB/media offsite download/checksum and independent restore, exact currently healthy app image and all Compose overlays, no Main/migration conflicts, immutable SQL291 and SQL292 checksums, and same Owner/role/financial-write denial. Use schema-only SQL292 **277→278** then app image-only deployment with prior healthy image as rollback; no financial writer call or production merchant finance write during release. GL05AW independent AP accounting readiness remains **NO_GO** despite original source and receipt hashing.
+
+## Actual Production integration — 2026-12-08
+
+SQL292 installed as **278th canonical schema migration**, actual checksum `41c179d07b56319481248e9a3cb4398d7e94892e192ab189b18344e70b665f34`; image `ozzyl-billing:gl05bb-journal-receipt-digest-20261208` healthy. Existing GL05BA, COM01, CP79, G07/G08/G12/G15 app env and original 82 Compose overlays preserved. Owner GET requires authentication: anonymous HTTP 401; SQL292 digest read EXECUTE allowed to app but original SQL287 writer EXECUTE and direct journal INSERT remain denied. Production journal and journal-source-audit both still **zero** rows, so a real merchant journal SHA match has NOT been observed; synthetic positive SHA cases were only on isolated PG18. Independent GL05AW **NO_GO** due to missing source/approved AP mapping/payment and bank evidence, not due to image cutover failure. New real R2 encrypted DB + media paired restore passed after updating two isolated NOLOGIN role placeholders; live roles unchanged. [Live release report](POS-GL05BB-READONLY-PRODUCTION-RELEASE-20261208-BN.md).
