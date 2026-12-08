@@ -1,0 +1,82 @@
+import {test,expect} from '@playwright/test';
+const shop='00000000-0000-4000-8000-000000000001';
+const normal={
+ mode:'INVENTORY_ASSET_NUMERIC_PARITY_READONLY',status:'NUMERIC_DIFFERENCE',
+ through:'2026-12-07',scope:'SHOP_GLOBAL_TRACKED_COHORT',sourceScanState:'COMPLETE_SCAN',
+ completeDay:true,trackedProducts:'1',unknownProducts:0,verifiedOnlySourceAssetMinor:'1000',
+ mappedAccountId:'00000000-0000-4000-8000-000000000099',accountValid:true,
+ mappingRevision:'1',postedInventoryJournalCount:'1',postedAuditedCount:'1',
+ bookedInventoryAssetMinor:'950',differenceMinor:'50',allSourceProductsVerified:true,
+ bookedAmountVsSourceEqual:false,inventoryAssetBalanceReconciled:false,
+ sourceJournalsFullyCovered:false,returnsCovered:false,openingLedgerImported:false,
+ financialStatementsCertified:false,canPostJournal:false,
+ supplierSettlementSourceReview:{
+  mode:'SUPPLIER_AP_SETTLEMENT_SOURCE_READONLY',
+  status:'RECORDED_AP_ADJUSTMENTS_GL_UNCERTIFIED',payableCount:'1',
+  validPayableCount:'1',conflictPayableCount:'0',paymentCount:'1',returnCount:'1',
+  originalMinor:'1000',paidMinor:'300',returnCreditMinor:'200',apOffsetMinor:'100',
+  refundReceivableAllocationMinor:'100',recordedDueMinor:'600',scanOverflow:false,
+  recordedEvidenceOnly:true,cashOrBankDisbursementVerified:false,
+  supplierApJournalCovered:false,inventoryAssetJournalCovered:false,
+  refundReceiptsReconciled:false,canPostJournal:false
+ }
+};
+const api='/api/shops/'+shop+'/accounting/inventory-asset-parity';
+async function open(page:import('@playwright/test').Page,value:Record<string,unknown>){
+ await page.route('**/api/**',route=>{
+  if(route.request().method()==='GET'&&new URL(route.request().url()).pathname===api)
+   return route.fulfill({status:200,json:value});
+  return route.fulfill({status:404,json:{code:'NOT_IN_GL05AV_MOCK'}});
+ });
+ await page.goto('/gl05av-supplier-preview.html');
+ await page.locator('summary').click();
+ await page.getByRole('button',{name:'Check Inventory Asset Numbers'}).click();
+}
+for(const width of [390,1280]){
+ const viewport={width,height:844};
+ test('GL05AV '+width+'px Owner sees recorded-only AP split, not journal or bank proof',async({page})=>{
+  await page.setViewportSize(viewport);
+  await open(page,normal);
+  const area=page.getByRole('region',{name:'supplier AP payment and return allocation source review'});
+  await expect(area).toBeVisible();
+  await expect(area).toContainText('Recorded payments: 1');
+  await expect(area).toContainText('AP offset: ৳1.00');
+  await expect(area).toContainText('Refund receivable allocation: ৳1.00');
+  await expect(area).toContainText('Remaining recorded AP: ৳6.00');
+  await expect(area).toContainText('Supplier AP journal: NO');
+  await expect(area).toContainText('Posting: OFF');
+  await expect(page.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
+ });
+ test('GL05AV '+width+'px forged GL coverage rejected',async({page})=>{
+  await page.setViewportSize(viewport);
+  await open(page,{...normal,supplierSettlementSourceReview:{
+   ...normal.supplierSettlementSourceReview,supplierApJournalCovered:true}});
+  await expect(page.getByRole('alert')).toContainText('source proof অসম্পূর্ণ');
+  await expect(page.getByRole('region',{name:'supplier AP payment and return allocation source review'})).toHaveCount(0);
+ });
+ test('GL05AV '+width+'px missing settlement source rejected',async({page})=>{
+  await page.setViewportSize(viewport);
+  const {supplierSettlementSourceReview:_,...missing}=normal;
+  await open(page,missing);
+  await expect(page.getByRole('alert')).toContainText('source proof অসম্পূর্ণ');
+ });
+ test('GL05AV '+width+'px impossible AP identity rejected',async({page})=>{
+  await page.setViewportSize(viewport);
+  await open(page,{...normal,supplierSettlementSourceReview:{
+   ...normal.supplierSettlementSourceReview,apOffsetMinor:'101'}});
+  await expect(page.getByRole('alert')).toContainText('source proof অসম্পূর্ণ');
+ });
+ test('GL05AV '+width+'px overflow hides unscanned amounts',async({page})=>{
+  await page.setViewportSize(viewport);
+  await open(page,{...normal,supplierSettlementSourceReview:{
+   ...normal.supplierSettlementSourceReview,status:'SOURCE_SCAN_OVERFLOW',scanOverflow:true,
+   payableCount:null,validPayableCount:null,conflictPayableCount:null,
+   paymentCount:null,returnCount:null,originalMinor:null,paidMinor:null,
+   returnCreditMinor:null,apOffsetMinor:null,refundReceivableAllocationMinor:null,
+   recordedDueMinor:null
+  }});
+  const area=page.getByRole('region',{name:'supplier AP payment and return allocation source review'});
+  await expect(area).toContainText('সীমা ছাড়িয়েছে');
+  await expect(area).not.toContainText('Remaining recorded AP:');
+ });
+}
