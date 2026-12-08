@@ -277,6 +277,7 @@ export const MIGRATION_FILES=[
   '285_g15_shop_offline_draft_optin.sql',
   '286_gl_supplier_ap_liability_mapping_config_only.sql',
   '287_gl_verified_original_purchase_ap_post_restricted.sql',
+  '288_gl_grn_ap_journal_readback_readonly.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
