@@ -21,6 +21,7 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  {id:'inactive',code:'OLD-01',name:'Inactive',kind:'ASSET',active:false,revision:'1'},
  {id:'income',code:'INC-01',name:'Revenue',kind:'REVENUE',active:true,revision:'1'},
  {id:'tax',code:'TAX-01',name:'Tax payable',kind:'LIABILITY',active:true,revision:'3'},
+  {id:'supplier-ap',code:'AP-01',name:'Supplier AP Liability',kind:'LIABILITY',active:true,revision:'1'},
   {id:'stock',code:'STOCK-01',name:'Inventory asset',kind:'ASSET',active:true,revision:'1'},
   {id:'cogs',code:'COGS-01',name:'Cost of Goods Sold',kind:'EXPENSE',active:true,revision:'2'}];
  let persisted:any=null,requests:any[]=[];
@@ -37,7 +38,7 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
   return route.fulfill({json:{...boundary,mapping:persisted}});
  });
  const region=await mount(page);
- await region.getByText('Payment, Sales & Inventory Account Mapping — Settings').click();
+ await region.getByText('Payment, Sales, Inventory & Supplier AP Account Mapping — Settings').click();
  const panel=region.getByRole('region',{name:'Payment Account Mapping settings'});
  const ar=panel.getByLabel('Payment mapping RECEIVABLE',{exact:true});
  await expect(ar).not.toContainText('Inactive');
@@ -48,8 +49,13 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  await cash.selectOption('cash');
  const income=panel.getByLabel('Payment mapping SALES_REVENUE',{exact:true});
  const tax=panel.getByLabel('Payment mapping SALES_TAX_PAYABLE',{exact:true});
- await expect(income.locator('option')).toHaveCount(2);await expect(tax.locator('option')).toHaveCount(2);
+ await expect(income.locator('option')).toHaveCount(2);await expect(tax.locator('option')).toHaveCount(3);
  await income.selectOption('income');await tax.selectOption('tax');
+  const ap=panel.getByLabel('Payment mapping SUPPLIER_AP_PAYABLE',{exact:true});
+  await expect(ap.locator('option[value="stock"]')).toHaveCount(0);
+  await expect(ap.locator('option[value="cash"]')).toHaveCount(0);
+  await expect(ap.locator('option[value="tax"]')).toHaveAttribute('disabled','');
+  await ap.selectOption('supplier-ap');
  const stock=panel.getByLabel('Payment mapping INVENTORY_ASSET',{exact:true});
  const cogs=panel.getByLabel('Payment mapping COGS_EXPENSE',{exact:true});
  await expect(stock.locator('option[value="cogs"]')).toHaveCount(0);
@@ -61,14 +67,14 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  await expect(panel.getByRole('status')).toContainText('Mapping সেভ হয়েছে');
  expect(requests).toHaveLength(2);
  expect(requests[0]).toEqual(requests[1]);
- expect(requests[0].slots).toEqual({RECEIVABLE:{accountId:'ar',accountRevision:'1'},CASH_RECORDED_CLEARING:{accountId:'cash',accountRevision:'2'},SALES_REVENUE:{accountId:'income',accountRevision:'1'},SALES_TAX_PAYABLE:{accountId:'tax',accountRevision:'3'},INVENTORY_ASSET:{accountId:'stock',accountRevision:'1'},COGS_EXPENSE:{accountId:'cogs',accountRevision:'2'}});
+ expect(requests[0].slots).toEqual({RECEIVABLE:{accountId:'ar',accountRevision:'1'},CASH_RECORDED_CLEARING:{accountId:'cash',accountRevision:'2'},SALES_REVENUE:{accountId:'income',accountRevision:'1'},SALES_TAX_PAYABLE:{accountId:'tax',accountRevision:'3'},INVENTORY_ASSET:{accountId:'stock',accountRevision:'1'},COGS_EXPENSE:{accountId:'cogs',accountRevision:'2'},SUPPLIER_AP_PAYABLE:{accountId:'supplier-ap',accountRevision:'1'}});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
  await panel.getByRole('button',{name:'Reload Mapping'}).click();
  await expect(ar).toHaveValue('ar');
- await expect(cash).toHaveValue('cash');await expect(income).toHaveValue('income');await expect(tax).toHaveValue('tax');await expect(stock).toHaveValue('stock');await expect(cogs).toHaveValue('cogs');
+ await expect(cash).toHaveValue('cash');await expect(income).toHaveValue('income');await expect(tax).toHaveValue('tax');await expect(stock).toHaveValue('stock');await expect(cogs).toHaveValue('cogs');await expect(ap).toHaveValue('supplier-ap');
  await page.evaluate(async id=>{const {mountChart}=await import(/* @vite-ignore */ '/browser-tests/gl-chart-harness.tsx');mountChart(id);},b);
  await page.getByText('Chart of Accounts — শুধু Account Setup (Owner)').click();
- await page.getByText('Payment, Sales & Inventory Account Mapping — Settings').click();
+ await page.getByText('Payment, Sales, Inventory & Supplier AP Account Mapping — Settings').click();
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).toHaveValue('');
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).not.toContainText('AR-01');
 });
@@ -712,4 +718,54 @@ test('invalid account code cannot submit, 409 conflict does not fabricate a succ
   await expect(region.getByRole('table',{name:'Owner chart account list'}))
     .not.toContainText('SALES-001');
   expect(writes).toBe(1);
+});
+
+
+test('GL05AX Supplier AP Liability mapping remains read-only and compact on 1280px',async({page})=>{
+ await page.setViewportSize({width:1280,height:900});
+ const apAccount={id:'ap-liability',code:'AP-100',name:'Supplier Payable Liability',kind:'LIABILITY',active:true,revision:'1'};
+ const asset={id:'asset',code:'STOCK-100',name:'Stock Asset',kind:'ASSET',active:true,revision:'1'};
+ const chart=[apAccount,asset];
+ let stored:any=null,putCount=0;
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=req.url();
+  if(url.endsWith('/accounting/chart'))
+   return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,accounts:chart}});
+  if(!url.endsWith('/accounting/all-account-mapping'))
+   return route.fulfill({status:404});
+  if(req.method()==='GET')
+   return route.fulfill({json:{mode:'PAYMENT_MAPPING_CONFIG_ONLY',canPostJournal:false,
+    settlementVerified:false,staleSlots:[],mapping:stored}});
+  putCount++;
+  const body=req.postDataJSON();
+  if(putCount===1)expect(body.slots).toEqual({SUPPLIER_AP_PAYABLE:{accountId:'ap-liability',accountRevision:'1'}});
+  else expect(body.slots).toEqual({SUPPLIER_AP_PAYABLE:null});
+  const normalized={...body.slots};
+  if(normalized.SUPPLIER_AP_PAYABLE===null)delete normalized.SUPPLIER_AP_PAYABLE;
+  stored={requestId:body.requestId,revision:String(body.expectedRevision+1),slots:normalized};
+  return route.fulfill({json:{mode:'PAYMENT_MAPPING_CONFIG_ONLY',canPostJournal:false,
+   settlementVerified:false,staleSlots:[],mapping:stored}});
+ });
+ const region=await mount(page);
+ await region.getByText('Payment, Sales, Inventory & Supplier AP Account Mapping — Settings').click();
+ const panel=region.getByRole('region',{name:'Payment Account Mapping settings'});
+ const selector=panel.getByLabel('Payment mapping SUPPLIER_AP_PAYABLE',{exact:true});
+ await expect(selector.locator('option[value="asset"]')).toHaveCount(0);
+ await selector.selectOption('ap-liability');
+ await expect(panel).toContainText('Journal Posting: OFF');
+ await expect(panel).toContainText('Supplier AP আলাদা Liability account');
+ await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('কোনো Journal বা Balance তৈরি হয়নি');
+ expect(putCount).toBe(1);
+ await panel.getByRole('button',{name:'Reload Mapping'}).click();
+ await expect(selector).toHaveValue('ap-liability');
+ await panel.getByRole('button',{name:'Clear mapping'}).click();
+ await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
+ await expect(selector).toHaveValue('');
+ expect(putCount).toBe(2);
+ await panel.getByRole('button',{name:'Reload Mapping'}).click();
+ await expect(selector).toHaveValue('');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+  document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ await expect(page.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
 });
