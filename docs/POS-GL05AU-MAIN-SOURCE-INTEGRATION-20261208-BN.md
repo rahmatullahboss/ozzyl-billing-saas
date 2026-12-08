@@ -1,7 +1,7 @@
 # GL-05AU — Main-based Purchase GRN ↔ Physical COGS ↔ Supplier AP Source Review
 
 **Date:** 2026-12-08  
-**State:** VERIFIED_LOCAL / MAIN INTEGRATION PENDING at documentation checkpoint; **NOT DEPLOYED**.  
+**State (2026-12-08):** **MERGED / NOT DEPLOYED**. Non-force Main SHA `9a7f2a36fa9d0a2921f645a18307b6c9dd5fbd17`.  
 **Base:** `ff2f3510504e036e80f848f83d635fbb9126d0c5` (concurrent OFF-01/G15 source already included).  
 **Ownership:** GL-05 inventory and supplier read-only evidence, existing Owner `GET /api/shops/:shopId/accounting/inventory-asset-parity`.
 
