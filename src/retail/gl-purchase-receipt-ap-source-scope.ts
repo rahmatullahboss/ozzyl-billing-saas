@@ -195,7 +195,7 @@ export async function loadPurchaseReceiptApSourceScopeTx(
    count>0n&&bad===0n&&line===rec&&dateOk(row.receiptAt);
   if(physical)linked++;
   let payableConflict=false;
-  if(!row.payableId||!dateOk(row.payableAt)||row.payableAt.getTime()>=m.cutoff.getTime()){
+  if(!row.payableId||!dateOk(row.payableAt)||row.payableAt!.getTime()>=m.cutoff.getTime()){
    missing++;
   }else{
    const amount=numeric(row.payableMinor);
