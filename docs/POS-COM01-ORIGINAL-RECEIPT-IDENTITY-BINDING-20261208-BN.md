@@ -17,6 +17,14 @@
 - Chromium mobile 360px **3/3 PASS** including uncertain network POST with exact request key, feature OFF, invalid forged PSP verification, Finance 403, and no horizontal overflow.
 - TypeScript PASS; G07/G08/G15-preserving Web/API production build PASS.
 
+## Verified Production release — 8 December 2026
+- **Source feature merged:** [PR #150](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/150), Main merge `4ae872455556f06adb9245b9e3d9974004b9e595`.
+- **Running image:** `ozzyl-billing:com01-manual-receipt-binding-20261208` **Healthy**, based on the actual previous `ozzyl-billing:gl05bb-journal-receipt-digest-20261208`. Exact Main source Web/API built with G07/G08/G15. Previous **83 Compose overlays preserved**, with only app/migration image changes; no other environment change and PostgreSQL container unchanged.
+- **SQL293 canonical migration:** Production **278→279 receipts** after fresh paired database/private-media recovery marker, source checksum readback PASS. FORCE RLS on append-only link table. Ordinary POS/Dealer SQL execute denied; restricted Auth Control EXECUTE-only. No live synthetic data imported.
+- **Application checks:** `/api/ready` HTTP200, anonymous Finance-link endpoint HTTP401, other private COM01/COM02 endpoints HTTP401. Public Dealer Registration OFF, actual Subscription Price Catalog `UNCONFIGURED`. Existing Storefront published products **2/2 PASS**.
+- Actual Production records after migration/release: **0 immutable source links, 0 published package price versions, 0 unpaid plan requests, 0 original SaaS collection receipts, 0 entitlement activations, 0 commission previews, 0 Dealers and 0 G15 opt-ins**.
+- **Deliberate control:** irreversible `POST /api/platform/subscription-manual-receipt-links` is still **default OFF** (no `COM01_MANUAL_SOURCE_BINDING_ENABLED=true`), pending authorized real Finance/Owner acceptance, original verified statement and correction/retention procedure. The Finance-only read endpoint is deployed; no real user authenticated Finance UAT occurred. This does not claim external PSP verification, subscription extension, Paid, earned commission or payout.
+
 ## Production boundary
 - SQL + read-only Finance review can be admitted after fresh backup, migration receipts, exact base image and Compose preflight.
 - **Binding POST must remain default OFF until live Finance roles, independently certified source verification, documented retention/correction process and Owner authorization are explicitly accepted.** This release does not create real test payments, publish unapproved sample package prices, extend trials or activate auto-renewal.
