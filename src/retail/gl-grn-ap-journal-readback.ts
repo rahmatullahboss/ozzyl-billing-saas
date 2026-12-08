@@ -1,0 +1,117 @@
+/** GL05AZ: one original GRN/AP stored journal and its immutable audit.
+ * Purposefully DOES NOT recalculate the restricted SQL287 source digest.
+ */
+import type {PoolClient} from 'pg';
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const sha=/^[0-9a-f]{64}$/;
+const unsigned=/^(0|[1-9][0-9]*)$/;
+const max=9223372036854775807n;
+const bounded=(x:unknown)=>typeof x==='string'&&unsigned.test(x)&&BigInt(x)<=max;
+type Line={lineId?:unknown;side?:unknown;accountKind?:unknown;accountId?:unknown;
+ accountRevision?:unknown;amountMinor?:unknown};
+export type GrnApReadbackRow={
+ receiptId:string|null;receiptTotalMinor:string|null;
+ payableId:string|null;payableAmountMinor:string|null;
+ paymentCount:string;returnCount:string;
+ journalId:string|null;journalSourceKind:string|null;journalSourceId:string|null;
+ journalSourceDigest:string|null;journalReceiptDigest:string|null;
+ journalDay:string|null;journalDebitMinor:string|null;journalCreditMinor:string|null;
+ journalLines:unknown;auditCount:string;auditExactMatch:boolean
+};
+export type GrnApReadbackStatus=
+ 'RECEIPT_NOT_FOUND'|'RECEIPT_AP_MISSING'|'RECORDED_AP_JOURNAL_NOT_POSTED'|
+ 'SOURCE_AMOUNT_MISMATCH'|'STORED_JOURNAL_AUDIT_CONFLICT'|
+ 'STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED'|
+ 'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED';
+function exactJournal(row:GrnApReadbackRow){
+ const lines=Array.isArray(row.journalLines)?row.journalLines as Line[]:[];
+ if(lines.length!==2||new Set(lines.map(x=>x.accountId)).size!==2)return false;
+ const expected=[
+  {lineId:'inventory-grn-debit',side:'DEBIT',accountKind:'ASSET'},
+  {lineId:'supplier-ap-credit',side:'CREDIT',accountKind:'LIABILITY'}
+ ];
+ return expected.every(x=>lines.some(l=>
+  l.lineId===x.lineId&&l.side===x.side&&l.accountKind===x.accountKind&&
+  typeof l.accountId==='string'&&uuid.test(l.accountId)&&
+  typeof l.accountRevision==='string'&&/^[1-9][0-9]{0,15}$/.test(l.accountRevision)&&
+  l.amountMinor===row.receiptTotalMinor));
+}
+export function projectGrnApJournalReadback(receiptId:string,row:GrnApReadbackRow){
+ if(!uuid.test(receiptId)||!bounded(row.paymentCount)||!bounded(row.returnCount)||
+  !bounded(row.auditCount)||BigInt(row.auditCount)>1n||
+  typeof row.auditExactMatch!=='boolean')throw Error('GL05AZ_INVALID_DB_PROOF');
+ if(row.receiptId!==null&&(!uuid.test(row.receiptId)||row.receiptId!==receiptId||
+  !bounded(row.receiptTotalMinor)||row.receiptTotalMinor==='0'))
+  throw Error('GL05AZ_INVALID_RECEIPT');
+ if(row.payableId!==null&&(!uuid.test(row.payableId)||!bounded(row.payableAmountMinor)))
+  throw Error('GL05AZ_INVALID_PAYABLE');
+ if(row.payableId===null&&row.payableAmountMinor!==null)
+  throw Error('GL05AZ_INCONSISTENT_PAYABLE');
+ const posted=row.journalId!==null;
+ if(posted&&(!uuid.test(row.journalId!)||!sha.test(row.journalSourceDigest??'')||
+  !sha.test(row.journalReceiptDigest??'')||
+  !bounded(row.journalDebitMinor)||!bounded(row.journalCreditMinor)||
+  !/^\d{4}-\d{2}-\d{2}$/.test(row.journalDay??'')))
+  throw Error('GL05AZ_INVALID_JOURNAL');
+ if(!posted&&(row.journalSourceKind!==null||row.journalSourceId!==null||
+   row.journalSourceDigest!==null||row.journalReceiptDigest!==null||
+   row.journalDay!==null||row.journalDebitMinor!==null||
+   row.journalCreditMinor!==null||row.journalLines!==null||
+   row.auditCount!=='0'||row.auditExactMatch))
+  throw Error('GL05AZ_ORPHAN_AUDIT');
+ const sourceEqual=row.receiptId!==null&&row.payableId!==null&&
+  row.receiptTotalMinor===row.payableAmountMinor;
+ const hasAdjustments=row.paymentCount!=='0'||row.returnCount!=='0';
+ const storedProof=Boolean(posted&&sourceEqual&&
+  row.journalSourceKind==='PURCHASE_GRN_AP_VERIFIED'&&
+  row.journalSourceId===receiptId&&row.auditCount==='1'&&row.auditExactMatch&&
+  row.journalDebitMinor===row.receiptTotalMinor&&
+  row.journalCreditMinor===row.receiptTotalMinor&&exactJournal(row));
+ let status:GrnApReadbackStatus;
+ if(row.receiptId===null&&!posted)status='RECEIPT_NOT_FOUND';
+ else if(row.receiptId===null||!sourceEqual&&posted)
+  status='STORED_JOURNAL_AUDIT_CONFLICT';
+ else if(!row.payableId)status='RECEIPT_AP_MISSING';
+ else if(!sourceEqual)status='SOURCE_AMOUNT_MISMATCH';
+ else if(!posted)status='RECORDED_AP_JOURNAL_NOT_POSTED';
+ else if(!storedProof)status='STORED_JOURNAL_AUDIT_CONFLICT';
+ else if(hasAdjustments)status='STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED';
+ else status='STORED_JOURNAL_AMOUNT_AUDIT_MATCH_DIGEST_UNCHECKED';
+ return {
+  mode:'ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY' as const,receiptId,status,
+  receiptAmountMinor:row.receiptTotalMinor,
+  payableAmountMinor:row.payableAmountMinor,
+  recordedPaymentCount:row.paymentCount,recordedReturnCount:row.returnCount,
+  journal:posted?{journalId:row.journalId,day:row.journalDay,
+   debitMinor:row.journalDebitMinor,creditMinor:row.journalCreditMinor,
+   sourceDigest:row.journalSourceDigest,receiptDigest:row.journalReceiptDigest}:null,
+  bookedAmountAndStoredAuditMatch:storedProof,
+  currentSourceDigestRecomputed:false as const,
+  journalReceiptIndependentlyRecomputed:false as const,
+  supplierBankDisbursementVerified:false as const,
+  adjustmentsCovered:false as const,
+  supplierApAccountBalanceCertified:false as const,
+  fullSourceToJournalReconciliationCertified:false as const,
+  canPostJournal:false as const
+ };
+}
+export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,receiptId:string){
+ if(!uuid.test(shopId)||!uuid.test(receiptId))throw Error('GL05AZ_INVALID_SCOPE');
+ const sql=[
+  'SELECT receipt_id AS "receiptId",receipt_total_minor AS "receiptTotalMinor",',
+  'payable_id AS "payableId",payable_amount_minor AS "payableAmountMinor",',
+  'payment_count::text AS "paymentCount",return_count::text AS "returnCount",',
+  'journal_id AS "journalId",journal_source_kind AS "journalSourceKind",',
+  'journal_source_id AS "journalSourceId",',
+  'journal_source_digest AS "journalSourceDigest",',
+  'journal_receipt_digest AS "journalReceiptDigest",',
+  'to_char(journal_effective_day,\'YYYY-MM-DD\') AS "journalDay",',
+  'journal_debit_minor AS "journalDebitMinor",',
+  'journal_credit_minor AS "journalCreditMinor",journal_lines AS "journalLines",',
+  'audit_count::text AS "auditCount",audit_exact_match AS "auditExactMatch"',
+  'FROM public.g17_grn_ap_journal_readback($1::uuid,$2::uuid)'
+ ].join(' ');
+ const q=await tx.query<GrnApReadbackRow>(sql,[shopId,receiptId]);
+ if(q.rows.length!==1)throw Error('GL05AZ_READBACK_NOT_SINGLE_ROW');
+ return projectGrnApJournalReadback(receiptId,q.rows[0]);
+}
