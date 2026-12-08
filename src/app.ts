@@ -27,6 +27,8 @@ import {platformUnpaidPlanQuery} from './platform-unpaid-plan-schema.js';
 import {readPlatformUnpaidPlanRequests} from './platform-unpaid-plan-repository.js';
 import {renewalEvidenceQuery} from './renewal-evidence-schema.js';
 import {readRenewalEvidence} from './renewal-evidence-repository.js';
+import {manualPlanLinkInput,manualPlanLinkQuery} from './manual-plan-receipt-binding-schema.js';
+import {bindManualReceiptToPlan,listManualReceiptPlanLinks} from './manual-plan-receipt-binding-repository.js';
 import {g15ShopParams,g15OfflineDraftPublish} from './g15-shop-setting-schema.js';
 import {readG15Setting,writeG15Setting,g15DeploymentReady} from './g15-shop-setting-repository.js';
 import { config } from './config.js';
@@ -890,6 +892,49 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     if(plans.some(p=>p.enabled!==true))throw new Error('DISABLED_PLAN_LEAK');
     return {status:'PUBLISHED' as const,version,effectiveFromMs:from,plans,
       paymentVerified:false as const,autoRenewalEnabled:false as const};
+  });
+  // Immutable operator-sourced association. This does not post a payment,
+  // extend subscription, verify PSP authenticity or accrue Dealer commission.
+  app.get('/api/platform/subscription-manual-receipt-links',async(request,reply)=>{
+    const actor=await requirePlatformAdmin(request);
+    const options=manualPlanLinkQuery.parse(request.query);
+    const hash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      return reply.header('cache-control','no-store').send(
+        await listManualReceiptPlanLinks(client,{actorId:actor.id,tokenHash:hash},
+          options.beforeId,options.limit));
+    }catch(error){
+      if((error as{code?:string})?.code==='42501')
+        throw new HttpError(403,'PLAN_BINDING_FINANCE_REQUIRED','Finance অনুমতি নেই');
+      if((error as{code?:string})?.code==='22023')
+        throw new HttpError(422,'PLAN_BINDING_PAGE_INVALID','পৃষ্ঠার সীমা অবৈধ');
+      throw error;
+    }finally{client.release();}
+  });
+  app.post('/api/platform/subscription-manual-receipt-links',{
+    config:{rateLimit:{max:10,timeWindow:'1 hour'}}
+  },async(request,reply)=>{
+    const actor=await requirePlatformAdmin(request);
+    if(process.env.COM01_MANUAL_SOURCE_BINDING_ENABLED!=='true')
+      throw new HttpError(503,'MANUAL_SOURCE_BINDING_NOT_ENABLED',
+        'Original receipt binding এখন অনুমোদিত হয়নি');
+    const input=manualPlanLinkInput.parse(request.body);
+    const hash=sessionTokenHash(request.cookies[cookieName]??'');
+    const client=await authControlClient();
+    try{
+      const link=await bindManualReceiptToPlan(client,{actorId:actor.id,tokenHash:hash},input);
+      return reply.header('cache-control','no-store').code(200).send(link);
+    }catch(error){
+      const code=(error as{code?:string})?.code;
+      if(code==='42501')throw new HttpError(403,'PLAN_BINDING_FINANCE_REQUIRED','Finance অনুমতি নেই');
+      if(code==='23505')throw new HttpError(409,'PLAN_BINDING_CONFLICT',
+        'এই Request বা Receipt ইতিমধ্যে অন্যভাবে যুক্ত');
+      if(code==='23514')throw new HttpError(409,'PLAN_BINDING_ORIGINAL_SOURCE_MISMATCH',
+        'Original owner-reviewed Receipt/Price/Term/Refund মিলছে না');
+      if(code==='22023')throw new HttpError(422,'PLAN_BINDING_INVALID','Binding তথ্য অবৈধ');
+      throw error;
+    }finally{client.release();}
   });
   // COM01 Finance-only comparison of *candidate* internal receipts to unpaid
   // requests; never an authoritative link, paid charge, renewal or commission.

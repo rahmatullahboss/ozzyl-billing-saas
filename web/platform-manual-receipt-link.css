@@ -1,0 +1,17 @@
+.com01-manual-bind{width:100%;max-width:100%;min-width:0;box-sizing:border-box;overflow-wrap:anywhere}
+.com01-bind-head{display:flex;gap:12px;justify-content:space-between;align-items:flex-start;flex-wrap:wrap}
+.com01-bind-head h2{font-size:1.06rem;margin:0 0 7px}
+.com01-bind-head p{font-size:.87rem;line-height:1.5;margin:0}
+.com01-bind-form{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:12px;margin:14px 0}
+.com01-bind-form>label{display:flex;flex-direction:column;gap:4px;font-size:.9rem}
+.com01-bind-form input:not([type=checkbox]),.com01-bind-form textarea{width:100%;min-width:0;max-width:100%;box-sizing:border-box;padding:9px;border-radius:6px;border:1px solid var(--border,#b9c7d0)}
+.com01-bind-confirm{grid-column:1/-1;display:flex!important;flex-direction:row!important;align-items:flex-start;line-height:1.4}
+.com01-bind-confirm input{width:17px;height:17px;flex:none}
+.com01-bind-error{color:var(--danger,#a02525)}
+.com01-bind-actions{display:flex;gap:9px;flex-wrap:wrap}
+.com01-bind-items{margin-top:13px;display:grid;gap:8px}
+.com01-bind-items h3{font-size:.98rem;margin:0}
+.com01-bind-items article{padding:11px;border:1px solid var(--border,#cad4da);border-radius:8px;min-width:0}
+.com01-bind-items small{display:block;word-break:break-all}
+.com01-bind-items p{font-size:.84rem;line-height:1.45}
+@media(max-width:440px){.com01-bind-actions>button{white-space:normal;min-width:0}}
