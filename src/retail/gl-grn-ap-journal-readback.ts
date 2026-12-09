@@ -215,6 +215,78 @@ export function attachGrnApJournalReceipt(
  };
 }
 
+
+export type GrnApAdjustmentEvidenceRow={
+ receiptFound:boolean;payableFound:boolean;sourceConsistent:boolean;
+ scanOverflow:boolean;paymentCount:string;returnCount:string;
+ refundReceiptCount:string;originalMinor:string|null;
+ recordedPaymentMinor:string|null;returnCreditMinor:string|null;
+ apOffsetMinor:string|null;refundReceivableMinor:string|null;
+ recordedRefundReceiptMinor:string|null;recordedDueMinor:string|null;
+ reason:string
+};
+export function projectGrnApRecordedAdjustments(
+ base:ReturnType<typeof projectGrnApJournalReadback>,
+ row:GrnApAdjustmentEvidenceRow
+){
+ const keys=['paymentCount','returnCount','refundReceiptCount'] as const;
+ const amounts=['originalMinor','recordedPaymentMinor','returnCreditMinor',
+  'apOffsetMinor','refundReceivableMinor','recordedRefundReceiptMinor','recordedDueMinor'] as const;
+ if(typeof row.receiptFound!=='boolean'||typeof row.payableFound!=='boolean'||
+  typeof row.sourceConsistent!=='boolean'||typeof row.scanOverflow!=='boolean'||
+  keys.some(k=>!bounded(row[k])||BigInt(row[k])>1000n)||
+  amounts.some(k=>row[k]!==null&&!bounded(row[k]))||
+  typeof row.reason!=='string'||!/^[A-Z][A-Z0-9_]{2,90}$/.test(row.reason)||
+  row.receiptFound!==(base.receiptAmountMinor!==null)||
+  row.payableFound!==(base.payableAmountMinor!==null)||
+  row.paymentCount!==base.recordedPaymentCount||
+  row.returnCount!==base.recordedReturnCount||
+  (row.sourceConsistent&&(row.scanOverflow||row.originalMinor===null||
+   amounts.some(k=>row[k]===null)))||
+  (!row.sourceConsistent&&amounts.some(k=>row[k]!==null))||
+  (!row.payableFound&&row.sourceConsistent)||
+  (row.scanOverflow&&row.sourceConsistent))
+  throw Error('GL05BC_ADJUSTMENT_SOURCE_PROOF_INVALID');
+ let status:'NO_RECEIPT_OR_PAYABLE'|'RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED'|
+  'NO_RECORDED_ADJUSTMENTS'|'ADJUSTMENT_SOURCE_CONFLICT'|'SOURCE_SCAN_OVERFLOW';
+ if(!row.receiptFound||!row.payableFound)status='NO_RECEIPT_OR_PAYABLE';
+ else if(row.scanOverflow)status='SOURCE_SCAN_OVERFLOW';
+ else if(!row.sourceConsistent)status='ADJUSTMENT_SOURCE_CONFLICT';
+ else if(row.paymentCount!=='0'||row.returnCount!=='0'||row.refundReceiptCount!=='0')
+  status='RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED';
+ else status='NO_RECORDED_ADJUSTMENTS';
+ if(row.sourceConsistent){
+  const original=BigInt(row.originalMinor!),paid=BigInt(row.recordedPaymentMinor!),
+   returnCredit=BigInt(row.returnCreditMinor!),ap=BigInt(row.apOffsetMinor!),
+   claim=BigInt(row.refundReceivableMinor!),recordedRefund=BigInt(row.recordedRefundReceiptMinor!),
+   due=BigInt(row.recordedDueMinor!);
+  if(original!==BigInt(base.payableAmountMinor!)||
+   paid+ap>original||returnCredit!==ap+claim||
+   recordedRefund>claim||due!==original-paid-ap||
+   row.reason!==(status==='NO_RECORDED_ADJUSTMENTS'?
+    'NO_RECORDED_ADJUSTMENTS':'RECORDED_ONLY_NOT_BANK_OR_GL_CERTIFIED'))
+   throw Error('GL05BC_ADJUSTMENT_TOTAL_OR_STATUS_CONFLICT');
+ }
+ return {
+  mode:'GRN_AP_RECORDED_ADJUSTMENT_EVIDENCE_ONLY' as const,status,
+  reason:row.reason,
+  paymentCount:row.paymentCount,returnCount:row.returnCount,
+  refundReceiptCount:row.refundReceiptCount,
+  originalMinor:row.originalMinor,recordedPaymentMinor:row.recordedPaymentMinor,
+  returnCreditMinor:row.returnCreditMinor,apOffsetMinor:row.apOffsetMinor,
+  refundReceivableMinor:row.refundReceivableMinor,
+  recordedRefundReceiptMinor:row.recordedRefundReceiptMinor,
+  recordedDueMinor:row.recordedDueMinor,
+  sourceConsistent:row.sourceConsistent,scanOverflow:row.scanOverflow,
+  recordedEvidenceOnly:true as const,
+  bankOrCashDisbursementVerified:false as const,
+  supplierRefundReceiptBankVerified:false as const,
+  compensatingJournalVerified:false as const,
+  supplierApAccountBalanceCertified:false as const,
+  canPostJournal:false as const
+ };
+}
+
 export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,receiptId:string){
  if(!uuid.test(shopId)||!uuid.test(receiptId))throw Error('GL05AZ_INVALID_SCOPE');
  const sql=[
@@ -235,7 +307,22 @@ export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,rec
  if(q.rows.length!==1)throw Error('GL05AZ_READBACK_NOT_SINGLE_ROW');
 
  const base=projectGrnApJournalReadback(receiptId,q.rows[0]);
- if(base.journal===null)return attachGrnApJournalReceipt(attachRecomputedGrnApDigest(base,null),null);
+ const adjustments=await tx.query<GrnApAdjustmentEvidenceRow>([
+  'SELECT receipt_found AS "receiptFound",',
+  'payable_found AS "payableFound",source_consistent AS "sourceConsistent",',
+  'scan_overflow AS "scanOverflow",payment_count::text AS "paymentCount",',
+  'return_count::text AS "returnCount",refund_receipt_count::text AS "refundReceiptCount",',
+  'original_minor AS "originalMinor",recorded_payment_minor AS "recordedPaymentMinor",',
+  'return_credit_minor AS "returnCreditMinor",ap_offset_minor AS "apOffsetMinor",',
+  'refund_receivable_minor AS "refundReceivableMinor",',
+  'recorded_refund_receipt_minor AS "recordedRefundReceiptMinor",',
+  'recorded_due_minor AS "recordedDueMinor",reason',
+  'FROM public.g17_grn_ap_adjustment_source_readback($1::uuid,$2::uuid)'
+ ].join(' '),[shopId,receiptId]);
+ if(adjustments.rows.length!==1)throw Error('GL05BC_ADJUSTMENT_PROOF_NOT_SINGLE');
+ const adjustmentSource=projectGrnApRecordedAdjustments(base,adjustments.rows[0]);
+ if(base.journal===null)return {...attachGrnApJournalReceipt(
+  attachRecomputedGrnApDigest(base,null),null),adjustmentSource};
  const proof=await tx.query<GrnApSourceDigestProof>([
   'SELECT source_verified AS "sourceVerified",',
   'recomputed_digest AS "recomputedDigest",',
@@ -258,5 +345,5 @@ export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,rec
   'FROM public.g17_recompute_grn_ap_journal_receipt($1::uuid,$2::uuid)'
  ].join(' '),[shopId,receiptId]);
  if(receipt.rows.length!==1)throw Error('GL05BB_JOURNAL_RECEIPT_NOT_SINGLE');
- return attachGrnApJournalReceipt(source,receipt.rows[0]);
+ return {...attachGrnApJournalReceipt(source,receipt.rows[0]),adjustmentSource};
 }
