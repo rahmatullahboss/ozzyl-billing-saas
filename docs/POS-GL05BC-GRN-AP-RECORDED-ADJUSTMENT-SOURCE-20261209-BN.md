@@ -1,7 +1,7 @@
 # GL-05BC — Original GRN/AP Recorded Supplier Adjustment Source Review
 
 **Date:** 2026-12-09  
-**Status:** Engineering candidate, SQL294 read-only. Production status must be established separately.
+**Status:** **LIVE VERIFIED** — read-only SQL294 source inspection deployed, restricted financial posting remains disabled.
 
 ## Scope and financial boundary
 
@@ -23,3 +23,7 @@ GL05AZ–BB added immutable original journal, independent purchase-source digest
 Last observed Production app `ozzyl-billing:com01-manual-receipt-binding-20261208` healthy, canonical SQL293 history **279**. COM01 lifecycle, receipt binding, public/dealer flags, GL05BB/BA/other app capabilities and all inherited Compose overlays must remain unchanged. SQL294 may be released only with current Main exact SHA, final re-run of canonical PG18 tests, new image based **exactly** on currently healthy COM01 SQL293 runtime, source/candidate SQL294 exact checksum, fresh independently paired encrypted PostgreSQL + private-media offsite R2 restore (<12h), and strict image-only app/migrator Compose diffs. Run the existing canonical migrator to apply SQL294 **279→280** first, confirm financial source row counts and journal rows unchanged, then app-only deploy with rollback to the healthy COM01 source image. Never overwrite SQL293, skip backup check or expand financial writer rights.
 
 **No financial release:** Independent GL05AW supplier/AP journal posting readiness is **NO_GO** until source-locked journal posting admission, bank disbursement evidence, return/payment compensating journals and signed merchant UAT are separately implemented and reviewed. No merchant GL journal posting is approved by this slice.
+
+## Production confirmation (2026-12-09)
+
+SQL294 became the **280th canonical migration** (SHA256 `b9477453d28c7cef9b685f726e0176cbd39f57fb0b8c79f7fe0c2cd824090a2f`) and exact current COM01-parent app image `ozzyl-billing:gl05bc-grn-ap-recorded-adjustments-20261209` is **healthy**. Existing 84 overlays, COM01 manual receipt binding/renewal, CP79, G07/G08 and G12/G15 settings unchanged; PostgreSQL container unchanged. Anonymous exact Owner readback HTTP 401, app read-only function EXECUTE allowed, original journal-posting function and generic Journal INSERT denied. Production journal and audit rows both **0**, so there is no actual merchant financial result or signed Owner UAT from live sources. Real paired encrypted DB/private-media offsite backup independently restored before release. Independent GL05AW accounting gate returns **NO_GO** and must continue to do so until payment and return compensating journals, independent bank disbursement evidence and full reconciliation are actually proved. [Actual release receipt](POS-GL05BC-READONLY-PRODUCTION-RELEASE-20261209-BN.md).
