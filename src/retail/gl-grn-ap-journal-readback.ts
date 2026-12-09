@@ -287,6 +287,77 @@ export function projectGrnApRecordedAdjustments(
  };
 }
 
+
+export type GrnApReturnCarryingCostRow={
+ receiptFound:boolean;payableFound:boolean;sourceConsistent:boolean;
+ scanOverflow:boolean;returnCount:string;verifiedReturnCount:string;
+ returnCreditMinor:string|null;verifiedCarryingCostMinor:string|null;
+ carryingCostMinusCreditMinor:string|null;reason:string
+};
+export function projectGrnApReturnCarryingCost(
+ adjustment:ReturnType<typeof projectGrnApRecordedAdjustments>,
+ proof:GrnApReturnCarryingCostRow
+){
+ const moneyOrNull=[proof.returnCreditMinor,proof.verifiedCarryingCostMinor];
+ const signedMinor=/^(?:0|-?[1-9][0-9]*)$/;
+ if(typeof proof.receiptFound!=='boolean'||typeof proof.payableFound!=='boolean'||
+  typeof proof.sourceConsistent!=='boolean'||typeof proof.scanOverflow!=='boolean'||
+  !bounded(proof.returnCount)||!bounded(proof.verifiedReturnCount)||
+  BigInt(proof.verifiedReturnCount)>BigInt(proof.returnCount)||
+  BigInt(proof.returnCount)>101n||
+  moneyOrNull.some(n=>n!==null&&!bounded(n))||
+  (proof.carryingCostMinusCreditMinor!==null&&
+   (typeof proof.carryingCostMinusCreditMinor!=='string'||
+    !signedMinor.test(proof.carryingCostMinusCreditMinor)||
+    BigInt(proof.carryingCostMinusCreditMinor)>max||
+    BigInt(proof.carryingCostMinusCreditMinor)<-max))||
+  typeof proof.reason!=='string'||!/^[A-Z][A-Z0-9_]{2,90}$/.test(proof.reason)||
+  (proof.scanOverflow&&(proof.returnCount!=='101'||proof.sourceConsistent))||
+  (proof.sourceConsistent&&(proof.scanOverflow||
+   !proof.receiptFound||!proof.payableFound||
+   proof.verifiedReturnCount!==proof.returnCount||
+   moneyOrNull.some(n=>n===null)||
+   proof.carryingCostMinusCreditMinor===null))||
+  (!proof.sourceConsistent&&(moneyOrNull.some(n=>n!==null)||
+    proof.carryingCostMinusCreditMinor!==null))||
+  (proof.returnCount!==adjustment.returnCount&&
+   !(proof.scanOverflow&&BigInt(adjustment.returnCount)>100n)))
+  throw Error('GL05BD_RETURN_COST_PROOF_INVALID');
+ let status:'NO_RECORDED_RETURNS'|'CARRYING_COST_VERIFIED_NOT_GL'|
+  'CARRYING_COST_CREDIT_VARIANCE'|'SOURCE_UNVERIFIED'|'SOURCE_SCAN_OVERFLOW';
+ if(proof.scanOverflow)status='SOURCE_SCAN_OVERFLOW';
+ else if(!proof.sourceConsistent)status='SOURCE_UNVERIFIED';
+ else if(proof.returnCount==='0')status='NO_RECORDED_RETURNS';
+ else if(proof.carryingCostMinusCreditMinor==='0')status='CARRYING_COST_VERIFIED_NOT_GL';
+ else status='CARRYING_COST_CREDIT_VARIANCE';
+ if(proof.sourceConsistent){
+  const credit=BigInt(proof.returnCreditMinor!),cost=BigInt(proof.verifiedCarryingCostMinor!);
+  if(cost-credit!==BigInt(proof.carryingCostMinusCreditMinor!)||
+   (adjustment.sourceConsistent&&credit!==BigInt(adjustment.returnCreditMinor!))||
+   proof.reason!==(status==='NO_RECORDED_RETURNS'?'NO_RECORDED_RETURNS':
+    status==='CARRYING_COST_VERIFIED_NOT_GL'?
+     'CARRYING_COST_EQUALS_CREDIT_NOT_SETTLEMENT':
+     'CARRYING_COST_CREDIT_VARIANCE_REVIEW_REQUIRED'))
+   throw Error('GL05BD_RETURN_COST_AMOUNT_OR_REASON_CONFLICT');
+ }
+ return {
+  mode:'SUPPLIER_RETURN_CARRYING_COST_SOURCE_READONLY' as const,status,
+  reason:proof.reason,returnCount:proof.returnCount,
+  verifiedReturnCount:proof.verifiedReturnCount,
+  returnCreditMinor:proof.returnCreditMinor,
+  verifiedCarryingCostMinor:proof.verifiedCarryingCostMinor,
+  carryingCostMinusCreditMinor:proof.carryingCostMinusCreditMinor,
+  sourceVerified:proof.sourceConsistent,
+  scanOverflow:proof.scanOverflow,
+  supplierCreditIsNotInventoryCost:true as const,
+  costVarianceIsNotProfit:true as const,
+  bankOrCashDisbursementVerified:false as const,
+  supplierReturnCompensatingJournalVerified:false as const,
+  financialStatementsCertified:false as const,
+  canPostJournal:false as const
+ };
+}
+
 export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,receiptId:string){
  if(!uuid.test(shopId)||!uuid.test(receiptId))throw Error('GL05AZ_INVALID_SCOPE');
  const sql=[
@@ -321,8 +392,20 @@ export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,rec
  ].join(' '),[shopId,receiptId]);
  if(adjustments.rows.length!==1)throw Error('GL05BC_ADJUSTMENT_PROOF_NOT_SINGLE');
  const adjustmentSource=projectGrnApRecordedAdjustments(base,adjustments.rows[0]);
+ const returnCost=await tx.query<GrnApReturnCarryingCostRow>([
+  'SELECT receipt_found AS "receiptFound",payable_found AS "payableFound",',
+  'source_consistent AS "sourceConsistent",scan_overflow AS "scanOverflow",',
+  'return_count::text AS "returnCount",',
+  'verified_return_count::text AS "verifiedReturnCount",',
+  'return_credit_minor AS "returnCreditMinor",',
+  'verified_carrying_cost_minor AS "verifiedCarryingCostMinor",',
+  'carrying_cost_minus_credit_minor AS "carryingCostMinusCreditMinor",reason',
+  'FROM public.g17_grn_ap_supplier_return_cost_readback($1::uuid,$2::uuid)'
+ ].join(' '),[shopId,receiptId]);
+ if(returnCost.rows.length!==1)throw Error('GL05BD_RETURN_COST_NOT_SINGLE');
+ const supplierReturnCost=projectGrnApReturnCarryingCost(adjustmentSource,returnCost.rows[0]);
  if(base.journal===null)return {...attachGrnApJournalReceipt(
-  attachRecomputedGrnApDigest(base,null),null),adjustmentSource};
+  attachRecomputedGrnApDigest(base,null),null),adjustmentSource,supplierReturnCost};
  const proof=await tx.query<GrnApSourceDigestProof>([
   'SELECT source_verified AS "sourceVerified",',
   'recomputed_digest AS "recomputedDigest",',
@@ -345,5 +428,5 @@ export async function loadGrnApJournalReadbackTx(tx:PoolClient,shopId:string,rec
   'FROM public.g17_recompute_grn_ap_journal_receipt($1::uuid,$2::uuid)'
  ].join(' '),[shopId,receiptId]);
  if(receipt.rows.length!==1)throw Error('GL05BB_JOURNAL_RECEIPT_NOT_SINGLE');
- return {...attachGrnApJournalReceipt(source,receipt.rows[0]),adjustmentSource};
+ return {...attachGrnApJournalReceipt(source,receipt.rows[0]),adjustmentSource,supplierReturnCost};
 }
