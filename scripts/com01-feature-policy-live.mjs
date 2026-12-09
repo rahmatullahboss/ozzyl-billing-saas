@@ -38,7 +38,7 @@ const candidate=inspect(newImage),labels=candidate.Config.Labels??{};
 assert.equal(labels['org.opencontainers.image.revision'],"51e50adad6875f0eff51c766c43684d6ab3c5045");
 assert.equal(labels['org.ozzyl.com01.package-feature-policy-prospective'],'true');
 for(const key of ['org.ozzyl.gl05bd.return-cost-readonly','org.ozzyl.gl05bc.adjustment-readonly','org.ozzyl.com01.manual-receipt-binding-default-off','org.ozzyl.com01.renewal-evidence-readonly','org.ozzyl.com02.cp79.readonly','org.ozzyl.inventory.g07-build','org.ozzyl.inventory.g08-build','org.ozzyl.off01.g15-shop-optin'])assert.equal(labels[key],'true','COM01_PARENT_CAPABILITY_LOST_'+key);
-assert.equal(docker(['run','--rm','--network','none','--entrypoint','sha256sum',newImage,'dist/sql/'+nextFile]).split(/\\s+/)[0],sha(nextFile),'COM01_IMAGE_SQL_CHECKSUM_MISMATCH');
+assert.equal(docker(['run','--rm','--network','none','--entrypoint','sha256sum',newImage,'dist/sql/'+nextFile]).slice(0,64),sha(nextFile),'COM01_IMAGE_SQL_CHECKSUM_MISMATCH');
 for(const [service,overlay]of [['migrate','com01-feature-policy-migrate.yml'],['app','com01-feature-policy-app.yml']]){
  const want=structuredClone(expected);want.services[service].image=newImage;
  assert.ok(isDeepStrictEqual(config(['-f',root+'/ops/releases/'+overlay]),want),'COM01_COMPOSE_UNEXPECTED_DIFF_'+service);
