@@ -1,0 +1,8 @@
+**
+!dist/
+!dist/server/
+!dist/server/**
+!dist/web/
+!dist/web/**
+!sql/
+!sql/297_owner_subscription_package_evidence_readonly.sql
