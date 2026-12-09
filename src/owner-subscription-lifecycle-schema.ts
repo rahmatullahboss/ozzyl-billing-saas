@@ -1,4 +1,5 @@
 import {z} from 'zod';
+import {subscriptionPackageFeatureKeys} from './subscription-plan-settings-schema.js';
 const uuid=z.uuid();
 const iso=z.iso.datetime({offset:true});
 export const lifecycleShopParams=z.strictObject({shopId:uuid});
@@ -14,7 +15,7 @@ export const subscriptionPackageEvidence=z.strictObject({
  state:packageEvidenceState,
  activationId:z.uuid().nullable(),planVersion:z.number().int().positive().nullable(),
  planId:z.string().nullable(),
- featureKeys:z.array(z.string()).max(8).nullable(),
+ featureKeys:z.array(z.enum(subscriptionPackageFeatureKeys)).max(8).refine(x=>new Set(x).size===x.length).nullable(),
  ownerReviewedSource:z.boolean(),providerAuthenticated:z.literal(false),
  featureAccessApplied:z.literal(false)
 });
