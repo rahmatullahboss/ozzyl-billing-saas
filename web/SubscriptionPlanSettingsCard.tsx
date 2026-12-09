@@ -1,9 +1,9 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {subscriptionPlanPublish,subscriptionPlanResponse,type SubscriptionPlanPublish} from '../src/subscription-plan-settings-schema.js';
+import {subscriptionPlanPublish,subscriptionPlanResponse,subscriptionPackageFeatureKeys,subscriptionPackageFeatureLabels,type SubscriptionPackageFeature,type SubscriptionPlanPublish} from '../src/subscription-plan-settings-schema.js';
 import './subscription-plan-settings.css';
 type Plan=SubscriptionPlanPublish['plans'][number];
-type Draft={planId:string;name:string;enabled:boolean;prices:{months:string;amountTaka:string}[]};
-const clone=(s:Plan):Draft=>({planId:s.planId,name:s.name,enabled:s.enabled,prices:s.prices.map(p=>({months:String(p.months),amountTaka:fromMinor(p.amountMinor)}))});
+type Draft={planId:string;name:string;enabled:boolean;featureKeys?:SubscriptionPackageFeature[];prices:{months:string;amountTaka:string}[]};
+const clone=(s:Plan):Draft=>({planId:s.planId,name:s.name,enabled:s.enabled,featureKeys:s.featureKeys===undefined?undefined:[...s.featureKeys],prices:s.prices.map(p=>({months:String(p.months),amountTaka:fromMinor(p.amountMinor)}))});
 function fromMinor(v:string){return BigInt(v)/100n+'.'+String(BigInt(v)%100n).padStart(2,'0');}
 function toMinor(v:string){
  const m=/^(0|[1-9]\d{0,12})(?:\.(\d{1,2}))?$/.exec(v);
@@ -21,7 +21,7 @@ async function api(path:string,options:RequestInit={}){
  return json;
 }
 function validateDrafts(drafts:Draft[]):Plan[]|null{
- const plans=drafts.map(d=>({planId:d.planId.trim(),name:d.name.trim(),enabled:d.enabled,
+ const plans=drafts.map(d=>({planId:d.planId.trim(),name:d.name.trim(),enabled:d.enabled,...(d.featureKeys===undefined?{}:{featureKeys:d.featureKeys}),
   prices:d.prices.map(p=>({months:Number(p.months),amountMinor:toMinor(p.amountTaka)}))}));
  const parsed=subscriptionPlanPublish.shape.plans.safeParse(plans);
  return parsed.success?parsed.data:null;
@@ -55,7 +55,9 @@ export function SubscriptionPlanSettingsCard(){
    const response=await api(base,{method:'POST',body:JSON.stringify(input)});
    if(!response||typeof response!=='object'||(response as {version?:unknown}).version!==input.expectedVersion+1||
       (response as {paymentVerified?:unknown}).paymentVerified!==false||
-      (response as {entitlementsChanged?:unknown}).entitlementsChanged!==false)throw Error('INVALID_PLAN_READBACK');
+      (response as {entitlementsChanged?:unknown}).entitlementsChanged!==false||
+      (response as {renewalApplied?:unknown}).renewalApplied!==false||
+      (response as {effectiveFromMs?:unknown}).effectiveFromMs!==input.effectiveFromMs)throw Error('INVALID_PLAN_READBACK');
    if(alive.current){setPending(null);setSettings(null);setDrafts([]);setNotice('Price Version প্রকাশিত। নতুন Version যাচাইয়ের জন্য Reload করুন।');}
   }catch{if(alive.current)setError('প্রকাশ নিশ্চিত হয়নি। একই Request ID দিয়ে Retry করুন অথবা পুনরায় Load করে Version যাচাই করুন।');}
   finally{locked.current=false;if(alive.current)setBusy(false);}
@@ -87,6 +89,11 @@ export function SubscriptionPlanSettingsCard(){
       <label>Plan Key<input required maxLength={48} value={d.planId} onChange={e=>patch(i,{planId:e.target.value})} placeholder="starter"/></label>
       <label>Plan Name<input required maxLength={80} value={d.name} onChange={e=>patch(i,{name:e.target.value})} placeholder="Starter"/></label>
       <label className="com01-plan-toggle"><input type="checkbox" checked={d.enabled} onChange={e=>patch(i,{enabled:e.target.checked})}/> New pricing catalog-এ Enable</label>
+      <div className="com01-actions"><label className="com01-plan-toggle"><input type="checkbox" checked={d.featureKeys!==undefined} onChange={e=>patch(i,{featureKeys:e.target.checked?[]:undefined})}/> Package feature policy নির্ধারণ</label></div>
+      {d.featureKeys!==undefined&&<div>
+       <p>পরবর্তী Package-এর প্রস্তাবিত সুবিধা; এটি বর্তমান access বা live feature availability পরিবর্তন করে না।</p>
+       {subscriptionPackageFeatureKeys.map(key=><label key={key} className="com01-plan-toggle"><input type="checkbox" checked={d.featureKeys?.includes(key)??false} onChange={e=>patch(i,{featureKeys:subscriptionPackageFeatureKeys.filter(k=>k===key?e.target.checked:d.featureKeys?.includes(k))})}/>{subscriptionPackageFeatureLabels[key]}</label>)}
+      </div>}
       {d.prices.map((p,j)=><div className="com01-price-row" key={j}>
         <label>মেয়াদ (মাস)<input type="number" min={1} max={36} step={1} required value={p.months} onChange={e=>patchPrice(i,j,{months:e.target.value})}/></label>
         <label>মূল্য (৳)<input type="number" min={0} step=".01" required value={p.amountTaka} onChange={e=>patchPrice(i,j,{amountTaka:e.target.value})}/></label>
@@ -103,6 +110,6 @@ export function SubscriptionPlanSettingsCard(){
     <button type="submit" className="primary">Price Version Publish</button>
    </fieldset>
   </form>}
-  <small>এটি কেবল Pricing Policy। Payment Verified: No · Renewal Applied: No · Entitlement Changed: No। Existing ১৫ দিনের Trial Settings আলাদা, আগের মতো কার্যকর।</small>
+  <small>এটি কেবল Pricing ও prospective Package Feature Policy। Payment Verified: No · Renewal Applied: No · Entitlement Changed: No। Existing ১৫ দিনের Trial Settings আলাদা, আগের মতো কার্যকর।</small>
  </section>;
 }

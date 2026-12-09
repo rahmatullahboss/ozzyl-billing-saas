@@ -17,6 +17,9 @@ test('360px Settings-driven 3/12 month price publish and exact retry',async({pag
  await field.getByLabel('Plan Key').fill('starter');
  await field.getByLabel('Plan Name').fill('Starter');
  await field.getByLabel('New pricing catalog-এ Enable').check();
+ await field.getByLabel('Package feature policy নির্ধারণ').check();
+ await field.getByLabel('Serial / IMEI').check();
+ await field.getByLabel('Warranty & claims').check();
  await field.getByLabel('মূল্য (৳)').fill('199.00');
  await field.getByRole('button',{name:'+ Billing Period'}).click();
  const price=field.getByLabel('মূল্য (৳)');await price.nth(1).fill('2100.00');
@@ -27,10 +30,14 @@ test('360px Settings-driven 3/12 month price publish and exact retry',async({pag
  await expect(page.getByText(/Price Version প্রকাশিত/)).toBeVisible();
  expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);
  const sent=writes[1] as any;
+ expect(sent.plans[0].featureKeys).toEqual(['SERIAL_TRACKING','WARRANTY']);
  expect(sent.plans[0].prices).toEqual([{months:1,amountMinor:'19900'},{months:12,amountMinor:'210000'}]);
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
  await page.getByRole('button',{name:'Reload'}).click();
  await expect(page.getByText(/Latest Version:/)).toBeVisible();
+ await expect(page.getByLabel('Serial / IMEI')).toBeChecked();
+ await expect(page.getByLabel('Warranty & claims')).toBeChecked();
+ await expect(page.getByLabel('Purchase & suppliers')).not.toBeChecked();
 });
 test('unavailable server fails closed and exposes no publisher',async({page})=>{
  await page.route('**/api/platform/subscription-plan-settings',route=>route.fulfill({status:503,json:{code:'SERVICE_OFF'}}));

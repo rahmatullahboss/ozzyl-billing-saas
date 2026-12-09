@@ -13,7 +13,7 @@ let started=false,client;
 const actor='11111111-1111-4111-8111-111111111111';
 const token='a'.repeat(64),identity={actorId:actor,tokenHash:token};
 const plans=[{planId:'starter',name:'Starter',enabled:true,prices:[{months:1,amountMinor:'19900'},{months:12,amountMinor:'210000'}]},
- {planId:'business',name:'Business',enabled:true,prices:[{months:1,amountMinor:'39900'}]}];
+ {planId:'business',name:'Business',enabled:true,prices:[{months:1,amountMinor:'39900'}],featureKeys:['PURCHASE_SUPPLIERS','SERIAL_TRACKING']}];
 try{
  docker(['run','--rm','-d','--pull=never','--name',name,'--label','ozzyl.qa=com01-plan','--publish','127.0.0.1::5432','-e','POSTGRES_DB='+db,'-e','POSTGRES_PASSWORD='+pwd,'postgres:18']);started=true;
  const port=/^127\.0\.0\.1:(\d+)$/.exec(docker(['port',name,'5432/tcp']))?.[1];assert.ok(port);
@@ -29,7 +29,7 @@ try{
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:'postgres://ozzyl_app:'+appPwd+'@127.0.0.1:'+port+'/'+db,DATABASE_APP_PASSWORD:appPwd,AUTH_CONTROL_DATABASE_URL:'postgres://com01_control_login:'+controlPwd+'@127.0.0.1:'+port+'/'+db});
  const {migrate}=await import('../src/migrate.ts');
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- assert.equal(MIGRATION_FILES.at(-1),'281_platform_public_effective_subscription_plans.sql');
+ assert.equal(MIGRATION_FILES.at(-1),'296_platform_subscription_package_feature_policy.sql');
  await migrate();
  const before=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(before.length,MIGRATION_FILES.length);
@@ -49,11 +49,15 @@ try{
   assert.equal((await repo.publishSubscriptionPlanSettings(client,identity,input)).version,1);
   let read=await repo.readSubscriptionPlanSettings(client,identity,Date.now());
   assert.equal(read.active,null);assert.equal(read.head.version,1);assert.equal(read.head.plans[0].prices[1].amountMinor,'210000');
+  assert.equal(read.head.plans[0].featureKeys,undefined);assert.deepEqual(read.head.plans[1].featureKeys,['PURCHASE_SUPPLIERS','SERIAL_TRACKING']);
   assert.equal(read.paymentVerified,false);assert.equal(read.renewalApplied,false);assert.equal(read.entitlementsChanged,false);
   await assert.rejects(repo.publishSubscriptionPlanSettings(client,identity,{...input,requestKey:'com01_stale_version_123'}),/PLAN_VERSION_CONFLICT/);
   await assert.rejects(repo.publishSubscriptionPlanSettings(client,identity,{...input,plans:[{...plans[0],prices:[{months:1,amountMinor:'9999999'}]}]}),/PLAN_REQUEST_CONFLICT/);
   await assert.rejects(repo.publishSubscriptionPlanSettings(client,identity,{...input,requestKey:'com01_invalid_duplicate',expectedVersion:1,effectiveFromMs:t+60000,plans:[...plans,plans[0]]}),/INVALID_PLAN_ID_OR_PRICES/);
   await assert.rejects(repo.publishSubscriptionPlanSettings(client,identity,{...input,requestKey:'com01_invalid_cycle_100',expectedVersion:1,effectiveFromMs:t+60000,plans:[{...plans[0],prices:[{months:37,amountMinor:'0'}]}]}),/INVALID_PLAN_CYCLE/);
+  for(const [i,featureKeys] of [[0,['UNKNOWN']],[1,['WARRANTY','WARRANTY']],[2,null],[3,[42]],[4,'WARRANTY']]){
+   await assert.rejects(repo.publishSubscriptionPlanSettings(client,identity,{...input,expectedVersion:1,effectiveFromMs:t+60000,requestKey:'com01_invalid_feature_'+i,plans:[{...plans[0],featureKeys}]}),/INVALID_PLAN_FEATURE_POLICY/);
+  }
   await assert.rejects(repo.readSubscriptionPlanSettings(client,{...identity,tokenHash:'b'.repeat(64)},t),/SUBSCRIPTION_PLAN_ADMIN_REQUIRED/);
   await client.query('RESET ROLE');
   await client.query('UPDATE platform_admins SET enabled=false WHERE user_id=$1',[actor]);
@@ -89,7 +93,7 @@ try{
   assert.equal(get.json().head.version,1);
   assert.equal(get.json().renewalApplied,false);
   const effective=Date.now()+600000;
-  const input={expectedVersion:1,effectiveFromMs:effective,requestKey:'com01_http_publish_00002',reason:'Another synthetic price version',plans:[{planId:'starter',name:'স্টার্টার',enabled:true,prices:[{months:1,amountMinor:'29900'},{months:3,amountMinor:'75000'}]}]};
+  const input={expectedVersion:1,effectiveFromMs:effective,requestKey:'com01_http_publish_00002',reason:'Another synthetic price version',plans:[{planId:'starter',name:'স্টার্টার',enabled:true,prices:[{months:1,amountMinor:'29900'},{months:3,amountMinor:'75000'}],featureKeys:[]}]};
   const publish=await app.inject({method:'POST',url:api,headers,payload:input});
   assert.equal(publish.statusCode,200,publish.body);assert.equal(publish.json().version,2);
   assert.equal((await app.inject({method:'POST',url:api,headers,payload:input})).json().version,2);
@@ -102,7 +106,7 @@ try{
   // versions. This cannot be published retroactively through the real API.
   await client.query("INSERT INTO platform_subscription_plan_sets(version,effective_from_ms,actor_id,request_key,reason,plans) VALUES(3,$1,$2,'com01_past_synthetic_003','QA-only published catalog',$3::jsonb)",
     [Date.now()-60000,actor,JSON.stringify([
-      {planId:'starter',name:'Starter',enabled:true,prices:[{months:1,amountMinor:'19900'}]},
+      {planId:'starter',name:'Starter',enabled:true,prices:[{months:1,amountMinor:'19900'}],featureKeys:['WARRANTY']},
       {planId:'disabled',name:'Not Available',enabled:false,prices:[{months:1,amountMinor:'999900'}]}
     ])]);
   const published=await app.inject({method:'GET',url:'/api/public/subscription-plans'});
@@ -111,6 +115,7 @@ try{
   assert.equal(published.json().version,3);
   assert.equal(published.json().plans.length,1);
   assert.equal(published.json().plans[0].prices[0].amountMinor,'19900');
+  assert.equal(published.json().plans[0].featureKeys,undefined);
   assert.equal(published.json().paymentVerified,false);
   assert.equal(published.json().autoRenewalEnabled,false);
   assert.equal(JSON.stringify(published.json()).includes(actor),false);
