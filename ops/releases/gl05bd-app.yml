@@ -1,0 +1,3 @@
+services:
+  app:
+    image: ozzyl-billing:gl05bd-supplier-return-carrying-cost-20261209
