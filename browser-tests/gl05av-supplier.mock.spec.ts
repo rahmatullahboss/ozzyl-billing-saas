@@ -275,6 +275,55 @@ for(const width of [390,1280]){
  });
 }
 
+
+for(const width of [390,1280]){
+ test('GL05BD '+width+'px carrying cost and supplier credit difference is not profit or bank evidence',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const s=await openAz(page,{...azBase,recordedReturnCount:'1',
+   status:'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED',
+   supplierReturnCost:{
+    mode:'SUPPLIER_RETURN_CARRYING_COST_SOURCE_READONLY',
+    status:'CARRYING_COST_CREDIT_VARIANCE',
+    reason:'CARRYING_COST_CREDIT_VARIANCE_REVIEW_REQUIRED',
+    returnCount:'1',verifiedReturnCount:'1',returnCreditMinor:'950',
+    verifiedCarryingCostMinor:'1000',carryingCostMinusCreditMinor:'50',
+    sourceVerified:true,scanOverflow:false,supplierCreditIsNotInventoryCost:true,
+    costVarianceIsNotProfit:true,bankOrCashDisbursementVerified:false,
+    supplierReturnCompensatingJournalVerified:false,
+    financialStatementsCertified:false,canPostJournal:false
+   }});
+  const detail=s.getByLabel('supplier return carrying cost evidence');
+  await expect(detail).toContainText('Supplier credit: ৳9.50');
+  await expect(detail).toContainText('Inventory carrying cost: ৳10.00');
+  await expect(detail).toContainText('Carrying cost less supplier credit: ৳0.50');
+  await expect(detail).toContainText('Difference is not profit');
+  await expect(detail).toContainText('Compensating GL journal verified: NO');
+  await expect(s.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+    document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ });
+ test('GL05BD '+width+'px unknown return carrying cost hides all money and forged verification rejected',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const base={...azBase,recordedReturnCount:'1',
+   status:'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED',
+   supplierReturnCost:{
+    mode:'SUPPLIER_RETURN_CARRYING_COST_SOURCE_READONLY',
+    status:'SOURCE_UNVERIFIED',reason:'RETURN_CARRYING_COST_UNVERIFIED',
+    returnCount:'1',verifiedReturnCount:'0',returnCreditMinor:null,
+    verifiedCarryingCostMinor:null,carryingCostMinusCreditMinor:null,
+    sourceVerified:false,scanOverflow:false,supplierCreditIsNotInventoryCost:true,
+    costVarianceIsNotProfit:true,bankOrCashDisbursementVerified:false,
+    supplierReturnCompensatingJournalVerified:false,
+    financialStatementsCertified:false,canPostJournal:false
+   }};
+  const s=await openAz(page,base);
+  const detail=s.getByLabel('supplier return carrying cost evidence');
+  await expect(detail).toContainText('carrying-cost evidence অসম্পূর্ণ');
+  await expect(detail).toContainText('RETURN_CARRYING_COST_UNVERIFIED');
+  await expect(detail).not.toContainText('Inventory carrying cost:');
+ });
+}
+
 const azReceipt='11111111-1111-4111-8111-111111111111';
 const azBase={
  mode:'ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY',receiptId:azReceipt,
