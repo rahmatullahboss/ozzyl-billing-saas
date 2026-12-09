@@ -1,7 +1,25 @@
 import type pg from 'pg';
-import {ownerSubscriptionLifecycle,type OwnerSubscriptionLifecycle}
+import {ownerSubscriptionLifecycle,subscriptionPackageEvidence,type OwnerSubscriptionLifecycle}
  from './owner-subscription-lifecycle-schema.js';
 type Auth={shopId:string;actorId:string;tokenHash:string};
+const legacyPackageEvidence={state:'LEGACY_UNCHANGED' as const,activationId:null,
+ planVersion:null,planId:null,featureKeys:null,ownerReviewedSource:false,
+ providerAuthenticated:false as const,featureAccessApplied:false as const};
+function readPackageEvidence(row:Record<string,unknown>){
+ const version=row.plan_version===null?null:Number(row.plan_version);
+ if(version!==null&&(!Number.isSafeInteger(version)||version<1))throw Error('PACKAGE_EVIDENCE_BAD_VERSION');
+ const policy=subscriptionPackageEvidence.parse({
+  state:row.evidence_state,activationId:row.activation_id,
+  planVersion:version,planId:row.plan_id,featureKeys:row.feature_keys,
+  ownerReviewedSource:row.owner_reviewed_source,
+  providerAuthenticated:row.provider_authenticated,
+  featureAccessApplied:row.feature_access_applied
+ });
+ if((policy.state!=='LINKED_ACTIVATION_REVIEW_ONLY'&&policy.featureKeys!==null)||
+    (policy.state==='LINKED_ACTIVATION_REVIEW_ONLY'&&!policy.ownerReviewedSource))
+  throw Error('PACKAGE_EVIDENCE_CONTRADICTORY');
+ return policy;
+}
 function safeDate(value:unknown):string{
  const date=value instanceof Date?value:new Date(String(value));
  if(!Number.isFinite(date.getTime()))throw Error('SUBSCRIPTION_LIFECYCLE_SOURCE_INVALID_DATE');
@@ -31,7 +49,7 @@ export function parseOwnerLifecycle(
   shopId,subscriptionMode:mode,subscriptionKind:kind,
   trialDaysGranted:Number(row.trial_days_granted),
   activeUntil,asOf,disabled,status,remainingDays,
-  latestApprovedActivation:activation,
+  latestApprovedActivation:activation,packageEvidence:legacyPackageEvidence,
   autoRenewalEnabled:false,providerPaymentVerified:false,
   pendingRequestDoesNotChangeSubscription:true,accessOrExpiryChanged:false
  });
@@ -46,5 +64,12 @@ export async function readOwnerSubscriptionLifecycle(
   'public.platform_owner_subscription_lifecycle($1::uuid,$2::text,$3::uuid)',
   [auth.actorId,auth.tokenHash,auth.shopId]);
  if(res.rows.length!==1)throw Error('SUBSCRIPTION_LIFECYCLE_SOURCE_COUNT_INVALID');
- return parseOwnerLifecycle(auth.shopId,res.rows[0]);
+ const result=parseOwnerLifecycle(auth.shopId,res.rows[0]);
+ const evidence=await tx.query('SELECT evidence_state,activation_id,plan_version,plan_id,'+
+  'feature_keys,owner_reviewed_source,provider_authenticated,feature_access_applied '+
+  'FROM public.platform_owner_subscription_package_evidence($1::uuid,$2::text,$3::uuid)',
+  [auth.actorId,auth.tokenHash,auth.shopId]);
+ if(evidence.rows.length!==1)throw Error('PACKAGE_EVIDENCE_SOURCE_COUNT_INVALID');
+ return ownerSubscriptionLifecycle.parse({...result,
+  packageEvidence:readPackageEvidence(evidence.rows[0])});
 }
