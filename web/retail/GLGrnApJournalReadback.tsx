@@ -23,6 +23,7 @@ type Readback={
  journalReceiptMatches?:boolean;journalReceiptAuditMatches?:boolean;
  journalReceiptReason?:string|null;
  adjustmentSource?:AdjustmentEvidence;
+ supplierReturnCost?:SupplierReturnCostEvidence;
  supplierBankDisbursementVerified:false;adjustmentsCovered:false;
  supplierApAccountBalanceCertified:false;fullSourceToJournalReconciliationCertified:false;
  canPostJournal:false;
@@ -73,6 +74,62 @@ function validAdjustment(a:AdjustmentEvidence|undefined,v:Readback){
    'RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED'))return false;
  }else if(nums.some(n=>n!==null)||
   !['NO_RECEIPT_OR_PAYABLE','ADJUSTMENT_SOURCE_CONFLICT','SOURCE_SCAN_OVERFLOW'].includes(a.status))return false;
+ return true;
+}
+
+
+type SupplierReturnCostEvidence={
+ mode:'SUPPLIER_RETURN_CARRYING_COST_SOURCE_READONLY';
+ status:'NO_RECORDED_RETURNS'|'CARRYING_COST_VERIFIED_NOT_GL'|
+  'CARRYING_COST_CREDIT_VARIANCE'|'SOURCE_UNVERIFIED'|'SOURCE_SCAN_OVERFLOW';
+ reason:string;returnCount:string;verifiedReturnCount:string;
+ returnCreditMinor:string|null;verifiedCarryingCostMinor:string|null;
+ carryingCostMinusCreditMinor:string|null;sourceVerified:boolean;
+ scanOverflow:boolean;supplierCreditIsNotInventoryCost:true;
+ costVarianceIsNotProfit:true;bankOrCashDisbursementVerified:false;
+ supplierReturnCompensatingJournalVerified:false;
+ financialStatementsCertified:false;canPostJournal:false
+};
+const supplierReturnCostLabels:Record<SupplierReturnCostEvidence['status'],string>={
+ NO_RECORDED_RETURNS:'এই Purchase Receipt-এর জন্য Supplier Return নেই',
+ CARRYING_COST_VERIFIED_NOT_GL:'Return-এর carrying cost-এর original source যাচাই হয়েছে; GL posting হয়নি',
+ CARRYING_COST_CREDIT_VARIANCE:'Supplier credit ও inventory carrying cost আলাদা; variance accounting review প্রয়োজন',
+ SOURCE_UNVERIFIED:'Supplier Return-এর মূল carrying-cost evidence অসম্পূর্ণ—অঙ্ক নিশ্চিত করা যাবে না',
+ SOURCE_SCAN_OVERFLOW:'Supplier Return cost-source scan সীমা ছাড়িয়েছে; আংশিক অঙ্ক দেখানো হবে না'
+};
+const signedMoney=/^(?:0|-?[1-9][0-9]*)$/;
+function takaSigned(v:string|null){
+ if(v===null||!signedMoney.test(v))return 'পাওয়া যায়নি';
+ return (v.startsWith('-')?'-':'')+taka(v.startsWith('-')?v.slice(1):v);
+}
+function validSupplierReturnCost(s:SupplierReturnCostEvidence|undefined,base:Readback){
+ if(!s)return true; // Existing historical preview mocks do not include GL05BD.
+ if(s.mode!=='SUPPLIER_RETURN_CARRYING_COST_SOURCE_READONLY'||
+  !Object.hasOwn(supplierReturnCostLabels,s.status)||
+  !money.test(s.returnCount)||!money.test(s.verifiedReturnCount)||
+  BigInt(s.returnCount)>101n||BigInt(s.verifiedReturnCount)>BigInt(s.returnCount)||
+  !/^[A-Z][A-Z0-9_]{2,90}$/.test(s.reason)||
+  typeof s.sourceVerified!=='boolean'||typeof s.scanOverflow!=='boolean'||
+  s.supplierCreditIsNotInventoryCost!==true||s.costVarianceIsNotProfit!==true||
+  s.bankOrCashDisbursementVerified!==false||
+  s.supplierReturnCompensatingJournalVerified!==false||
+  s.financialStatementsCertified!==false||s.canPostJournal!==false ||
+  (s.returnCount!==base.recordedReturnCount&&
+   !(s.scanOverflow&&s.returnCount==='101'&&BigInt(base.recordedReturnCount)>100n)))return false;
+ const values=[s.returnCreditMinor,s.verifiedCarryingCostMinor];
+ if(values.some(v=>v!==null&&!money.test(v))||
+  (s.carryingCostMinusCreditMinor!==null&&!signedMoney.test(s.carryingCostMinusCreditMinor)))return false;
+ if(s.sourceVerified){
+  if(s.scanOverflow||values.some(v=>v===null)||s.carryingCostMinusCreditMinor===null||
+   s.returnCount!==s.verifiedReturnCount)return false;
+  if(BigInt(values[1]!)-BigInt(values[0]!)!==BigInt(s.carryingCostMinusCreditMinor!))return false;
+  if(base.adjustmentSource?.sourceConsistent===true &&
+   base.adjustmentSource.returnCreditMinor!==s.returnCreditMinor)return false;
+  if(s.status!==(s.returnCount==='0'?'NO_RECORDED_RETURNS':
+   s.carryingCostMinusCreditMinor==='0'?
+    'CARRYING_COST_VERIFIED_NOT_GL':'CARRYING_COST_CREDIT_VARIANCE'))return false;
+ }else if(values.some(v=>v!==null)||s.carryingCostMinusCreditMinor!==null||
+  !['SOURCE_UNVERIFIED','SOURCE_SCAN_OVERFLOW'].includes(s.status))return false;
  return true;
 }
 
@@ -143,7 +200,7 @@ function valid(v:Readback,expected:string){
  if(v.status==='POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID'&&
    (v.journalReceiptIndependentlyRecomputed||v.journalReceiptMatches!==false||
     !v.currentSourceDigestMatches))return false;
- if(!validAdjustment(v.adjustmentSource,v))return false;
+ if(!validAdjustment(v.adjustmentSource,v)||!validSupplierReturnCost(v.supplierReturnCost,v))return false;
  if(v.journal){
   if(!uuid.test(v.journal.journalId)||
     !/^\d{4}-\d{2}-\d{2}$/.test(v.journal.day)||
@@ -210,6 +267,18 @@ export function GLGrnApJournalReadback({shopId}:{shopId:string}){
      Adjustments Covered: NO · Posting: OFF।</p>
     {data.sourceDigestReason&&<p>Source check: {data.sourceDigestReason}</p>}
     {data.journalReceiptReason&&<p>Journal receipt check: {data.journalReceiptReason}</p>}
+    {data.supplierReturnCost&&<div aria-label="supplier return carrying cost evidence">
+      <p role="note">{supplierReturnCostLabels[data.supplierReturnCost.status]}</p>
+      <p>Supplier Return events: {data.supplierReturnCost.returnCount} ·
+       Source-verified returns: {data.supplierReturnCost.verifiedReturnCount}</p>
+      {data.supplierReturnCost.sourceVerified&&<p>
+       Supplier credit: {taka(data.supplierReturnCost.returnCreditMinor)} ·
+       Inventory carrying cost: {taka(data.supplierReturnCost.verifiedCarryingCostMinor)} ·
+       Carrying cost less supplier credit: {takaSigned(data.supplierReturnCost.carryingCostMinusCreditMinor)}</p>}
+      {!data.supplierReturnCost.sourceVerified&&<p>Cost source reason: {data.supplierReturnCost.reason}</p>}
+      <p>Supplier credit is not inventory cost ·
+       Difference is not profit · Compensating GL journal verified: NO · Posting: OFF</p>
+     </div>}
     {data.adjustmentSource&&<div aria-label="recorded supplier adjustment evidence">
       <p role="note">{adjustmentText[data.adjustmentSource.status]}</p>
       <p>Recorded supplier payments: {data.adjustmentSource.paymentCount} ·
