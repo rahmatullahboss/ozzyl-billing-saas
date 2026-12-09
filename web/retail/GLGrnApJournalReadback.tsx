@@ -22,10 +22,60 @@ type Readback={
  sourceDigestReason?:string|null;journalReceiptIndependentlyRecomputed:boolean;
  journalReceiptMatches?:boolean;journalReceiptAuditMatches?:boolean;
  journalReceiptReason?:string|null;
+ adjustmentSource?:AdjustmentEvidence;
  supplierBankDisbursementVerified:false;adjustmentsCovered:false;
  supplierApAccountBalanceCertified:false;fullSourceToJournalReconciliationCertified:false;
  canPostJournal:false;
 };
+
+type AdjustmentEvidence={
+ mode:'GRN_AP_RECORDED_ADJUSTMENT_EVIDENCE_ONLY';
+ status:'NO_RECEIPT_OR_PAYABLE'|'RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED'|
+  'NO_RECORDED_ADJUSTMENTS'|'ADJUSTMENT_SOURCE_CONFLICT'|'SOURCE_SCAN_OVERFLOW';
+ reason:string;paymentCount:string;returnCount:string;refundReceiptCount:string;
+ originalMinor:string|null;recordedPaymentMinor:string|null;returnCreditMinor:string|null;
+ apOffsetMinor:string|null;refundReceivableMinor:string|null;
+ recordedRefundReceiptMinor:string|null;recordedDueMinor:string|null;
+ sourceConsistent:boolean;scanOverflow:boolean;recordedEvidenceOnly:true;
+ bankOrCashDisbursementVerified:false;supplierRefundReceiptBankVerified:false;
+ compensatingJournalVerified:false;supplierApAccountBalanceCertified:false;
+ canPostJournal:false
+};
+const adjustmentText:Record<AdjustmentEvidence['status'],string>={
+ NO_RECEIPT_OR_PAYABLE:'মূল Receipt অথবা matching Supplier Payable নেই',
+ NO_RECORDED_ADJUSTMENTS:'কোনো supplier payment, return বা refund receipt record পাওয়া যায়নি',
+ RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED:'Recorded payment/return/refund source মিলেছে; ব্যাংক বা GL settlement যাচাই হয়নি',
+ ADJUSTMENT_SOURCE_CONFLICT:'Recorded supplier adjustment, physical return বা allocation source-এ অমিল আছে',
+ SOURCE_SCAN_OVERFLOW:'Source scan সীমা অতিক্রম করেছে; কোনো আংশিক হিসাব নিশ্চিত করা হয়নি'
+};
+function validAdjustment(a:AdjustmentEvidence|undefined,v:Readback){
+ if(!a)return true; // Legacy preview mocks; live Owner API always sends this proof.
+ if(a.mode!=='GRN_AP_RECORDED_ADJUSTMENT_EVIDENCE_ONLY'||
+   !Object.hasOwn(adjustmentText,a.status)||
+   !/^[A-Z][A-Z0-9_]{2,90}$/.test(a.reason)||
+   typeof a.sourceConsistent!=='boolean'||typeof a.scanOverflow!=='boolean'||
+   a.recordedEvidenceOnly!==true||a.bankOrCashDisbursementVerified!==false||
+   a.supplierRefundReceiptBankVerified!==false||
+   a.compensatingJournalVerified!==false||
+   a.supplierApAccountBalanceCertified!==false||a.canPostJournal!==false)return false;
+ const count=[a.paymentCount,a.returnCount,a.refundReceiptCount];
+ if(count.some(n=>!money.test(n)||BigInt(n)>1000n)||a.paymentCount!==v.recordedPaymentCount||
+  a.returnCount!==v.recordedReturnCount)return false;
+ const nums=[a.originalMinor,a.recordedPaymentMinor,a.returnCreditMinor,a.apOffsetMinor,
+  a.refundReceivableMinor,a.recordedRefundReceiptMinor,a.recordedDueMinor];
+ if(nums.some(n=>n!==null&&!money.test(n)))return false;
+ if(a.sourceConsistent){
+  if(a.scanOverflow||nums.some(n=>n===null)||a.originalMinor!==v.payableAmountMinor)return false;
+  const [original,paid,credit,offset,claim,refund,due]=nums.map(n=>BigInt(n!));
+  if(paid+offset>original||credit!==offset+claim||refund>claim||
+   due!==original-paid-offset)return false;
+  if(a.status!==(count.every(n=>n==='0')?'NO_RECORDED_ADJUSTMENTS':
+   'RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED'))return false;
+ }else if(nums.some(n=>n!==null)||
+  !['NO_RECEIPT_OR_PAYABLE','ADJUSTMENT_SOURCE_CONFLICT','SOURCE_SCAN_OVERFLOW'].includes(a.status))return false;
+ return true;
+}
+
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const money=/^(0|[1-9][0-9]*)$/;
 const copy:Record<Status,string>={
@@ -93,6 +143,7 @@ function valid(v:Readback,expected:string){
  if(v.status==='POSTED_GRN_JOURNAL_RECEIPT_EVIDENCE_INVALID'&&
    (v.journalReceiptIndependentlyRecomputed||v.journalReceiptMatches!==false||
     !v.currentSourceDigestMatches))return false;
+ if(!validAdjustment(v.adjustmentSource,v))return false;
  if(v.journal){
   if(!uuid.test(v.journal.journalId)||
     !/^\d{4}-\d{2}-\d{2}$/.test(v.journal.day)||
@@ -159,6 +210,23 @@ export function GLGrnApJournalReadback({shopId}:{shopId:string}){
      Adjustments Covered: NO · Posting: OFF।</p>
     {data.sourceDigestReason&&<p>Source check: {data.sourceDigestReason}</p>}
     {data.journalReceiptReason&&<p>Journal receipt check: {data.journalReceiptReason}</p>}
+    {data.adjustmentSource&&<div aria-label="recorded supplier adjustment evidence">
+      <p role="note">{adjustmentText[data.adjustmentSource.status]}</p>
+      <p>Recorded supplier payments: {data.adjustmentSource.paymentCount} ·
+       Supplier returns: {data.adjustmentSource.returnCount} ·
+       Recorded supplier refund receipts: {data.adjustmentSource.refundReceiptCount}</p>
+      {data.adjustmentSource.sourceConsistent&&<p>
+       Recorded paid (not bank-verified): {taka(data.adjustmentSource.recordedPaymentMinor)} ·
+       Return credit: {taka(data.adjustmentSource.returnCreditMinor)} ·
+       AP offset: {taka(data.adjustmentSource.apOffsetMinor)} ·
+       Refund receivable: {taka(data.adjustmentSource.refundReceivableMinor)} ·
+       Refund receipt recorded only: {taka(data.adjustmentSource.recordedRefundReceiptMinor)} ·
+       Recorded AP due: {taka(data.adjustmentSource.recordedDueMinor)}</p>}
+      <p>Supplier bank/cash disbursement verified: NO ·
+       Refund bank receipt verified: NO ·
+       Compensating GL journal verified: NO · Posting: OFF</p>
+      {!data.adjustmentSource.sourceConsistent&&<p>Adjustment source check: {data.adjustmentSource.reason}</p>}
+     </div>}
    </div>}
   </details>
  </section>
