@@ -1,6 +1,6 @@
 import{test}from'node:test';
 import assert from'node:assert/strict';
-import{projectGrnApJournalReadback,attachRecomputedGrnApDigest,attachGrnApJournalReceipt,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
+import{projectGrnApJournalReadback,attachRecomputedGrnApDigest,attachGrnApJournalReceipt,projectGrnApRecordedAdjustments,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
 const receipt='11111111-1111-4111-8111-111111111111',payable='22222222-2222-4222-8222-222222222222';
 const journal='33333333-3333-4333-8333-333333333333',asset='44444444-4444-4444-8444-444444444444',ap='55555555-5555-4555-8555-555555555555';
 const lines=[
@@ -158,6 +158,70 @@ test('GL05BB source plus journal receipt SHA and stored audit match without fina
  ]){
   assert.throws(()=>attachGrnApJournalReceipt(source,{...journalProof,...tampered}));
  }
+});
+
+
+test('GL05BC recorded payment, return and refund allocation never certify bank or journal',()=>{
+ const baseRead=projectGrnApJournalReadback(receipt,{...base(),paymentCount:'1',returnCount:'1'});
+ const value=projectGrnApRecordedAdjustments(baseRead,{
+  receiptFound:true,payableFound:true,sourceConsistent:true,scanOverflow:false,
+  paymentCount:'1',returnCount:'1',refundReceiptCount:'1',
+  originalMinor:'1000',recordedPaymentMinor:'100',returnCreditMinor:'1000',
+  apOffsetMinor:'900',refundReceivableMinor:'100',
+  recordedRefundReceiptMinor:'50',recordedDueMinor:'0',
+  reason:'RECORDED_ONLY_NOT_BANK_OR_GL_CERTIFIED'});
+ assert.equal(value.status,'RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED');
+ assert.equal(value.recordedDueMinor,'0');
+ assert.equal(value.recordedRefundReceiptMinor,'50');
+ assert.equal(value.bankOrCashDisbursementVerified,false);
+ assert.equal(value.supplierRefundReceiptBankVerified,false);
+ assert.equal(value.compensatingJournalVerified,false);
+ assert.equal(value.supplierApAccountBalanceCertified,false);
+ assert.equal(value.canPostJournal,false);
+});
+test('GL05BC supplier recorded evidence without adjustment has no verified disbursement',()=>{
+ const v=projectGrnApRecordedAdjustments(projectGrnApJournalReadback(receipt,base()),{
+  receiptFound:true,payableFound:true,sourceConsistent:true,scanOverflow:false,
+  paymentCount:'0',returnCount:'0',refundReceiptCount:'0',
+  originalMinor:'1000',recordedPaymentMinor:'0',returnCreditMinor:'0',
+  apOffsetMinor:'0',refundReceivableMinor:'0',recordedRefundReceiptMinor:'0',
+  recordedDueMinor:'1000',reason:'NO_RECORDED_ADJUSTMENTS'});
+ assert.equal(v.status,'NO_RECORDED_ADJUSTMENTS');
+ assert.equal(v.recordedDueMinor,'1000');
+ assert.equal(v.bankOrCashDisbursementVerified,false);
+});
+test('GL05BC source conflict or scan overflow hides partial financial amounts',()=>{
+ const b=projectGrnApJournalReadback(receipt,{...base(),paymentCount:'1'});
+ const invalid={receiptFound:true,payableFound:true,
+  sourceConsistent:false,scanOverflow:false,paymentCount:'1',returnCount:'0',
+  refundReceiptCount:'0',originalMinor:null,recordedPaymentMinor:null,
+  returnCreditMinor:null,apOffsetMinor:null,refundReceivableMinor:null,
+  recordedRefundReceiptMinor:null,recordedDueMinor:null,
+  reason:'PAYMENT_SOURCE_CONFLICT'};
+ const result=projectGrnApRecordedAdjustments(b,invalid);
+ assert.equal(result.status,'ADJUSTMENT_SOURCE_CONFLICT');
+ assert.equal(result.recordedPaymentMinor,null);
+ assert.equal(projectGrnApRecordedAdjustments(b,{...invalid,scanOverflow:true,
+  reason:'PAYMENT_SCAN_OVERFLOW'}).status,'SOURCE_SCAN_OVERFLOW');
+ for(const patch of [
+  {sourceConsistent:true},{recordedDueMinor:'1000'},
+  {paymentCount:'2'},{returnCount:'1001'},{refundReceiptCount:'1001'},
+  {reason:'malicious untrusted content'},{paymentCount:'-1'}
+ ])assert.throws(()=>projectGrnApRecordedAdjustments(b,{...invalid,...patch}));
+});
+test('GL05BC exact split and payable recorded due must be numerically valid',()=>{
+ const b=projectGrnApJournalReadback(receipt,{...base(),paymentCount:'1',returnCount:'1'});
+ const valid={receiptFound:true,payableFound:true,sourceConsistent:true,
+  scanOverflow:false,paymentCount:'1',returnCount:'1',refundReceiptCount:'1',
+  originalMinor:'1000',recordedPaymentMinor:'100',returnCreditMinor:'1000',
+  apOffsetMinor:'900',refundReceivableMinor:'100',
+  recordedRefundReceiptMinor:'50',recordedDueMinor:'0',
+  reason:'RECORDED_ONLY_NOT_BANK_OR_GL_CERTIFIED'};
+ for(const bad of [
+  {originalMinor:'1001'},{recordedPaymentMinor:'200'},
+  {apOffsetMinor:'1000'},{recordedRefundReceiptMinor:'110'},
+  {recordedDueMinor:'1'},{reason:'NO_RECORDED_ADJUSTMENTS'}
+ ])assert.throws(()=>projectGrnApRecordedAdjustments(b,{...valid,...bad}));
 });
 
 test('GL05BA no journal or uncompensated supplier payment never becomes certified',()=>{
