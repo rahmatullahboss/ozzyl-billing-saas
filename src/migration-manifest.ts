@@ -284,6 +284,7 @@ export const MIGRATION_FILES=[
   '292_gl_recompute_grn_ap_journal_receipt_readonly.sql',
   '293_platform_subscription_manual_receipt_binding.sql',
   '294_gl_grn_ap_adjustment_recorded_source_readonly.sql',
+  '295_gl_grn_ap_supplier_return_carrying_cost_readonly.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
