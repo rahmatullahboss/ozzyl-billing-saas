@@ -26,7 +26,7 @@ export function PlatformManualReceiptLinkPanel(){
  const[requestId,setRequestId]=useState(''),[receiptId,setReceiptId]=useState('');
  const[priceId,setPriceId]=useState(''),[reason,setReason]=useState('');
  const[accepted,setAccepted]=useState(false),[pending,setPending]=useState<Pending|null>(null);
- const live=useRef(true),seq=useRef(0);
+ const live=useRef(true),seq=useRef(0),submitting=useRef(false);
  useEffect(()=>{live.current=true;return()=>{live.current=false;seq.current++;};},[]);
  async function load(after:string|null=null){
   const n=++seq.current;setLoading(true);setError('');
@@ -47,10 +47,11 @@ export function PlatformManualReceiptLinkPanel(){
   }finally{if(n===seq.current&&live.current)setLoading(false);}
  }
  useEffect(()=>{void load();},[]);
- const valid=enabled&&!busy&&!pending&&uuid.test(requestId)&&uuid.test(receiptId)&&
+ const valid=enabled&&!loading&&!busy&&!pending&&uuid.test(requestId)&&uuid.test(receiptId)&&
   uuid.test(priceId)&&reason.trim().length>=12&&reason.trim().length<=500&&accepted;
  async function submit(payload:Pending){
-  if(busy)return;setBusy(true);setError('');setMessage('');setPending(payload);
+  if(submitting.current||!enabled||loading)return;
+  submitting.current=true;setBusy(true);setError('');setMessage('');setPending(payload);
   try{
    const result=manualPlanLinkItem.parse(await api(url,{
     method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(payload)}));
@@ -70,11 +71,11 @@ export function PlatformManualReceiptLinkPanel(){
    if(live.current)setError(bn?
     'Server-এর নিশ্চিত উত্তর পাওয়া যায়নি। একই Request Retry করুন; নতুন Key বানাবেন না।':
     'Server result uncertain. Retry the same request key without changing details.');
-  }finally{if(live.current)setBusy(false);}
+  }finally{submitting.current=false;if(live.current)setBusy(false);}
  }
  function start(){
-  if(!valid||!globalThis.crypto?.randomUUID)return;
-  void submit({planRequestId:requestId,receiptId,priceCertificateId:priceId,
+  if(!valid||submitting.current||!globalThis.crypto?.randomUUID)return;
+  void submit({planRequestId:requestId.toLowerCase(),receiptId:receiptId.toLowerCase(),priceCertificateId:priceId.toLowerCase(),
    requestKey:crypto.randomUUID().replaceAll('-',''),reason:reason.trim()});
  }
  return <section className="panel com01-manual-bind" aria-label={bn?'Manual Receipt Binding':'Manual Receipt Binding'}>
@@ -108,7 +109,7 @@ export function PlatformManualReceiptLinkPanel(){
     {bn?'আমি জানি এটি verified payment/renewal নয়; original source পরিচয় মিলিয়ে যুক্ত করছি।':
      'I understand this links original evidence, not a verified payment or renewal.'}</label>
    {pending?<div className="com01-bind-actions">
-    <button type="button" disabled={busy} onClick={()=>void submit(pending)}>
+    <button type="button" disabled={busy||loading} onClick={()=>void submit(pending)}>
      {bn?'একই Request Retry':'Retry same request'}</button>
     <button type="button" className="secondary" disabled={busy} onClick={()=>{
      setPending(null);setError(bn?'আগের ফল নিশ্চিত না হওয়া পর্যন্ত নতুন bind করবেন না। Refresh করে দেখুন।':
