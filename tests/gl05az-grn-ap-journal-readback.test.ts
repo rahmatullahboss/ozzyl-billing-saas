@@ -1,6 +1,6 @@
 import{test}from'node:test';
 import assert from'node:assert/strict';
-import{projectGrnApJournalReadback,attachRecomputedGrnApDigest,attachGrnApJournalReceipt,projectGrnApRecordedAdjustments,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
+import{projectGrnApJournalReadback,attachRecomputedGrnApDigest,attachGrnApJournalReceipt,projectGrnApRecordedAdjustments,projectGrnApReturnCarryingCost,type GrnApReadbackRow}from'../src/retail/gl-grn-ap-journal-readback.js';
 const receipt='11111111-1111-4111-8111-111111111111',payable='22222222-2222-4222-8222-222222222222';
 const journal='33333333-3333-4333-8333-333333333333',asset='44444444-4444-4444-8444-444444444444',ap='55555555-5555-4555-8555-555555555555';
 const lines=[
@@ -222,6 +222,66 @@ test('GL05BC exact split and payable recorded due must be numerically valid',()=
   {apOffsetMinor:'1000'},{recordedRefundReceiptMinor:'110'},
   {recordedDueMinor:'1'},{reason:'NO_RECORDED_ADJUSTMENTS'}
  ])assert.throws(()=>projectGrnApRecordedAdjustments(b,{...valid,...bad}));
+});
+
+
+test('GL05BD verified carrying cost is distinct from supplier credit and never financial settlement',()=>{
+ const baseProof=projectGrnApJournalReadback(receipt,{...base(),returnCount:'1'});
+ const adj=projectGrnApRecordedAdjustments(baseProof,{
+  receiptFound:true,payableFound:true,sourceConsistent:true,scanOverflow:false,
+  paymentCount:'0',returnCount:'1',refundReceiptCount:'0',originalMinor:'1000',
+  recordedPaymentMinor:'0',returnCreditMinor:'950',apOffsetMinor:'950',
+  refundReceivableMinor:'0',recordedRefundReceiptMinor:'0',recordedDueMinor:'50',
+  reason:'RECORDED_ONLY_NOT_BANK_OR_GL_CERTIFIED'});
+ const proof={receiptFound:true,payableFound:true,sourceConsistent:true,
+  scanOverflow:false,returnCount:'1',verifiedReturnCount:'1',
+  returnCreditMinor:'950',verifiedCarryingCostMinor:'1000',
+  carryingCostMinusCreditMinor:'50',
+  reason:'CARRYING_COST_CREDIT_VARIANCE_REVIEW_REQUIRED'};
+ const result=projectGrnApReturnCarryingCost(adj,proof);
+ assert.equal(result.status,'CARRYING_COST_CREDIT_VARIANCE');
+ assert.equal(result.verifiedCarryingCostMinor,'1000');
+ assert.equal(result.returnCreditMinor,'950');
+ assert.equal(result.carryingCostMinusCreditMinor,'50');
+ assert.equal(result.supplierCreditIsNotInventoryCost,true);
+ assert.equal(result.costVarianceIsNotProfit,true);
+ assert.equal(result.supplierReturnCompensatingJournalVerified,false);
+ assert.equal(result.bankOrCashDisbursementVerified,false);
+ assert.equal(result.canPostJournal,false);
+ for(const tamper of [
+  {returnCreditMinor:'951'},
+  {verifiedCarryingCostMinor:'999'},
+  {carryingCostMinusCreditMinor:'51'},
+  {verifiedReturnCount:'0'},
+  {returnCount:'2'},
+  {reason:'INVALID SPACES'},
+  {scanOverflow:true}
+ ])assert.throws(()=>projectGrnApReturnCarryingCost(adj,{...proof,...tamper}));
+});
+test('GL05BD unproven carrying cost hides all amounts, no fake profit',()=>{
+ const baseProof=projectGrnApJournalReadback(receipt,{...base(),returnCount:'1'});
+ const adj=projectGrnApRecordedAdjustments(baseProof,{
+  receiptFound:true,payableFound:true,sourceConsistent:true,scanOverflow:false,
+  paymentCount:'0',returnCount:'1',refundReceiptCount:'0',originalMinor:'1000',
+  recordedPaymentMinor:'0',returnCreditMinor:'1000',apOffsetMinor:'1000',
+  refundReceivableMinor:'0',recordedRefundReceiptMinor:'0',recordedDueMinor:'0',
+  reason:'RECORDED_ONLY_NOT_BANK_OR_GL_CERTIFIED'});
+ const unknown={receiptFound:true,payableFound:true,sourceConsistent:false,
+  scanOverflow:false,returnCount:'1',verifiedReturnCount:'0',
+  returnCreditMinor:null,verifiedCarryingCostMinor:null,
+  carryingCostMinusCreditMinor:null,reason:'RETURN_CARRYING_COST_UNVERIFIED'};
+ const s=projectGrnApReturnCarryingCost(adj,unknown);
+ assert.equal(s.status,'SOURCE_UNVERIFIED');
+ assert.equal(s.verifiedCarryingCostMinor,null);
+ assert.equal(s.carryingCostMinusCreditMinor,null);
+ assert.equal(s.supplierReturnCompensatingJournalVerified,false);
+ for(const tamper of [
+  {returnCreditMinor:'1000'},
+  {verifiedCarryingCostMinor:'1000'},
+  {carryingCostMinusCreditMinor:'0'},
+  {verifiedReturnCount:'2'},
+  {reason:'spoofed value'}
+ ])assert.throws(()=>projectGrnApReturnCarryingCost(adj,{...unknown,...tamper}));
 });
 
 test('GL05BA no journal or uncompensated supplier payment never becomes certified',()=>{
