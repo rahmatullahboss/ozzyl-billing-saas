@@ -200,6 +200,81 @@ for(const width of [390,1280]){
  });
 }
 
+
+for(const width of [390,1280]){
+ test('GL05BC '+width+'px recorded supplier payment/return/refund amounts do not certify bank or GL',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,
+   status:'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED',
+   recordedPaymentCount:'1',recordedReturnCount:'1',
+   adjustmentSource:{
+    mode:'GRN_AP_RECORDED_ADJUSTMENT_EVIDENCE_ONLY',
+    status:'RECORDED_ADJUSTMENTS_NOT_GL_VERIFIED',
+    reason:'RECORDED_ONLY_NOT_BANK_OR_GL_CERTIFIED',
+    paymentCount:'1',returnCount:'1',refundReceiptCount:'1',
+    originalMinor:'1000',recordedPaymentMinor:'100',returnCreditMinor:'1000',
+    apOffsetMinor:'900',refundReceivableMinor:'100',
+    recordedRefundReceiptMinor:'50',recordedDueMinor:'0',
+    sourceConsistent:true,scanOverflow:false,recordedEvidenceOnly:true,
+    bankOrCashDisbursementVerified:false,supplierRefundReceiptBankVerified:false,
+    compensatingJournalVerified:false,supplierApAccountBalanceCertified:false,
+    canPostJournal:false
+   }
+  });
+  const detail=section.getByLabel('recorded supplier adjustment evidence');
+  await expect(detail).toContainText('Recorded paid (not bank-verified): ৳1.00');
+  await expect(detail).toContainText('Return credit: ৳10.00');
+  await expect(detail).toContainText('AP offset: ৳9.00');
+  await expect(detail).toContainText('Refund receivable: ৳1.00');
+  await expect(detail).toContainText('Refund receipt recorded only: ৳0.50');
+  await expect(detail).toContainText('Recorded AP due: ৳0.00');
+  await expect(detail).toContainText('Compensating GL journal verified: NO');
+  await expect(detail).toContainText('Supplier bank/cash disbursement verified: NO');
+  await expect(detail).toContainText('Posting: OFF');
+  await expect(section.getByRole('button',{name:/Post Journal|Pay Supplier|Disburse/})).toHaveCount(0);
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+   document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ });
+ test('GL05BC '+width+'px invalid recorded supplier source hides partial amounts',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,
+   recordedPaymentCount:'1',
+   status:'STORED_JOURNAL_ADJUSTMENTS_UNRECONCILED',
+   adjustmentSource:{
+    mode:'GRN_AP_RECORDED_ADJUSTMENT_EVIDENCE_ONLY',
+    status:'ADJUSTMENT_SOURCE_CONFLICT',reason:'PAYMENT_SOURCE_CONFLICT',
+    paymentCount:'1',returnCount:'0',refundReceiptCount:'0',
+    originalMinor:null,recordedPaymentMinor:null,returnCreditMinor:null,
+    apOffsetMinor:null,refundReceivableMinor:null,
+    recordedRefundReceiptMinor:null,recordedDueMinor:null,
+    sourceConsistent:false,scanOverflow:false,recordedEvidenceOnly:true,
+    bankOrCashDisbursementVerified:false,supplierRefundReceiptBankVerified:false,
+    compensatingJournalVerified:false,supplierApAccountBalanceCertified:false,
+    canPostJournal:false
+   }
+  });
+  const detail=section.getByLabel('recorded supplier adjustment evidence');
+  await expect(detail).toContainText('source-এ অমিল আছে');
+  await expect(detail).toContainText('PAYMENT_SOURCE_CONFLICT');
+  await expect(detail).not.toContainText('Recorded AP due:');
+ });
+ test('GL05BC '+width+'px fabricated refund bank verification is rejected',async({page})=>{
+  await page.setViewportSize({width,height:844});
+  const section=await openAz(page,{...azBase,adjustmentSource:{
+   mode:'GRN_AP_RECORDED_ADJUSTMENT_EVIDENCE_ONLY',
+   status:'NO_RECORDED_ADJUSTMENTS',reason:'NO_RECORDED_ADJUSTMENTS',
+   paymentCount:'0',returnCount:'0',refundReceiptCount:'0',
+   originalMinor:'1000',recordedPaymentMinor:'0',returnCreditMinor:'0',
+   apOffsetMinor:'0',refundReceivableMinor:'0',recordedRefundReceiptMinor:'0',
+   recordedDueMinor:'1000',sourceConsistent:true,scanOverflow:false,
+   recordedEvidenceOnly:true,bankOrCashDisbursementVerified:false,
+   supplierRefundReceiptBankVerified:true,compensatingJournalVerified:false,
+   supplierApAccountBalanceCertified:false,canPostJournal:false}});
+  await expect(section.getByRole('alert')).toContainText('evidence অসম্পূর্ণ');
+  await expect(section.getByLabel('recorded supplier adjustment evidence')).toHaveCount(0);
+ });
+}
+
 const azReceipt='11111111-1111-4111-8111-111111111111';
 const azBase={
  mode:'ORIGINAL_GRN_AP_JOURNAL_READBACK_ONLY',receiptId:azReceipt,
