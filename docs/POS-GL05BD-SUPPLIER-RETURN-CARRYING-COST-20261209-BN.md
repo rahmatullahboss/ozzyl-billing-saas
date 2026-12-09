@@ -1,6 +1,6 @@
 # GL-05BD — Supplier Return Carrying Cost vs Supplier Credit
 
-**2026-12-09 · ENGINEERING VERIFIED · READ ONLY · POSTING OFF**
+**2026-12-09 · LIVE VERIFIED · READ ONLY · POSTING OFF**
 
 ## Why this matters
 
@@ -24,3 +24,7 @@ GL05BC verifies recorded supplier payment, physical-return stock movement, AP al
 ## Production release requirements
 
 Use exact Main lineage and current healthy Production app image; safe isolated PG18 code does not by itself authorize live migration. SQL295 is **forward-only**. Prior baseline SQL294 live had **280** canonical migrations; before future live migration, check other agents' new Main, live schema and app image. Require genuine **encrypted PostgreSQL + private-media paired offsite backup with independent restore proof less than 12h old**, exact SQL295 image SHA/source SHA match, unchanged COM01/CP79/G07/G08/G12/G15 and existing Compose overlay/environment, schema-only **280→281**, source/finance row counts unchanged, no journal or bank writer execution, then image-only app deployment with parent image rollback. GL05AW supplier AP financial posting readiness must remain **NO_GO** pending real bank/settlement source proofs, approved mapping, expense/return compensating journal contracts and signed merchant UAT.
+
+## Actual live status
+
+Canonical SQL295 **281** deployed as Owner-only read-function; image `ozzyl-billing:gl05bd-supplier-return-carrying-cost-20261209` **healthy**. Owner GET unauthenticated HTTP401, `/api/ready` HTTP200; normal app source read EXECUTE true, original restricted GRN/AP journal writer and generic journal INSERT both denied. Real merchant Journal+Audit row counts **0+0**; genuine merchant cost-positive UAT not possible from absent live source. Independent GL05AW **NO_GO**; neither bank settlement nor compensating GL is certified. [Production release receipt](POS-GL05BD-READONLY-PRODUCTION-RELEASE-20261209-BN.md).
