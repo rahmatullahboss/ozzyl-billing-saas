@@ -1,0 +1,8 @@
+**
+!dist/
+!dist/server/
+!dist/server/**
+!dist/web/
+!dist/web/**
+!sql/
+!sql/295_gl_grn_ap_supplier_return_carrying_cost_readonly.sql
