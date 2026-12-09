@@ -1,0 +1,8 @@
+**
+!dist/
+!dist/server/
+!dist/server/**
+!dist/web/
+!dist/web/**
+!sql/
+!sql/294_gl_grn_ap_adjustment_recorded_source_readonly.sql
