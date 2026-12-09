@@ -5,9 +5,8 @@ import {execFileSync} from 'node:child_process';
 import {setTimeout as pause} from 'node:timers/promises';
 import pg from 'pg';
 
-if(process.env.NODE_ENV==='production'||process.env.CI||
- process.env.GITHUB_ACTIONS||process.env.CODESPACES)
- throw Error('GL05AY_ISOLATED_LOCAL_QA_ONLY');
+await import('./require-local-qa-host.mjs');
+if(process.env.NODE_ENV!=='test')throw Error('GL05BE_ISOLATED_LOCAL_QA_ONLY');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','G16_DATABASE_URL','PGHOST','PGPORT',
  'PGDATABASE','DEALER_DATABASE_URL','DEALER_PUBLIC_INTAKE_DATABASE_URL']){
  if(process.env[k])throw Error('GL05AY_EXTERNAL_DATABASE_TARGET_FORBIDDEN_'+k);
