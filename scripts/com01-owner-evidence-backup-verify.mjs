@@ -18,8 +18,8 @@ const docker=args=>{
 };
 const appBefore=docker(['inspect','ozzyl-billing-app-1','--format','{{.Id}}|{{.Config.Image}}|{{.State.Health.Status}}']);
 const dbBefore=docker(['inspect','ozzyl-billing-postgres-1','--format','{{.Id}}|{{.State.Health.Status}}']);
-assert.match(appBefore,/ozzyl-billing:com01-package-feature-policy-20261209\\|healthy$/);
-assert.match(dbBefore,/\\|healthy$/);
+assert.match(appBefore,/ozzyl-billing:com01-package-feature-policy-20261209\|healthy$/);
+assert.match(dbBefore,/\|healthy$/);
 const migrations=()=>docker(['exec','ozzyl-billing-postgres-1','psql','-X','-qAt','-U','ozzyl_owner',
  '-d','ozzyl_billing','-c','SELECT count(*) FROM public.schema_migrations']);
 assert.equal(migrations(),'282');
@@ -33,16 +33,16 @@ if(b.status!==0){
  process.exit(1);
 }
 const lines=b.stdout;
-const marker=/^OFFSITE BACKUP PASS ozzyl-billing-(\\d{4}-\\d{2}-\\d{2}T\\d{2}-\\d{2}-\\d{2}\\.\\d{3}Z)-[a-f0-9]{8}\\.pgc\\.gcm bytes \\d+ R2 download checksum MATCH; PostgreSQL RESTORE PASS; MEDIA RESTORE PASS; media objects (\\d+) active metadata references (\\d+)$/m.exec(lines);
+const marker=/^OFFSITE BACKUP PASS ozzyl-billing-(\d{4}-\d{2}-\d{2}T\d{2}-\d{2}-\d{2}\.\d{3}Z)-[a-f0-9]{8}\.pgc\.gcm bytes \d+ R2 download checksum MATCH; PostgreSQL RESTORE PASS; MEDIA RESTORE PASS; media objects (\d+) active metadata references (\d+)$/m.exec(lines);
 assert.ok(marker,'COM01_PAIRED_RESTORE_RECEIPT_NOT_VERIFIED');
 assert.equal(marker[2],marker[3],'COM01_MEDIA_REFERENCE_MISMATCH');
-const at=Date.parse(marker[1].replace(/T(\\d\\d)-(\\d\\d)-(\\d\\d)\\./,'T$1:$2:$3.'));
+const at=Date.parse(marker[1].replace(/T(\d\d)-(\d\d)-(\d\d)\./,'T$1:$2:$3.'));
 assert.ok(Number.isFinite(at)&&Math.abs(Date.now()-at)<10*60000,'COM01_BACKUP_TIMESTAMP_INVALID');
 assert.ok(lines.includes('G11_PAIRED_R2_BACKUP_V2 '),'COM01_BACKUP_V2_RECEIPT_MISSING');
 assert.equal(migrations(),'282','COM01_BACKUP_MUTATED_DATABASE');
 assert.equal(docker(['inspect','ozzyl-billing-app-1','--format','{{.Id}}|{{.Config.Image}}|{{.State.Health.Status}}']),appBefore);
 assert.equal(docker(['inspect','ozzyl-billing-postgres-1','--format','{{.Id}}|{{.State.Health.Status}}']),dbBefore);
-await appendFile(logFile,lines.trim()+'\\n',{encoding:'utf8'});
+await appendFile(logFile,lines.trim()+'\n',{encoding:'utf8'});
 const read=spawnSync(process.execPath,['scripts/a00-audit-backup-freshness-readonly.mjs','--require-paired-media'],{
  cwd:root,env,encoding:'utf8',timeout:10000});
 assert.equal(read.status,0,'COM01_BACKUP_MARKER_NOT_READ_BACK');
