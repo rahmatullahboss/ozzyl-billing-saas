@@ -1,0 +1,8 @@
+**
+!dist/
+!dist/server/
+!dist/server/**
+!dist/web/
+!dist/web/**
+!sql/
+!sql/299_gl_supplier_ap_private_cash_return_refund_engines.sql
