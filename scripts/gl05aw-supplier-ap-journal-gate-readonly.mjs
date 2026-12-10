@@ -20,7 +20,7 @@ const readCount=(x,k,max)=>{
 export function evaluateSupplierApJournalGate(f){
  assert.ok(f&&typeof f==='object'&&!Array.isArray(f),'GL05AW_MISSING_FACTS');
  const caps={receipts:101n,payables:101n,payments:1001n,returns:1001n,
-  journals:10001n,apNamedJournals:10001n,apNamedFunctions:101n,mappingRows:101n};
+  journals:10001n,apNamedJournals:10001n,apNamedFunctions:101n,mappingRows:101n,currentValidApMappingShops:101n};
  const ns=Object.fromEntries(Object.entries(caps).map(([k,v])=>[k,readCount(f[k],k,v)]));
  for(const k of ['journalForceRls','payableForceRls','appJournalInsert','appJournalSelect',
  'approvedApMappingSlot','approvedApPostingContract','sourceChecksumMatched',
@@ -32,7 +32,9 @@ export function evaluateSupplierApJournalGate(f){
  if(!f.sourceChecksumMatched)reasons.push('SOURCE_OR_SCHEMA_VERSION_NOT_ADMITTED');
  if(!f.journalForceRls||!f.payableForceRls||f.appJournalInsert||f.appJournalSelect)
   reasons.push('GL_OR_AP_ROLE_BOUNDARY_UNSAFE');
+ if(ns.currentValidApMappingShops===0n)reasons.push('NO_LIVE_VALID_SUPPLIER_AP_LIABILITY_MAPPING');
  if(!f.approvedApMappingSlot)reasons.push('NO_APPROVED_SUPPLIER_AP_LIABILITY_MAPPING');
+ if(ns.currentValidApMappingShops>0n)reasons.push('CONFIGURED_MAPPING_IS_NOT_ACCOUNTING_APPROVAL');
  if(!f.approvedApPostingContract)reasons.push('NO_SOURCE_LOCKED_AP_POSTING_CONTRACT');
  if(f.privateCandidatePresent===true)reasons.push('PRIVATE_ENGINE_INSTALLED_NO_APP_POSTING_ADMISSION');
  if(ns.receipts===0n||ns.payables===0n)reasons.push('NO_RECORDED_AP_SOURCE_FOR_REAL_RECONCILIATION');
@@ -52,7 +54,8 @@ export function evaluateSupplierApJournalGate(f){
    recordedPayments:ns.payments.toString(),returns:ns.returns.toString(),
    allJournals:ns.journals.toString(),apNamedJournals:ns.apNamedJournals.toString(),
    apNamedFunctions:ns.apNamedFunctions.toString(),
-   mappingRevisionsWithApSlot:ns.mappingRows.toString()
+   mappingRevisionsWithApSlot:ns.mappingRows.toString(),
+   currentValidApMappingShops:ns.currentValidApMappingShops.toString()
   },reasons
  };
 }
@@ -63,7 +66,6 @@ const docker=args=>execFileSync('docker',args,{
 export async function collectLiveSupplierApFacts(){
  const app=JSON.parse(docker(['inspect','ozzyl-billing-app-1']))[0];
  const pg=JSON.parse(docker(['inspect','ozzyl-billing-postgres-1']))[0];
- const mapping=readFileSync(resolve(root,'sql/286_gl_supplier_ap_liability_mapping_config_only.sql'),'utf8');
  const manifest=readFileSync(resolve(root,'src/migration-manifest.ts'),'utf8');
  const liveBases=[['271','285_g15_shop_offline_draft_optin.sql'],
   ['272','286_gl_supplier_ap_liability_mapping_config_only.sql'],
@@ -102,6 +104,56 @@ export async function collectLiveSupplierApFacts(){
   " 'mappingRows',(SELECT count(*)::text FROM (SELECT revision",
   "  FROM public.gl_payment_mapping_revisions",
   "  WHERE slots ? 'SUPPLIER_AP_PAYABLE' LIMIT 101) t),",
+  " 'currentValidApMappingShops',(SELECT count(*)::text FROM (SELECT 1 FROM (",
+  "  SELECT DISTINCT ON (shop_id) shop_id,slots FROM public.gl_payment_mapping_revisions",
+  "  ORDER BY shop_id,revision DESC) m JOIN public.gl_chart_accounts a",
+  "  ON a.shop_id=m.shop_id AND a.id=(CASE WHEN",
+  "  COALESCE(m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId' ~",
+  "  '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
+  " 'journalForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
+  "  WHERE oid='public.gl_journal_entries'::regclass),",
+  " 'payableForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
+  "  WHERE oid='public.purchase_payables'::regclass),",
+  " 'appJournalInsert',pg_catalog.has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT'),",
+  " 'appJournalSelect',pg_catalog.has_table_privilege('ozzyl_app','public.gl_journal_entries','SELECT'),",
+  " 'privateCandidatePresent',pg_catalog.to_regprocedure('public.g17_post_supplier_cash_refund_candidate(uuid,uuid)') IS NOT NULL",
+  ')::text;',
+  'COMMIT;'
+ ].join('\n');
+ const raw=docker(['exec','ozzyl-billing-postgres-1','psql','-X','-qAt',
+  '-v','ON_ERROR_STOP=1','-U','ozzyl_owner','-d','ozzyl_billing','-c',sql]);
+ const row=raw.split('\n').find(x=>x.startsWith('{'));
+ if(!row)throw Error('GL05AW_NO_READONLY_PROOF');
+ const result=JSON.parse(row);
+ return {
+  ...result,
+  // DDL and historical/valid current mapping do not prove merchant approval.
+  approvedApMappingSlot:false,
+  approvedApPostingContract:false,
+  privateCandidatePresent:result.privateCandidatePresent===true,
+  // A later source/migration change requires independent re-review.
+  sourceChecksumMatched:liveBases.some(([n,file])=>
+    result.migrations===n&&result.lastMigrationFile===file&&
+    result.lastMigrationChecksum===expectedSha[n]&&
+    manifest.includes("'"+file+"'")),
+  appHealthy:app.State?.Health?.Status==='healthy',
+  postgresHealthy:pg.State?.Health?.Status==='healthy'
+ };
+}
+
+if(process.argv.includes('--live-readonly')){
+ if(process.argv.slice(2).length!==1)throw Error('GL05AW_UNSUPPORTED_ARG');
+ const facts=await collectLiveSupplierApFacts();
+ const report=evaluateSupplierApJournalGate(facts);
+ process.stdout.write(JSON.stringify({...report,liveSchemaMigrations:facts.migrations,
+  readOnly:true,liveProductionWrites:0,scope:'BOUNDED_AGGREGATES_NO_PII'})+'\n');
+ process.exitCode=2; // Expected NO_GO: never suitable as a release approval.
+}
+,false)",
+  "  THEN (m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId')::uuid ELSE NULL END)",
+  "  WHERE a.active AND a.kind='LIABILITY'",
+  "  AND a.revision::text=m.slots->'SUPPLIER_AP_PAYABLE'->>'accountRevision'",
+  "  LIMIT 101) t),"
   " 'journalForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
   "  WHERE oid='public.gl_journal_entries'::regclass),",
   " 'payableForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
