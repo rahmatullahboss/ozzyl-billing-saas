@@ -58,7 +58,7 @@ try{
  console.log('GL05BE_CANONICAL_MIGRATE_REPLAY_PASS',MIGRATION_FILES.length);
  await admin.query("CREATE ROLE g16_qa LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+g16Password+"'");
  await admin.query('GRANT ozzyl_g16_executor TO g16_qa');
- assert.equal((await admin.query("SELECT to_regprocedure('public.g17_post_supplier_return_candidate(uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready,false);
+ assert.equal((await admin.query("SELECT to_regprocedure('public.g17_post_supplier_return_candidate(uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready,MIGRATION_FILES.includes('299_gl_supplier_ap_private_cash_return_refund_engines.sql'));
  if(!MIGRATION_FILES.includes('299_gl_supplier_ap_private_cash_return_refund_engines.sql')) for(const file of ['gl05bf-original-grn-source-core.sql','gl05bf-supplier-cash-payment-journal.sql','gl05bg-supplier-return-mapping.sql','gl05bg-supplier-return-journal.sql','gl05bh-supplier-cash-refund-journal.sql'])await admin.query(await readFile(new URL('../ops/finance-candidates/'+file,import.meta.url),'utf8'));
  assert.equal((await admin.query("SELECT to_regprocedure('public.g17_post_supplier_return_candidate(uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready,true);
  db=new pg.Pool({connectionString:root,max:4});
