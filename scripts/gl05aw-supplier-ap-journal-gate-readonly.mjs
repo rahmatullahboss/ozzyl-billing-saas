@@ -34,6 +34,7 @@ export function evaluateSupplierApJournalGate(f){
   reasons.push('GL_OR_AP_ROLE_BOUNDARY_UNSAFE');
  if(!f.approvedApMappingSlot)reasons.push('NO_APPROVED_SUPPLIER_AP_LIABILITY_MAPPING');
  if(!f.approvedApPostingContract)reasons.push('NO_SOURCE_LOCKED_AP_POSTING_CONTRACT');
+ if(f.privateCandidatePresent===true)reasons.push('PRIVATE_ENGINE_INSTALLED_NO_APP_POSTING_ADMISSION');
  if(ns.receipts===0n||ns.payables===0n)reasons.push('NO_RECORDED_AP_SOURCE_FOR_REAL_RECONCILIATION');
  if(ns.receipts>100n||ns.payables>100n||ns.payments>1000n||
   ns.returns>1000n||ns.journals>10000n||ns.apNamedJournals>10000n)
@@ -74,7 +75,11 @@ export async function collectLiveSupplierApFacts(){
     ['278','292_gl_recompute_grn_ap_journal_receipt_readonly.sql'],
     ['279','293_platform_subscription_manual_receipt_binding.sql'],
     ['280','294_gl_grn_ap_adjustment_recorded_source_readonly.sql'],
-    ['281','295_gl_grn_ap_supplier_return_carrying_cost_readonly.sql']];
+    ['281','295_gl_grn_ap_supplier_return_carrying_cost_readonly.sql'],
+    ['282','296_platform_subscription_package_feature_policy.sql'],
+    ['283','297_owner_subscription_package_evidence_readonly.sql'],
+    ['284','298_owner_subscription_latest_activation_evidence_readonly.sql'],
+    ['285','299_gl_supplier_ap_private_cash_return_refund_engines.sql']];
  const expectedSha=Object.fromEntries(liveBases.map(([n,file])=>[n,
   createHash('sha256').update(readFileSync(resolve(root,'sql/'+file))).digest('hex')]));
  const sql=[
@@ -101,7 +106,8 @@ export async function collectLiveSupplierApFacts(){
   " 'payableForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
   "  WHERE oid='public.purchase_payables'::regclass),",
   " 'appJournalInsert',pg_catalog.has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT'),",
-  " 'appJournalSelect',pg_catalog.has_table_privilege('ozzyl_app','public.gl_journal_entries','SELECT')",
+  " 'appJournalSelect',pg_catalog.has_table_privilege('ozzyl_app','public.gl_journal_entries','SELECT'),",
+  " 'privateCandidatePresent',pg_catalog.to_regprocedure('public.g17_post_supplier_cash_refund_candidate(uuid,uuid)') IS NOT NULL",
   ')::text;',
   'COMMIT;'
  ].join('\n');
@@ -112,9 +118,10 @@ export async function collectLiveSupplierApFacts(){
  const result=JSON.parse(row);
  return {
   ...result,
-  approvedApMappingSlot:['272','273','274','275','276','277','278','279','280','281'].includes(result.migrations)&&
+  approvedApMappingSlot:liveBases.some(([n])=>n===result.migrations&&Number(n)>=272)&&
     mapping.includes("'SUPPLIER_AP_PAYABLE'"),
   approvedApPostingContract:false,
+  privateCandidatePresent:result.privateCandidatePresent===true,
   // A later source/migration change requires independent re-review.
   sourceChecksumMatched:liveBases.some(([n,file])=>
     result.migrations===n&&result.lastMigrationFile===file&&
