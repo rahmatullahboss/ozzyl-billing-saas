@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:gl05bi-private-ap-engines-20261210
