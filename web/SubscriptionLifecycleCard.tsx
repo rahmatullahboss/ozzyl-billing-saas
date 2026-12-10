@@ -67,6 +67,9 @@ export function SubscriptionLifecycleCard({shopId}:{shopId:string}){
     {data.packageEvidence.state==='BOUND_NOT_ACTIVATED'&&<p>{bn?
      'Receipt-এর সঙ্গে আবেদন মিলেছে, কিন্তু subscription activation হয়নি।':
      'The original receipt is linked, but no subscription activation exists.'}</p>}
+    {data.packageEvidence.state==='UNLINKED_LATEST_ACTIVATION'&&<p>{bn?
+     'সর্বশেষ subscription activation-এর সঙ্গে এই Package-এর যাচাইকৃত সংযোগ নেই। পুরোনো Package বর্তমান সুবিধা হিসেবে দেখানো হচ্ছে না।':
+     'The newest subscription activation has no matching package source link. An older package is not treated as current.'}</p>}
     {data.packageEvidence.state==='REFUND_REVIEW_REQUIRED'&&<p>{bn?
      'রিফান্ড পাওয়া গেছে; স্বতন্ত্র Finance review প্রয়োজন। বর্তমান access স্বয়ংক্রিয়ভাবে বদলানো হয়নি।':
      'Refund detected; independent Finance review required. Access remains unchanged.'}</p>}

@@ -40,7 +40,7 @@ try{
   AUTH_CONTROL_DATABASE_URL:'postgres://com01_lifecycle_role:'+authPass+'@127.0.0.1:'+port+'/lifecycleqa'});
  const {migrate}=await import('../src/migrate.ts');
  const{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- assert.equal(MIGRATION_FILES.at(-1),'297_owner_subscription_package_evidence_readonly.sql');
+ assert.equal(MIGRATION_FILES.at(-1),'298_owner_subscription_latest_activation_evidence_readonly.sql');
  await migrate();
  const history=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(history.length,MIGRATION_FILES.length);
@@ -101,6 +101,68 @@ try{
   assert.equal(value.packageEvidence.providerAuthenticated,false);
   assert.equal(value.packageEvidence.featureAccessApplied,false);
  }finally{await client.query('RESET ROLE');}
+ // Synthetic projection-only fixture: FK and CP70 posting trigger are bypassed
+ // solely inside this isolated disposable PG18 engine, NEVER live authority.
+ // The source is intentionally not a genuine paid receipt or activation.
+ const requestId=(await client.query('SELECT id FROM public.platform_subscription_plan_requests WHERE shop_id=$1',[shop])).rows[0].id;
+ const receipt1='77777777-7777-4777-8777-777777777777';
+ const receipt2='88888888-8888-4888-8888-888888888888';
+ const cert1='99999999-9999-4999-8999-999999999999';
+ const cert2='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
+ const activation1='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+ const activation2='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+ const expectedExpiry=(await client.query('SELECT active_until FROM public.shops WHERE id=$1',[shop])).rows[0].active_until;
+ await client.query('SET session_replication_role=replica');
+ try{
+  await client.query(`INSERT INTO public.platform_subscription_manual_receipt_links
+    (request_id,receipt_id,price_certificate_id,shop_id,plan_version,plan_id,
+     billing_months,matched_amount_minor,linked_by,request_key,reason)
+    VALUES($1,$2,$3,$4,1,'starter',1,19900,$5,'synthetic_projection_link_001',
+      'Projection only; no authentic finance source')`,[requestId,receipt1,cert1,shop,owner]);
+  await client.query(`INSERT INTO public.saas_subscription_entitlement_activations
+    (id,receipt_id,price_certificate_id,shop_id,subscription_from,subscription_to,
+     approved_price_minor,old_until,new_until,activated_by,reason,created_at)
+    VALUES($1,$2,$3,$4,current_date,current_date+31,19900,
+      now()-interval '1 day',$5,$6,'Projection-only first fake activation',
+      now()-interval '1 hour')`,[activation1,receipt1,cert1,shop,expectedExpiry,owner]);
+ }finally{await client.query('RESET session_replication_role');}
+ await client.query('SET ROLE ozzyl_auth_control_writer');
+ try{
+  const first=await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)});
+  assert.equal(first.packageEvidence.state,'LINKED_ACTIVATION_REVIEW_ONLY');
+  assert.equal(first.packageEvidence.activationId,activation1);
+  assert.deepEqual(first.packageEvidence.featureKeys,['WARRANTY']);
+  assert.equal(first.packageEvidence.featureAccessApplied,false);
+ }finally{await client.query('RESET ROLE');}
+ await client.query('SET session_replication_role=replica');
+ try{
+  await client.query(`INSERT INTO public.saas_subscription_entitlement_activations
+    (id,receipt_id,price_certificate_id,shop_id,subscription_from,subscription_to,
+     approved_price_minor,old_until,new_until,activated_by,reason,created_at)
+    VALUES($1,$2,$3,$4,current_date,current_date+32,19900,
+      now()-interval '1 day',$5,$6,'Projection-only newer UNLINKED activation',
+      now())`,[activation2,receipt2,cert2,shop,expectedExpiry,owner]);
+ }finally{await client.query('RESET session_replication_role');}
+ await client.query('SET ROLE ozzyl_auth_control_writer');
+ try{
+  const latest=await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)});
+  assert.equal(latest.latestApprovedActivation?.id,activation2);
+  assert.equal(latest.packageEvidence.state,'UNLINKED_LATEST_ACTIVATION');
+  assert.equal(latest.packageEvidence.activationId,activation2);
+  assert.equal(latest.packageEvidence.planId,null);
+  assert.equal(latest.packageEvidence.featureKeys,null);
+  assert.equal(latest.packageEvidence.ownerReviewedSource,false);
+  assert.equal(latest.packageEvidence.featureAccessApplied,false);
+  await assert.rejects(readOwnerSubscriptionLifecycle(client,{shopId:otherShop,actorId:owner,tokenHash:hash(cookies.owner)}),
+    /SUBSCRIPTION_LIFECYCLE_OWNER_REQUIRED/);
+ }finally{await client.query('RESET ROLE');}
+ // Remove synthetic fixture with superuser QA-only triggers bypassed. The
+ // real production immutable links/activations are never deleted.
+ await client.query('SET session_replication_role=replica');
+ try{
+  await client.query('DELETE FROM public.saas_subscription_entitlement_activations WHERE id IN($1,$2)',[activation1,activation2]);
+  await client.query('DELETE FROM public.platform_subscription_manual_receipt_links WHERE receipt_id=$1',[receipt1]);
+ }finally{await client.query('RESET session_replication_role');}
  // Updating synthetic control source does not trigger entitlement/payment,
  // and the read-only lifecycle must classify changes without mutating them.
  await client.query("UPDATE shops SET active_until=now()-interval '2 days' WHERE id=$1",[shop]);

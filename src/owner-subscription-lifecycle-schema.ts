@@ -9,6 +9,7 @@ export const lifecycleStatus=z.enum([
 export const packageEvidenceState=z.enum([
  'LEGACY_UNCHANGED','UNPAID_REQUEST_ONLY','BOUND_NOT_ACTIVATED',
  'REFUND_REVIEW_REQUIRED','HISTORICAL_SOURCE_ONLY','POLICY_UNCONFIGURED',
+ 'UNLINKED_LATEST_ACTIVATION',
  'LINKED_ACTIVATION_REVIEW_ONLY'
 ]);
 export const subscriptionPackageEvidence=z.strictObject({

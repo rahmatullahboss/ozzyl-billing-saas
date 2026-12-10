@@ -55,3 +55,18 @@ test('forged package permission response is rejected and cannot claim Paid statu
  await expect(page.getByRole('alert')).toBeVisible();
  await expect(page.getByText(/প্যাকেজ সুবিধার প্রমাণ/)).toHaveCount(0);
 });
+
+test('newer unlinked activation is not displayed as an older linked package',async({page})=>{
+ await page.route('**/api/shops/*/subscription-lifecycle',r=>r.fulfill({json:{
+  ...base,status:'MANAGED_ACTIVE',subscriptionKind:'MANAGED',
+  latestApprovedActivation:{id:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb',
+   approvedAt:'2026-12-09T12:00:00.000Z',approvedUntil:exp},
+  packageEvidence:{...base.packageEvidence,state:'UNLINKED_LATEST_ACTIVATION',
+   activationId:'bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb'}
+ }}));
+ await page.goto(url);
+ await expect(page.getByText(/সর্বশেষ subscription activation-এর সঙ্গে/)).toBeVisible();
+ await expect(page.getByText(/পুরোনো Package বর্তমান সুবিধা হিসেবে দেখানো হচ্ছে না/)).toBeVisible();
+ await expect(page.getByText(/Source-linked package|প্যাকেজের মূল রেকর্ড/)).toHaveCount(0);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
