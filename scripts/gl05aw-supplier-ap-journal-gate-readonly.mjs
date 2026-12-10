@@ -112,50 +112,6 @@ export async function collectLiveSupplierApFacts(){
   "  THEN (m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId')::uuid ELSE NULL END)",
   "  WHERE a.active AND a.kind='LIABILITY'",
   "  AND a.revision::text=m.slots->'SUPPLIER_AP_PAYABLE'->>'accountRevision'",
-  "  LIMIT 101) t),",
-  " 'journalForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
-  "  WHERE oid='public.gl_journal_entries'::regclass),",
-  " 'payableForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
-  "  WHERE oid='public.purchase_payables'::regclass),",
-  " 'appJournalInsert',pg_catalog.has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT'),",
-  " 'appJournalSelect',pg_catalog.has_table_privilege('ozzyl_app','public.gl_journal_entries','SELECT'),",
-  " 'privateCandidatePresent',pg_catalog.to_regprocedure('public.g17_post_supplier_cash_refund_candidate(uuid,uuid)') IS NOT NULL",
-  ')::text;',
-  'COMMIT;'
- ].join('\n');
- const raw=docker(['exec','ozzyl-billing-postgres-1','psql','-X','-qAt',
-  '-v','ON_ERROR_STOP=1','-U','ozzyl_owner','-d','ozzyl_billing','-c',sql]);
- const row=raw.split('\n').find(x=>x.startsWith('{'));
- if(!row)throw Error('GL05AW_NO_READONLY_PROOF');
- const result=JSON.parse(row);
- return {
-  ...result,
-  // DDL and historical/valid current mapping do not prove merchant approval.
-  approvedApMappingSlot:false,
-  approvedApPostingContract:false,
-  privateCandidatePresent:result.privateCandidatePresent===true,
-  // A later source/migration change requires independent re-review.
-  sourceChecksumMatched:liveBases.some(([n,file])=>
-    result.migrations===n&&result.lastMigrationFile===file&&
-    result.lastMigrationChecksum===expectedSha[n]&&
-    manifest.includes("'"+file+"'")),
-  appHealthy:app.State?.Health?.Status==='healthy',
-  postgresHealthy:pg.State?.Health?.Status==='healthy'
- };
-}
-
-if(process.argv.includes('--live-readonly')){
- if(process.argv.slice(2).length!==1)throw Error('GL05AW_UNSUPPORTED_ARG');
- const facts=await collectLiveSupplierApFacts();
- const report=evaluateSupplierApJournalGate(facts);
- process.stdout.write(JSON.stringify({...report,liveSchemaMigrations:facts.migrations,
-  readOnly:true,liveProductionWrites:0,scope:'BOUNDED_AGGREGATES_NO_PII'})+'\n');
- process.exitCode=2; // Expected NO_GO: never suitable as a release approval.
-}
-,false)",
-  "  THEN (m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId')::uuid ELSE NULL END)",
-  "  WHERE a.active AND a.kind='LIABILITY'",
-  "  AND a.revision::text=m.slots->'SUPPLIER_AP_PAYABLE'->>'accountRevision'",
   "  LIMIT 101) t),"
   " 'journalForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
   "  WHERE oid='public.gl_journal_entries'::regclass),",
@@ -174,8 +130,8 @@ if(process.argv.includes('--live-readonly')){
  const result=JSON.parse(row);
  return {
   ...result,
-  approvedApMappingSlot:liveBases.some(([n])=>n===result.migrations&&Number(n)>=272)&&
-    mapping.includes("'SUPPLIER_AP_PAYABLE'"),
+  // DDL and current mapping are not independent merchant accounting approval.
+  approvedApMappingSlot:false,
   approvedApPostingContract:false,
   privateCandidatePresent:result.privateCandidatePresent===true,
   // A later source/migration change requires independent re-review.
