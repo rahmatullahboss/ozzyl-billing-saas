@@ -40,7 +40,9 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  const region=await mount(page);
  await region.getByText('Payment, Sales, Inventory & Supplier AP Account Mapping — Settings').click();
  const panel=region.getByRole('region',{name:'Payment Account Mapping settings'});
- const ar=panel.getByLabel('Payment mapping RECEIVABLE',{exact:true});
+ const readiness=panel.getByRole('group',{name:'Supplier AP mapping readiness'});
+  await expect(readiness).toContainText('0/3');
+  const ar=panel.getByLabel('Payment mapping RECEIVABLE',{exact:true});
  await expect(ar).not.toContainText('Inactive');
  await expect(ar).not.toContainText('Revenue');
  await ar.selectOption('ar');
@@ -65,7 +67,9 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  await expect(panel.getByRole('alert')).toContainText('প্রমাণ');
  await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
  await expect(panel.getByRole('status')).toContainText('Mapping সেভ হয়েছে');
- expect(requests).toHaveLength(2);
+ await expect(readiness).toContainText('3/3');
+  await expect(readiness).toContainText('Journal Posting: OFF');
+  expect(requests).toHaveLength(2);
  expect(requests[0]).toEqual(requests[1]);
  expect(requests[0].slots).toEqual({RECEIVABLE:{accountId:'ar',accountRevision:'1'},CASH_RECORDED_CLEARING:{accountId:'cash',accountRevision:'2'},SALES_REVENUE:{accountId:'income',accountRevision:'1'},SALES_TAX_PAYABLE:{accountId:'tax',accountRevision:'3'},INVENTORY_ASSET:{accountId:'stock',accountRevision:'1'},COGS_EXPENSE:{accountId:'cogs',accountRevision:'2'},SUPPLIER_AP_PAYABLE:{accountId:'supplier-ap',accountRevision:'1'}});
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
@@ -105,6 +109,8 @@ test('GL05BH supplier adjustment mapping is feature-gated and exact on narrow la
  const region=await mount(page);
  await region.getByText('Payment, Sales, Inventory & Supplier AP Account Mapping — Settings').click();
  const panel=region.getByRole('region',{name:'Payment Account Mapping settings'});
+ const readiness=panel.getByRole('group',{name:'Supplier AP mapping readiness'});
+ await expect(readiness).toContainText('0/6');
  const refund=panel.getByLabel('Payment mapping SUPPLIER_REFUND_RECEIVABLE',{exact:true});
  const loss=panel.getByLabel('Payment mapping SUPPLIER_RETURN_LOSS',{exact:true});
  const gain=panel.getByLabel('Payment mapping SUPPLIER_RETURN_GAIN',{exact:true});
@@ -116,6 +122,8 @@ test('GL05BH supplier adjustment mapping is feature-gated and exact on narrow la
  await gain.selectOption('gain');
  await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
  await expect(panel.getByRole('status')).toContainText('Mapping সেভ হয়েছে');
+ await expect(readiness).toContainText('3/6');
+ await expect(readiness).toContainText('সরবরাহকারীর পাওনা দায়');
  expect(putCount).toBe(1);
  await expect(page.locator('body')).toContainText('Journal Posting: OFF');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);

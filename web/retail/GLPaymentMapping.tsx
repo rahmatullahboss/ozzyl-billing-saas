@@ -38,6 +38,16 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  const stale=visibleKeys.filter(k=>slots[k]&&!candidates(k).some(a=>a.id===slots[k]!.accountId&&a.revision===slots[k]!.accountRevision));
  const ids=Object.values(slots).map(s=>s!.accountId);
  const dirty=stable(slots)!==stable(saved);
+  // Only persisted references count. An unsaved draft never constitutes
+  // supplier accounting admission or independent bank settlement.
+  const supplierRequired:MappingSlot[]=['INVENTORY_ASSET','SUPPLIER_AP_PAYABLE',
+   'CASH_RECORDED_CLEARING',...(supplierAdjustmentMappingSupported?extraKeys:[])];
+  const supplierUnconfigured=supplierRequired.filter(k=>{
+   const v=saved[k];
+   return !v||!candidates(k).some(a=>a.id===v.accountId&&a.revision===v.accountRevision);
+  });
+  const supplierConfigured=supplierRequired.length-supplierUnconfigured.length;
+
  async function call(method:'GET'|'PUT',body?:unknown,signal?:AbortSignal){
   const r=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/accounting/all-account-mapping',{
     method,credentials:'same-origin',headers:{'content-type':'application/json','x-ozzyl-client':'1'},
@@ -84,7 +94,14 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
    {error&&<p role="alert">{error}</p>}
    {notice&&<p role="status">{notice}</p>}
    {opened&&!loaded&&!error&&<p>Mapping লোড হচ্ছে…</p>}
-   {loaded&&<div className="g17-form">
+   {loaded&&<div className="g17-note" role="group" aria-label="Supplier AP mapping readiness">
+     <p><strong>Supplier AP mapping প্রস্তুতি: {supplierConfigured}/{supplierRequired.length} saved account যাচাইকৃত।</strong></p>
+     {supplierUnconfigured.length>0&&<p>সেটআপ বাকি / account revision অকার্যকর: {supplierUnconfigured.map(k=>labels[k]).join(' · ')}।</p>}
+     {supplierUnconfigured.length===0&&<p>প্রয়োজনীয় account reference সংরক্ষিত আছে; এটি কেবল Configuration, আর্থিক posting-এর অনুমোদন নয়।</p>}
+     {!supplierAdjustmentMappingSupported&&<p>Supplier Return Gain/Loss ও Refund Receivable mapping এখনো database-এ সমর্থিত নয়।</p>}
+     <p>বাস্তব Supplier receipt, journal source reconciliation, অনুমোদিত Return Gain/Loss policy এবং স্বাধীন bank/payment evidence যাচাই না হওয়া পর্যন্ত <strong>Journal Posting: OFF</strong>।</p>
+    </div>}
+    {loaded&&<div className="g17-form">
     {visibleKeys.map(k=><label key={k}>{labels[k]}
      <select aria-label={'Payment mapping '+k} value={slots[k]?.accountId??''} disabled={busy}
       onChange={e=>{const a=candidates(k).find(a=>a.id===e.target.value);setSlots(old=>{

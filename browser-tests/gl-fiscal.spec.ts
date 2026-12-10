@@ -310,10 +310,45 @@ test('GL05P 390px Owner inventory asset numeric parity never certifies or posts'
     postedAuditedCount:known?'2':null,
     bookedInventoryAssetMinor:known?'500':null,
     differenceMinor:known?'0':null,
-    allSourceProductsVerified:known,bookedAmountVsSourceEqual:known,
-    inventoryAssetBalanceReconciled:false,sourceJournalsFullyCovered:false,
-    returnsCovered:false,openingLedgerImported:false,
-    financialStatementsCertified:false,canPostJournal:false}});
+     allSourceProductsVerified:known,bookedAmountVsSourceEqual:known,
+     inventoryAssetBalanceReconciled:false,sourceJournalsFullyCovered:false,
+     returnsCovered:false,openingLedgerImported:false,
+     financialStatementsCertified:false,canPostJournal:false,
+     purchaseReceiptApSourceScope:known?{
+      mode:'PURCHASE_RECEIPT_AP_SOURCE_SCOPE_READONLY',
+      status:'INTERNAL_GRN_AP_LINKED_GL_UNCERTIFIED',
+      receiptCount:'1',linkedReceiptCount:'1',matchedPayableCount:'1',
+      missingPayableCount:'0',sourceConflictCount:'0',settlementOrReturnCount:'0',
+      scanOverflow:false,purchaseInventoryJournalsCovered:false,
+      supplierApJournalsCovered:false,inventoryAssetReconciled:false,canPostJournal:false
+     }:{
+      mode:'PURCHASE_RECEIPT_AP_SOURCE_SCOPE_READONLY',
+      status:'PURCHASE_SOURCE_SCAN_OVERFLOW',receiptCount:null,
+      linkedReceiptCount:null,matchedPayableCount:null,missingPayableCount:null,
+      sourceConflictCount:null,settlementOrReturnCount:null,
+      scanOverflow:true,purchaseInventoryJournalsCovered:false,
+      supplierApJournalsCovered:false,inventoryAssetReconciled:false,canPostJournal:false
+     },
+     supplierSettlementSourceReview:known?{
+      mode:'SUPPLIER_AP_SETTLEMENT_SOURCE_READONLY',
+      status:'RECORDED_AP_NO_ADJUSTMENT_GL_UNCERTIFIED',
+      payableCount:'1',validPayableCount:'1',conflictPayableCount:'0',
+      paymentCount:'0',returnCount:'0',originalMinor:'500',paidMinor:'0',
+      returnCreditMinor:'0',apOffsetMinor:'0',refundReceivableAllocationMinor:'0',
+      recordedDueMinor:'500',scanOverflow:false,
+      recordedEvidenceOnly:true,cashOrBankDisbursementVerified:false,
+      supplierApJournalCovered:false,inventoryAssetJournalCovered:false,
+      refundReceiptsReconciled:false,canPostJournal:false
+     }:{
+      mode:'SUPPLIER_AP_SETTLEMENT_SOURCE_READONLY',
+      status:'SOURCE_SCAN_OVERFLOW',payableCount:null,validPayableCount:null,
+      conflictPayableCount:null,paymentCount:null,returnCount:null,
+      originalMinor:null,paidMinor:null,returnCreditMinor:null,
+      apOffsetMinor:null,refundReceivableAllocationMinor:null,recordedDueMinor:null,
+      scanOverflow:true,recordedEvidenceOnly:true,
+      cashOrBankDisbursementVerified:false,supplierApJournalCovered:false,
+      inventoryAssetJournalCovered:false,refundReceiptsReconciled:false,canPostJournal:false
+     }}});
   }
   return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
  });
@@ -400,15 +435,33 @@ test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result 
    const ready=shop===a;
    return route.fulfill({json:{
     mode:'RETURN_COGS_SOURCE_REVIEW_ONLY',
-    status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED':'BLOCKED',
-    invoiceId:inv,originalSaleEvents:1,returnEvents:ready?1:0,
-    returnDocuments:'1',sourceCostMinor:ready?'40':null,
-    originalBookedCogsMinor:ready?'80':null,
-    blockers:ready?[]:['NO_PHYSICAL_RETURN_SOURCE'],
-    originalSaleCostProven:ready,
-    refundMoneyReconciled:false,allReturnsCovered:ready,
-    journalReceiptDigestReplayed:false,inventoryAssetBalanceReconciled:false,
-    postedReversalJournal:false,canPostJournal:false}});
+     status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED':'BLOCKED',
+     adjustmentScope:ready?'LEGACY_FULL_SOURCE_PROOF_REQUIRED':'NO_LEGACY_PHYSICAL_RETURN',
+     journalReadbackStatus:'NOT_POSTED',
+     invoiceId:inv,originalSaleEvents:1,returnEvents:ready?1:0,
+     returnDocuments:'1',physicalReturnDocuments:ready?'1':'0',
+     sourceCostMinor:ready?'40':null,originalBookedCogsMinor:ready?'80':null,
+     costAllocationMode:'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY',
+     costAllocations:ready?[{
+      returnMovementId:inv,originalSaleMovementId:inv,invoiceLineId:inv,
+      documentKind:'FULL',returnedPieces:'1',costMinor:'40',
+      cumulativeReturnedPieces:'1',cumulativeRestoredCostMinor:'40',
+      remainingPieces:'0',remainingUnrestoredCostMinor:'40'
+     }]:[],
+     trackedOriginal:null,trackedJournal:null,
+     blockers:ready?[]:['NO_PHYSICAL_RETURN_SOURCE'],
+     originalSaleCostProven:ready,
+     documentCoverage:null,partialPhysicalCoverageMatched:ready,
+     partialPhysicalCoverage:null,recordedRefundSourceMatched:false,
+     recordedRefundChannelsMatched:false,recordedRefundChannels:null,
+     externalSettlementStatus:'NO_REFUNDS',externalSettlementVerified:false,
+     cashPayoutSourceMatched:false,cashShiftCloseSourceMatched:false,
+     cashShiftCloseStatus:'NO_INTERNAL_PAYOUTS',cashShiftCloseSource:null,
+     cashPayoutStatus:'NO_CASH_REFUNDS',cashPayoutSource:null,
+     recordedRefundSource:null,
+     refundMoneyReconciled:false,allReturnsCovered:ready,
+     journalReceiptDigestReplayed:false,inventoryAssetBalanceReconciled:false,
+     postedReversalJournal:false,canPostJournal:false}});
   }
   return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
  });
@@ -419,7 +472,7 @@ test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result 
  await widget.getByRole('button',{name:'Check Return COGS Source'}).click();
  await expect(widget.getByRole('status')).toContainText('unposted candidate');
  await expect(widget.getByLabel('return cogs source result')).toContainText('Candidate Return Cost: ৳0.40');
- await expect(widget).toContainText('COGS Reversal Journal Posted: NO');
+ await expect(widget).toContainText('COGS Reversal Journal Receipt Matched: NO');
  await expect(widget).toContainText('Journal Posting: OFF');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
   .toBeLessThanOrEqual(1);
