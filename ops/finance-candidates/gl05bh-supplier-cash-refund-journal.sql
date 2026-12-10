@@ -1,6 +1,31 @@
 -- GL05BH candidate-only. Supplier refund *cash-drawer receipt* may settle a
 -- previously journalled supplier claim into RECORDED cash clearing, NOT bank.
 -- Source locked per original payable. No app/public EXECUTE, no migration.
+-- Independent V1 receipt recomputation for candidate-source journals;
+-- completely private and separate from the public original-GRN readback.
+CREATE FUNCTION public.g17_candidate_journal_receipt_verified(p_shop uuid,p_journal uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER SET search_path=pg_catalog,public AS $proof$
+DECLARE j public.gl_journal_entries%ROWTYPE; n bigint; v_expected text;
+BEGIN
+ IF p_shop IS NULL OR p_journal IS NULL OR NOT public.g17_chart_owner_authorized(p_shop)
+ THEN RAISE EXCEPTION 'G17_OWNER_AUTH_REQUIRED' USING ERRCODE='42501';END IF;
+ SELECT * INTO j FROM public.gl_journal_entries WHERE shop_id=p_shop AND id=p_journal;
+ IF NOT FOUND OR j.reverses_id IS NOT NULL OR j.debit_minor<=0 OR j.credit_minor<>j.debit_minor
+ OR j.lines IS NULL OR jsonb_typeof(j.lines)<>'array'
+ OR jsonb_array_length(j.lines)<2 THEN RETURN false;END IF;
+ v_expected:=encode(sha256(convert_to(jsonb_build_array('GL_DB_RECEIPT_V1',
+ p_shop::text,j.source_kind,j.source_id,j.source_digest,
+ to_char(j.effective_day,'YYYY-MM-DD'),j.fiscal_revision::text,
+ j.mapping_revision::text,j.reverses_id::text,j.lines)::text,'UTF8')),'hex');
+ IF j.receipt_digest IS DISTINCT FROM v_expected THEN RETURN false;END IF;
+ SELECT count(*) INTO n FROM public.gl_journal_source_audit a
+ WHERE a.shop_id=p_shop AND a.journal_id=j.id
+ AND a.source_kind=j.source_kind AND a.source_id=j.source_id
+ AND a.source_digest=j.source_digest;
+ RETURN n=1 AND (SELECT count(*) FROM public.gl_journal_source_audit a WHERE a.shop_id=p_shop AND a.journal_id=j.id)=1;
+END $proof$;
+REVOKE ALL ON FUNCTION public.g17_candidate_journal_receipt_verified(uuid,uuid) FROM PUBLIC,ozzyl_app;
+
 CREATE FUNCTION public.g17_post_supplier_cash_refund_candidate(p_shop uuid,p_refund uuid)
 RETURNS TABLE(journal_id uuid,receipt_digest text,exact_replay boolean)
 LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,public AS $post$
@@ -63,6 +88,8 @@ BEGIN
  OR EXISTS(SELECT 1 FROM public.gl_journal_entries j WHERE j.shop_id=p_shop
  AND j.reverses_id=v_return_journal.id)
  THEN RAISE EXCEPTION 'G17_SUPPLIER_REFUND_ORIGINAL_RETURN_JOURNAL_REQUIRED' USING ERRCODE='23514';END IF;
+ IF public.g17_candidate_journal_receipt_verified(p_shop,v_return_journal.id) IS DISTINCT FROM true
+ THEN RAISE EXCEPTION 'G17_SUPPLIER_REFUND_ORIGINAL_RETURN_RECEIPT_INVALID' USING ERRCODE='23514';END IF;
  SELECT * INTO v_valid FROM public.g17_post_supplier_return_candidate(p_shop,v_allocation.return_id);
  IF NOT FOUND OR v_valid.journal_id IS DISTINCT FROM v_return_journal.id
  OR v_valid.exact_replay IS DISTINCT FROM true
