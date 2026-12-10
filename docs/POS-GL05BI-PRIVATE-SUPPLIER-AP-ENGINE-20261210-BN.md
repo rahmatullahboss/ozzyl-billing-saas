@@ -12,6 +12,6 @@
 
 ## Release status and boundaries
 
-**Before deployment:** PREPARED / Local QA PASS. Any real production schema/app release must append independently observed preflight/schema/app receipts and exact source/image SHAs; no invented deployment claim.
+**Deployment completed and independently observed:** SQL299 **284→285**, exact SHA256, Healthy application image and unchanged 89 Compose overlays/env, no posting. See [GL05BI Production Release Receipt](POS-GL05BI-PRIVATE-AP-PRODUCTION-RELEASE-20261210-BN.md) for live preflight, schema, app, read-only admission audit, and source/image SHAs.
 
 **Finance GO/NO-GO: NO-GO until independently verified real supplier data, approved mapping/policy, external bank settlement (where applicable), complete source-linked merchant reconciliation, and explicit approved posting workflow.** Even after installing SQL299, ordinary application users cannot run any private posting engine; owner Account Mapping UI is configuration only, not a posting interface. Zero source rows and zero mappings in live aggregate readback do not certify reconciliation. No fabricated rows or financial transactions are allowed during deployment.
