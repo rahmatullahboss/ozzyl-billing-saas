@@ -78,6 +78,52 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).toHaveValue('');
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).not.toContainText('AR-01');
 });
+test('GL05BH supplier adjustment mapping is feature-gated and exact on narrow layout',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const chart=[
+ {id:'cash',code:'CASH-01',name:'Cash clearing',kind:'ASSET',active:true,revision:'1'},
+ {id:'refund-asset',code:'RF-01',name:'Supplier refund',kind:'ASSET',active:true,revision:'1'},
+ {id:'loss',code:'LOSS-01',name:'Return loss',kind:'EXPENSE',active:true,revision:'1'},
+ {id:'gain',code:'GAIN-01',name:'Return gain',kind:'REVENUE',active:true,revision:'1'},
+ {id:'ap',code:'AP-01',name:'Supplier AP',kind:'LIABILITY',active:true,revision:'1'}];
+ let persisted:any=null,putCount=0;
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),url=req.url();
+  if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,accounts:chart}});
+  if(!url.endsWith('/accounting/all-account-mapping'))return route.fulfill({status:404});
+  const base={mode:'PAYMENT_MAPPING_CONFIG_ONLY',canPostJournal:false,settlementVerified:false,staleSlots:[],supplierAdjustmentMappingSupported:true};
+  if(req.method()==='GET')return route.fulfill({json:{...base,mapping:persisted}});
+  const body=req.postDataJSON();putCount++;
+  expect(body.slots.SUPPLIER_AP_PAYABLE).toBeNull();
+  expect(body.slots.SUPPLIER_REFUND_RECEIVABLE).toEqual({accountId:'refund-asset',accountRevision:'1'});
+  expect(body.slots.SUPPLIER_RETURN_LOSS).toEqual({accountId:'loss',accountRevision:'1'});
+  expect(body.slots.SUPPLIER_RETURN_GAIN).toEqual({accountId:'gain',accountRevision:'1'});
+  const normalized=Object.fromEntries(Object.entries(body.slots).filter(([,v])=>v!==null));
+  persisted={requestId:body.requestId,revision:String(body.expectedRevision+1),slots:normalized};
+  return route.fulfill({json:{...base,mapping:persisted}});
+ });
+ const region=await mount(page);
+ await region.getByText('Payment, Sales, Inventory & Supplier AP Account Mapping — Settings').click();
+ const panel=region.getByRole('region',{name:'Payment Account Mapping settings'});
+ const refund=panel.getByLabel('Payment mapping SUPPLIER_REFUND_RECEIVABLE',{exact:true});
+ const loss=panel.getByLabel('Payment mapping SUPPLIER_RETURN_LOSS',{exact:true});
+ const gain=panel.getByLabel('Payment mapping SUPPLIER_RETURN_GAIN',{exact:true});
+ await expect(refund.locator('option[value="ap"]')).toHaveCount(0);
+ await expect(loss.locator('option[value="gain"]')).toHaveCount(0);
+ await expect(gain.locator('option[value="loss"]')).toHaveCount(0);
+ await refund.selectOption('refund-asset');
+ await loss.selectOption('loss');
+ await gain.selectOption('gain');
+ await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('Mapping সেভ হয়েছে');
+ expect(putCount).toBe(1);
+ await expect(page.locator('body')).toContainText('Journal Posting: OFF');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ await panel.getByRole('button',{name:'Reload Mapping'}).click();
+ await expect(refund).toHaveValue('refund-asset');
+ await expect(loss).toHaveValue('loss');
+ await expect(gain).toHaveValue('gain');
+});
 test('Owner account setup creates/edits only code/name/class/status; no finance writers, works 390px',async({page})=>{
   await page.setViewportSize({width:390,height:844});
   const records:Record<string,Account[]>={[a]:[],[b]:[]};

@@ -58,7 +58,9 @@ try{
  console.log('GL05BE_CANONICAL_MIGRATE_REPLAY_PASS',MIGRATION_FILES.length);
  await admin.query("CREATE ROLE g16_qa LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+g16Password+"'");
  await admin.query('GRANT ozzyl_g16_executor TO g16_qa');
+ assert.equal((await admin.query("SELECT to_regprocedure('public.g17_post_supplier_return_candidate(uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready,false);
  for(const file of ['gl05bf-original-grn-source-core.sql','gl05bf-supplier-cash-payment-journal.sql','gl05bg-supplier-return-mapping.sql','gl05bg-supplier-return-journal.sql','gl05bh-supplier-cash-refund-journal.sql'])await admin.query(await readFile(new URL('../ops/finance-candidates/'+file,import.meta.url),'utf8'));
+ assert.equal((await admin.query("SELECT to_regprocedure('public.g17_post_supplier_return_candidate(uuid,uuid)') IS NOT NULL AS ready")).rows[0].ready,true);
  db=new pg.Pool({connectionString:root,max:4});
 
 
@@ -185,6 +187,22 @@ try{
  await assert.rejects(configure(3,{...slots,...extra,SUPPLIER_RETURN_LOSS:{accountId:gainAccount,accountRevision:'1'}}),/G17_PAYMENT_MAPPING_ALIAS|G17_PAYMENT_MAPPING_ACCOUNT_STALE_OR_INVALID/);
  const mapped=await configure(3,{...slots,...extra});assert.equal(mapped.revision,'4');
  const preserved=await configure(4,slots);assert.deepEqual(preserved.slots,{...slots,...extra});
+ const getMapping=ok(await send('/accounting/all-account-mapping'));
+ assert.equal(getMapping.supplierAdjustmentMappingSupported,true);
+ assert.equal(getMapping.canPostJournal,false);
+ const mappingRequest=randomUUID();
+ const apiSave=ok(await server.inject({method:'PUT',url:'/api/shops/'+shop+'/accounting/all-account-mapping',
+  headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':randomUUID()},
+  payload:{requestId:mappingRequest,expectedRevision:5,slots:{...slots,...extra}}}));
+ assert.equal(apiSave.supplierAdjustmentMappingSupported,true);
+ assert.equal(apiSave.mapping.requestId,mappingRequest);
+ assert.equal(apiSave.mapping.revision,'6');
+ assert.deepEqual(apiSave.mapping.slots,{...slots,...extra});
+ const legacyMapping=ok(await send('/accounting/account-mapping'));
+ assert.equal(legacyMapping.mapping?.slots?.SUPPLIER_REFUND_RECEIVABLE,undefined);
+ assert.equal(legacyMapping.mapping?.slots?.SUPPLIER_RETURN_LOSS,undefined);
+ assert.equal(legacyMapping.mapping?.slots?.SUPPLIER_RETURN_GAIN,undefined);
+ console.log('GL05BH_ACCOUNT_MAPPING_OWNER_GET_PUT_LEGACY_COMPATIBLE_FEATURE_FLAG_PASS');
  await assert.rejects(call('g17_post_supplier_return_candidate',a.returnId,'invalid'),/G17_OWNER_AUTH_REQUIRED/);
  await admin.query("UPDATE gl_accounting_periods SET status='CLOSED' WHERE shop_id=$1",[shop]);
  await assert.rejects(postReturn(a.returnId),/G17_ACCOUNTING_PERIOD_NOT_OPEN/);
@@ -207,9 +225,9 @@ try{
  await admin.query("UPDATE gl_accounting_periods SET status='OPEN' WHERE shop_id=$1",[shop]);
  const wrongRefund=randomUUID();
  await admin.query("INSERT INTO gl_chart_accounts(shop_id,id,code,name,kind,active,created_by) VALUES($1,$2,'SUP-OTHER','Wrong claim','ASSET',true,$3)",[shop,wrongRefund,owner]);
- await admin.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,6,$2,$3,$4)",[shop,randomUUID(),JSON.stringify({...slots,...extra,SUPPLIER_REFUND_RECEIVABLE:{accountId:wrongRefund,accountRevision:'1'}}),owner]);
+ await admin.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,7,$2,$3,$4)",[shop,randomUUID(),JSON.stringify({...slots,...extra,SUPPLIER_REFUND_RECEIVABLE:{accountId:wrongRefund,accountRevision:'1'}}),owner]);
  await assert.rejects(postRefund(refund.refundReceiptId),/G17_SUPPLIER_REFUND_ACCOUNT_STALE_OR_CLAIM_MISMATCH/);
- await admin.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,7,$2,$3,$4)",[shop,randomUUID(),JSON.stringify({...slots,...extra}),owner]);
+ await admin.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,8,$2,$3,$4)",[shop,randomUUID(),JSON.stringify({...slots,...extra}),owner]);
  const postedRefund=await Promise.all([postRefund(refund.refundReceiptId),postRefund(refund.refundReceiptId)]);
  assert.equal(postedRefund[0].journal_id,postedRefund[1].journal_id);
  assert.deepEqual(postedRefund.map(x=>x.exact_replay).sort(),[false,true]);

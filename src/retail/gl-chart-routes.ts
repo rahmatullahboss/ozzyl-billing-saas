@@ -134,27 +134,28 @@ const legacyMappingSlots=z.strictObject({
 });
 const mappingSlots=legacyMappingSlots.extend({SALES_REVENUE:mappingAccount.optional(),SALES_TAX_PAYABLE:mappingAccount.optional()});
 const mappingInput=z.strictObject({requestId:uuid,expectedRevision:z.number().int().safe().min(0).max(9007199254740990),slots:mappingSlots});
-const allMappingSlots=mappingSlots.extend({INVENTORY_ASSET:mappingAccount.optional(),COGS_EXPENSE:mappingAccount.optional(),SUPPLIER_AP_PAYABLE:mappingAccount.nullable().optional()});
+const allMappingSlots=mappingSlots.extend({INVENTORY_ASSET:mappingAccount.optional(),COGS_EXPENSE:mappingAccount.optional(),SUPPLIER_AP_PAYABLE:mappingAccount.nullable().optional(),SUPPLIER_REFUND_RECEIVABLE:mappingAccount.nullable().optional(),SUPPLIER_RETURN_LOSS:mappingAccount.nullable().optional(),SUPPLIER_RETURN_GAIN:mappingAccount.nullable().optional()});
 const allMappingInput=mappingInput.extend({slots:allMappingSlots});
 const legacyMappingInput=mappingInput.extend({slots:legacyMappingSlots});
 type MappingRow={requestId:string;revision:string;slots:z.infer<typeof allMappingSlots>;configuredAt:string};
 function legacyMapping(row:MappingRow|null):MappingRow|null{
   if(!row)return null;
-  const {SALES_REVENUE,SALES_TAX_PAYABLE,INVENTORY_ASSET,COGS_EXPENSE,SUPPLIER_AP_PAYABLE,...slots}=row.slots;
+  const {SALES_REVENUE,SALES_TAX_PAYABLE,INVENTORY_ASSET,COGS_EXPENSE,SUPPLIER_AP_PAYABLE,SUPPLIER_REFUND_RECEIVABLE,SUPPLIER_RETURN_LOSS,SUPPLIER_RETURN_GAIN,...slots}=row.slots;
   return {...row,slots};
 }
 function sixSlotMapping(row:MappingRow|null):MappingRow|null{
   if(!row)return null;
-  const {INVENTORY_ASSET,COGS_EXPENSE,SUPPLIER_AP_PAYABLE,...slots}=row.slots;
+  const {INVENTORY_ASSET,COGS_EXPENSE,SUPPLIER_AP_PAYABLE,SUPPLIER_REFUND_RECEIVABLE,SUPPLIER_RETURN_LOSS,SUPPLIER_RETURN_GAIN,...slots}=row.slots;
   return {...row,slots};
 }
 const mappingSelected='request_id AS "requestId",revision::text AS revision,slots,configured_at AS "configuredAt"';
 async function mappingReply(tx:PoolClient,shopId:string,mapping:MappingRow|null){
   const rows=await tx.query<OpeningAccount>(`SELECT ${selected} FROM public.g17_chart_accounts_list($1::uuid)`,[shopId]);
+  const candidate=await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g17_post_supplier_return_candidate(uuid,uuid)') IS NOT NULL AS ready");
   const staleSlots=Object.entries(mapping?.slots??{}).filter(([key,slot])=>!slot||
-    !rows.rows.some(a=>a.id===slot.accountId&&a.active&&a.kind===(key==='SALES_REVENUE'?'REVENUE':(key==='SALES_TAX_PAYABLE'||key==='SUPPLIER_AP_PAYABLE')?'LIABILITY':key==='COGS_EXPENSE'?'EXPENSE':'ASSET')&&a.revision===slot.accountRevision)).map(([key])=>key);
+    !rows.rows.some(a=>a.id===slot.accountId&&a.active&&a.kind===((key==='SALES_REVENUE'||key==='SUPPLIER_RETURN_GAIN')?'REVENUE':(key==='SALES_TAX_PAYABLE'||key==='SUPPLIER_AP_PAYABLE')?'LIABILITY':(key==='COGS_EXPENSE'||key==='SUPPLIER_RETURN_LOSS')?'EXPENSE':'ASSET')&&a.revision===slot.accountRevision)).map(([key])=>key);
   return {mode:'PAYMENT_MAPPING_CONFIG_ONLY' as const,mapping,staleSlots,
-    canPostJournal:false as const,settlementVerified:false as const};
+    canPostJournal:false as const,settlementVerified:false as const,supplierAdjustmentMappingSupported:candidate.rows[0]?.ready===true};
 }
 const periodMonth=z.string().regex(/^\d{4}-\d{2}-01$/).refine(v=>{
   const t=Date.parse(v+'T00:00:00Z');return Number.isFinite(t)&&new Date(t).toISOString().slice(0,10)===v;
