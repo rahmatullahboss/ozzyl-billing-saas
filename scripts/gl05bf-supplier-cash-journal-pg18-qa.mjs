@@ -154,6 +154,16 @@ try{
  await assert.rejects(post(manual.paymentId),/G17_SUPPLIER_CASH_PAYMENT_SOURCE_INVALID/);
  await assert.rejects(call('g17_post_supplier_cash_payment_candidate',paid.paymentId,'invalid'),/G17_OWNER_AUTH_REQUIRED/);
  await assert.rejects(post(randomUUID()),/G17_SUPPLIER_CASH_PAYMENT_SOURCE_INVALID/);
+ await admin.query("UPDATE gl_accounting_periods SET status='CLOSED' WHERE shop_id=$1",[shop]);
+ await assert.rejects(post(paid.paymentId),/G17_ACCOUNTING_PERIOD_NOT_OPEN/);
+ await admin.query("UPDATE gl_accounting_periods SET status='OPEN' WHERE shop_id=$1",[shop]);
+ const wrongAp=randomUUID();
+ await admin.query("INSERT INTO gl_chart_accounts(shop_id,id,code,name,kind,active,created_by) VALUES($1,$2,'AP-WRONG','Different liability','LIABILITY',true,$3)",[shop,wrongAp,owner]);
+ await admin.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,2,$2,$3,$4)",[shop,randomUUID(),JSON.stringify({...slots,SUPPLIER_AP_PAYABLE:{accountId:wrongAp,accountRevision:'1'}}),owner]);
+ await assert.rejects(post(paid.paymentId),/G17_SUPPLIER_CASH_ACCOUNT_STALE_OR_AP_MISMATCH/);
+ await admin.query("INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by) VALUES($1,3,$2,$3,$4)",[shop,randomUUID(),JSON.stringify(slots),owner]);
+ assert.equal((await admin.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1",[shop])).rows[0].n,1);
+ console.log('GL05BF_CLOSED_PERIOD_AND_WRONG_ORIGINAL_AP_ACCOUNT_DENIED_PASS');
  const posted=await Promise.all([post(paid.paymentId),post(paid.paymentId)]);
  assert.equal(posted[0].journal_id,posted[1].journal_id);
  assert.deepEqual(posted.map(x=>x.exact_replay).sort(),[false,true]);
