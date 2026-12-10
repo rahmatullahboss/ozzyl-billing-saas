@@ -37,6 +37,16 @@ test('GL05AW: synthetic AP, apparent journal, and named function cannot imply ce
  assert.ok(r.reasons.includes('AP_NAMED_FUNCTION_REQUIRES_INDEPENDENT_REVIEW'));
  assert.ok(r.reasons.includes('AP_JOURNAL_RECEIPT_AND_BANK_PAYOUT_NOT_INDEPENDENTLY_ATTESTED'));
 });
+test('GL05BI: private SQL299 functions are not production posting or bank attestation',()=>{
+ const r=evaluate({...empty,privateCandidatePresent:true,approvedApMappingSlot:true,
+  receipts:'0',payables:'0',apNamedFunctions:'11'});
+ assert.equal(r.status,'NO_GO');
+ assert.equal(r.apJournalVerified,false);
+ assert.equal(r.apBankDisbursementVerified,false);
+ assert.equal(r.canPostJournal,false);
+ assert.ok(r.reasons.includes('PRIVATE_ENGINE_INSTALLED_NO_APP_POSTING_ADMISSION'));
+ assert.ok(r.reasons.includes('NO_RECORDED_AP_SOURCE_FOR_REAL_RECONCILIATION'));
+});
 test('GL05AW: generic app grant or broken FORCE RLS cannot pass safety proof',()=>{
  for(const change of [
   {journalForceRls:false},{payableForceRls:false},
