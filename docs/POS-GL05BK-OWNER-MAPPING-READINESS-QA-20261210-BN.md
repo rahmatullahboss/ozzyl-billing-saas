@@ -22,4 +22,4 @@
 
 This is a **configuration readiness screen**, not a Production finance posting authorization. Actual live supplier receipt/payment/return and independent bank evidence were absent in the last live bounded read-only audit. Do not create synthetic Production transactions or automatically choose a chart account. Owner must configure account policy and evidence, then real merchant AP GL and bank payout need independent verification before posting can be approved.
 
-**Production release receipt:** Append only after guarded live preflight and actual image health confirmation.
+**Production verified:** GL05BK app-only image Healthy, canonical schema 286 untouched and 91 previous Compose overlays/env retained, Owner endpoints anonymous-denied, source/journal/mapping rows unchanged. See [GL05BK Production Release Receipt](POS-GL05BK-PRODUCTION-RELEASE-20261210-BN.md). Financial posting **NO_GO**.
