@@ -91,7 +91,7 @@ try{
  const po=ok(await send('/purchases',{supplierId:supplier.id,reference:'QA return',lines:[{productId:product,packageLabel:'One unit',packQuantity:'10',contentQuantity:'1',unitCostMinor:50}]})).orderId;
  ok(await send('/purchases/'+po+'/confirm',{}));
  const detail=ok(await send('/purchases/'+po)).order;
- const grn=ok(await send('/purchases/'+po+'/receipts',{destinationLocationId:location,lines:[{purchaseOrderLineId:detail.lines[0].purchaseOrderLineId,receivePacks:'5'}]}));
+ const grn=ok(await send('/purchases/'+po+'/receipts',{destinationLocationId:location,lines:[{purchaseOrderLineId:detail.lines[0].purchaseOrderLineId,receivePacks:'10'}]}));
  const ap=grn.payableId;
  const apRow=(await db.query('SELECT receipt_id FROM purchase_payables WHERE shop_id=$1 AND id=$2',[shop,ap])).rows[0];
  assert.ok(apRow?.receipt_id);
