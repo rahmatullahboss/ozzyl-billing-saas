@@ -132,6 +132,12 @@ try{
   await client.query('RESET ROLE');
   const dbg=(await client.query(`SELECT s.active_until,a.new_until,s.subscription_mode,s.subscription_disabled_at,clock_timestamp() AS now FROM public.shops s JOIN public.saas_subscription_entitlement_activations a ON a.shop_id=s.id WHERE a.id=$1`,[activation1])).rows[0];
   console.log('PROJECTION_DEBUG',JSON.stringify({state:first.packageEvidence.state,now:dbg.now,activeUntil:dbg.active_until,newUntil:dbg.new_until,mode:dbg.subscription_mode,disabled:dbg.subscription_disabled_at}));
+  const check=(await client.query(`SELECT s.subscription_disabled_at IS NOT NULL AS disabled,
+  s.subscription_mode<>'FIXED' AS not_fixed,s.active_until IS DISTINCT FROM a.new_until AS mismatch,
+  s.active_until<=clock_timestamp() AS expired,a.new_until<=clock_timestamp() AS activation_expired
+  FROM public.shops s JOIN public.saas_subscription_entitlement_activations a ON a.shop_id=s.id
+  WHERE a.id=$1`,[activation1])).rows[0];
+  console.log('PROJECTION_PREDICATES',JSON.stringify(check));
   await client.query('SET ROLE ozzyl_auth_control_writer');
   assert.equal(first.packageEvidence.state,'LINKED_ACTIVATION_REVIEW_ONLY');
   assert.equal(first.packageEvidence.activationId,activation1);
