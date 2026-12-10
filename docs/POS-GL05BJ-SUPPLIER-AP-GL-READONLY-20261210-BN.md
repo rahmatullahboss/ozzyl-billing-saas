@@ -18,7 +18,7 @@
 - Authenticated Owner HTTP, anonymous 401, mismatched tenant 403 and missing receipt scenario PASS. SQL300 app-role read grant and private posting no-execute verified.
 - Focused pure readback projection unit tests **3/3 PASS**; 390px Chromium **1/1 targeted PASS**; full TypeScript/Web/API build PASS.
 - Broader fiscal browser suite **7/9 PASS**: two unrelated older mock fixture expectations in Inventory Asset/Return COGS reject their source proofs. These failures were observed and are not claimed PASS; GL05BJ's focused browser case passed. No GitHub-hosted CI.
-- **Release status:** Source and production receipts must be appended only after independent Main merge + live schema/app verification.
+- **Release status:** **LIVE_VERIFIED**. SQL300 285→286 canonical Production migration, exact SHA256, protected Owner HTTP readback, healthy `ozzyl-billing:gl05bj-supplier-ap-reconcile-20261210` image and financial writer denied. See [Production Release Receipt](POS-GL05BJ-READONLY-LIVE-RELEASE-20261210-BN.md) for independently observed preflight, first cutover rollback, successful second cutover, live read-only audit and equivalent source tree provenance.
 
 ## Financial closure boundary
 
