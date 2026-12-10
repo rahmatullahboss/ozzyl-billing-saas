@@ -40,7 +40,7 @@ try{
   AUTH_CONTROL_DATABASE_URL:'postgres://com01_lifecycle_role:'+authPass+'@127.0.0.1:'+port+'/lifecycleqa'});
  const {migrate}=await import('../src/migrate.ts');
  const{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- assert.equal(MIGRATION_FILES.at(-1),'289_shop_owner_subscription_lifecycle_readonly.sql');
+ assert.equal(MIGRATION_FILES.at(-1),'297_owner_subscription_package_evidence_readonly.sql');
  await migrate();
  const history=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(history.length,MIGRATION_FILES.length);
@@ -58,6 +58,10 @@ try{
  await client.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)",
  [shop,owner,cashier,otherShop,foreign]);
  const signature='public.platform_owner_subscription_lifecycle(uuid,text,uuid)';
+ const evidenceFunction='public.platform_owner_subscription_package_evidence(uuid,text,uuid)';
+ const rights=(await client.query('SELECT has_function_privilege(\'ozzyl_app\',$1,\'EXECUTE\') app,'+
+  'has_function_privilege(\'ozzyl_auth_control_writer\',$1,\'EXECUTE\') control',[evidenceFunction])).rows[0];
+ assert.deepEqual(rights,{app:false,control:true});
  const permissions=(await client.query('SELECT has_function_privilege(\'ozzyl_app\',$1,\'EXECUTE\') app,has_function_privilege(\'ozzyl_auth_control_writer\',$1,\'EXECUTE\') control',[signature])).rows[0];
  assert.deepEqual(permissions,{app:false,control:true});
  const {readOwnerSubscriptionLifecycle,parseOwnerLifecycle}=await import('../src/owner-subscription-lifecycle-repository.ts');
@@ -70,6 +74,8 @@ try{
   assert.equal(read.autoRenewalEnabled,false);
   assert.equal(read.providerPaymentVerified,false);
   assert.equal(read.latestApprovedActivation,null);
+  assert.equal(read.packageEvidence.state,'LEGACY_UNCHANGED');
+  assert.equal(read.packageEvidence.featureAccessApplied,false);
   assert.ok(read.remainingDays>=6&&read.remainingDays<=7);
   await assert.rejects(readOwnerSubscriptionLifecycle(client,{...auth,actorId:cashier,tokenHash:hash(cookies.cashier)}),
    /SUBSCRIPTION_LIFECYCLE_OWNER_REQUIRED/);
@@ -79,6 +85,21 @@ try{
    /SUBSCRIPTION_LIFECYCLE_OWNER_REQUIRED/);
   assert.throws(()=>parseOwnerLifecycle(shop,{subscription_mode:'FIXED',subscription_kind:'TRIAL',
    trial_days_granted:15,subscription_disabled:false,active_until:'bad',as_of:new Date()}));
+ }finally{await client.query('RESET ROLE');}
+ // A future priced quote alone must never become a grant.
+ await client.query(`INSERT INTO public.platform_subscription_plan_sets(version,effective_from_ms,actor_id,request_key,reason,plans)
+ VALUES(1,0,$1,'com01_test_future_policy_001','Synthetic only future package policy',
+ '[{"planId":"starter","name":"Starter","enabled":true,"prices":[{"months":1,"amountMinor":"19900"}],"featureKeys":["WARRANTY"]}]'::jsonb)`,[owner]);
+ await client.query(`INSERT INTO public.platform_subscription_plan_requests
+ (shop_id,requested_by,request_key,plan_version,plan_id,billing_months,amount_minor)
+ VALUES($1,$2,'com01_unpaid_request_001',1,'starter',1,19900)`,[shop,owner]);
+ await client.query('SET ROLE ozzyl_auth_control_writer');
+ try{
+  const value=await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)});
+  assert.equal(value.packageEvidence.state,'UNPAID_REQUEST_ONLY');
+  assert.equal(value.packageEvidence.featureKeys,null);
+  assert.equal(value.packageEvidence.providerAuthenticated,false);
+  assert.equal(value.packageEvidence.featureAccessApplied,false);
  }finally{await client.query('RESET ROLE');}
  // Updating synthetic control source does not trigger entitlement/payment,
  // and the read-only lifecycle must classify changes without mutating them.
@@ -112,6 +133,8 @@ try{
   assert.equal(ok.json().status,'DISABLED');
   assert.equal(ok.json().providerPaymentVerified,false);
   assert.equal(ok.json().accessOrExpiryChanged,false);
+  assert.equal(ok.json().packageEvidence.state,'UNPAID_REQUEST_ONLY');
+  assert.equal(ok.json().packageEvidence.featureAccessApplied,false);
   assert.equal(ok.headers['cache-control'],'no-store');
   await client.query('DELETE FROM sessions WHERE token_hash=$1',[hash(cookies.owner)]);
   assert.equal((await app.inject({method:'GET',url,headers})).statusCode,401);
@@ -119,5 +142,5 @@ try{
  }finally{await app.close();await pool.end();}
  assert.equal((await client.query('SELECT count(*)::integer n FROM saas_manual_collection_receipts')).rows[0].n,0);
  assert.equal((await client.query('SELECT count(*)::integer n FROM saas_subscription_entitlement_activations')).rows[0].n,0);
- assert.equal((await client.query('SELECT count(*)::integer n FROM platform_subscription_plan_requests')).rows[0].n,0);
+ assert.equal((await client.query('SELECT count(*)::integer n FROM platform_subscription_plan_requests')).rows[0].n,1);
 }finally{await client?.end().catch(()=>{});if(started)docker(['rm','-f',name]);}

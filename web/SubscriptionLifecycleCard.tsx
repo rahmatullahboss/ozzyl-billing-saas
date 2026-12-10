@@ -56,6 +56,34 @@ export function SubscriptionLifecycleCard({shopId}:{shopId:string}){
     {bn?'সর্বশেষ রেকর্ডভুক্ত Owner-approved মেয়াদ':'Latest recorded owner-approved activation'}:
     {' '}{format(data.latestApprovedActivation.approvedUntil)}
    </p>}
+   <div className="com01-lifecycle-caution" data-testid="com01-package-evidence">
+    <strong>{bn?'প্যাকেজ সুবিধার প্রমাণ':'Package feature evidence'}</strong>
+    {data.packageEvidence.state==='LEGACY_UNCHANGED'&&<p>{bn?
+     'বিদ্যমান সুবিধা অপরিবর্তিত। কোনো যাচাইকৃত নতুন Package entitlement প্রয়োগ করা হয়নি।':
+     'Existing rights unchanged. No new package entitlement has been applied.'}</p>}
+    {data.packageEvidence.state==='UNPAID_REQUEST_ONLY'&&<p>{bn?
+     'শুধু অবৈতনিক Package আবেদন আছে; কোনো নতুন সুবিধা অনুমোদিত নয়।':
+     'Only an unpaid plan request exists; no package features are granted.'}</p>}
+    {data.packageEvidence.state==='BOUND_NOT_ACTIVATED'&&<p>{bn?
+     'Receipt-এর সঙ্গে আবেদন মিলেছে, কিন্তু subscription activation হয়নি।':
+     'The original receipt is linked, but no subscription activation exists.'}</p>}
+    {data.packageEvidence.state==='REFUND_REVIEW_REQUIRED'&&<p>{bn?
+     'রিফান্ড পাওয়া গেছে; স্বতন্ত্র Finance review প্রয়োজন। বর্তমান access স্বয়ংক্রিয়ভাবে বদলানো হয়নি।':
+     'Refund detected; independent Finance review required. Access remains unchanged.'}</p>}
+    {data.packageEvidence.state==='HISTORICAL_SOURCE_ONLY'&&<p>{bn?
+     'পুরোনো activation record আছে; বর্তমান Package অনুমতির প্রমাণ নয়।':
+     'A historical activation exists but does not prove current package access.'}</p>}
+    {data.packageEvidence.state==='POLICY_UNCONFIGURED'&&<p>{bn?
+     'Activation record আছে, তবে সেই Package Version-এ feature policy নির্ধারিত ছিল না।':
+     'An activation exists, but its package version has no feature policy.'}</p>}
+    {data.packageEvidence.state==='LINKED_ACTIVATION_REVIEW_ONLY'&&<>
+     <p>{bn?'প্যাকেজের মূল রেকর্ড':'Source-linked package'}: <strong>{data.packageEvidence.planId}</strong>
+      {' · '}Version {data.packageEvidence.planVersion}</p>
+     <p>{bn?'রিভিউয়ের জন্য নির্ধারিত সুবিধা':'Declared features for review'}: {data.packageEvidence.featureKeys?.join(', ')||'—'}</p>
+     <p>{bn?'এটি Owner-reviewed evidence, স্বয়ংক্রিয় access অনুমতি নয়।':
+      'This is owner-reviewed evidence, not an active permission grant.'}</p>
+    </>}
+   </div>
    <p className="com01-lifecycle-caution">
     {bn?
      'প্যাকেজ নির্বাচনের আবেদন আর অর্থপ্রদান বা রিনিউয়াল এক নয়। আবেদন জমা দিলে মেয়াদ বাড়বে না। Automatic renewal ও PSP payment verification এখানে চালু নয়।':

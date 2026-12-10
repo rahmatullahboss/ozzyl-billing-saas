@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:com01-package-feature-policy-20261209
