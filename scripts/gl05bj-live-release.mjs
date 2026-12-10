@@ -177,7 +177,7 @@ try{
  }));
  assert.deepEqual(updateEnv,oldEnv,'GL05BJ_APP_ENV_DRIFT');
  assert.equal(inspect('ozzyl-billing-postgres-1').Id,postgres.Id);
- assert.equal(sql('SELECT count(*) FROM public.schema_migrations'),'285');
+ assert.equal(sql('SELECT count(*) FROM public.schema_migrations'),'286');
  for(const fn of ['g17_post_verified_purchase_ap_engine(uuid,uuid)',
  'g17_post_supplier_cash_payment_candidate(uuid,uuid)',
  'g17_post_supplier_return_candidate(uuid,uuid)',
