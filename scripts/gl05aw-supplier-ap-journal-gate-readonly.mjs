@@ -108,8 +108,11 @@ export async function collectLiveSupplierApFacts(){
   "  SELECT DISTINCT ON (shop_id) shop_id,slots FROM public.gl_payment_mapping_revisions",
   "  ORDER BY shop_id,revision DESC) m JOIN public.gl_chart_accounts a",
   "  ON a.shop_id=m.shop_id AND a.id=(CASE WHEN",
-  "  COALESCE(m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId' ~",
-  "  '^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}
+  "  COALESCE(pg_input_is_valid(m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId','uuid'),false)",
+  "  THEN (m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId')::uuid ELSE NULL END)",
+  "  WHERE a.active AND a.kind='LIABILITY'",
+  "  AND a.revision::text=m.slots->'SUPPLIER_AP_PAYABLE'->>'accountRevision'",
+  "  LIMIT 101) t),",
   " 'journalForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
   "  WHERE oid='public.gl_journal_entries'::regclass),",
   " 'payableForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
