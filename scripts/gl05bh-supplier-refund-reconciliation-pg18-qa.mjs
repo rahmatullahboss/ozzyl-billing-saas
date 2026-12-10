@@ -258,6 +258,26 @@ try{
  console.log('GL05BH_AP_GL_RECONCILIATION_BANK_RECORDED_ONLY_GAP_100_REFUND_CLAIM_40_PASS');
  console.log('GL05BH_VARIANCE_'+(gainMode?'GAIN':'LOSS')+'_POSITIVE_PASS');
  console.log('GL05BG_RETURN_AP_OFFSET_CLAIM_WAC_VARIANCE_CONCURRENT_REPLAY_PASS');
+ const sourceJournal=await call('g17_supplier_ap_gl_reconcile',receiptId);
+ assert.equal(sourceJournal.status,'RECORDED_NONCASH_NOT_BANK_VERIFIED',JSON.stringify(sourceJournal));
+ assert.equal(sourceJournal.source_consistent,true);
+ assert.equal(sourceJournal.linked_journals_valid,true);
+ assert.deepEqual([
+  sourceJournal.original_minor,sourceJournal.recorded_due_minor,
+  sourceJournal.posted_ap_remaining_minor,sourceJournal.operational_gl_gap_minor,
+  sourceJournal.recorded_noncash_minor,sourceJournal.refund_claim_remaining_minor
+ ],['500','0','100','100','100','40']);
+ assert.equal(sourceJournal.linked_journal_count,'5');
+ assert.deepEqual([sourceJournal.source_payment_count,sourceJournal.source_return_count,
+ sourceJournal.source_refund_count],['2','2','1']);
+ assert.deepEqual([sourceJournal.missing_cash_journal_count,sourceJournal.missing_return_journal_count,
+ sourceJournal.missing_refund_journal_count],['0','0','0']);
+ const unrecorded=await call('g17_supplier_ap_gl_reconcile',randomUUID());
+ assert.equal(unrecorded.status,'RECEIPT_OR_PAYABLE_MISSING');
+ assert.equal(unrecorded.linked_journals_valid,false);
+ await assert.rejects(call('g17_supplier_ap_gl_reconcile',receiptId,'invalid'),/G17_OWNER_AUTH_REQUIRED/);
+ assert.equal((await db.query("SELECT has_function_privilege('ozzyl_app','public.g17_supplier_ap_gl_reconcile(uuid,uuid)','EXECUTE') allowed")).rows[0].allowed,true);
+ console.log('GL05BJ_SOURCE_TO_GL_JOURNAL_PARITY_BANK_GAP_AND_REFUND_CLAIM_285PLUS_PASS');
  const noPosting=(await db.query("SELECT (SELECT count(*)::int FROM gl_journal_entries WHERE shop_id=$1) journals, (SELECT count(*)::int FROM gl_journal_source_audit WHERE shop_id=$1) audit,has_function_privilege('ozzyl_app','public.g17_post_verified_purchase_ap_engine(uuid,uuid)','EXECUTE') writer",[shop])).rows[0];
  assert.deepEqual(noPosting,{journals:5,audit:5,writer:false});
  console.log('GL05BE_CANONICAL_PAYMENT_RETURN_REFUND_DRAWER_AND_AP_RECORDED_RECONCILIATION_PASS');
