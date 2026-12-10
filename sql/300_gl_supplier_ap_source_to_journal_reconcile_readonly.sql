@@ -19,6 +19,8 @@ DECLARE
  v_return public.purchase_supplier_returns%ROWTYPE;
  v_refund public.purchase_supplier_refund_receipts%ROWTYPE;
  v_journal public.gl_journal_entries%ROWTYPE;
+ v_original_journal public.gl_journal_entries%ROWTYPE;
+ v_original_ap_account text;v_original_inventory_account text;
  v_move public.stock_movements%ROWTYPE;
  v_cost public.cogs_stock_events%ROWTYPE;
  v_alloc public.purchase_supplier_return_allocations%ROWTYPE;
@@ -74,6 +76,14 @@ BEGIN
  OR v_core.source_amount_minor IS DISTINCT FROM v_adjust.original_minor
  THEN status:='ORIGINAL_GRN_JOURNAL_CONFLICT';
  reason:='ORIGINAL_SOURCE_OR_RECEIPT_DIGEST_INVALID';RETURN NEXT;RETURN;END IF;
+ SELECT * INTO v_original_journal FROM public.gl_journal_entries j
+ WHERE j.shop_id=p_shop AND j.source_kind='PURCHASE_GRN_AP_VERIFIED' AND j.source_id=p_receipt::text;
+ SELECT x->>'accountId' INTO v_original_ap_account FROM jsonb_array_elements(v_original_journal.lines) x
+ WHERE x->>'lineId'='supplier-ap-credit';
+ SELECT x->>'accountId' INTO v_original_inventory_account FROM jsonb_array_elements(v_original_journal.lines) x
+ WHERE x->>'lineId'='inventory-grn-debit';
+ IF v_original_ap_account IS NULL OR v_original_inventory_account IS NULL THEN
+  status:='ORIGINAL_GRN_JOURNAL_CONFLICT';reason:='ORIGINAL_ACCOUNT_SNAPSHOT_MISSING';RETURN NEXT;RETURN;END IF;
  linked_journal_count:=1;
 
  -- Each supplier cash payment needs its own exactly matching source-linked
@@ -95,7 +105,8 @@ BEGIN
  (SELECT count(*) FROM jsonb_array_elements(v_journal.lines) l)<>2 OR
  NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_journal.lines) l
  WHERE l->>'lineId'='supplier-ap-debit' AND l->>'side'='DEBIT'
- AND l->>'accountKind'='LIABILITY' AND l->>'amountMinor'=v_payment.amount_minor::text) OR
+ AND l->>'accountKind'='LIABILITY' AND l->>'accountId'=v_original_ap_account
+ AND l->>'amountMinor'=v_payment.amount_minor::text) OR
  NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_journal.lines) l
  WHERE l->>'lineId'='supplier-cash-clearing-credit' AND l->>'side'='CREDIT'
  AND l->>'accountKind'='ASSET' AND l->>'amountMinor'=v_payment.amount_minor::text)
@@ -131,10 +142,12 @@ BEGIN
  OR v_journal.debit_minor<>v_expected OR v_journal.credit_minor<>v_expected
  OR NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_journal.lines) l
  WHERE l->>'lineId'='inventory-return-credit' AND l->>'side'='CREDIT'
- AND l->>'accountKind'='ASSET' AND l->>'amountMinor'=v_cost.cost_minor::text)
+ AND l->>'accountKind'='ASSET' AND l->>'accountId'=v_original_inventory_account
+ AND l->>'amountMinor'=v_cost.cost_minor::text)
  OR (v_alloc.ap_offset_minor>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_journal.lines) l
  WHERE l->>'lineId'='supplier-ap-debit' AND l->>'side'='DEBIT'
- AND l->>'accountKind'='LIABILITY' AND l->>'amountMinor'=v_alloc.ap_offset_minor::text))
+ AND l->>'accountKind'='LIABILITY' AND l->>'accountId'=v_original_ap_account
+ AND l->>'amountMinor'=v_alloc.ap_offset_minor::text))
  OR (v_alloc.receivable_minor>0 AND NOT EXISTS(SELECT 1 FROM jsonb_array_elements(v_journal.lines) l
  WHERE l->>'lineId'='supplier-refund-receivable-debit' AND l->>'side'='DEBIT'
  AND l->>'accountKind'='ASSET' AND l->>'amountMinor'=v_alloc.receivable_minor::text))
@@ -195,7 +208,14 @@ BEGIN
  WHERE p.shop_id=p_shop AND p.payable_id=v_payable.id AND p.method='CASH'
  AND NOT EXISTS(SELECT 1 FROM public.gl_journal_entries j
  WHERE j.shop_id=p_shop AND j.source_kind='SUPPLIER_CASH_PAYMENT_RECORDED'
- AND j.source_id=p.id::text))
+ AND j.source_id=p.id::text))+
+ (SELECT COALESCE(sum(a.ap_offset_minor),0)
+ FROM public.purchase_supplier_returns r
+ JOIN public.purchase_supplier_return_allocations a ON a.shop_id=r.shop_id AND a.return_id=r.id
+ WHERE r.shop_id=p_shop AND r.payable_id=v_payable.id
+ AND NOT EXISTS(SELECT 1 FROM public.gl_journal_entries j
+ WHERE j.shop_id=p_shop AND j.source_kind='SUPPLIER_RETURN_RECORDED'
+ AND j.source_id=r.id::text))
  THEN status:='LINKED_JOURNAL_CONFLICT';
  reason:='AP_GL_BALANCE_SOURCE_CONFLICT';RETURN NEXT;RETURN;END IF;
  posted_ap_remaining_minor:=v_left::bigint::text;

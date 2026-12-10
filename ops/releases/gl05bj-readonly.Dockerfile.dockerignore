@@ -1,0 +1,8 @@
+**
+!dist/
+!dist/server/
+!dist/server/**
+!dist/web/
+!dist/web/**
+!sql/
+!sql/300_gl_supplier_ap_source_to_journal_reconcile_readonly.sql

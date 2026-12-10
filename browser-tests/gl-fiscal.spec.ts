@@ -341,6 +341,52 @@ test('GL05P 390px Owner inventory asset numeric parity never certifies or posts'
  await expect(second.getByLabel('inventory asset parity result')).not.toContainText('৳5.00');
  expect(reads).toEqual([a,b]);
 });
+test('GL05BJ 390px Owner source-linked AP GL readback keeps recorded bank unverified',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const receipt='33333333-3333-4333-8333-333333333333',reads:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-10',...flags}});
+  if(url.pathname.includes('/accounting/supplier-ap-reconciliation/')){
+   reads.push(req.method());
+   if(req.method()!=='GET')return route.fulfill({status:405});
+   return route.fulfill({json:{
+    mode:'SUPPLIER_AP_SOURCE_LINKED_RECONCILIATION_READONLY',
+    receiptId:receipt,status:'RECORDED_NONCASH_NOT_BANK_VERIFIED',
+    reason:'RECORDED_NONCASH_NOT_BANK_VERIFIED',
+    sourceConsistent:true,linkedJournalEvidenceMatches:true,
+    originalMinor:'500',recordedDueMinor:'0',postedApRemainingMinor:'100',
+    operationalGlGapMinor:'100',recordedNoncashMinor:'100',
+    refundClaimRemainingMinor:'40',
+    counts:{payments:'2',returns:'2',refunds:'1',journals:'5',
+     missingCash:'0',missingReturn:'0',missingRefund:'0'},
+    bankSettlementVerified:false,externalCashAttested:false,
+    journalPostingEnabled:false,fullFinancialStatementsCertified:false,
+    canPostJournal:false
+   }});
+  }
+  return route.fulfill({status:404});
+ });
+ const outer=await mount(page);
+ await outer.getByText('Supplier AP ↔ GL Reconciliation (Read-only)').click();
+ const panel=outer.getByRole('region',{name:'Supplier AP GL reconciliation'});
+ await panel.getByLabel('Supplier AP reconciliation receipt').fill(receipt);
+ await panel.getByRole('button',{name:'Reconcile AP / GL'}).click();
+ await expect(panel.getByRole('status')).toContainText('bank/mobile');
+ await expect(panel.getByLabel('supplier ap gl reconciliation result')).toContainText('NOT VERIFIED');
+ await expect(panel.getByLabel('supplier ap gl reconciliation result')).toContainText('Posting: OFF');
+ expect(reads).toEqual(['GET']);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ await page.getByText('Supplier AP ↔ GL Reconciliation (Read-only)').click();
+ await expect(page.getByLabel('Supplier AP reconciliation receipt')).toHaveValue('');
+});
 test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result reuse',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const inv='33333333-3333-4333-8333-333333333333',writes:string[]=[];

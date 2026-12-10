@@ -15,6 +15,7 @@ import {loadCogsSourceAdmissionTx} from './gl-cogs-source-admission.js';
 import {loadCogsJournalReconciliationTx} from './gl-cogs-journal-reconciliation.js';
 import {loadInventoryAssetParityTx} from './gl-inventory-asset-parity.js';
 import {loadGrnApJournalReadbackTx} from './gl-grn-ap-journal-readback.js';
+import {loadSupplierApGlReconciliationTx} from './gl-supplier-ap-reconciliation.js';
 import {loadReturnCogsSourceTx} from './gl-return-cogs-source.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
@@ -231,7 +232,18 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
    });
   // GL05Q: physically returned original COGS source only; no reversal write.
   // Original SALE cost and linked RESTOCK both must have immutable provenance.
-  app.get('/api/shops/:shopId/accounting/return-cogs-source/:invoiceId',
+  app.get('/api/shops/:shopId/accounting/supplier-ap-reconciliation/:receiptId',
+    {config:{rateLimit:{max:6,timeWindow:'1 minute'}}},async(request,reply)=>{
+     reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+     const {shopId,receiptId}=z.strictObject({shopId:uuid,receiptId:uuid}).parse(request.params);
+     await assertOwner(request,shopId);
+     try{return await authTransaction(request,shopId,async tx=>{
+       await tx.query("SELECT set_config('statement_timeout','7000',true)");
+       return loadSupplierApGlReconciliationTx(tx,shopId,receiptId);
+     },true);}catch(error){return errorMapping(error);}
+    });
+   // GL05Q original COGS readback.
+   app.get('/api/shops/:shopId/accounting/return-cogs-source/:invoiceId',
    {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{
     reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
     const {shopId,invoiceId}=z.strictObject({shopId:uuid,invoiceId:uuid}).parse(request.params);

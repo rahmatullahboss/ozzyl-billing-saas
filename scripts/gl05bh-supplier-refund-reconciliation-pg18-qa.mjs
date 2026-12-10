@@ -155,6 +155,13 @@ try{
  assert.equal(oldProof.reason,'AP_ADJUSTMENTS_REQUIRE_SEPARATE_JOURNALS');
  const newProof=await scoped(async tx=>(await tx.query('SELECT * FROM public.g17_recompute_grn_ap_source_digest_core($1,$2,false)',[shop,receiptId])).rows[0]);
  assert.equal(newProof.source_verified,true,JSON.stringify(newProof));assert.equal(newProof.digest_matches,true);assert.equal(newProof.source_amount_minor,'500');
+ const pendingAp=await call('g17_supplier_ap_gl_reconcile',receiptId);
+ assert.equal(pendingAp.status,'COMPENSATING_JOURNALS_INCOMPLETE',JSON.stringify(pendingAp));
+ assert.equal(pendingAp.linked_journal_count,'1');
+ assert.deepEqual([pendingAp.missing_cash_journal_count,pendingAp.missing_return_journal_count,
+  pendingAp.missing_refund_journal_count],['1','2','1']);
+ assert.equal(pendingAp.operational_gl_gap_minor,'500');
+ console.log('GL05BJ_INCOMPLETE_CASH_RETURN_REFUND_JOURNALS_REPORTED_NOT_FABRICATED_PASS');
  const post=id=>call('g17_post_supplier_cash_payment_candidate',id);
  await assert.rejects(post(manual.paymentId),/G17_SUPPLIER_CASH_PAYMENT_SOURCE_INVALID/);
  await assert.rejects(call('g17_post_supplier_cash_payment_candidate',paid.paymentId,'invalid'),/G17_OWNER_AUTH_REQUIRED/);
@@ -277,6 +284,22 @@ try{
  assert.equal(unrecorded.linked_journals_valid,false);
  await assert.rejects(call('g17_supplier_ap_gl_reconcile',receiptId,'invalid'),/G17_OWNER_AUTH_REQUIRED/);
  assert.equal((await db.query("SELECT has_function_privilege('ozzyl_app','public.g17_supplier_ap_gl_reconcile(uuid,uuid)','EXECUTE') allowed")).rows[0].allowed,true);
+ const publicRead=ok(await send('/accounting/supplier-ap-reconciliation/'+receiptId));
+ assert.equal(publicRead.mode,'SUPPLIER_AP_SOURCE_LINKED_RECONCILIATION_READONLY');
+ assert.equal(publicRead.status,'RECORDED_NONCASH_NOT_BANK_VERIFIED');
+ assert.equal(publicRead.postedApRemainingMinor,'100');
+ assert.equal(publicRead.operationalGlGapMinor,'100');
+ assert.equal(publicRead.refundClaimRemainingMinor,'40');
+ assert.equal(publicRead.canPostJournal,false);
+ assert.equal(publicRead.bankSettlementVerified,false);
+ const anonymous=await server.inject({method:'GET',
+ url:'/api/shops/'+shop+'/accounting/supplier-ap-reconciliation/'+receiptId});
+ assert.equal(anonymous.statusCode,401);
+ const otherTenant=await server.inject({method:'GET',
+ url:'/api/shops/'+randomUUID()+'/accounting/supplier-ap-reconciliation/'+receiptId,
+ headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+ assert.equal(otherTenant.statusCode,403);
+ console.log('GL05BJ_OWNER_HTTP_AUTH_BOUNDARY_SOURCE_GL_RECONCILIATION_PASS');
  console.log('GL05BJ_SOURCE_TO_GL_JOURNAL_PARITY_BANK_GAP_AND_REFUND_CLAIM_285PLUS_PASS');
  const noPosting=(await db.query("SELECT (SELECT count(*)::int FROM gl_journal_entries WHERE shop_id=$1) journals, (SELECT count(*)::int FROM gl_journal_source_audit WHERE shop_id=$1) audit,has_function_privilege('ozzyl_app','public.g17_post_verified_purchase_ap_engine(uuid,uuid)','EXECUTE') writer",[shop])).rows[0];
  assert.deepEqual(noPosting,{journals:5,audit:5,writer:false});

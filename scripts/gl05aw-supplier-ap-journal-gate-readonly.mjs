@@ -79,7 +79,8 @@ export async function collectLiveSupplierApFacts(){
     ['282','296_platform_subscription_package_feature_policy.sql'],
     ['283','297_owner_subscription_package_evidence_readonly.sql'],
     ['284','298_owner_subscription_latest_activation_evidence_readonly.sql'],
-    ['285','299_gl_supplier_ap_private_cash_return_refund_engines.sql']];
+    ['285','299_gl_supplier_ap_private_cash_return_refund_engines.sql'],
+    ['286','300_gl_supplier_ap_source_to_journal_reconcile_readonly.sql']];
  const expectedSha=Object.fromEntries(liveBases.map(([n,file])=>[n,
   createHash('sha256').update(readFileSync(resolve(root,'sql/'+file))).digest('hex')]));
  const sql=[

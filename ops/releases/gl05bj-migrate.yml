@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:gl05bj-supplier-ap-reconcile-20261210
