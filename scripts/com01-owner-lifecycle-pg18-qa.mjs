@@ -129,8 +129,10 @@ try{
  await client.query('SET ROLE ozzyl_auth_control_writer');
  try{
   const first=await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)});
+  await client.query('RESET ROLE');
   const dbg=(await client.query(`SELECT s.active_until,a.new_until,s.subscription_mode,s.subscription_disabled_at,clock_timestamp() AS now FROM public.shops s JOIN public.saas_subscription_entitlement_activations a ON a.shop_id=s.id WHERE a.id=$1`,[activation1])).rows[0];
   console.log('PROJECTION_DEBUG',JSON.stringify({state:first.packageEvidence.state,now:dbg.now,activeUntil:dbg.active_until,newUntil:dbg.new_until,mode:dbg.subscription_mode,disabled:dbg.subscription_disabled_at}));
+  await client.query('SET ROLE ozzyl_auth_control_writer');
   assert.equal(first.packageEvidence.state,'LINKED_ACTIVATION_REVIEW_ONLY');
   assert.equal(first.packageEvidence.activationId,activation1);
   assert.deepEqual(first.packageEvidence.featureKeys,['WARRANTY']);
