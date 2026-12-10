@@ -57,7 +57,7 @@ try{
  console.log('GL05BE_CANONICAL_MIGRATE_REPLAY_PASS',MIGRATION_FILES.length);
  await admin.query("CREATE ROLE g16_qa LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+g16Password+"'");
  await admin.query('GRANT ozzyl_g16_executor TO g16_qa');
- for(const file of ['gl05bf-original-grn-source-core.sql','gl05bf-supplier-cash-payment-journal.sql'])await admin.query(await readFile(new URL('../ops/finance-candidates/'+file,import.meta.url),'utf8'));
+ if(!MIGRATION_FILES.includes('299_gl_supplier_ap_private_cash_return_refund_engines.sql')) for(const file of ['gl05bf-original-grn-source-core.sql','gl05bf-supplier-cash-payment-journal.sql'])await admin.query(await readFile(new URL('../ops/finance-candidates/'+file,import.meta.url),'utf8'));
  db=new pg.Pool({connectionString:root,max:4});
 
 
