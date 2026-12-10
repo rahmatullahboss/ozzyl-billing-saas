@@ -112,7 +112,7 @@ export async function collectLiveSupplierApFacts(){
   "  THEN (m.slots->'SUPPLIER_AP_PAYABLE'->>'accountId')::uuid ELSE NULL END)",
   "  WHERE a.active AND a.kind='LIABILITY'",
   "  AND a.revision::text=m.slots->'SUPPLIER_AP_PAYABLE'->>'accountRevision'",
-  "  LIMIT 101) t),"
+  "  LIMIT 101) t),",
   " 'journalForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
   "  WHERE oid='public.gl_journal_entries'::regclass),",
   " 'payableForceRls',(SELECT relforcerowsecurity FROM pg_catalog.pg_class",
