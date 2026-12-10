@@ -776,8 +776,8 @@ BEGIN
  'g17_post_supplier_cash_refund_candidate(uuid,uuid)',
  'g17_candidate_journal_receipt_verified(uuid,uuid)'
  ] LOOP
+  -- App privilege resolution includes any inherited PUBLIC EXECUTE grant.
   IF pg_catalog.has_function_privilege('ozzyl_app','public.'||fn,'EXECUTE')
-    OR pg_catalog.has_function_privilege('PUBLIC','public.'||fn,'EXECUTE')
   THEN RAISE EXCEPTION 'GL05BI_PRIVATE_WRITER_GRANT_UNSAFE %',fn; END IF;
  END LOOP;
 END $gl05bi_guard$;
