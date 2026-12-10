@@ -111,7 +111,6 @@ try{
  const cert2='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa';
  const activation1='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
  const activation2='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
- const expectedExpiry=(await client.query('SELECT active_until FROM public.shops WHERE id=$1',[shop])).rows[0].active_until;
  await client.query('SET session_replication_role=replica');
  try{
   await client.query(`INSERT INTO public.platform_subscription_manual_receipt_links
@@ -122,23 +121,14 @@ try{
   await client.query(`INSERT INTO public.saas_subscription_entitlement_activations
     (id,receipt_id,price_certificate_id,shop_id,subscription_from,subscription_to,
      approved_price_minor,old_until,new_until,activated_by,reason,created_at)
-    VALUES($1,$2,$3,$4,current_date,current_date+31,19900,
-      now()-interval '1 day',$5,$6,'Projection-only first fake activation',
-      now()-interval '1 hour')`,[activation1,receipt1,cert1,shop,expectedExpiry,owner]);
+    SELECT $1,$2,$3,$4,current_date,current_date+31,19900,
+      now()-interval '1 day',s.active_until,$5,'Projection-only first fake activation',
+      now()-interval '1 hour' FROM public.shops s WHERE s.id=$4`,
+    [activation1,receipt1,cert1,shop,owner]);
  }finally{await client.query('RESET session_replication_role');}
  await client.query('SET ROLE ozzyl_auth_control_writer');
  try{
   const first=await readOwnerSubscriptionLifecycle(client,{shopId:shop,actorId:owner,tokenHash:hash(cookies.owner)});
-  await client.query('RESET ROLE');
-  const dbg=(await client.query(`SELECT s.active_until,a.new_until,s.subscription_mode,s.subscription_disabled_at,clock_timestamp() AS now FROM public.shops s JOIN public.saas_subscription_entitlement_activations a ON a.shop_id=s.id WHERE a.id=$1`,[activation1])).rows[0];
-  console.log('PROJECTION_DEBUG',JSON.stringify({state:first.packageEvidence.state,now:dbg.now,activeUntil:dbg.active_until,newUntil:dbg.new_until,mode:dbg.subscription_mode,disabled:dbg.subscription_disabled_at}));
-  const check=(await client.query(`SELECT s.subscription_disabled_at IS NOT NULL AS disabled,
-  s.subscription_mode<>'FIXED' AS not_fixed,s.active_until IS DISTINCT FROM a.new_until AS mismatch,
-  s.active_until<=clock_timestamp() AS expired,a.new_until<=clock_timestamp() AS activation_expired
-  FROM public.shops s JOIN public.saas_subscription_entitlement_activations a ON a.shop_id=s.id
-  WHERE a.id=$1`,[activation1])).rows[0];
-  console.log('PROJECTION_PREDICATES',JSON.stringify(check));
-  await client.query('SET ROLE ozzyl_auth_control_writer');
   assert.equal(first.packageEvidence.state,'LINKED_ACTIVATION_REVIEW_ONLY');
   assert.equal(first.packageEvidence.activationId,activation1);
   assert.deepEqual(first.packageEvidence.featureKeys,['WARRANTY']);
@@ -149,9 +139,10 @@ try{
   await client.query(`INSERT INTO public.saas_subscription_entitlement_activations
     (id,receipt_id,price_certificate_id,shop_id,subscription_from,subscription_to,
      approved_price_minor,old_until,new_until,activated_by,reason,created_at)
-    VALUES($1,$2,$3,$4,current_date,current_date+32,19900,
-      now()-interval '1 day',$5,$6,'Projection-only newer UNLINKED activation',
-      now())`,[activation2,receipt2,cert2,shop,expectedExpiry,owner]);
+    SELECT $1,$2,$3,$4,current_date,current_date+32,19900,
+      now()-interval '1 day',s.active_until,$5,'Projection-only newer UNLINKED activation',
+      now() FROM public.shops s WHERE s.id=$4`,
+    [activation2,receipt2,cert2,shop,owner]);
  }finally{await client.query('RESET session_replication_role');}
  await client.query('SET ROLE ozzyl_auth_control_writer');
  try{
