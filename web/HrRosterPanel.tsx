@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import type {RosterShift} from '../shared/hr-roster-contract.ts';
-import {buildRosterBoard,rosterWindowDays} from '../shared/hr-roster-board.ts';
+import {buildRosterBoard,rosterWindowDays,formatRosterMinutes} from '../shared/hr-roster-board.ts';
 import {HR_ROSTER_PRESETS,selectRosterShift,describeRosterShift,formatRosterClock,presetForRosterShift,type HrRosterPreset} from '../shared/hr-roster-presets.ts';
 import './restaurant-owner-settings.css';
 
@@ -192,15 +192,15 @@ export function HrRosterPanel({shopId}:{shopId:string}){
                 {cell.shift?describeRosterShift(cell.shift):'Unassigned'}
               </button>
             </td>)}
-            <td>{(row.plannedMinutes/60).toFixed(2)}</td>
+            <td>{formatRosterMinutes(row.plannedMinutes)}</td>
           </tr>)}
           <tr><th scope="row">Working / Off / Unassigned</th>
             {board.totals.map(t=><td key={t.date}>{t.working} / {t.off} / {t.unassigned}</td>)}
             <td>—</td>
           </tr>
           <tr><th scope="row">Planned hours (start date)</th>
-            {board.totals.map(t=><td key={t.date}>{(t.plannedMinutes/60).toFixed(2)}</td>)}
-            <td>{(board.totalPlannedMinutes/60).toFixed(2)}</td>
+            {board.totals.map(t=><td key={t.date}>{formatRosterMinutes(t.plannedMinutes)}</td>)}
+            <td>{formatRosterMinutes(board.totalPlannedMinutes)}</td>
           </tr>
         </tbody>
       </table>
