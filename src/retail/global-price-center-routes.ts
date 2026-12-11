@@ -95,7 +95,7 @@ const guard=async(reply:any,run:()=>Promise<unknown>)=>{
 export function registerGlobalPriceCenterRoutes(app:FastifyInstance):void{
  app.get('/api/shops/:shopId/retail/price-center',{config:{rateLimit:{max:40,timeWindow:'1 minute'}}},(request,reply)=>guard(reply,async()=>{
   const {shopId}=params.parse(request.params),actor=await requireOwner(request,shopId),q=listQuery.parse(request.query);
-  return scopedTx(shopId,async tx=>{
+  const result=await scopedTx(shopId,async tx=>{
    await ownerInTx(tx,shopId,actor.id,false);
    const product=await tx.query<{
     id:string;name:string;sku:string|null;unit_code:string;unit_price_minor:string;cost_price_minor:string|null;
@@ -137,6 +137,7 @@ export function registerGlobalPriceCenterRoutes(app:FastifyInstance):void{
    return {items,hasMore:product.rows.length>q.limit,nextOffset:product.rows.length>q.limit?q.offset+q.limit:null,
     targetMarginBps:q.targetMarginBps,readOnly:true};
   },{readOnly:true,isolation:'REPEATABLE READ'});
+  return reply.header('cache-control','no-store').send(result);
  }));
  app.post('/api/shops/:shopId/retail/price-center/preview',{config:{rateLimit:{max:15,timeWindow:'1 minute'}}},(request,reply)=>guard(reply,async()=>{
   const {shopId}=params.parse(request.params),actor=await requireOwner(request,shopId),input=priceChangeInput.parse(request.body);
