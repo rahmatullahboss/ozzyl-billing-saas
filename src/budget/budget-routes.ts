@@ -1,7 +1,7 @@
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest, shopActor, type ShopActor} from '../auth.js';
-import {createBudgetPlan,listBudgetPlans} from './budget-repository.js';
+import {createBudgetPlan,listBudgetPlans,getBudgetVsActual} from './budget-repository.js';
 
 const shopParams=z.object({shopId:z.string().uuid()});
 type Err={statusCode:number;code:string;message:string};
@@ -36,5 +36,11 @@ export async function registerBudgetRoutes(app:FastifyInstance):Promise<void>{
     const {shopId}=shopParams.parse((request as any).params);
     const member=await requireOwner(request, shopId);
     return createBudgetPlan({id:member.id,shopId,role:member.role}, (request as any).body);
+  }));
+
+  app.get('/api/shops/:shopId/budgets/:budgetId/vs-actual', (request,reply)=>guarded(reply, async()=>{
+    const p=z.object({shopId:z.string().uuid(),budgetId:z.string().uuid()}).parse((request as any).params);
+    await requireOwner(request, p.shopId);
+    return getBudgetVsActual(p.shopId,p.budgetId);
   }));
 }

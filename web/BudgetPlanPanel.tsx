@@ -23,6 +23,14 @@ export function BudgetPlanPanel({shopId}:{shopId:string}){
       setName(''); setNote(''); setMsg('Budget plan যোগ হয়েছে (non-posting)।'); await load();
     }catch{ setErr('Budget plan যোগ করা যায়নি।'); } finally{ setBusy(false); }
   }
+
+  async function showVsActual(id:string){
+    setBusy(true);setErr('');setMsg('');
+    try{
+      const r=await getJson<{budgetMinor:number;actualExpenseMinor:number;varianceMinor:number;actualSource:string;glCertified:boolean}>(base+'/'+encodeURIComponent(id)+'/vs-actual');
+      setMsg(`Budget ${r.budgetMinor} · Actual(expense, non-GL) ${r.actualExpenseMinor} · Variance ${r.varianceMinor}`);
+    }catch{ setErr('Budget vs actual লোড করা যায়নি।'); } finally{ setBusy(false); }
+  }
   return <section className="panel account-settings-section restaurant-owner-setting" aria-label="Budget Plans">
     <div className="account-settings-section-head"><div>
       <h2>Budget Plans (bounded)</h2>
@@ -40,7 +48,7 @@ export function BudgetPlanPanel({shopId}:{shopId:string}){
       <button type="button" className="btn-secondary" onClick={()=>void load()} disabled={busy}>Refresh</button>
     </div>
     <div style={{overflow:'auto'}}>
-      {items.map(b=>(<div key={b.id} style={{display:'flex',gap:8,marginBottom:6,flexWrap:'wrap'}}><strong>{b.name}</strong><span>{b.periodStart}..{b.periodEnd}</span><span>{b.amountMinor}</span><span>{b.status}</span>{b.note?<span>{b.note}</span>:null}</div>))}
+      {items.map(b=>(<div key={b.id} style={{display:'flex',gap:8,marginBottom:6,flexWrap:'wrap',alignItems:'center'}}><strong>{b.name}</strong><span>{b.periodStart}..{b.periodEnd}</span><span>{b.amountMinor}</span><span>{b.status}</span>{b.note?<span>{b.note}</span>:null}<button type="button" className="btn-secondary" onClick={()=>void showVsActual(b.id)} disabled={busy}>Vs actual</button></div>))}
       {!busy && items.length===0 && <p>কোনো budget plan নেই।</p>}
     </div>
   </section>;
