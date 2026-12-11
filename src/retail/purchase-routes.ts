@@ -8,6 +8,7 @@ import {resolveG16ReceivingTx,postG16CanonicalReceiptLineTx} from '../branch/g16
 import {resolveG16SupplierReturnTx,postG16CanonicalSupplierReturnTx} from '../branch/g16-supplier-return.js';
 import {scopedTx} from '../db.js';
 import {loadSupplierApAging} from './ap-aging-repository.js';
+import {groupApAgingBySupplier} from './ap-aging-group.js';
 import {loadSupplierLedger} from './supplier-ledger-repository.js';
 import {HttpError} from '../http-error.js';
 import {
@@ -506,7 +507,8 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
     const asOfDate = typeof q?.asOfDate==='string' && /^\d{4}-\d{2}-\d{2}$/.test(q.asOfDate)
       ? q.asOfDate
       : new Date().toISOString().slice(0,10);
-    return loadSupplierApAging(shopId, asOfDate);
+    const summary = await loadSupplierApAging(shopId, asOfDate);
+    return {...summary, bySupplier: groupApAgingBySupplier(summary)};
   });
 
   app.get('/api/shops/:shopId/suppliers/:supplierId/ledger',async request=>{

@@ -58,7 +58,10 @@ try{
  assert.equal(body.rows[0].outstandingMinor,7000);
  assert.equal(body.totalOutstandingMinor,7000);
  assert.equal(body.dueDateMode,'UNKNOWN_RECEIPT_AGE_ONLY');
- console.log('AP_AGING_API_PG18_PASS', JSON.stringify({bucket:body.rows[0].bucket,outstanding:body.rows[0].outstandingMinor,total:body.totalOutstandingMinor}));
+ assert.equal(Array.isArray(body.bySupplier),true);
+ assert.equal(body.bySupplier.length,1);
+ assert.equal(body.bySupplier[0].totalOutstandingMinor,7000);
+ console.log('AP_AGING_API_PG18_PASS', JSON.stringify({bucket:body.rows[0].bucket,outstanding:body.rows[0].outstandingMinor,total:body.totalOutstandingMinor,bySupplier:body.bySupplier.length}));
  await app.close();
  await pool.end();
 } finally {
