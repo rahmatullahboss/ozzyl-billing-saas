@@ -91,10 +91,20 @@ try{
   assert.ok(Array.isArray(sb.openTicketsByTable));
   assert.equal(sb.openTicketsByTable[0].tableName,'T1');
 
+  const kot=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/kot`,headers:h(cashierTok)});
+  assert.equal(kot.statusCode,200);
+  const kb=kot.json();
+  assert.equal(kb.kind,'RESTAURANT_KOT_DRAFT');
+  assert.equal(kb.postingAllowed,false);
+  assert.equal(kb.table.name,'T1');
+  assert.equal(kb.items.length,1);
+  assert.equal(kb.items[0].name,'Tea');
+
   const fin=(await client.query(`SELECT (SELECT count(*)::int FROM invoices)+(SELECT count(*)::int FROM invoice_payments)+(SELECT count(*)::int FROM stock_movements) AS n`)).rows[0].n;
   assert.equal(Number(fin),0);
   console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');
   console.log('REST01A_TICKET_SUMMARY_PASS');
+  console.log('REST01A_TICKET_KOT_READ_PASS');
   console.log('REST01A_TICKET_NO_FINANCIAL_SIDE_EFFECTS_PASS');
   console.log('REST01A_TICKET_PG18_QA_PASS');
   await app.close();

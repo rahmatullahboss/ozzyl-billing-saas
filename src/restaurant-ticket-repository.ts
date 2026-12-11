@@ -93,6 +93,28 @@ export async function getRestaurantTicket(shopId:string,ticketId:string){
   });
 }
 
+export async function getRestaurantTicketKot(shopId:string,ticketId:string){
+  return scopedTx(shopId, async tx=>{
+    const t=await tx.query(
+      `SELECT rt.id,rt.shop_id,rt.table_id,rt.ticket_no,rt.status,rt.note,rt.version,rt.opened_at,
+              tbl.name AS table_name, fl.name AS floor_name
+         FROM restaurant_tickets rt
+         JOIN restaurant_tables tbl ON tbl.shop_id=rt.shop_id AND tbl.id=rt.table_id
+         JOIN restaurant_floors fl ON fl.shop_id=tbl.shop_id AND fl.id=tbl.floor_id
+        WHERE rt.shop_id=$1 AND rt.id=$2`,[shopId,ticketId]);
+    if(!t.rows[0]) fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
+    const items=await tx.query(`SELECT id,name_snapshot,qty,note,status FROM restaurant_ticket_items WHERE shop_id=$1 AND ticket_id=$2 ORDER BY created_at ASC,id ASC LIMIT 500`,[shopId,ticketId]);
+    const tk=t.rows[0];
+    return {
+      kind:'RESTAURANT_KOT_DRAFT',
+      postingAllowed:false,
+      ticket:{id:String(tk.id),ticketNo:Number(tk.ticket_no),status:String(tk.status),note:tk.note==null?null:String(tk.note),openedAt:new Date(tk.opened_at).toISOString()},
+      table:{id:String(tk.table_id),name:String(tk.table_name),floorName:String(tk.floor_name)},
+      items:items.rows.map(r=>({id:String(r.id),name:String(r.name_snapshot),qty:Number(r.qty),note:r.note==null?null:String(r.note),status:String(r.status)}))
+    };
+  }, {readOnly:true});
+}
+
 export async function restaurantSummary(shopId:string){
   return scopedTx(shopId, async tx=>{
     const byStatus=await tx.query(`SELECT status, COUNT(*)::int AS count FROM restaurant_tickets WHERE shop_id=$1 GROUP BY status ORDER BY status`,[shopId]);
