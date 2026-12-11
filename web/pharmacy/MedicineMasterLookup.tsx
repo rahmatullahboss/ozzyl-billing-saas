@@ -7,11 +7,11 @@ type MedicineIdentity={
   id?:string;source:'HMS'|'DGDA'|'MEDEX';sourceKey:string;
   brandName:string;genericName:string|null;strength:string|null;
   dosageForm:string|null;manufacturer:string|null;packSize?:string|null;
-  mrpMinor?:string|null;sourceVerified?:boolean;
+  mrpMinor?:string|null;sourceVerified?:boolean;referenceUpdatedAt?:string;
 };
 type LookupResult={
   medicines:MedicineIdentity[];externalCandidates:MedicineIdentity[];
-  fallbackStatus:string;saleAllowed:false;
+  fallbackStatus:string;saleAllowed:false;catalogHasData?:boolean;
 };
 
 /** Owner-facing reference preview within existing Product Catalog, never a second POS. */
@@ -47,6 +47,15 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
     return ()=>{clearTimeout(timer);controller.abort();};
   },[shopId,query,bn]);
   const medicines=[...(result?.medicines??[]),...(result?.externalCandidates??[])];
+  const price=(v:string|null|undefined)=>{
+    if(typeof v!=='string'||!/^[1-9][0-9]{0,10}$/.test(v))return null;
+    const n=BigInt(v);if(n>10000000000n)return null;
+    return '৳'+(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
+  };
+  const recordDate=(v:string|undefined)=>{
+    if(!v)return null;const d=new Date(v);if(!Number.isFinite(d.getTime()))return null;
+    return new Intl.DateTimeFormat(bn?'bn-BD':'en-GB',{timeZone:'Asia/Dhaka',dateStyle:'medium'}).format(d);
+  };
   return <section className="panel ozzyl-medicine-preview" aria-label={bn?'ওষুধের রেফারেন্স':'Medicine reference lookup'}>
     <header>
       <h2>{bn?'HMS ওষুধের ডাটাবেজ':'HMS Medicine Master'}</h2>
@@ -66,13 +75,19 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
     {busy&&<p role="status">{bn?'খোঁজা হচ্ছে...':'Searching...'}</p>}
     {!busy&&message&&<p role="status" className="ozzyl-medicine-error">{message}</p>}
     {!busy&&query.length>=2&&result&&medicines.length===0&&<p role="status">
-      {bn?'এই নামে কোনো ওষুধ পাওয়া যায়নি।':'No medicine matched the search.'}
+      {result.catalogHasData===false?(bn?'রেফারেন্স ডাটাবেজে এখনো কোনো ওষুধ import করা হয়নি।':'The reference catalog has not been populated yet.'):(bn?'এই নামে কোনো ওষুধ পাওয়া যায়নি।':'No medicine matched the search.')}
     </p>}
     {!busy&&medicines.length>0&&<div className="ozzyl-medicine-results" role="region" aria-label={bn?'ওষুধের ফলাফল':'Medicine matches'}>
       {medicines.map(m=><article key={m.source+'-'+m.sourceKey} className="ozzyl-medicine-result">
         <div className="ozzyl-medicine-main">
           <strong>{m.brandName} {m.strength??''} {m.dosageForm??''}</strong>
           <small>{m.genericName||'—'} · {m.manufacturer||'—'}</small>
+          {m.id&&<div className="ozzyl-medicine-price-info">
+            <span>{bn?'রেফারেন্স মূল্য':'Reference price'}: <strong>{price(m.mrpMinor)??(bn?'অজানা':'Unknown')}</strong></span>
+            {m.packSize&&<small>{bn?'উৎসের প্যাক':'Source pack'}: {m.packSize}</small>}
+            {recordDate(m.referenceUpdatedAt)&&<small>{bn?'রেকর্ড পরিবর্তন':'Record updated'}: {recordDate(m.referenceUpdatedAt)}</small>}
+            <small>{bn?'ব্যাচের MRP বা বর্তমান বাজারমূল্যের নিশ্চয়তা নয়।':'Not a verified batch MRP or current market price.'}</small>
+          </div>}
         </div>
         <span className="ozzyl-medicine-source">{m.source}{m.sourceVerified?' · registry checked':''}</span>
       </article>)}
