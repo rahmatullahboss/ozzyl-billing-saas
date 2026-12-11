@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {LEAVE_DECISIONS,type LeaveDecision} from '../shared/hr-leave-decision.ts';
 import './restaurant-owner-settings.css';
-type Employee={id:string;name:string;status:'active'|'inactive';joinDate:string};
+type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';joinDate:string};
 type Leave={id:string;shopId:string;employeeId:string;fromDate:string;toDate:string;leaveType:string;status:string;reason:string|null};
 const types=['CASUAL','SICK','UNPAID','OTHER'] as const;
 type LeaveType=typeof types[number];
@@ -30,9 +30,9 @@ export function HrLeavePanel({shopId}:{shopId:string}){
   const inFlight=useRef(false);
   const mounted=useRef(false);
   async function refresh(){
-    setReady(false);
+    setReady(false);setConfirm(null);
     const [e,l]=await Promise.all([request<Employee[]>(base+'/employees'),request<Leave[]>(base+'/leaves')]);
-    if(!Array.isArray(e)||!Array.isArray(l)||l.some(row=>row.shopId!==shopId))throw new Error('INVALID_LEAVE_RESPONSE');
+    if(!Array.isArray(e)||!Array.isArray(l)||e.some(row=>row.shopId!==shopId)||l.some(row=>row.shopId!==shopId))throw new Error('INVALID_LEAVE_RESPONSE');
     if(mounted.current){setEmployees(e);setLeaves(l);setReady(true);}
   }
   async function run(action?:()=>Promise<void>){
@@ -42,7 +42,7 @@ export function HrLeavePanel({shopId}:{shopId:string}){
     catch(e){
       if(mounted.current){setReady(false);setError(e instanceof Error&&e.message==='HTTP_409'
         ?'এই আবেদন ইতিমধ্যে চূড়ান্ত হয়েছে। Refresh করুন।'
-        :action?'ফলাফল নিশ্চিত করা যায়নি। আবার পাঠানোর আগে Refresh করুন।':'ছুটির তথ্য লোড হয়নি। Refresh করুন।');}
+        :action?'ফলাফল নিশ্চিত করা যায়নি। Refresh করে তালিকায় আবেদন বা সিদ্ধান্ত আছে কি না যাচাই করুন; সরাসরি আবার পাঠাবেন না।':'ছুটির তথ্য লোড হয়নি। Refresh করুন।');}
     }finally{inFlight.current=false;if(mounted.current)setBusy(false);}
   }
   useEffect(()=>{mounted.current=true;void run();return()=>{mounted.current=false;};},[shopId]);
@@ -92,7 +92,7 @@ export function HrLeavePanel({shopId}:{shopId:string}){
           <td>{l.leaveType}</td><td>{l.status}</td><td>{l.reason||'—'}</td><td>{l.status==='PENDING'&&LEAVE_DECISIONS.map(s=>
             <button key={s} type="button" className="btn-secondary" disabled={disabled} onClick={()=>setConfirm({id:l.id,status:s})}>{s}</button>)}</td>
         </tr>)}</tbody></table></div>
-      {confirm&&<div role="group" aria-label="Confirm leave decision"><p>চূড়ান্ত সিদ্ধান্ত: {confirm.status}। পরে এই সিদ্ধান্ত পুনর্লিখন করা যাবে না।</p>
+      {confirm&&<div role="group" aria-label="Confirm leave decision"><p>চূড়ান্ত সিদ্ধান্ত: {confirm.status} — {names.get(leaves.find(l=>l.id===confirm.id)?.employeeId||'')||confirm.id}। পরে এই সিদ্ধান্ত পুনর্লিখন করা যাবে না।</p>
         <button type="button" disabled={disabled} onClick={()=>void decide()}>Confirm</button>
         <button type="button" onClick={()=>setConfirm(null)}>Back</button></div>}
     </>}
