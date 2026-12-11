@@ -12,3 +12,5 @@
 .pharmacy-custody button:disabled{cursor:not-allowed;opacity:.65}
 .pharmacy-custody ul{margin:0;padding-inline-start:1.5rem;display:grid;gap:.3rem}
 @media(max-width:600px){.pharmacy-custody .pharmacy-forms{grid-template-columns:minmax(0,1fr)}.pharmacy-custody button{width:100%;justify-self:stretch}}
+
+.pharmacy-price-quote{display:grid;gap:8px;max-width:100%;min-width:0;margin:10px 0;padding:12px;border:1px solid var(--border,#cbd5e1);border-radius:10px}.pharmacy-price-quote h4,.pharmacy-price-quote p{margin:0;overflow-wrap:anywhere}.pharmacy-price-quote label{display:grid;gap:5px}.pharmacy-price-quote input{max-width:100%;box-sizing:border-box}.pharmacy-price-quote button{justify-self:start;max-width:100%;white-space:normal}
