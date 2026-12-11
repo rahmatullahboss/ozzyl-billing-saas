@@ -73,7 +73,10 @@ try{
 
   const detail=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}`,headers:h(ownerTok)});
   assert.equal(detail.statusCode,200);
-  assert.equal(detail.json().items.length,1);
+  const d=detail.json();
+  assert.equal(d.items.length,1);
+  assert.equal(d.ticket.tableName,'T1');
+  assert.equal(d.ticket.floorName,'Main');
 
   const status=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/status`,headers:h(ownerTok),payload:{status:'SERVED'}});
   assert.equal(status.statusCode,200);
