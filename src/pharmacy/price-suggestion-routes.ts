@@ -35,7 +35,7 @@ async function owner(request:FastifyRequest,shopId:string){
 }
 async function checkOwner(tx:{query:(query:string,values?:unknown[])=>Promise<{rows:any[];rowCount:number|null}>},shopId:string,actorId:string,lock=true){
   const r=await tx.query(`SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at
-  FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE OF m,s`,[shopId,actorId]);
+  FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 ${lock?'FOR SHARE OF m,s':''}`,[shopId,actorId]);
   const m=r.rows[0];
   if(!m||m.role!=='OWNER'||m.active!==true||m.invite_revoked_at)fail(403,'PHARMACY_OWNER_REVOKED');
   if(m.subscription_disabled_at||m.subscription_mode!=='ONGOING'&&new Date(m.active_until).getTime()<=Date.now())fail(403,'SUBSCRIPTION_EXPIRED');
