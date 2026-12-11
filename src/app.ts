@@ -119,6 +119,7 @@ import {registerG16BranchRoutes} from './branch/g16-routes.js';
 import {assertG16OriginalStockFlowSupportedTx} from './branch/g16-stock-compatibility.js';
 import {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx,prepareG16ImmediateFinanceSourceTx} from './branch/g16-immediate-sale.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
+import {registerPharmacyPriceSuggestions} from './pharmacy/price-suggestion-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
@@ -598,6 +599,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // This flag only mounts routes; it never promotes shop inventory authority.
   if(process.env.OZZYL_G16_RUNTIME_ENABLED==='true')registerG16BranchRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
+  registerPharmacyPriceSuggestions(app); // Owner-linked original GRN observations; no price writer.
   registerCustomerRoutes(app,{requireShop,requireActive});
   // Read-only status works while schema is not installed; writes need a
   // dedicated restricted credential, owner authorization and 101 applied.
