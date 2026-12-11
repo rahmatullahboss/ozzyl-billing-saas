@@ -28,6 +28,8 @@ CREATE POLICY hr_roster_shop_rls ON public.hr_roster_revisions
  USING(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid)
  WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
 REVOKE ALL ON public.hr_roster_revisions FROM PUBLIC, ozzyl_app;
-GRANT SELECT, INSERT ON public.hr_roster_revisions TO ozzyl_app;
--- Cross-date overlap/CAS enforced in canonical repository transaction, not by RLS.
--- Review restricted insert boundary before admission; generic INSERT alone is not a DB-level overlap guarantee.
+GRANT SELECT ON public.hr_roster_revisions TO ozzyl_app;
+-- INSERT deliberately NOT granted to generic ozzyl_app. App-level CAS/overlap checks
+-- can otherwise be bypassed by direct SQL. Production write admission requires
+-- independently reviewed restricted writer authority and transactional auth proof.
+-- Never grant INSERT to generic ozzyl_app in production.
