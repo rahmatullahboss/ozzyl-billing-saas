@@ -55,3 +55,21 @@
 - State vocabulary: NEXT / IN_PROGRESS / VERIFIED_LOCAL / MERGED / LIVE_VERIFIED / PARTIAL / BLOCKED / DEFERRED / DISCOVERY / DONE (scope satisfied with appropriate evidence). Record source SHA, test counts and links, deployment SHA/receipt if applicable, explicitly remaining scope and date. Merged is not live. Debug APK is not public release. Do not use unsupported percentages or mark unverified work done.
 - Once merged, update tracker, reconcile existing issues/PRs against actual evidence, delete only branches proven reachable from refreshed remote Main with exact head checks. Remove only clean, inactive, non-production worktrees with native Git (no force). Preserve unmerged, dirty, evidence-bearing, locked, active, production and unrelated worktrees. Do not delete production images, volumes, backups, or database data. Record cleanup counts and exceptions.
 - Docs-only changes require link/source/diff verification; no deployment, backup/restore, rebuild or restart. Runtime releases follow current owner policy in AGENTS.md; merchant UAT and separate review are not additional mandatory gates unless scope requires a real external proof (e.g. provider activation).
+
+## 5. Owner expansion — Full Trading ERP and verticals (2026-12-11)
+
+Read [parallel agent execution contract](POS-ERP-PARALLEL-AGENT-PLAN-BN.md), [Pharmacy](POS-ERP-PHARMACY-PLAN-BN.md) and [Restaurant](POS-ERP-RESTAURANT-PLAN-BN.md). These extend the roadmap, not a competing status tracker. A00 continues to own integration. All current workstreams remain intact; new scopes use these stable IDs:
+
+| ID | Priority | Accountable | Scope |
+|---|---|---|---|
+| ERP-PROC-01 | P1 | A02 | Requisition, RFQ, quotation, PO/GRN/invoice matching |
+| ERP-ARAP-01 | P1 | A02 | Operational AR/AP ageing, terms, collections, statements |
+| ERP-DIST-01 | P2 | A02 | Wholesale/distribution and delivery |
+| ERP-ASSET-01 | P1 | A04 | Fixed asset lifecycle and depreciation |
+| ERP-BUDGET-01 | P1 | A04 | Budget, commitment, approval and variance |
+| ERP-TREAS-01 | P1 | A08 | Treasury, bank statement reconciliation and transfer |
+| ERP-BI-01 | P1 | A09 | Management BI and canonical metric definitions |
+| PHARM-01 | P0 for pharmacy | A10 | Existing pharmacy technical gap closure; verified regulatory authority separately |
+| REST-01 | P1 vertical | A11 | Optional restaurant, KOT/KDS, recipes and food inventory; replaces restaurant portion of EXT-01 |
+
+HR-01 is now planned for execution (A03); other EXT-01 features and manufacturing remain deferred. No duplicate writers, no new approval requirement for ordinary software deployment, no bypass of external proof or financial gates. See execution contract for agent boundaries, phases, tracker claim procedure and acceptance.
