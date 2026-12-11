@@ -61,3 +61,51 @@ test('mobile batch quote shows split total, requires fresh preview and never pos
  await page.getByRole('spinbutton').fill('7');
  await expect(page.getByText(/Suggested total/)).toHaveCount(0);
 });
+
+test('owner reference mapping and GRN price review on 360px mobile',async({page})=>{
+ const shop='00000000-0000-4000-8000-000000000001',product='00000000-0000-4000-8000-000000000002',
+       reference='00000000-0000-4000-8000-000000000003',eventId='00000000-0000-4000-8000-000000000004';
+ let linked=false,requests:Record<string,any>[]=[];
+ const medicine={id:reference,source:'HMS',sourceKey:'qa-medicine',brandName:'Example',genericName:'Generic',
+   strength:'500 mg',dosageForm:'Tablet',manufacturer:'Manufacturer',packSize:'10 pcs',mrpMinor:'1100'};
+ await page.route('**/api/shops/*/pharmacy/reference-links?*',route=>route.fulfill({json:{
+  productId:product,productName:'Example',bindingEventId:linked?eventId:null,bound:linked,saleAllowed:false,
+  reference:linked?{...medicine,referenceMrpMinor:'1100',priceBaseUnits:'10',evidenceReference:'QA physical package 01'}:null}}));
+ await page.route('**/api/shops/*/pharmacy/price-suggestions?*',route=>route.fulfill({json:{
+  truncated:false,saleAllowed:false,publicationAuthorized:false,
+  suggestions:linked?[{productId:product,batchId:'00000000-0000-4000-8000-000000000005',batchNumber:'LOT-01',
+    expiresOn:'2027-10-01',source:'HMS',sourceKey:'qa-medicine',brandName:'Example',
+    referencePriceBaseUnits:'10',referenceMrpMinor:'1100',printedMrpMinor:'1200',printedMrpBaseUnits:'10',
+    status:'PRICE_DIFFERENCE_REVIEW',proposedReferenceMrpMinor:'1200'}]:[]}}));
+ await page.route('**/api/shops/*/pharmacy/medicines?*',route=>route.fulfill({json:{medicines:[medicine],externalCandidates:[],fallbackStatus:'not_needed',saleAllowed:false}}));
+ await page.route('**/api/shops/*/pharmacy/reference-links',async route=>{
+  expect(route.request().method()).toBe('POST');
+  expect(route.request().headers()['idempotency-key']).toMatch(/^[0-9a-f-]{36}$/);
+  const body=route.request().postDataJSON();requests.push(body);expect(body.confirmed).toBe(true);
+  if(body.action==='LINK'){
+    expect(body.referencePriceBaseUnits).toBe('10');
+    expect(body.expectedReference.manufacturer).toBe('Manufacturer');
+    expect(body.expectedBindingEventId).toBe(null);linked=true;
+  }else{expect(body.action).toBe('UNLINK');expect(body.expectedBindingEventId).toBe(eventId);linked=false;}
+  return route.fulfill({json:{eventId,action:body.action,replayed:false,referenceOnly:true}});
+ });
+ await page.goto('/browser-tests/ops04-price-center-fixture.html?suggestions=1');
+ await expect(page.getByText('Not linked')).toBeVisible();
+ await page.getByPlaceholder(/Brand \/ generic/).fill('Ex');
+ await page.getByRole('listitem').filter({hasText:'Manufacturer'}).click();
+ await page.getByPlaceholder('e.g. 10').fill('10');
+ await page.getByPlaceholder(/Physical pack/).fill('QA physical package 01');
+ await page.getByLabel(/I checked the exact medicine/).check();
+ await page.getByRole('button',{name:'Link selected reference'}).click();
+ await expect(page.getByText(/Current mapping:/)).toContainText('Example');
+ await expect(page.getByText('LOT-01')).toBeVisible();
+ await expect(page.getByText('Price differs — manual review')).toBeVisible();
+ await expect(page.getByText(/cannot change the selling price/)).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+ await page.getByPlaceholder(/Physical pack/).fill('QA source correction 01');
+ await page.getByLabel(/I checked the exact medicine/).check();
+ await page.getByRole('button',{name:'Unlink current mapping'}).click();
+ await expect(page.getByText('Not linked')).toBeVisible();
+ await expect(page.getByText('LOT-01')).toHaveCount(0);
+ expect(requests.map(x=>x.action)).toEqual(['LINK','UNLINK']);
+});
