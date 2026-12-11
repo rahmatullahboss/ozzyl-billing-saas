@@ -15,7 +15,7 @@ type MedicineRow={
  id:string;source:'HMS'|'DGDA'|'MEDEX';source_key:string;
  brand_name:string;generic_name:string|null;strength:string|null;
  dosage_form:string|null;manufacturer:string|null;pack_size:string|null;
- mrp_minor:string|null;source_verified:boolean;
+ mrp_minor:string|null;source_verified:boolean;updated_at:Date;
 };
 export function registerMedicineLookupRoutes(app:FastifyInstance):void{
   app.get('/api/shops/:shopId/pharmacy/medicines',
@@ -32,13 +32,14 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
         if(!installed.rows[0]?.present)return {ready:false as const,medicines:[] as MedicineRow[]};
         const matches=await tx.query<MedicineRow>(
           "SELECT id,source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,"+
-          "pack_size,mrp_minor::text AS mrp_minor,source_verified "+
+          "pack_size,mrp_minor::text AS mrp_minor,source_verified,updated_at "+
           "FROM public.medicine_reference_catalog "+
           "WHERE lower(brand_name) LIKE $1 || '%' ESCAPE '\\' "+
           "OR lower(COALESCE(generic_name,'')) LIKE $1 || '%' ESCAPE '\\' "+
           "ORDER BY brand_name,id LIMIT 25",
           [prefix]);
-        return {ready:true as const,medicines:matches.rows};
+        const catalogHasData=matches.rows.length>0||(await tx.query<{present:boolean}>("SELECT EXISTS(SELECT 1 FROM public.medicine_reference_catalog) AS present")).rows[0]?.present===true;
+        return {ready:true as const,medicines:matches.rows,catalogHasData};
       },{readOnly:true,isolation:'REPEATABLE READ'});
       if(!lookup.ready)return reply.code(503).send({
         code:'HMS_MEDICINE_CATALOG_NOT_READY',
@@ -60,9 +61,10 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
           brandName:m.brand_name,genericName:m.generic_name,
           strength:m.strength,dosageForm:m.dosage_form,
           manufacturer:m.manufacturer,packSize:m.pack_size,
-          mrpMinor:m.mrp_minor,sourceVerified:m.source_verified
+          mrpMinor:m.mrp_minor,sourceVerified:m.source_verified,referenceUpdatedAt:m.updated_at.toISOString()
         })),
         externalCandidates,
+        catalogHasData:lookup.catalogHasData,
         fallbackStatus,
         // Reference data is not a license to dispense or sell.
         saleAllowed:false
