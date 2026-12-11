@@ -1,10 +1,10 @@
 # PRC-01 — Global Price Center (2026-12-11)
 
-**State:** IMPLEMENTED ON ISOLATED GITHUB TASK BRANCH — LOCAL QA PASS, **NOT MAIN, NOT PRODUCTION**.
+**State:** RELEASE CANDIDATE / LOCAL QA + TYPECHECK + BUILD PASS, **NOT MAIN OR PRODUCTION UNTIL CUTOVER VERIFICATION**.
 **Owner:** A00; contributor `prc01-global-price-center`.
 **Base Main at branch creation:** `8744142ab8493bf076cc8a08d688944393b868fe`.
 **Branch:** `feat/prc01-global-price-center-20261211`.
-**Review:** [Draft PR #153](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/153); depends on baseline Main typecheck recovery before release.
+**Review:** [PR #153](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/153), ready for guarded non-force Main integration after reviewer/local QA evidence.
 
 ## Product scope and reuse
 
@@ -49,7 +49,7 @@ Gross margin is `(retail - cost)/retail`, **not markup on cost**. Recommended re
 - `node --import tsx --test tests/prc01-global-price-center-domain.test.ts`: **7/7 PASS** (exact money, margin, KG, unknown, digest, duplicate, price bounds).
 - `env -u CI NODE_ENV=test node --import tsx scripts/prc01-global-price-center-pg18-qa.mjs`: **296/296 canonical PG18 migration fresh apply and exact checksum replay; 11/11 authenticated Fastify/PG18 PASS**. Includes 401/403 cross-shop/cashier, read-only preview, existing history, commit/replay, future-different payload rejection, stale cost/price race, whole-batch rollback, locked shop owner revocation and disabled Pharmacy controls. Disposable Docker PG18, synthetic shop/users/data only; container cleaned up.
 - `env -u CI NODE_ENV=test npx playwright test --config browser-tests/prc01-global-price-center.config.ts`: **3/3 mobile Chromium 360px PASS**, mocked API fixture (suggestion, confirmation, exact retry, CSV/invalid CSV, history and Pharmacy UI exclusion).
-- `npm run typecheck` **BLOCKED by pre-existing Main TypeScript errors** (Restaurant/HR/Pharmacy ShopActor contract and GL payment source), no reported PRC01-specific TS errors on checked head. Affected typecheck/build must be rerun after those blockers are resolved. Do not represent test fixture as real deployed merchant UAT.
+- `npm run typecheck` **PASS**, `npm run build` **PASS** (Vite Web + API bundled), after minimal shared ShopActor/Restaurant/Medicine lookup/GL pure-contract corrections. `node --import tsx --test tests/restaurant-setting-routes.test.ts tests/prc01-global-price-center-domain.test.ts` **10/10 PASS** and `tests/gl-payment-source-contract.test.ts` **14/14 PASS**. Affected PG18 **11/11** and Chromium **3/3** rerun PASS on the updated release candidate. Mocked browser fixtures are not proof of live merchant UAT.
 
 ## Limitations and rollout
 
@@ -57,4 +57,11 @@ Gross margin is `(retail - cost)/retail`, **not markup on cost**. Recommended re
 - No automatic supplier/company price publication, web scraping, live feed, outbound price sync or real merchant catalog import. No statutory MRP/DGDA claim. Pharmacy reference pricing and printed lot MRP remain separate guarded specialization.
 - The CSV loads at most 100 rows per approval. Large lists must be split into independent auditable batches. No bulk cost edits: GRN and original accounting costs remain immutable.
 - No invoice, stock movement, reservation, supplier payment, COGS, VAT, discounts or General Ledger posting changes. Existing invoices retain original unit price; future quotes use authoritative current catalog price.
-- **Pending**: Main integration, complete TypeScript/build gate, touched-endpoint browser acceptance with real Fastify (separate from mocked UI fixtures), production source/deployment readiness, Android physical-device UAT. No Main merge, production migration or deployment performed.
+- **Pending**: Main integration, live image-only service cutover with correctly reviewed 10 additive Main migrations pending in Production, post-deploy authenticated Owner UAT and physical Android device acceptance. No Main merge, production migration or deployment performed at this documentation checkpoint.
+
+## Scoped Production preflight (read-only, 2026-12-11)
+
+- `npm run storage:preflight` PASS: `/data` 206.24 GiB free / 14.56%.
+- `node scripts/a00-audit-backup-freshness-readonly.mjs --require-paired-media` PASS: verified encrypted PostgreSQL+private-media restore marker at **2026-12-11 05:32:53 UTC**, no backup triggered.
+- `env -u CI NODE_ENV=test node --import tsx scripts/prc01-live-readonly-preflight.mjs` **PRC01_RELEASE_PREFLIGHT_PASS**. Current live image `ozzyl-billing:gl05bn-receipt-picker-20261211` and PG18 healthy, exactly **286 installed migration receipts** with source SHA checksums matching Main. Local Main has 296; pending exact prefix SQL301–310 covers Restaurant scaffold, HR, Asset, CRM and Budget, all scoped as additive/non-invoice posting and explicitly named in the preflight. **95 existing Compose overlays** confirmed, proposed overlays change **only** `app.image` and `migrate.image`. Previous app remains live. No mutation at this checkpoint.
+- Private production credentials never logged or changed. Candidate migration/rollout must stop on image or checksum drift, missing fresh paired backup, read-only Compose diff failure or changed installed schema.
