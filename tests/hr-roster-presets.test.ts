@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {HR_ROSTER_PRESETS,parseRosterClock,formatRosterClock,selectRosterShift,describeRosterShift} from '../shared/hr-roster-presets.ts';
+import {HR_ROSTER_PRESETS,parseRosterClock,formatRosterClock,selectRosterShift,describeRosterShift,presetForRosterShift} from '../shared/hr-roster-presets.ts';
 import {plannedShiftMinutes} from '../shared/hr-roster-contract.ts';
 
 test('all named shifts are exact and meet bounded duration contract',()=>{
@@ -29,4 +29,13 @@ test('rejects malformed times and invalid presets fail closed',()=>{
     assert.throws(()=>parseRosterClock(time),RangeError);
   assert.throws(()=>selectRosterShift('CUSTOM'),RangeError);
   assert.throws(()=>selectRosterShift('UNKNOWN' as never),RangeError);
+});
+
+test('existing assignment maps to matching named preset or custom for editing',()=>{
+  for(const preset of HR_ROSTER_PRESETS){
+    assert.equal(presetForRosterShift(preset.shift),preset.id);
+  }
+  assert.equal(presetForRosterShift(selectRosterShift('CUSTOM',{
+    start:'10:05',end:'16:45',nextDay:false
+  })),'CUSTOM');
 });
