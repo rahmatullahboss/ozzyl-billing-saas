@@ -21,7 +21,7 @@ It reuses the **existing Owner-only** APIs: `GET /accounting/all-account-mapping
 - Full Fiscal Chromium regression **11/11 PASS** including new GL05BP read-only, mobile, stale slot, current-source, 2-shop isolation and no-write test.
 - Latest GL05BP-focused Chromium after copy correction **1/1 PASS**.
 - Vite production Web bundle **PASS**.
-- The **full TypeScript / npm run build gate is FAILING on unrelated pre-existing latest-Main errors** (Restaurant `ShopActor.active`, Pharmacy `ShopActor.active_until`, and GL payment source contract `unknown` typing). Do not record it PASS; other agents must correct/review their owned code before a combined production release.
+- On initial base `63a23977`, TypeScript/full build was blocked by concurrent Restaurant/Pharmacy/GL contract errors. After rebasing on updated Main `76fe71d5`, **full TypeScript check PASS and `npm run build` PASS**, including Vite Web and esbuild API. Focused GL05BP Chromium re-run **1/1 PASS**; full Fiscal Chromium **11/11 PASS** on the updated base.
 - No new SQL or PostgreSQL migration. No production API or data writes by this change.
 
 ## Release/admission boundary
