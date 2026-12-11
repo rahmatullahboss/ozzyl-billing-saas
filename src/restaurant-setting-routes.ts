@@ -18,8 +18,7 @@ export function registerRestaurantSettingRoutes(app: FastifyInstance, deps: Deps
     const {shopId} = restaurantShopParams.parse((request as any).params);
     const actor = await deps.requireShop(request, shopId, false);
     const cookie=(request as FastifyRequest).cookies?.[deps.cookieName];
-    if(!cookie)throw new HttpError(401,'NOT_AUTHENTICATED','লগইন করুন');
-    const tokenHash = deps.sessionTokenHash(cookie);
+    const tokenHash = deps.sessionTokenHash(cookie??'');
     const client = await deps.authControlClient();
     try {
       return reply.header('cache-control', 'no-store').send(
@@ -44,8 +43,7 @@ export function registerRestaurantSettingRoutes(app: FastifyInstance, deps: Deps
       throw new HttpError(503, 'RESTAURANT_NOT_AVAILABLE', 'Restaurant মডিউল এখন চালু নেই');
     const input = restaurantSettingPublish.parse((request as any).body);
     const cookie=(request as FastifyRequest).cookies?.[deps.cookieName];
-    if(!cookie)throw new HttpError(401,'NOT_AUTHENTICATED','লগইন করুন');
-    const tokenHash = deps.sessionTokenHash(cookie);
+    const tokenHash = deps.sessionTokenHash(cookie??'');
     const client = await deps.authControlClient();
     try {
       return reply.header('cache-control', 'no-store').send(
