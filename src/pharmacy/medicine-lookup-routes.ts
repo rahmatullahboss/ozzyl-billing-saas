@@ -5,7 +5,7 @@
  */
 import type {FastifyInstance} from 'fastify';
 import {z} from 'zod';
-import {shopActor} from '../auth.js';
+import {shopActor,activeSubscription} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {fetchMedexCandidates,medexFallbackEnabled} from './medex-adapter.js';
 
@@ -23,7 +23,7 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
       const {shopId}=params.parse(request.params);
       const member=await shopActor(request,shopId);
       if(!member||member.role!=='OWNER')return reply.code(403).send({code:'FORBIDDEN',message:'শুধু দোকান মালিক Medicine reference lookup দেখতে পারবেন'});
-      if(member.subscription_disabled_at||(member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now()))
+      if(!activeSubscription(member))
         return reply.code(403).send({code:'SUBSCRIPTION_EXPIRED',message:'দোকানের সাবস্ক্রিপশন শেষ হয়েছে'});
       const {q}=query.parse(request.query);
       // Literal prefix: '%' and '_' in the query are NOT SQL wildcards.

@@ -1,0 +1,3 @@
+services:
+  migrate:
+    image: ozzyl-billing:prc01-global-price-20261211

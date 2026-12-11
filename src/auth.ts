@@ -6,7 +6,7 @@ import { config } from './config.js';
 import {insertAuthenticatedSession} from './auth-session-writer.js';
 
 export type Actor = { id: string; name: string; email: string };
-export type ShopActor = Actor & { shopId: string; shopName: string; role: 'OWNER' | 'CASHIER'; activeUntil: Date; subscriptionMode:'FIXED'|'ONGOING'; subscriptionDisabledAt:Date|null };
+export type ShopActor = Actor & { active:true; shopId: string; shopName: string; role: 'OWNER' | 'CASHIER'; activeUntil: Date; subscriptionMode:'FIXED'|'ONGOING'; subscriptionDisabledAt:Date|null };
 export const cookieName = 'ozzyl_session';
 const digest = (token: string) => createHash('sha256').update(token).digest('hex');
 
@@ -35,7 +35,7 @@ export async function shopActor(request: FastifyRequest, shopId: string): Promis
     [shopId, actor.id]
   );
   if (!r.rowCount) return null;
-  return { ...actor, shopId, role: r.rows[0].role, shopName: r.rows[0].shop_name, activeUntil: r.rows[0].active_until, subscriptionMode:r.rows[0].subscription_mode, subscriptionDisabledAt:r.rows[0].subscription_disabled_at };
+  return { ...actor, active:true, shopId, role: r.rows[0].role, shopName: r.rows[0].shop_name, activeUntil: r.rows[0].active_until, subscriptionMode:r.rows[0].subscription_mode, subscriptionDisabledAt:r.rows[0].subscription_disabled_at };
 }
 export function activeSubscription(actor: ShopActor) { return !actor.subscriptionDisabledAt && (actor.subscriptionMode==='ONGOING'||actor.activeUntil.getTime()>Date.now()); }
 export function sessionTokenHash(token: string) { return digest(token); }

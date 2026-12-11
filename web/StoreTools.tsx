@@ -16,6 +16,7 @@ import './catalog-refresh.css';
 import './stock-labels.css';
 const StockLabels=React.lazy(async()=>({default:(await import('./StockLabels.js')).StockLabels}));
 const ProductCsvImport=React.lazy(async()=>({default:(await import('./retail/ProductCsvImport.js')).ProductCsvImport}));
+const GlobalPriceCenter=React.lazy(async()=>({default:(await import('./retail/GlobalPriceCenter.js')).GlobalPriceCenter}));
 const HardwareSelfTest=React.lazy(async()=>({default:(await import('./retail/HardwareSelfTest.js')).HardwareSelfTest}));
 const StockCycleCounts=React.lazy(async()=>({default:(await import('./retail/StockCycleCounts.js')).StockCycleCounts}));
 const ProductVariantManager=React.lazy(async()=>({default:(await import('./retail/ProductVariantManager.js')).ProductVariantManager}));
@@ -122,6 +123,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
   const [history,setHistory]=useState<{product:ShopProduct;rows:{kind:string;deltaPieces:number;beforePieces:number;afterPieces:number;reason:string;createdAt:string}[]}|null>(null);
   const [filter,setFilter]=useState('');
   const [csvOpen,setCsvOpen]=useState(false);
+  const [priceCenterOpen,setPriceCenterOpen]=useState(false);
   const [statusFilter,setStatusFilter]=useState<'all'|'active'|'inactive'>('all');
   const [pageBusy,setPageBusy]=useState(false),[hasMore,setHasMore]=useState(false);
   const [listSummary,setListSummary]=useState<{totalCount:number;activeCount:number;trackedCount:number;matchingCount:number}|null>(null);
@@ -238,6 +240,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
     </div>
     <div className="catalog-import-toggle">
       <button type="button" className="secondary" aria-expanded={csvOpen} onClick={()=>setCsvOpen(x=>!x)}>{t(csvOpen?'catalog.closeCsv':'catalog.importCsv')}</button>
+      <button type="button" className="secondary" aria-expanded={priceCenterOpen} onClick={()=>setPriceCenterOpen(v=>!v)}>{language==='bn'?'Global Price Center':'Global Price Center'}</button>
       {showG08&&<button type="button" className="secondary" onClick={()=>setVariantsOpen(true)}>{language==='bn'?'সাইজ / রঙের ভ্যারিয়েন্ট':'Manage Size / Color Variants'}</button>}
       {smartPackEnabled&&<button type="button" className="secondary" onClick={()=>setSmartPackOpen(true)}>{language==='bn'?'বক্স / শেলফ QR':'Smart Pack / Shelf QR'}</button>}
     </div>
@@ -245,6 +248,7 @@ export function ProductCatalog({shopId,onSaved,stockAdjustProductId,onStockAdjus
       <ProductCsvImport key={shopId} shopId={shopId} categories={categories}
         onImported={async()=>{await reload();onSaved?.();}}/>
     </React.Suspense>}
+    {priceCenterOpen&&<React.Suspense fallback={<p role="status">{language==='bn'?'মূল্য ব্যবস্থাপনা লোড হচ্ছে…':'Loading Price Center…'}</p>}><GlobalPriceCenter key={shopId} shopId={shopId} onChanged={()=>{void reload();onSaved?.();}}/></React.Suspense>}
     {(error||notice)&&<div className="catalog-feedback">{error&&<p className="alert error" role="alert">{error}</p>}{notice&&<p className="alert success">{notice}</p>}</div>}
     <div className="store-tools-layout catalog-main-grid">
       <section ref={formRef} className={'panel store-tool-card catalog-form-panel'+(formOpen?' is-expanded':'')}>
