@@ -7,6 +7,7 @@ import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHas
 import {resolveG16ReceivingTx,postG16CanonicalReceiptLineTx} from '../branch/g16-receiving.js';
 import {resolveG16SupplierReturnTx,postG16CanonicalSupplierReturnTx} from '../branch/g16-supplier-return.js';
 import {scopedTx} from '../db.js';
+import {loadSupplierApAging} from './ap-aging-repository.js';
 import {HttpError} from '../http-error.js';
 import {
   purchaseShopId,supplierInput,supplierUpdate,supplierListQuery,purchaseDraftInput,
@@ -497,6 +498,15 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
     return reply.code(response.replayed?200:201).send(response);
   });
 
+  app.get('/api/shops/:shopId/ap-aging',async request=>{
+    const shopId=params(request.params);
+    await ownerRequest(request,shopId);
+    const q=request.query as {asOfDate?:string};
+    const asOfDate = typeof q?.asOfDate==='string' && /^\d{4}-\d{2}-\d{2}$/.test(q.asOfDate)
+      ? q.asOfDate
+      : new Date().toISOString().slice(0,10);
+    return loadSupplierApAging(shopId, asOfDate);
+  });
   app.get('/api/shops/:shopId/purchases/:orderId/payables',async request=>{
     const shopId=params(request.params),orderId=resource(request.params,'orderId');
     await ownerRequest(request,shopId);
