@@ -454,7 +454,7 @@ function App(){
     // /platform and /platform/dealers have their own authenticated shell.
     // Never rewrite them to /app/billing or /app/platform after /me refresh.
     if(session.isPlatformAdmin&&view==='platform'&&
-       /^\/platform(?:\/dealers)?\/?$/.test(window.location.pathname))return;
+       /^\/platform(?:\/(?:dealers|medicines))?\/?$/.test(window.location.pathname))return;
     const path=appPath(view);
     if(window.location.pathname!==path || window.location.search || window.location.hash){
       window.history.replaceState(null,'',path);
