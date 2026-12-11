@@ -100,11 +100,21 @@ try{
   assert.equal(kb.items.length,1);
   assert.equal(kb.items[0].name,'Tea');
 
+  const handoff=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/bill-handoff`,headers:h(cashierTok)});
+  assert.equal(handoff.statusCode,200);
+  const hb=handoff.json();
+  assert.equal(hb.kind,'RESTAURANT_BILL_HANDOFF_DRAFT');
+  assert.equal(hb.postingAllowed,false);
+  assert.equal(hb.canonicalCheckout,'/api/shops/:shopId/bills');
+  assert.equal(hb.cartLines.length,1);
+  assert.equal(hb.cartLines[0].qty,2);
+
   const fin=(await client.query(`SELECT (SELECT count(*)::int FROM invoices)+(SELECT count(*)::int FROM invoice_payments)+(SELECT count(*)::int FROM stock_movements) AS n`)).rows[0].n;
   assert.equal(Number(fin),0);
   console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');
   console.log('REST01A_TICKET_SUMMARY_PASS');
   console.log('REST01A_TICKET_KOT_READ_PASS');
+  console.log('REST01A_TICKET_BILL_HANDOFF_PASS');
   console.log('REST01A_TICKET_NO_FINANCIAL_SIDE_EFFECTS_PASS');
   console.log('REST01A_TICKET_PG18_QA_PASS');
   await app.close();
