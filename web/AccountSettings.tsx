@@ -9,6 +9,7 @@ import {G15OfflineOwnerSettings} from './G15OfflineOwnerSettings.js';
 import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
 import {RestaurantTicketPanel} from './RestaurantTicketPanel.js';
 import {HrEmployeePanel} from './HrEmployeePanel.js';
+import {HrLeavePanel} from './HrLeavePanel.js';
 import {AssetRegisterPanel} from './AssetRegisterPanel.js';
 import {CrmLeadPanel} from './CrmLeadPanel.js';
 import {BudgetPlanPanel} from './BudgetPlanPanel.js';
@@ -80,6 +81,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       {owner&&<RestaurantOwnerSettings key={'rest-'+shop.id} shopId={shop.id}/> }
       {owner&&<RestaurantTicketPanel key={'rest-tickets-'+shop.id} shopId={shop.id}/> }
       {owner&&<HrEmployeePanel key={'hr-'+shop.id} shopId={shop.id}/> }
+      {owner&&<HrLeavePanel key={'hr-leave-'+shop.id} shopId={shop.id}/> }
       {owner&&<AssetRegisterPanel key={'asset-'+shop.id} shopId={shop.id}/> }
       {owner&&<CrmLeadPanel key={'crm-'+shop.id} shopId={shop.id}/> }
       {owner&&<BudgetPlanPanel key={'budget-'+shop.id} shopId={shop.id}/> }
