@@ -95,7 +95,7 @@ try{
  pass('atomic bulk price posting, exact replay, cost unchanged, canonical unit sync and audit');
  const history=ok(await send('GET','/history?limit=50'));
  assert.equal(history.items.filter(x=>[p1,p2].includes(x.productId)&&x.newPriceMinor!=='10000'&&x.newPriceMinor!=='12000').length,2);
- assert.ok(history.items.some(x=>x.productId===p1&&x.oldPriceMinor==='10000'&&x.newPriceMinor==='12500'&&x.actorUserId===owner));
+ assert.ok(history.items.some(x=>x.productId===p1&&x.oldPriceMinor==='10000'&&x.newPriceMinor==='12500'&&x.actorUserId===owner&&x.reason===reason));
  pass('existing MUS01 immutable default price history reused');
  const stale=ok(await send('POST','/preview',{reason,rows:[{...rows[0],oldPriceMinor:'12500',expectedUnitVersion:(await unit(p1)).version,newPriceMinor:'13500'}]}));
  const staleBody={reason,rows:[{...rows[0],oldPriceMinor:'12500',expectedUnitVersion:(await unit(p1)).version,newPriceMinor:'13500'}],previewDigest:stale.previewDigest,confirmed:true};
