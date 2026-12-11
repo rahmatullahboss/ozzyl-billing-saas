@@ -107,7 +107,7 @@ try{
  assert.equal((await send('GET','/history',undefined,ownerToken)).statusCode,403);
  assert.equal((await send('POST','/publish',approved,ownerToken,key)).statusCode,403);
  pass('revoked owner cannot read history or replay completed approval');
- console.log('PRC01_GLOBAL_PRICE_PG18_QA '+passed+'/7 PASS');
+ console.log('PRC01_GLOBAL_PRICE_PG18_QA '+passed+'/8 PASS');
 }finally{
  await app?.close().catch(()=>{});await dbModule?.pool.end().catch(()=>{});
  await db?.end().catch(()=>{});if(started)docker('rm','-f',name);
