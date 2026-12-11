@@ -51,7 +51,7 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     const installed=await lookup(a.sid,a.cookie,'Ace');
     assert.equal(installed.statusCode,200,installed.body);
     assert.equal(installed.json().saleAllowed,false);
-    assert.equal((await admin.query("SELECT count(*)::int n FROM schema_migrations WHERE filename='301_pharmacy_reference_price_publication.sql'")).rows[0].n,1);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM schema_migrations WHERE filename='304_pharmacy_reference_price_publication.sql'")).rows[0].n,1);
     const privileges=await admin.query(`
       SELECT has_table_privilege('ozzyl_app','medicine_reference_catalog','SELECT') AS can_read,
         has_table_privilege('ozzyl_app','medicine_reference_catalog','INSERT') AS can_insert,
