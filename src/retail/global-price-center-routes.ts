@@ -34,7 +34,8 @@ type ProductRow={
 async function requireOwner(request:FastifyRequest,shopId:string):Promise<ShopActor>{
  if(!await actorFromRequest(request))fail(401,'NOT_AUTHENTICATED');
  const actor=await shopActor(request,shopId);
- if(!actor||actor.role!=='OWNER')fail(403,'PRICE_CENTER_OWNER_REQUIRED');
+ if(!actor)throw new HttpError(403,'PRICE_CENTER_OWNER_REQUIRED','PRICE_CENTER_OWNER_REQUIRED');
+ if(actor.role!=='OWNER')fail(403,'PRICE_CENTER_OWNER_REQUIRED');
  if(!activeSubscription(actor))fail(403,'SUBSCRIPTION_EXPIRED');
  return actor;
 }
