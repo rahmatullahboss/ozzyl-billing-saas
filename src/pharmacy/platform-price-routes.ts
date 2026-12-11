@@ -34,6 +34,16 @@ function dbError(e:unknown):never{
  throw e;
 }
 export function registerPlatformMedicinePriceRoutes(app:FastifyInstance,requireAdmin:(request:FastifyRequest)=>Promise<Actor>){
+ app.get('/api/platform/medicine-prices/history',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async(request,reply)=>{
+  const actor=await requireAdmin(request);
+  const input=z.strictObject({publicationId:z.string().uuid().optional(),offset:z.coerce.number().int().min(0).max(100000).default(0),limit:z.coerce.number().int().min(1).max(100).default(20)}).parse(request.query);
+  const client=await authControlClient();
+  try{
+   const result=await client.query<{history:unknown}>('SELECT public.platform_medicine_price_history($1::uuid,$2::text,$3::uuid,$4::integer,$5::integer) AS history',
+    [actor.id,sessionTokenHash(request.cookies[cookieName]??''),input.publicationId??null,input.offset,input.limit]);
+   return reply.header('cache-control','no-store').send(result.rows[0]?.history);
+  }catch(e){dbError(e);}finally{client.release();}
+ });
  app.post('/api/platform/medicine-prices/preview',{bodyLimit:2_500_000,config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
   const actor=await requireAdmin(request),input=csvInput.parse(request.body);
   const {rows,inputSha}=parseCsv(input.csv);
