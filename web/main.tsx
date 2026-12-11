@@ -1342,7 +1342,7 @@ function App(){
     const authPath=/^\/(login|signup)\/?$/.test(window.location.pathname) || /^\/app(?:\/|$)/.test(window.location.pathname);
     return authPath?<><SecureAuth done={identify}/><a className="guest-auth-route-entry" href="/invoice-maker">{language==='bn'?'লগইন ছাড়া ফ্রি Invoice Maker':'Free Invoice Maker without login'}</a></>:<LandingPage/>;
   }
-  if(session.isPlatformAdmin&&(!shop||pathname==='/platform'||pathname==='/platform/dealers'))return <PlatformOnlyApp name={session.user.name} sessionScope={platformScope} hasShops={session.shops.length>0} onLogout={()=>{void post("/auth/logout",{}).then(()=>{setPlatformScope(crypto.randomUUID());window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
+  if(session.isPlatformAdmin&&(!shop||pathname==='/platform'||pathname==='/platform/dealers'||pathname==='/platform/medicines'))return <PlatformOnlyApp name={session.user.name} sessionScope={platformScope} hasShops={session.shops.length>0} onLogout={()=>{void post("/auth/logout",{}).then(()=>{setPlatformScope(crypto.randomUUID());window.history.replaceState(null,"","/login");setSession(null);}).catch(e=>setError((e as Error).message));}}/>;
   if(!shop)return <div className="empty">{language==='bn'?'দোকান পাওয়া যায়নি':'Shop not found'}</div>;
   return <>
   <div className={'app'+(view==='billing'?' mobile-billing-active billing-fullscreen':' oz-admin-v2')}>
