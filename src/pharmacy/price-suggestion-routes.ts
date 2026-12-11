@@ -46,6 +46,33 @@ function requestKey(request:FastifyRequest){
   return value as string;
 }
 export function registerPharmacyPriceSuggestions(app:FastifyInstance){
+  app.get('/api/shops/:shopId/pharmacy/reference-links',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>{
+    const {shopId}=params.parse(request.params),actor=await owner(request,shopId);
+    const q=z.strictObject({productId:uuid}).parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      await checkOwner(tx,shopId,actor.id,false);
+      const product=await tx.query<{id:string;name:string}>(`SELECT p.id,p.name FROM catalog_products p
+        JOIN pharmacy_product_controls c ON c.shop_id=p.shop_id AND c.product_id=p.id
+        WHERE p.shop_id=$1 AND p.id=$2`,[shopId,q.productId]);
+      if(product.rowCount!==1)fail(404,'PHARMACY_PRODUCT_UNAVAILABLE');
+      const current=await tx.query<{
+        binding_event_id:string;action:string;reference_id:string|null;reference_price_base_units:string|null;
+        evidence_reference:string;source:string|null;source_key:string|null;brand_name:string|null;
+        strength:string|null;dosage_form:string|null;manufacturer:string|null;pack_size:string|null;mrp_minor:string|null
+      }>(`SELECT c.binding_event_id,c.action,c.reference_id,c.reference_price_base_units::text,c.evidence_reference,
+        r.source,r.source_key,r.brand_name,r.strength,r.dosage_form,r.manufacturer,r.pack_size,r.mrp_minor::text
+        FROM pharmacy_reference_current_links c LEFT JOIN medicine_reference_catalog r ON r.id=c.reference_id
+        WHERE c.shop_id=$1 AND c.product_id=$2`,[shopId,q.productId]);
+      const link=current.rows[0];
+      return {productId:q.productId,productName:product.rows[0].name,
+        bindingEventId:link?.binding_event_id??null,bound:link?.action==='LINK',
+        reference:link?.action==='LINK'?{id:link.reference_id,source:link.source,sourceKey:link.source_key,
+          brandName:link.brand_name,strength:link.strength,dosageForm:link.dosage_form,
+          manufacturer:link.manufacturer,packSize:link.pack_size,referenceMrpMinor:link.mrp_minor,
+          priceBaseUnits:link.reference_price_base_units,evidenceReference:link.evidence_reference}:null,
+        saleAllowed:false};
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
   app.post('/api/shops/:shopId/pharmacy/reference-links',{config:{rateLimit:{max:15,timeWindow:'1 minute'}}},async request=>{
     const {shopId}=params.parse(request.params),actor=await owner(request,shopId),input=actionInput.parse(request.body),key=requestKey(request);
     const digest=createHash('sha256').update(JSON.stringify(input)).digest('hex');
