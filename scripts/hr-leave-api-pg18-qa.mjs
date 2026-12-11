@@ -50,6 +50,17 @@ try{
  const decide=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves/${leave.id}/decision`,headers:{cookie:`ozzyl_session=${ownerTok}`,'x-ozzyl-client':'1'},payload:{status:'APPROVED'}});
  assert.equal(decide.statusCode,200);
  assert.equal(decide.json().status,'APPROVED');
+ const auditBefore=(await client.query('SELECT decided_at,updated_at,decided_by FROM hr_leave_requests WHERE id=$1',[leave.id])).rows[0];
+ const replay=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves/${leave.id}/decision`,headers:{cookie:`ozzyl_session=${ownerTok}`,'x-ozzyl-client':'1'},payload:{status:'APPROVED'}});
+ assert.equal(replay.statusCode,200);
+ const overwrite=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves/${leave.id}/decision`,headers:{cookie:`ozzyl_session=${ownerTok}`,'x-ozzyl-client':'1'},payload:{status:'REJECTED'}});
+ assert.equal(overwrite.statusCode,409);
+ assert.equal(overwrite.json().code,'LEAVE_DECISION_FINAL');
+ assert.deepEqual((await client.query('SELECT decided_at,updated_at,decided_by FROM hr_leave_requests WHERE id=$1',[leave.id])).rows[0],auditBefore);
+ const invalidDate=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${ownerTok}`,'x-ozzyl-client':'1'},payload:{employeeId:emp.id,fromDate:'2026-11-30',toDate:'2026-12-01',leaveType:'CASUAL'}});
+ assert.equal(invalidDate.statusCode,409);
+ const crossDecision=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves/${leave.id}/decision`,headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'},payload:{status:'APPROVED'}});
+ assert.equal(crossDecision.statusCode,403);
 
  const list=await app.inject({method:'GET',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${ownerTok}`,'x-ozzyl-client':'1'}});
  assert.equal(list.statusCode,200);
