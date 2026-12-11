@@ -42,7 +42,7 @@ export async function registerHrLeaveRoutes(app:FastifyInstance):Promise<void>{
   app.post('/api/shops/:shopId/hr/leaves/:leaveId/decision', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,leaveId}=leaveParams.parse((request as any).params);
     const member=await requireOwner(request, shopId);
-    const body=z.object({status:z.enum(['APPROVED','REJECTED','CANCELLED'])}).parse((request as any).body);
+    const body=z.strictObject({status:z.enum(['APPROVED','REJECTED','CANCELLED'])}).parse((request as any).body);
     return decideHrLeaveRequest({id:member.id,shopId,role:member.role}, leaveId, body.status);
   }));
 }
