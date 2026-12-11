@@ -1,11 +1,13 @@
 import React,{useEffect,useRef,useState} from 'react';
 import type {RosterShift} from '../shared/hr-roster-contract.ts';
+import {buildRosterBoard,rosterWindowDays} from '../shared/hr-roster-board.ts';
 import {HR_ROSTER_PRESETS,selectRosterShift,describeRosterShift,formatRosterClock,presetForRosterShift,type HrRosterPreset} from '../shared/hr-roster-presets.ts';
 import './restaurant-owner-settings.css';
 
 type Employee={id:string;shopId:string;name:string;department:string;roleTitle:string;joinDate:string;status:'active'|'inactive'};
 type Assignment={id:string;shopId:string;employeeId:string;date:string;revision:number;requestId:string;shift:RosterShift};
 type Snapshot={employees:Employee[];assignments:Assignment[]};
+type RosterView='DAY'|'NEXT_SEVEN';
 async function getJson<T>(url:string):Promise<T>{
   const r=await fetch(url,{method:'GET',credentials:'same-origin',redirect:'error',cache:'no-store',
     headers:{Accept:'application/json','x-ozzyl-client':'1'}});
@@ -24,6 +26,7 @@ async function putJson<T>(url:string,body:unknown):Promise<T>{
 export function HrRosterPanel({shopId}:{shopId:string}){
   const base='/api/shops/'+encodeURIComponent(shopId)+'/hr';
   const [day,setDay]=useState('');
+  const [view,setView]=useState<RosterView>('DAY');
   const [employees,setEmployees]=useState<Employee[]>([]);
   const [assignments,setAssignments]=useState<Assignment[]>([]);
   const [ready,setReady]=useState(false);
@@ -38,15 +41,19 @@ export function HrRosterPanel({shopId}:{shopId:string}){
   const [error,setError]=useState('');
   const epoch=useRef(0);
   const saveInFlight=useRef(false);
-  async function readSnapshot(date:string):Promise<Snapshot>{
+  async function readSnapshot(date:string,mode:RosterView):Promise<Snapshot>{
+    const dates=rosterWindowDays(date,mode==='DAY'?1:7);
+    const last=dates[dates.length-1];
     const [staff,result]=await Promise.all([
       getJson<Employee[]>(base+'/employees'),
-      getJson<{items:Assignment[];truncated:boolean}>(base+'/roster?from='+encodeURIComponent(date)+'&to='+encodeURIComponent(date))
+      getJson<{items:Assignment[];truncated:boolean}>(base+'/roster?from='+encodeURIComponent(date)+'&to='+encodeURIComponent(last))
     ]);
     if(!Array.isArray(staff)||!result||!Array.isArray(result.items)||result.truncated||
        staff.some(e=>e.shopId!==shopId)||
-       result.items.some(a=>a.shopId!==shopId||a.date!==date||!staff.some(e=>e.id===a.employeeId)))
+       result.items.some(a=>a.shopId!==shopId||!dates.includes(a.date)||!staff.some(e=>e.id===a.employeeId)))
       throw new Error('ROSTER_SNAPSHOT_UNTRUSTED');
+    // Reject duplicates, invalid shifts and incomplete employee responses before exposing a board.
+    buildRosterBoard(date,staff,result.items,dates.length);
     return {employees:staff,assignments:result.items};
   }
   useEffect(()=>{
@@ -54,14 +61,14 @@ export function HrRosterPanel({shopId}:{shopId:string}){
     setReady(false);setEditing(null);setError('');setMessage('');
     if(!day){setEmployees([]);setAssignments([]);setBusy(false);return()=>{epoch.current++;};}
     setBusy(true);
-    void readSnapshot(day).then(s=>{
+    void readSnapshot(day,view).then(s=>{
       if(epoch.current!==current)return;
       setEmployees(s.employees);setAssignments(s.assignments);setReady(true);
     }).catch(()=>{
       if(epoch.current===current)setError('Roster লোড করা যায়নি; Save বন্ধ রাখা হয়েছে।');
     }).finally(()=>{if(epoch.current===current)setBusy(false);});
     return()=>{epoch.current++;};
-  },[shopId,day,retry]);
+  },[shopId,day,view,retry]);
 
   const activeStaff=employees.filter(e=>e.status==='active');
   function beginEdit(id:string){
@@ -97,7 +104,7 @@ export function HrRosterPanel({shopId}:{shopId:string}){
     }
     // Always reconcile with a fresh authoritative read. Do not auto-repeat an unknown write.
     try{
-      const latest=await readSnapshot(day);
+      const latest=await readSnapshot(day,view);
       if(epoch.current!==current)return;
       setEmployees(latest.employees);setAssignments(latest.assignments);
       setReady(true);setEditing(null);
@@ -117,7 +124,8 @@ export function HrRosterPanel({shopId}:{shopId:string}){
       if(epoch.current===current)setBusy(false);
     }
   }
-  const byEmployee=new Map(assignments.map(a=>[a.employeeId,a]));
+  const byEmployee=new Map(assignments.filter(a=>a.date===day).map(a=>[a.employeeId,a]));
+  const board=ready&&day&&view==='NEXT_SEVEN'?buildRosterBoard(day,employees,assignments,7):null;
   return <section className="panel account-settings-section restaurant-owner-setting" aria-label="Duty roster">
     <div className="account-settings-section-head"><div>
       <h2>Duty Roster / ডিউটি রোস্টার</h2>
@@ -125,12 +133,16 @@ export function HrRosterPanel({shopId}:{shopId:string}){
     </div></div>
     {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
     <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginBottom:10}}>
-      <label>Roster date <input type="date" value={day} disabled={busy} onChange={e=>setDay(e.target.value)}/></label>
+      <label>Start date <input type="date" value={day} disabled={busy} onChange={e=>{setReady(false);setEditing(null);setDay(e.target.value);}}/></label>
+      <label>View <select value={view} disabled={busy} onChange={e=>{setReady(false);setEditing(null);setView(e.target.value as RosterView);}}>
+        <option value="DAY">Selected day / একটি দিন</option>
+        <option value="NEXT_SEVEN">Next 7 days / সাত দিন</option>
+      </select></label>
       <button type="button" className="btn-secondary" disabled={busy||!day}
         onClick={()=>setRetry(v=>v+1)}>Refresh</button>
     </div>
     {busy&&<p role="status">লোড হচ্ছে…</p>}
-    {ready&&<div style={{overflowX:'auto'}}>
+    {ready&&view==='DAY'&&<div style={{overflowX:'auto'}}>
       <table><caption>{day} — {activeStaff.length} active employee(s), {assignments.length} assigned</caption>
         <thead><tr><th>Employee</th><th>Department</th><th>Shift</th><th>Revision</th><th>Action</th></tr></thead>
         <tbody>{employees.map(e=>{
@@ -165,6 +177,34 @@ export function HrRosterPanel({shopId}:{shopId:string}){
           </React.Fragment>;
         })}</tbody>
       </table>
+    </div>}
+    {board&&<div style={{overflowX:'auto'}}>
+      <p>সাত দিনের পরিকল্পিত Shift (start-date ভিত্তিক)। রাতের Shift পরের দিনে শেষ হলেও শুরু হওয়া দিনের হিসাবেই ঘণ্টা দেখানো হয়েছে; এটি উপস্থিতির হিসাব নয়।</p>
+      <table>
+        <caption>{board.days[0]} থেকে {board.days[6]} — {board.rows.length} বর্তমান active কর্মী</caption>
+        <thead><tr><th scope="col">Employee</th>{board.days.map(d=><th key={d} scope="col">{d}</th>)}<th scope="col">Total hours</th></tr></thead>
+        <tbody>
+          {board.rows.map(row=><tr key={row.employeeId}>
+            <th scope="row">{row.name}</th>
+            {row.cells.map(cell=><td key={cell.date}>
+              <button type="button" className="btn-secondary" disabled={busy}
+                title={'Open '+cell.date+' for editing'} onClick={()=>{setReady(false);setDay(cell.date);setView('DAY');}}>
+                {cell.shift?describeRosterShift(cell.shift):'Unassigned'}
+              </button>
+            </td>)}
+            <td>{(row.plannedMinutes/60).toFixed(2)}</td>
+          </tr>)}
+          <tr><th scope="row">Working / Off / Unassigned</th>
+            {board.totals.map(t=><td key={t.date}>{t.working} / {t.off} / {t.unassigned}</td>)}
+            <td>—</td>
+          </tr>
+          <tr><th scope="row">Planned hours (start date)</th>
+            {board.totals.map(t=><td key={t.date}>{(t.plannedMinutes/60).toFixed(2)}</td>)}
+            <td>{(board.totalPlannedMinutes/60).toFixed(2)}</td>
+          </tr>
+        </tbody>
+      </table>
+      <p>Unassigned মানে তথ্য নেই, OFF বা অনুপস্থিত নয়। কর্মীর কোনো দিনে Shift বদলাতে সেই দিনের ঘরে ক্লিক করুন।</p>
     </div>}
     {ready&&employees.length===0&&<p>কোনো কর্মী পাওয়া যায়নি। আগে Employee যোগ করুন।</p>}
   </section>;
