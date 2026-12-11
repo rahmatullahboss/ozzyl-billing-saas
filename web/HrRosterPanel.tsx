@@ -41,6 +41,12 @@ export function HrRosterPanel({shopId}:{shopId:string}){
   const [error,setError]=useState('');
   const epoch=useRef(0);
   const saveInFlight=useRef(false);
+  function invalidateForSelection(){
+    // Discard in-flight GET responses immediately, before the next effect cleanup.
+    epoch.current++;
+    setReady(false);setEditing(null);setAssignments([]);setEmployees([]);
+    setError('');setMessage('');
+  }
   async function readSnapshot(date:string,mode:RosterView):Promise<Snapshot>{
     const dates=rosterWindowDays(date,mode==='DAY'?1:7);
     const last=dates[dates.length-1];
@@ -133,8 +139,8 @@ export function HrRosterPanel({shopId}:{shopId:string}){
     </div></div>
     {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
     <div style={{display:'flex',gap:8,alignItems:'center',flexWrap:'wrap',marginBottom:10}}>
-      <label>Start date <input type="date" value={day} disabled={busy} onChange={e=>{setReady(false);setEditing(null);setDay(e.target.value);}}/></label>
-      <label>View <select value={view} disabled={busy} onChange={e=>{setReady(false);setEditing(null);setView(e.target.value as RosterView);}}>
+      <label>Start date <input type="date" value={day} disabled={busy} onChange={e=>{invalidateForSelection();setDay(e.target.value);}}/></label>
+      <label>View <select value={view} disabled={busy} onChange={e=>{invalidateForSelection();setView(e.target.value as RosterView);}}>
         <option value="DAY">Selected day / একটি দিন</option>
         <option value="NEXT_SEVEN">Next 7 days / সাত দিন</option>
       </select></label>
@@ -188,7 +194,7 @@ export function HrRosterPanel({shopId}:{shopId:string}){
             <th scope="row">{row.name}</th>
             {row.cells.map(cell=><td key={cell.date}>
               <button type="button" className="btn-secondary" disabled={busy}
-                title={'Open '+cell.date+' for editing'} onClick={()=>{setReady(false);setDay(cell.date);setView('DAY');}}>
+                title={'Open '+cell.date+' for editing'} onClick={()=>{invalidateForSelection();setDay(cell.date);setView('DAY');}}>
                 {cell.shift?describeRosterShift(cell.shift):'Unassigned'}
               </button>
             </td>)}
