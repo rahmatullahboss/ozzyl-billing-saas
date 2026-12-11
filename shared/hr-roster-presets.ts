@@ -38,3 +38,11 @@ export function describeRosterShift(shift:RosterShift):string{
   const start=formatRosterClock(shift.startMinute),end=formatRosterClock(shift.endMinute);
   return start+'–'+end+(shift.endDayOffset===1?' (+1 day)':'');
 }
+
+export function presetForRosterShift(shift:RosterShift):HrRosterPreset{
+  plannedShiftMinutes(shift);
+  const found=HR_ROSTER_PRESETS.find(p=>p.shift.kind===shift.kind&&
+    p.shift.startMinute===shift.startMinute&&p.shift.endMinute===shift.endMinute&&
+    p.shift.endDayOffset===shift.endDayOffset);
+  return found?.id??'CUSTOM';
+}
