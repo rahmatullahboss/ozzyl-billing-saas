@@ -1,0 +1,26 @@
+import{test,expect}from'@playwright/test';
+const csv='source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,mrp_minor\nHMS,101,Example,Generic,500 mg,Tablet,Company,10 tablets,1200\n';
+const candidate={schema_version:1,input_sha256:'1'.repeat(64),preview_digest:'2'.repeat(64),counts:{PRICE_CHANGED:1,NEW_REFERENCE_PRICE:0,UNCHANGED:0,IDENTITY_CHANGED:0,UNKNOWN_REFERENCE:0},publishable:true,applied:false,results:[{source:'HMS',source_key:'101',identity:{brand_name:'Example',generic_name:'Generic',strength:'500 mg',dosage_form:'Tablet',manufacturer:'Company',pack_size:'10 tablets'},previous_mrp_minor:'1000',proposed_mrp_minor:'1200',status:'PRICE_CHANGED',expected_reference_digest:'3'.repeat(64)}]};
+async function choose(page:import('@playwright/test').Page){await page.locator('input[type=file]').setInputFiles({name:'prices.csv',mimeType:'text/csv',buffer:Buffer.from(csv)});await page.getByRole('button',{name:/Preview changes|মূল্য যাচাই করুন/}).click();}
+test('360px preview, explicit approval, exact retry, history readback',async({page})=>{
+ const writes:any[]=[];
+ await page.route('**/api/platform/medicine-prices/preview',route=>route.fulfill({json:candidate}));
+ await page.route('**/api/platform/medicine-prices/publish',async route=>{writes.push(route.request().postDataJSON());if(writes.length===1)return route.abort('failed');return route.fulfill({json:{publicationId:writes[0].publicationId,changedCount:1,replayed:true,referenceOnly:true}});});
+ await page.route('**/api/platform/medicine-prices/history?*',route=>route.fulfill({json:{items:[{id:writes[0]?.publicationId,evidence_reference:'Approved source 01',changed_count:1,proposed_count:1,recorded_at:'2026-12-11T00:00:00Z'}],total:1,limit:20,offset:0}}));
+ await page.goto('/browser-tests/ops04-price-center-fixture.html');await choose(page);
+ const publish=page.getByRole('button',{name:/Approve and publish|অনুমোদন ও প্রকাশ/});
+ await expect(publish).toBeDisabled();
+ await expect(page.getByText('৳10.00',{exact:true})).toBeVisible();await expect(page.getByText('৳12.00',{exact:true})).toBeVisible();
+ await page.getByLabel(/Authorized source evidence|অনুমোদিত উৎসের রেফারেন্স/).fill('Approved source 01');
+ await page.getByLabel(/I verified the new prices|উৎস ব্যবহারের অনুমতি/).check();await publish.click();
+ await page.getByRole('button',{name:/Retry same request|একই অনুরোধ আবার চেষ্টা/}).click();
+ await expect(page.getByText(/Published:|প্রকাশ সফল:/)).toBeVisible();
+ expect(writes).toHaveLength(2);expect(writes[0]).toEqual(writes[1]);expect(writes[0].expected).toEqual([{source:'HMS',source_key:'101',previous_mrp_minor:'1000'}]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+test('identity mismatch cannot be published',async({page})=>{
+ await page.route('**/api/platform/medicine-prices/preview',route=>route.fulfill({json:{...candidate,publishable:false,counts:{...candidate.counts,PRICE_CHANGED:0,IDENTITY_CHANGED:1},results:candidate.results.map(x=>({...x,status:'IDENTITY_CHANGED'}))}}));
+ await page.goto('/browser-tests/ops04-price-center-fixture.html');await choose(page);
+ await expect(page.getByText(/Publication blocked|প্রকাশ করা যাবে না/)).toBeVisible();
+ await expect(page.getByRole('button',{name:/Approve and publish|অনুমোদন ও প্রকাশ/})).toBeDisabled();
+});
