@@ -1,0 +1,80 @@
+import React,{useEffect,useState}from'react';
+import './restaurant-owner-settings.css';
+
+type Summary={ticketsByStatus:{status:string;count:number}[];openTicketsByTable:{tableId:string;tableName:string;openTickets:number}[]};
+type Ticket={id:string;ticketNo:number;status:string;tableId:string;note:string|null};
+type Handoff={kind:string;postingAllowed:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
+
+async function getJson<T>(url:string):Promise<T>{
+  const r=await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',headers:{Accept:'application/json','x-ozzyl-client':'1'}});
+  const j=await r.json().catch(()=>null);
+  if(!r.ok) throw new Error('HTTP_'+r.status);
+  return j as T;
+}
+
+export function RestaurantTicketPanel({shopId}:{shopId:string}){
+  const [summary,setSummary]=useState<Summary|null>(null);
+  const [tickets,setTickets]=useState<Ticket[]>([]);
+  const [selected,setSelected]=useState<string>('');
+  const [handoff,setHandoff]=useState<Handoff|null>(null);
+  const [msg,setMsg]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
+  const base='/api/shops/'+encodeURIComponent(shopId)+'/restaurant';
+
+  async function load(){
+    setBusy(true);setErr('');setMsg('');
+    try{
+      const [s,t]=await Promise.all([
+        getJson<Summary>(base+'/summary'),
+        getJson<Ticket[]>(base+'/tickets')
+      ]);
+      setSummary(s); setTickets(t);
+    }catch{ setErr('Restaurant টিকিট তথ্য লোড করা যায়নি।'); }
+    finally{ setBusy(false); }
+  }
+  useEffect(()=>{ void load(); },[shopId]);
+
+  async function openHandoff(ticketId:string){
+    setSelected(ticketId);setHandoff(null);setErr('');setMsg('');
+    try{
+      const h=await getJson<Handoff>(base+'/tickets/'+encodeURIComponent(ticketId)+'/bill-handoff');
+      setHandoff(h);
+    }catch{ setErr('Bill handoff লোড করা যায়নি।'); }
+  }
+
+  async function copyHandoff(){
+    if(!handoff) return;
+    const text=JSON.stringify({canonicalCheckout:handoff.canonicalCheckout,postingAllowed:false,cartLines:handoff.cartLines,ticket:handoff.ticket},null,2);
+    try{ await navigator.clipboard.writeText(text); setMsg('Handoff JSON কপি হয়েছে (posting হয়নি)।'); }
+    catch{ setMsg('কপি করা যায়নি; নিচের JSON вручনি ব্যবহার করুন।'); }
+  }
+
+  return <section className="panel account-settings-section restaurant-owner-setting" aria-label="Restaurant Tickets Read Model">
+    <div className="account-settings-section-head"><div>
+      <h2>Restaurant Tickets (Read-only)</h2>
+      <p>টিকিট/KOT/bill-handoff read model। এটি কোনো বিল/স্টক/পেমেন্ট পোস্ট করবে না; canonical checkout <code>/api/shops/:shopId/bills</code>।</p>
+    </div></div>
+    {busy&&<p role="status">লোড হচ্ছে…</p>}
+    {err&&<p role="alert" className="error-text">{err}</p>}
+    {msg&&<p role="status">{msg}</p>}
+    {summary&&<div style={{marginBottom:8}}>
+      <strong>Summary:</strong> {summary.ticketsByStatus.length?summary.ticketsByStatus.map(s=>`${s.status}:${s.count}`).join(' · '):'No tickets'}
+    </div>}
+    <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
+      <button type="button" className="btn-secondary" onClick={()=>void load()} disabled={busy}>Refresh</button>
+    </div>
+    <div style={{maxHeight:220,overflow:'auto',marginBottom:8}}>
+      {tickets.map(t=>(
+        <button key={t.id} type="button" className={selected===t.id?'btn-primary':'btn-secondary'} style={{margin:'2px'}} onClick={()=>void openHandoff(t.id)}>
+          #{t.ticketNo} · {t.status}
+        </button>
+      ))}
+      {!busy && tickets.length===0 && <p>কোনো টিকিট নেই।</p>}
+    </div>
+    {handoff&&<div>
+      <p><strong>Handoff:</strong> #{handoff.ticket.ticketNo} · {handoff.ticket.tableName} ({handoff.ticket.floorName}) · {handoff.ticket.status}</p>
+      <p><small>postingAllowed: {String(handoff.postingAllowed)} · canonical: {handoff.canonicalCheckout}</small></p>
+      <button type="button" className="btn-secondary" onClick={()=>void copyHandoff()}>Copy handoff JSON</button>
+      <pre style={{whiteSpace:'pre-wrap',fontSize:12,marginTop:8}}>{JSON.stringify(handoff.cartLines,null,2)}</pre>
+    </div>}
+  </section>;
+}
