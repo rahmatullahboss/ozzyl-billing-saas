@@ -90,6 +90,20 @@ try{
  const report=ok(await send('/pharmacy/batches?productId='+product));assert.equal(report.batches.find(x=>x.id===rows.rows[0].id).printed_mrp_minor,'1000');
  assert.equal(report.batches.find(x=>x.id===rows.rows[2].id).printed_mrp_minor,null);
  pass('owner batch report distinguishes actual printed and unknown prices');
+
+ // Quote uses current shop location and configured price, never client input.
+ await read(tx=>tx.query("UPDATE catalog_products SET unit_price_minor=120 WHERE shop_id=$1 AND id=$2",[shop,product]));
+ const quotePath=(location,quantity,sellingUnitId)=>'/pharmacy/price-quote?productId='+product+'&locationId='+location+'&quantity='+quantity+(sellingUnitId?'&sellingUnitId='+sellingUnitId:'');
+ const quoted=ok(await send(quotePath(locA,6)));
+ assert.deepEqual(quoted.lines.map(x=>[x.quantity,x.unitPriceMinor]),[['5','100'],['1','120']]);
+ assert.equal(quoted.totalMinor,'620');assert.equal(quoted.saleAllowed,false);
+ assert.equal((await send(quotePath(locA,16))).statusCode,409);
+ const unknown=ok(await send(quotePath(locB,2)));
+ assert.equal(unknown.unknownMrpQuantity,'2');assert.equal(unknown.requiresManualReview,true);
+ assert.equal((await send(quotePath(randomUUID(),1))).statusCode,409);
+ assert.equal((await send(quotePath(locA,1,randomUUID()))).statusCode,409);
+ assert.deepEqual((await read(tx=>tx.query("SELECT saleable_pieces::int qty FROM pharmacy_batches WHERE shop_id=$1 ORDER BY expires_on",[shop]))).rows.map(x=>x.qty),[5,10,3]);
+ pass('real location-bound mixed price quote, unknown and shortage without stock writes');
  let number=2000;
  async function sale(location,branch,qty,price){
   const tx=await appPool.connect();try{
@@ -141,7 +155,7 @@ try{
  assert.deepEqual(await balance(),[0,0,2]);
  pass('exact four-piece selling-unit price and two partial handovers preserve existing original invoice');
  await realDb.pool.end();
- console.log('BATCH_MRP_QA '+passed+'/9 PASS');
+ console.log('BATCH_MRP_QA '+passed+'/10 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
