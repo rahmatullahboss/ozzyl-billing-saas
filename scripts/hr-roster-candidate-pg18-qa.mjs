@@ -26,6 +26,8 @@ try{
  await migrate();
  // Candidate applied ONLY to the disposable loopback database after canonical migrations.
  await client.query(readFileSync(new URL('../sql/candidates/hr_roster_revisions_UNNUMBERED.sql',import.meta.url),'utf8'));
+ // Isolated QA-only grant exercises repository rules; never used by production schema.
+ await client.query('GRANT INSERT ON public.hr_roster_revisions TO ozzyl_app');
  const {pool}=await import('../src/db.ts');
  const {createHrEmployee}=await import('../src/hr/employee-repository.ts');
  const {assignRoster,listRoster}=await import('../src/hr/roster-repository.ts');
