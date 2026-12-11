@@ -34,7 +34,7 @@ BEGIN
  IF NOT FOUND THEN RAISE EXCEPTION 'PHARMACY_BATCH_MRP_SOURCE_MISSING' USING ERRCODE='23514'; END IF;
  IF b.printed_mrp_minor IS NULL THEN RETURN NEW; END IF;
  SELECT l.unit_code,l.unit_price_minor,l.selling_unit_id,l.selling_factor,l.selling_unit_price_minor,
- l.bundle_group_id,l.scale_base_units,l.quantity,m.delta_pieces
+ l.bundle_group_id,l.scale_base_units,l.quantity,m.delta_pieces,m.handover_line_id
  INTO line FROM public.stock_movements m JOIN public.invoice_lines l
   ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id AND l.product_id=m.product_id
  WHERE m.shop_id=NEW.shop_id AND m.product_id=NEW.product_id AND m.id=NEW.stock_movement_id
@@ -45,7 +45,9 @@ BEGIN
  factor:=CASE WHEN line.selling_unit_id IS NULL THEN 1 ELSE line.selling_factor END;
  price:=CASE WHEN line.selling_unit_id IS NULL THEN line.unit_price_minor ELSE line.selling_unit_price_minor END;
  IF factor IS NULL OR factor<1 OR price IS NULL OR price<0 OR line.unit_price_minor IS DISTINCT FROM price
- OR line.quantity*factor<>abs(line.delta_pieces) OR NEW.pieces%factor<>0 THEN
+ OR abs(line.delta_pieces)>line.quantity*factor
+ OR (line.handover_line_id IS NULL AND line.quantity*factor<>abs(line.delta_pieces))
+ OR abs(line.delta_pieces)%factor<>0 OR NEW.pieces>abs(line.delta_pieces) OR NEW.pieces%factor<>0 THEN
   RAISE EXCEPTION 'PHARMACY_BATCH_MRP_SALE_UNIT_UNPROVEN' USING ERRCODE='23514'; END IF;
  IF price::numeric*b.printed_mrp_base_units>b.printed_mrp_minor::numeric*factor THEN
   RAISE EXCEPTION 'PHARMACY_BATCH_MRP_EXCEEDED' USING ERRCODE='23514';
