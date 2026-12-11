@@ -134,7 +134,7 @@ BEGIN
    OR c.mrp_minor IS DISTINCT FROM (item->>'previous_mrp_minor')::bigint THEN
    RAISE EXCEPTION 'MEDICINE_PRICE_STALE_REFERENCE' USING ERRCODE='40001'; END IF;
   next_price:=(item->>'proposed_mrp_minor')::bigint;
-  IF item->>'status' IS DISTINCT FROM CASE WHEN c.mrp_minor=next_price THEN 'UNCHANGED' WHEN c.mrp_minor IS NULL THEN 'NEW_REFERENCE_PRICE' ELSE 'PRICE_CHANGED' END THEN
+  IF (item->>'status') IS DISTINCT FROM (CASE WHEN c.mrp_minor=next_price THEN 'UNCHANGED' WHEN c.mrp_minor IS NULL THEN 'NEW_REFERENCE_PRICE' ELSE 'PRICE_CHANGED' END) THEN
    RAISE EXCEPTION 'MEDICINE_PRICE_INVALID_STATUS' USING ERRCODE='22023'; END IF;
   IF c.mrp_minor IS DISTINCT FROM next_price THEN n:=n+1; END IF;
  END LOOP;
