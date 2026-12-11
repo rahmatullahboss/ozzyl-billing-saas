@@ -33,7 +33,7 @@ async function owner(request:FastifyRequest,shopId:string){
   if(!activeSubscription(actor))fail(403,'SUBSCRIPTION_EXPIRED');
   return actor;
 }
-async function checkOwner(tx:{query:(query:string,values?:unknown[])=>Promise<{rows:any[];rowCount:number|null}>},shopId:string,actorId:string){
+async function checkOwner(tx:{query:(query:string,values?:unknown[])=>Promise<{rows:any[];rowCount:number|null}>},shopId:string,actorId:string,lock=true){
   const r=await tx.query(`SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at
   FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE OF m,s`,[shopId,actorId]);
   const m=r.rows[0];
@@ -89,7 +89,7 @@ export function registerPharmacyPriceSuggestions(app:FastifyInstance){
   app.get('/api/shops/:shopId/pharmacy/price-suggestions',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},async request=>{
     const {shopId}=params.parse(request.params),actor=await owner(request,shopId),q=suggestionQuery.parse(request.query);
     return scopedTx(shopId,async tx=>{
-      await checkOwner(tx,shopId,actor.id);
+      await checkOwner(tx,shopId,actor.id,false);
       // Only immutable original GRNs and explicitly owner-bound references.
       // A manufacturer label or textual pack size is never converted to pieces.
       const items=await tx.query<{
