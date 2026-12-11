@@ -147,7 +147,7 @@ BEGIN
   next_price:=(item->>'proposed_mrp_minor')::bigint; old_price:=c.mrp_minor;
   UPDATE public.medicine_reference_catalog SET mrp_minor=next_price,updated_at=clock_timestamp() WHERE id=c.id;
   INSERT INTO public.medicine_reference_price_revisions(publication_id,reference_id,previous_mrp_minor,new_mrp_minor,reference_digest,reference_snapshot)
-  VALUES(p_id,c.id,old_price,next_price,item->>'expected_reference_digest',jsonb_build_object('source',c.source,'source_key',c.source_key)||item->'identity');
+  VALUES(p_id,c.id,old_price,next_price,item->>'expected_reference_digest',jsonb_build_object('source',c.source,'source_key',c.source_key)||(item->'identity'));
  END LOOP;
  RETURN QUERY SELECT n,false;
 END $fn$;
