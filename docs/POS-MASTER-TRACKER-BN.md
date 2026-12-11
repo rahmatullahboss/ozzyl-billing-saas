@@ -188,3 +188,32 @@ Each agent reads this tracker and roadmap before searching history or starting w
 - **LIVE_VERIFIED / SQL298 SCHEMA + APP DEPLOYED.** New forward-only SQL298 replaces the Owner read-only SQL297 projector without changing any subscription, money or access permission. It chooses the canonical latest activation **before** searching for its immutable request/receipt/plan link; previously an older linked activation could shadow a newer unlinked one. Adds `UNLINKED_LATEST_ACTIVATION` response and explicitly rejects older feature claims. Requires current shop expiry match on linked active source; manual override/ongoing/expired remains historical-only. Current G07/G08/legacy merchant rights untouched, providerAuthenticated=false, featureAccessApplied=false. Isolated PG18 tests include synthetic **projection fixture only**, not a genuine verified paid receipt, with latest-link vs unlinked regression; real bank/PSP source required for any future grant. A00 owns numeric SQL298 coordination with GL work.
 
 - **Production acceptance:** Engineered Main fffc1835e2615b6cbc5bd7b44afe70896883039e; isolated runtime image source 540324b22f2abc37df4b5cf0333cfe1a0bbb73c2 from prior healthy SQL297 production lineage (does NOT deploy pending GL candidate work). Exact lineage real PG18 284/284 fresh + checksum no-op replay PASS; responsive 360px Chromium 6/6 PASS; TS/Web/API build PASS. Guarded Production preflight PASS with 88 original Compose overlays, verified SQL297 predecessor receipt, SQL298 matching image SHA256 d32b9da385e81e8f19b92754c638fc794df9aa94917f2f67b3f1f6634e7735be, encrypted R2 PostgreSQL+private media restored backup 2026-12-10T03:25:01.614Z age 3.65h. Canonical schema 283→284 exactly 1 applied; row counts unchanged and no Finance writer grant. App-only deployment ozzyl-billing:com01-latest-activation-evidence-20261210 healthy; old environment + 88 Compose overlays + PostgreSQL container preserved; /api/ready HTTP200, private Owner anonymous HTTP401, public pricing UNCONFIGURED, public Dealer application OFF. Independent Production census 284|0|0|0|0 for migrations|published plan versions|plan requests|activations|source links. Original POS DB EXECUTE false, dedicated Auth Control EXECUTE true, SQL298 function body contains UNLINKED_LATEST_ACTIVATION. No real merchant paid E2E possible with zero source rows; no payment, feature permission, renewal or payout changed. [Release report](POS-COM01-SQL298-LATEST-ACTIVATION-LIVE-20261210-BN.md).
+
+## ERP parallel expansion — 2026-12-11 (canonical claims)
+
+[Execution contract](POS-ERP-PARALLEL-AGENT-PLAN-BN.md) · [Pharmacy](POS-ERP-PHARMACY-PLAN-BN.md) · [Restaurant](POS-ERP-RESTAURANT-PLAN-BN.md). These are assigned work packages, not evidence of implementation or actual agent activity. Existing workstream status/evidence above remains authoritative until A00 reconciles; HR-01 deferred historical entry is superseded for planning by the new assignment. A00 alone reconciles shared claims with latest blob SHA; agents submit unique branch-local evidence handoffs. Before coding replace UNCLAIMED with agent/branch/base/owned files/dependencies/next slice. No competing tracker; no overlapping writes or migration numbers. Existing active claims must be checked first.
+
+Latest documented 2026-12-11 GL05BN: merged locally verified candidate, app deployment HOLD on 92-layer Compose config hash drift; previous GL05BK image c7be2799 healthy, PG 286 canonical receipts; financial posting NO_GO; see [release hold](POS-GL05BN-PRODUCTION-HOLD-COMPOSE-LINEAGE-20261211-BN.md). This is saved evidence, not a new live probe.
+
+| Workstream | Accountable | State / claim | Branch/base/owned files | Next action / dependency |
+|---|---|---|---|---|
+| OPS-07 / integration | A00 | PARTIAL / UNCLAIMED | — | Resolve exact Compose lineage; coordinate all claims and SQL |
+| GL-01..07 | A01 | Existing matrix / UNCLAIMED | — | Resume actual GL04-07 gaps; GL05BN release via A00; no posting bypass |
+| INV-01 | A02 | Existing matrix / UNCLAIMED | — | Reuse reorder and PO draft; lead time & quote evidence |
+| ERP-PROC-01 | A02 | DISCOVERY / UNCLAIMED | — | Audit purchase flow and RFQ/approval/three-way match gaps |
+| ERP-ARAP-01 | A02 | DISCOVERY / UNCLAIMED | — | Terms/ageing and statements; event contract A01 |
+| ERP-DIST-01 | A02 | DISCOVERY / UNCLAIMED | — | Wholesale/distribution and route workflow gaps |
+| HR-01 | A03 | NEXT / UNCLAIMED | — | Staff reuse, attendance/roster then payroll; A01 posting |
+| ERP-ASSET-01 | A04 | DISCOVERY / UNCLAIMED | — | Asset register and lifecycle; A01 depreciation events |
+| ERP-BUDGET-01 | A04 | DISCOVERY / UNCLAIMED | — | Budget dimensions, approvals, variance; A01/A09 |
+| CRM-01 / WEB-01 | A05 | Existing matrix / UNCLAIMED | — | CRM, storefront and consent gap inventory |
+| COM-01 / COM-02 | A06 | Existing matrix / UNCLAIMED | — | Reuse latest commercial receipts; verified activation and commission |
+| OFF-01 | A07 | PARTIAL / UNCLAIMED | — | Safe offline scope contract, draft-only until approved |
+| PAY-01 / TAX-01 | A08 | Existing matrix / UNCLAIMED | — | Official applicability/provider discovery, safe sandbox |
+| ERP-TREAS-01 | A08 | DISCOVERY / UNCLAIMED | — | Statement import and transfer evidence; A01 |
+| ERP-BI-01 | A09 | DISCOVERY / UNCLAIMED | — | Metric dictionary, source parity and bounded dashboard |
+| PHARM-01 | A10 | DISCOVERY / UNCLAIMED | — | Reconcile current Main with pharmacy handoffs, legal activation separate |
+| REST-01 | A11 | DISCOVERY / UNCLAIMED | — | Optional Restaurant design then KOT/KDS and recipe inventory |
+| OPS-01..06 | A12 | Existing matrix / UNCLAIMED | — | Targeted POS readiness; signed v44 evidence reuse |
+
+Claim fields: ID, agent, branch, exact base SHA, files, upstream dependencies, next slice, implementation SHA, test evidence, release SHA/state, blocker and updated date. Each independently owned evidence file is under docs/erp-evidence/<ID>/ (not a separate status tracker). A00 updates the above claims and existing status rows non-destructively before integration and after release. Docs-only update: no production action.
