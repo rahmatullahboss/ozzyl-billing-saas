@@ -45,9 +45,11 @@ export function buildRosterBoard(start:string,employees:readonly BoardEmployee[]
     employeeIds.add(e.id);
   }
   const keys=new Map<string,BoardAssignment>();
+  const employeeById=new Map(employees.map(e=>[e.id,e]));
   const daySet=new Set(days);
   for(const a of assignments){
     if(!a||!employeeIds.has(a.employeeId)||!daySet.has(a.date)||
+       a.date<employeeById.get(a.employeeId)!.joinDate||
        !Number.isInteger(a.revision)||a.revision<1)invalid();
     plannedShiftMinutes(a.shift);
     const key=a.employeeId+'@'+a.date;
@@ -66,7 +68,7 @@ export function buildRosterBoard(start:string,employees:readonly BoardEmployee[]
     let assigned=0,working=0,off=0,unassigned=0,plannedMinutes=0;
     for(const row of rows){
       // Employees who have not joined by this date do not enter its denominator.
-      const employee=active.find(e=>e.id===row.employeeId)!;
+      const employee=employeeById.get(row.employeeId)!;
       if(employee.joinDate>date)continue;
       const cell=row.cells[i];
       if(!cell.shift)unassigned++;
