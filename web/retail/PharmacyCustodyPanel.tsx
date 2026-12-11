@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import './pharmacy-custody.css';
+import {BatchPriceQuotePanel} from '../pharmacy/BatchPriceQuotePanel.js';
 import {verifyPharmacyBulkHoldReply,type PharmacyBulkHoldBody} from './pharmacy-bulk-hold-evidence.js';
 
 type Product={id:string;name:string;legal_class:string;enabled:boolean;
@@ -265,6 +266,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       {chosen.original_grn_cost&&<p>Original receipt cost: ৳{(BigInt(chosen.original_grn_cost.originalCostMinor)/100n).toString()}.{(BigInt(chosen.original_grn_cost.originalCostMinor)%100n).toString().padStart(2,'0')} / {chosen.original_grn_cost.originalBase} pcs (acquisition evidence, not posted COGS)</p>}
       {chosen.location_proven!==undefined&&<p>Batch custody: {chosen.transit_phase==='FORWARD'?'In transit to destination — dispensing blocked':chosen.transit_phase==='REVERSE'?'Returning to origin — dispensing blocked':chosen.location_proven?chosen.location_name:'Unverified — location dispensing blocked'}</p>}
       {chosen.location_proven!==undefined&&<p>Original GRN location: {chosen.original_grn_location?chosen.original_grn_location.locationName+' ('+chosen.original_grn_location.locationCode+')':'Not proven'}</p>}
+      <p>Printed MRP: {chosen.printed_mrp_minor&&chosen.printed_mrp_base_units?'৳'+(BigInt(chosen.printed_mrp_minor)/100n).toString()+'.'+(BigInt(chosen.printed_mrp_minor)%100n).toString().padStart(2,'0')+' / '+chosen.printed_mrp_base_units+' pcs':'Unknown — no verified printed price'}</p>
+      {chosen.location_proven&&chosen.source_location_id&&!chosen.transit_phase&&!held.includes(chosen.custody_status)&&<BatchPriceQuotePanel key={shopId+':'+chosen.product_id+':'+chosen.source_location_id} shopId={shopId} productId={chosen.product_id} locationId={chosen.source_location_id} locationName={chosen.location_name??'Source location'}/>}
       {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
     </section>}
     <div className="pharmacy-forms">
