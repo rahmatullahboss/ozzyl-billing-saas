@@ -2,7 +2,10 @@
 import './require-local-qa-host.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
+import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 import pg from 'pg';
 if(process.env.NODE_ENV!=='test')throw Error('ISOLATED_LOCAL_QA_ONLY');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','DEALER_DATABASE_URL'])if(process.env[k])throw Error('EXTERNAL_DB_TARGET_FORBIDDEN_'+k);
@@ -46,6 +49,28 @@ try{
  await db.query('INSERT INTO platform_admins(user_id,enabled) VALUES($1,true)',[admin]);
  await db.query(`INSERT INTO medicine_reference_catalog(source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,mrp_minor,source_verified)
  VALUES ('HMS','101','Example','Generic','500 mg','Tablet','Company','10 tablets',1000,true),('HMS','102','Example','Generic','500 mg','Tablet','Company','10 tablets',NULL,false)`);
+ // Stage a real approved non-PHI HMS export against the restricted POS app login.
+ const stageDir=await mkdtemp(join(tmpdir(),'ops04-hms-refresh-'));
+ try{
+  const source=join(stageDir,'approved.ndjson'),out=join(stageDir,'staged');
+  const row=(id,price)=>({id,brand_name:'Example',generic_name:'Generic',strength:'500 mg',form:'Tablet',company_name:'Company',pack_size:'10 tablets',price});
+  const feed=Buffer.from([row('101','12.00'),row('102','8.00'),row('103','9.00')].map(x=>JSON.stringify(x)).join('\n')+'\n');
+  await writeFile(source,feed,{mode:0o600});
+  const flags=[source,out,'--expect-source-rows=3','--approved-export-sha256='+createHash('sha256').update(feed).digest('hex')];
+  const env={...process.env,OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'yes'};
+  const invoke=(extra={})=>spawnSync(process.execPath,['scripts/stage-hms-medicine-refresh.mjs',...flags],{env:{...env,...extra},encoding:'utf8',timeout:30000});
+  assert.notEqual(invoke({DATABASE_URL:url('postgres',rootPass)}).status,0);
+  assert.notEqual(invoke({OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'no'}).status,0);
+  const staged=invoke();assert.equal(staged.status,0,staged.stderr);
+  const manifest=JSON.parse(await readFile(join(out,'manifest.json'),'utf8'));
+  assert.equal(manifest.counts.changedPrice,2);assert.equal(manifest.counts.newIdentity,1);assert.equal(manifest.applied,false);
+  const prices=await db.query("SELECT source_key,mrp_minor::text p FROM medicine_reference_catalog ORDER BY source_key");
+  assert.deepEqual(prices.rows,[{source_key:'101',p:'1000'},{source_key:'102',p:null}]);
+  assert.equal((await db.query('SELECT count(*)::int n FROM medicine_reference_price_publications')).rows[0].n,0);
+  assert.notEqual(invoke().status,0);
+  assert.equal(JSON.parse(await readFile(join(out,'manifest.json'),'utf8')).approvedSourceSha256,manifest.approvedSourceSha256);
+  pass('approved HMS staged feed uses restricted app login, no writes, no overwrite');
+ }finally{await rm(stageDir,{recursive:true,force:true});}
  const {buildApp}=await import('../src/app.ts');database=await import('../src/db.ts');controlDb=await import('../src/auth-control-db.ts');
  server=await buildApp();await server.ready();
  let seq=0;
@@ -104,7 +129,7 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/8 PASS');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/9 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
