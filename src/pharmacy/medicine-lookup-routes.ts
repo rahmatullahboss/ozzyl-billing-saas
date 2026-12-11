@@ -22,7 +22,9 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
     {config:{rateLimit:{max:25,timeWindow:'1 minute'}}},async(request,reply)=>{
       const {shopId}=params.parse(request.params);
       const member=await shopActor(request,shopId);
-      if(!member)return reply.code(403).send({code:'FORBIDDEN',message:'এই দোকানের Medicine Master দেখার অনুমতি নেই'});
+      if(!member||member.role!=='OWNER')return reply.code(403).send({code:'FORBIDDEN',message:'শুধু দোকান মালিক Medicine reference lookup দেখতে পারবেন'});
+      if(member.subscription_disabled_at||(member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now()))
+        return reply.code(403).send({code:'SUBSCRIPTION_EXPIRED',message:'দোকানের সাবস্ক্রিপশন শেষ হয়েছে'});
       const {q}=query.parse(request.query);
       // Literal prefix: '%' and '_' in the query are NOT SQL wildcards.
       const prefix=q.toLocaleLowerCase('en').replace(/[\\%_]/g,char=>'\\'+char);
