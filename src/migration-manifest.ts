@@ -292,6 +292,7 @@ export const MIGRATION_FILES=[
   '300_gl_supplier_ap_source_to_journal_reconcile_readonly.sql',
   '301_restaurant_feature_setting.sql',
   '302_restaurant_floor_table.sql',
+  '303_restaurant_ticket_scaffold.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
