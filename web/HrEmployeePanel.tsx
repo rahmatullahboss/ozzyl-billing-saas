@@ -1,5 +1,7 @@
 import React,{useEffect,useState}from'react';
 import './restaurant-owner-settings.css';
+import {HrPayrollPreview} from './HrPayrollPreview';
+import {parsePayrollMinor} from '../shared/hr-payroll-preview.ts';
 
 type Employee={id:string;name:string;phone:string;roleTitle:string;department:string;joinDate:string;status:'active'|'inactive';baseSalaryMinor?:number};
 type Attendance={id:string;employeeId:string;attendanceDate:string;status:string;note:string|null};
@@ -14,10 +16,14 @@ async function sendJson<T>(url:string,method:'POST'|'PUT'|'PATCH',body:unknown):
 }
 
 export function HrEmployeePanel({shopId}:{shopId:string}){
+  return <ShopHrEmployeePanel key={shopId} shopId={shopId}/>;
+}
+function ShopHrEmployeePanel({shopId}:{shopId:string}){
   const today=new Date().toISOString().slice(0,10);
   const [employees,setEmployees]=useState<Employee[]>([]);
   const [attendance,setAttendance]=useState<Attendance[]>([]);
   const [name,setName]=useState(''); const [phone,setPhone]=useState(''); const [roleTitle,setRoleTitle]=useState(''); const [department,setDepartment]=useState('');
+  const [baseSalary,setBaseSalary]=useState('');
   const [joinDate,setJoinDate]=useState(today); const [msg,setMsg]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
   const base='/api/shops/'+encodeURIComponent(shopId)+'/hr';
 
@@ -35,10 +41,12 @@ export function HrEmployeePanel({shopId}:{shopId:string}){
 
   async function addEmployee(){
     if(!name.trim()||!phone.trim()||!roleTitle.trim()||!department.trim()) return;
+    let baseSalaryMinor:number|undefined;
+    try{baseSalaryMinor=baseSalary===''?undefined:parsePayrollMinor(baseSalary);}catch{setErr('মূল বেতন minor units-এ সঠিকভাবে লিখুন।');return;}
     setBusy(true);setErr('');setMsg('');
     try{
-      await sendJson(base+'/employees','POST',{name:name.trim(),phone:phone.trim(),roleTitle:roleTitle.trim(),department:department.trim(),joinDate,status:'active'});
-      setName('');setPhone('');setRoleTitle('');setDepartment(''); setMsg('কর্মী যোগ হয়েছে (non-posting HR master)।');
+      await sendJson(base+'/employees','POST',{name:name.trim(),phone:phone.trim(),roleTitle:roleTitle.trim(),department:department.trim(),joinDate,status:'active',baseSalaryMinor});
+      setName('');setPhone('');setRoleTitle('');setDepartment('');setBaseSalary(''); setMsg('কর্মী যোগ হয়েছে (non-posting HR master)।');
       await load();
     }catch{ setErr('কর্মী যোগ করা যায়নি।'); } finally{ setBusy(false); }
   }
@@ -55,7 +63,7 @@ export function HrEmployeePanel({shopId}:{shopId:string}){
   return <section className="panel account-settings-section restaurant-owner-setting" aria-label="HR Employees">
     <div className="account-settings-section-head"><div>
       <h2>HR / Employees (bounded)</h2>
-      <p>কর্মী তালিকা ও আজকের attendance (owner-only)। কোনো payroll/payment posting নেই।</p>
+      <p>কর্মী তালিকা ও আজকের attendance (owner-only)। Payroll preview আছে; কোনো payroll/payment posting নেই।</p>
     </div></div>
     {busy&&<p role="status">লোড হচ্ছে…</p>}
     {err&&<p role="alert" className="error-text">{err}</p>}
@@ -66,6 +74,7 @@ export function HrEmployeePanel({shopId}:{shopId:string}){
       <input value={roleTitle} onChange={e=>setRoleTitle(e.target.value)} placeholder="Role" aria-label="Role" />
       <input value={department} onChange={e=>setDepartment(e.target.value)} placeholder="Department" aria-label="Department" />
       <input type="date" value={joinDate} onChange={e=>setJoinDate(e.target.value)} aria-label="Join date" />
+      <input inputMode="numeric" value={baseSalary} onChange={e=>setBaseSalary(e.target.value)} placeholder="Base salary (minor, optional)" aria-label="Base salary in minor units (optional)" />
       <button type="button" className="btn-secondary" onClick={()=>void addEmployee()} disabled={busy}>Add employee</button>
       <button type="button" className="btn-secondary" onClick={()=>void load()} disabled={busy}>Refresh</button>
     </div>
@@ -77,6 +86,7 @@ export function HrEmployeePanel({shopId}:{shopId:string}){
           {(['PRESENT','LATE','ABSENT','LEAVE'] as const).map(s=>
             <button key={s} type="button" className="btn-secondary" onClick={()=>void mark(e.id,s)} disabled={busy}>{s}</button>
           )}
+          <HrPayrollPreview key={e.id} employee={e}/>
         </div>
       ))}
       {!busy && employees.length===0 && <p>কোনো কর্মী নেই।</p>}
