@@ -77,6 +77,18 @@ try{
  const send=(action,body,token=adminToken)=>server.inject({method:'POST',url:'/api/platform/medicine-prices/'+action,remoteAddress:'10.17.2.'+(++seq),
  headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'},payload:body});
  const ok=r=>{assert.equal(r.statusCode,200,r.body);return r.json();};
+
+ const shop=randomUUID();
+ await db.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Synthetic medicine QA',$3,now()+interval '7 days')",[shop,'price-qa-'+shop.slice(0,13),merchant]);
+ await db.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[shop,merchant]);
+ const lookup=(q,shopId=shop)=>server.inject({method:'GET',url:'/api/shops/'+shopId+'/pharmacy/medicines?q='+encodeURIComponent(q),remoteAddress:'10.17.4.'+(++seq),headers:{cookie:'ozzyl_session='+merchantToken,'x-ozzyl-client':'1'}});
+ const originalLookup=ok(await lookup('Example'));
+ assert.equal(originalLookup.catalogHasData,true);assert.equal(originalLookup.saleAllowed,false);
+ assert.equal(originalLookup.medicines.find(m=>m.sourceKey==='101').mrpMinor,'1000');
+ assert.ok(Number.isFinite(Date.parse(originalLookup.medicines[0].referenceUpdatedAt)));
+ assert.equal((await lookup('Example',randomUUID())).statusCode,403);
+ assert.equal(ok(await lookup('Unmatched')).catalogHasData,true);
+ pass('shop reference lookup price, timestamp, catalog status and tenant denial');
  const file=csv(row('101','1200'),row('102','800'));
  assert.equal((await send('preview',{csv:file},null)).statusCode,401);
  assert.equal((await send('preview',{csv:file},merchantToken)).statusCode,403);
@@ -129,7 +141,7 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/9 PASS');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/10 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
