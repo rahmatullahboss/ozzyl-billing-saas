@@ -6,6 +6,8 @@ type Ticket={id:string;ticketNo:number;status:string;tableId:string;note:string|
 type Table={id:string;name:string;floorId:string;active:boolean};
 type Handoff={kind:string;postingAllowed:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
 
+type Kot={kind:string;postingAllowed:boolean;ticket:{id:string;ticketNo:number;status:string;note:string|null;openedAt:string};table:{id:string;name:string;floorName:string};items:{id:string;name:string;qty:number;note:string|null;status:string}[]};
+
 async function getJson<T>(url:string):Promise<T>{
   const r=await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',headers:{Accept:'application/json','x-ozzyl-client':'1'}});
   const j=await r.json().catch(()=>null);
@@ -27,6 +29,7 @@ export function RestaurantTicketPanel({shopId}:{shopId:string}){
   const [tableId,setTableId]=useState('');
   const [itemName,setItemName]=useState(''); const [itemQty,setItemQty]=useState('1');
   const [handoff,setHandoff]=useState<Handoff|null>(null);
+  const [kot,setKot]=useState<Kot|null>(null);
   const [msg,setMsg]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
   const base='/api/shops/'+encodeURIComponent(shopId)+'/restaurant';
 
@@ -47,11 +50,20 @@ export function RestaurantTicketPanel({shopId}:{shopId:string}){
   useEffect(()=>{ void load(); },[shopId]);
 
   async function openHandoff(ticketId:string){
-    setSelected(ticketId);setHandoff(null);setErr('');setMsg('');
+    setSelected(ticketId);setHandoff(null);setKot(null);setErr('');setMsg('');
     try{
       const h=await getJson<Handoff>(base+'/tickets/'+encodeURIComponent(ticketId)+'/bill-handoff');
       setHandoff(h);
     }catch{ setErr('Bill handoff লোড করা যায়নি।'); }
+  }
+
+  async function loadKot(){
+    if(!selected) return;
+    setErr('');setMsg('');
+    try{
+      const k=await getJson<Kot>(base+'/tickets/'+encodeURIComponent(selected)+'/kot');
+      setKot(k);
+    }catch{ setErr('KOT লোড করা যায়নি।'); }
   }
 
   async function createTicket(){
@@ -121,8 +133,16 @@ export function RestaurantTicketPanel({shopId}:{shopId:string}){
     {handoff&&<div>
       <p><strong>Handoff:</strong> #{handoff.ticket.ticketNo} · {handoff.ticket.tableName} ({handoff.ticket.floorName}) · {handoff.ticket.status}</p>
       <p><small>postingAllowed: {String(handoff.postingAllowed)} · canonical: {handoff.canonicalCheckout}</small></p>
-      <button type="button" className="btn-secondary" onClick={()=>void copyHandoff()}>Copy handoff JSON</button>
+      <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
+        <button type="button" className="btn-secondary" onClick={()=>void copyHandoff()}>Copy handoff JSON</button>
+        <button type="button" className="btn-secondary" onClick={()=>void loadKot()} disabled={!selected}>Load KOT</button>
+      </div>
       <pre style={{whiteSpace:'pre-wrap',fontSize:12,marginTop:8}}>{JSON.stringify(handoff.cartLines,null,2)}</pre>
+    </div>}
+    {kot&&<div style={{marginTop:8}}>
+      <p><strong>KOT (read-only):</strong> #{kot.ticket.ticketNo} · {kot.table.name} ({kot.table.floorName}) · {kot.ticket.status}</p>
+      <p><small>postingAllowed: {String(kot.postingAllowed)}</small></p>
+      <pre style={{whiteSpace:'pre-wrap',fontSize:12,marginTop:8}}>{JSON.stringify(kot.items,null,2)}</pre>
     </div>}
   </section>;
 }
