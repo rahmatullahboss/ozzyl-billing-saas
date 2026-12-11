@@ -69,6 +69,7 @@ test('BI metric dictionary maps known endpoint/module ids to definitions', () =>
 
 test('BI metric dictionary validates coverage for key existing anchors', () => {
   assert.deepEqual(Object.keys(BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE).sort(), [
+    'ap-aging',
     'customer-intelligence',
     'g16-finance',
     'gl-journal-report',

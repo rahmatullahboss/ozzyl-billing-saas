@@ -131,6 +131,18 @@ export const BI_METRIC_DICTIONARY: readonly BiMetricDefinition[] = [
     shopScoped: true,
     unknownNotZero: true,
     notes: 'Read-only immutable posted journals only. Not certified general ledger; operational cash/sales outside GL entries must remain explicit.'
+  },
+  {
+    id: 'ap.aging_outstanding_receipt_age',
+    label: 'AP aging outstanding (receipt-age only)',
+    sourceClass: 'operational',
+    endpointOrModule: '/api/shops/:shopId/ap-aging',
+    dateBasis: 'all_time_snapshot',
+    moneyBasis: 'integer_minor',
+    ownerOnly: true,
+    shopScoped: true,
+    unknownNotZero: true,
+    notes: 'Read-only outstanding = original-paid-AP offset; bucketed by receipt age. Due-date terms not modeled (UNKNOWN_RECEIPT_AGE_ONLY). Not GL posting/certified subledger.'
   }
 ] as const;
 
@@ -158,7 +170,8 @@ export const BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE = {
   'product-intelligence': '/api/shops/:shopId/retail/product-intelligence',
   'customer-intelligence': '/api/shops/:shopId/customers/intelligence',
   'g16-finance': 'src/branch/g16-reports.ts',
-  'gl-journal-report': 'src/retail/gl-journal-report.ts'
+  'gl-journal-report': 'src/retail/gl-journal-report.ts',
+  'ap-aging': '/api/shops/:shopId/ap-aging'
 } as const;
 
 export type BiKnownAnchor = keyof typeof BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE;
