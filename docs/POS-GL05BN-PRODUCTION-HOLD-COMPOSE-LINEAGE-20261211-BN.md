@@ -1,5 +1,7 @@
 # GL-05BN — Production Hold: exact Compose lineage mismatch
 
+> **Historical HOLD superseded:** GL05BN has since been deployed through the separately reviewed controlled runtime-parity release, [GL05BO LIVE evidence](POS-GL05BO-CONTROLLED-REBASELINE-LIVE-20261211-BN.md). The old Compose hash itself was **not** recovered. Financial journal posting remains NO_GO. The remainder of this document preserves the original pre-release findings.
+
 **Audit date:** 2026-12-11. **Main feature source:** `629c79cf3cb6257f1d12cc21badd057e8468161b`. **Production app remains:** `ozzyl-billing:gl05bk-owner-mapping-readiness-20261210` **Healthy**, image revision `c7be27992451cabac109cae2928d1acef8017bee`. **GL05BN image built, not deployed.**
 
 ## Verified GL05BN scope

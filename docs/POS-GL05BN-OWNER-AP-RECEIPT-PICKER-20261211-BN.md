@@ -37,4 +37,4 @@ GL05BN is an **app-only Docker image** layered over verified healthy GL05BK, rep
 
 **Financial Go-Live is not implied by the picker.** Actual supplier purchase/payable data, Owner-configured account mapping and policy approval, cryptographically source-linked journals, external bank/payment verification, and controlled posting admission remain separately required.
 
-**Production release status: HOLD.** Exact parent Compose configuration hash did not match the running app, so the feature was **not deployed**. The release script now blocks any such drift before cutover. See [GL05BN verified Production HOLD and backup recovery report](POS-GL05BN-PRODUCTION-HOLD-COMPOSE-LINEAGE-20261211-BN.md).
+**Production release status: LIVE VERIFIED (GL05BO).** A separately reviewed controlled runtime-parity app-only cutover deployed the pinned GL05BN image after a successful preflight, rollback rehearsal and independent live checks. See [GL05BO production receipt](POS-GL05BO-CONTROLLED-REBASELINE-LIVE-20261211-BN.md). The historical Compose input/hash issue remains an explicit future-release concern; financial journal posting remains NO_GO.
