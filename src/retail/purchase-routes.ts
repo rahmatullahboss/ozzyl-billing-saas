@@ -10,6 +10,7 @@ import {scopedTx} from '../db.js';
 import {loadSupplierApAging} from './ap-aging-repository.js';
 import {groupApAgingBySupplier} from './ap-aging-group.js';
 import {loadSupplierLedger} from './supplier-ledger-repository.js';
+import {loadSupplierStatement} from './supplier-statement-repository.js';
 import {HttpError} from '../http-error.js';
 import {
   purchaseShopId,supplierInput,supplierUpdate,supplierListQuery,purchaseDraftInput,
@@ -522,6 +523,17 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
       ? q.asOfDate
       : new Date().toISOString().slice(0,10);
     return loadSupplierLedger(shopId, supplierId, asOfDate);
+  });
+
+  app.get('/api/shops/:shopId/suppliers/:supplierId/statement',async request=>{
+    const shopId=params(request.params);
+    const supplierId=(request.params as {supplierId:string}).supplierId;
+    await ownerRequest(request,shopId);
+    const q=request.query as {asOfDate?:string};
+    const asOfDate = typeof q?.asOfDate==='string' && /^\d{4}-\d{2}-\d{2}$/.test(q.asOfDate)
+      ? q.asOfDate
+      : new Date().toISOString().slice(0,10);
+    return loadSupplierStatement(shopId, supplierId, asOfDate);
   });
   app.get('/api/shops/:shopId/purchases/:orderId/payables',async request=>{
     const shopId=params(request.params),orderId=resource(request.params,'orderId');
