@@ -1,0 +1,95 @@
+import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
+import {z,ZodError} from 'zod';
+import {actorFromRequest, shopActor} from './auth.js';
+import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema} from './restaurant-ticket-schema.js';
+import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
+
+async function requireMember(request:FastifyRequest, shopId:string){
+  const actor=await actorFromRequest(request);
+  if(!actor) throw new RestaurantTicketError(401,'NOT_AUTHENTICATED','লগইন করুন');
+  const member=await shopActor(request, shopId);
+  if(!member) throw new RestaurantTicketError(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
+  return member;
+}
+async function guarded(reply:FastifyReply, run:()=>Promise<unknown>){
+  try { return await run(); }
+  catch (e) {
+    if (e instanceof RestaurantTicketError) return reply.code(e.statusCode).send({code:e.code,message:e.message});
+    if (e instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
+    if (e && typeof e==='object' && 'code' in e && (e as any).code==='23505') return reply.code(409).send({code:'RESTAURANT_CONFLICT',message:'একই তথ্য আবার পাঠানো হয়েছে বা দ্বন্দ্ব আছে'});
+    if (e && typeof e==='object' && 'code' in e && ((e as any).code==='23503' || (e as any).code==='23514')) return reply.code(422).send({code:'RESTAURANT_CONSTRAINT',message:'Restaurant তথ্যের শর্ত পূরণ হয়নি'});
+    throw e;
+  }
+}
+
+export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promise<void>{
+  const mutation={config:{rateLimit:{max:60,timeWindow:'1 minute'}}} as const;
+  app.get('/api/shops/:shopId/restaurant/summary', (request,reply)=>guarded(reply, async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    await requireMember(request, shopId);
+    return restaurantSummary(shopId);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tables/:tableId/open-tickets', (request,reply)=>guarded(reply, async()=>{
+    const p=(request as any).params as {shopId:string;tableId:string};
+    const {shopId}=restaurantShopParams.parse({shopId:p.shopId});
+    const tableId=z.string().uuid().parse(p.tableId);
+    await requireMember(request, shopId);
+    return listOpenRestaurantTicketsByTable(shopId, tableId);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tickets', (request,reply)=>guarded(reply, async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    await requireMember(request, shopId);
+    const status = typeof (request as any).query?.status==='string' ? (request as any).query.status : undefined;
+    return listRestaurantTickets(shopId, status);
+  }));
+  app.post('/api/shops/:shopId/restaurant/tickets', mutation, (request,reply)=>guarded(reply, async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    const member=await requireMember(request, shopId);
+    const input=ticketCreateSchema.parse((request as any).body);
+    return createRestaurantTicket({id:member.id,shopId,role:member.role,active:member.active}, input);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId', (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    await requireMember(request, shopId);
+    return getRestaurantTicket(shopId,ticketId);
+  }));
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/items', mutation, (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    const member=await requireMember(request, shopId);
+    const input=ticketItemAddSchema.parse((request as any).body);
+    return addRestaurantTicketItem({id:member.id,shopId,role:member.role,active:member.active}, ticketId, input);
+  }));
+  app.patch('/api/shops/:shopId/restaurant/tickets/:ticketId/items/:itemId', mutation, (request,reply)=>guarded(reply, async()=>{
+    const params = (request as any).params as {shopId:string;ticketId:string;itemId:string};
+    const {shopId,ticketId}=restaurantTicketParams.parse({shopId:params.shopId,ticketId:params.ticketId});
+    const itemId = z.string().uuid().parse(params.itemId);
+    const member=await requireMember(request, shopId);
+    const input=ticketItemUpdateSchema.parse((request as any).body);
+    return updateRestaurantTicketItem({id:member.id,shopId,role:member.role,active:member.active}, ticketId, itemId, input);
+  }));
+  const voidItem = (request:FastifyRequest,reply:FastifyReply)=>guarded(reply, async()=>{
+    const params = (request as any).params as {shopId:string;ticketId:string;itemId:string};
+    const {shopId,ticketId}=restaurantTicketParams.parse({shopId:params.shopId,ticketId:params.ticketId});
+    const itemId = z.string().uuid().parse(params.itemId);
+    const member=await requireMember(request, shopId);
+    return voidRestaurantTicketItem({id:member.id,shopId,role:member.role,active:member.active}, ticketId, itemId);
+  });
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/items/:itemId/void', mutation, voidItem);
+  app.delete('/api/shops/:shopId/restaurant/tickets/:ticketId/items/:itemId', mutation, voidItem);
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/bill-handoff', (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    await requireMember(request, shopId);
+    return getRestaurantTicketBillHandoff(shopId,ticketId);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/kot', (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    await requireMember(request, shopId);
+    return getRestaurantTicketKot(shopId,ticketId);
+  }));
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/status', mutation, (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    const member=await requireMember(request, shopId);
+    const input=ticketStatusSchema.parse((request as any).body);
+    return updateRestaurantTicketStatus({id:member.id,shopId,role:member.role,active:member.active}, ticketId, input.status);
+  }));
+}

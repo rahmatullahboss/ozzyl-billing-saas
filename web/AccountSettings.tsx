@@ -6,6 +6,7 @@ import {SubscriptionNotice,type SubscribedShop} from './SubscriptionNotice.js';
 import {MerchantPlanSelection} from './MerchantPlanSelection.js';
 import {SubscriptionLifecycleCard} from './SubscriptionLifecycleCard.js';
 import {G15OfflineOwnerSettings} from './G15OfflineOwnerSettings.js';
+import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 import {CommerceCapabilitiesSettings} from './CommerceCapabilitiesSettings.js';
@@ -31,7 +32,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       <a href="#settings-language">{t('common.language')}</a>
       <a href="#settings-subscription">{t('settings.subscription')}</a>
       <a href="#settings-login">{t('settings.login')}</a>
-      {owner&&<><a href="#settings-business-guide">{t('settings.eyebrow')}</a><a href="#settings-walkin">{t('settings.walkin')}</a><a href="#settings-inventory">{t('catalog.stockTracking')}</a><a href="#settings-capabilities">{t('settings.permissions')}</a><a href="#settings-offline-draft">Offline Draft</a><a href="#settings-design">{t('settings.invoiceDesign')}</a></>}
+      {owner&&<><a href="#settings-business-guide">{t('settings.eyebrow')}</a><a href="#settings-walkin">{t('settings.walkin')}</a><a href="#settings-inventory">{t('catalog.stockTracking')}</a><a href="#settings-capabilities">{t('settings.permissions')}</a><a href="#settings-offline-draft">Offline Draft</a><a href="#settings-restaurant">Restaurant / Cafe</a><a href="#settings-design">{t('settings.invoiceDesign')}</a></>}
     </nav>
     <div className="account-settings-sections">
       <section id="settings-language" className="panel account-settings-section" aria-label={t('common.language')}>
@@ -71,6 +72,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       {owner&&<CommerceCapabilitiesSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<InventoryOwnerModuleSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<G15OfflineOwnerSettings key={shop.id} shopId={shop.id}/> }
+      {owner&&<RestaurantOwnerSettings key={'rest-'+shop.id} shopId={shop.id}/> }
       {owner&&<section id="settings-capabilities" className="panel account-settings-section account-settings-permissions" aria-label={t('settings.permissions')}>
         <details className="account-permission-details">
           <summary><ShieldCheck size={18}/> {t('settings.permissions')} <span>{t('settings.permissionsDetail')}</span></summary>

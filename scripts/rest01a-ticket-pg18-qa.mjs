@@ -1,0 +1,197 @@
+import assert from 'node:assert/strict';
+import {createHash,randomBytes} from 'node:crypto';
+import {execFileSync} from 'node:child_process';
+import {setTimeout as sleep} from 'node:timers/promises';
+import pg from 'pg';
+if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIONS||process.env.CODESPACES)throw Error('LOCAL_TEST_ONLY');
+for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
+ if(process.env[k])throw Error('EXTERNAL_DATABASE_FORBIDDEN_'+k);
+const tag='rest01a-ticket-'+randomBytes(4).toString('hex'),db='rest01aticket';
+const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex');
+const d=args=>execFileSync('docker',args,{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
+let started=false,client;
+try{
+ d(['run','--rm','-d','--pull=never','--name',tag,'--publish','127.0.0.1::5432',
+  '-e','POSTGRES_DB='+db,'-e','POSTGRES_PASSWORD='+password,'postgres:18']);started=true;
+ const port=/^127\.0\.0\.1:(\d+)$/.exec(d(['port',tag,'5432/tcp']))?.[1];assert.ok(port);
+ const ownerUrl='postgres://postgres:'+password+'@127.0.0.1:'+port+'/'+db;
+ for(let i=0;i<90;i++){const c=new pg.Client({connectionString:ownerUrl,connectionTimeoutMillis:1000});try{await c.connect();client=c;break;}catch{await c.end().catch(()=>{});await sleep(200);}}
+ assert.ok(client);
+ await client.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
+ Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,
+  DATABASE_URL:'postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/'+db,
+  DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
+ const {migrate}=await import('../src/migrate.ts'),{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
+ for(const m of ['301_restaurant_feature_setting.sql','302_restaurant_floor_table.sql','303_restaurant_ticket_scaffold.sql']) assert.ok(MIGRATION_FILES.includes(m));
+ await migrate();
+ const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+ assert.equal(receipts.length,MIGRATION_FILES.length);
+ await migrate();
+ assert.deepEqual((await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,receipts);
+ console.log('REST01A_303_MIGRATE_REPLAY_PASS');
+
+ const {pool}=await import('../src/db.ts');
+ const {buildApp}=await import('../src/app.ts');
+ const app=await buildApp();
+ try{
+  const shopA='44444444-4444-4444-8444-444444444444', shopB='55555555-5555-4555-8555-555555555555';
+  const owner='11111111-1111-4111-8111-111111111111', cashier='22222222-2222-4222-8222-222222222222', outsider='33333333-3333-4333-8333-333333333333';
+  const ownerTok='a'.repeat(64), cashierTok='b'.repeat(64), outTok='c'.repeat(64);
+  const hashTok=s=>createHash('sha256').update(s).digest('hex');
+  const floor='aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa', table='bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb';
+  const product='cccccccc-cccc-4ccc-8ccc-cccccccccccc';
+  await client.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES
+   ($1,'o@example.com','O','x',now()),($2,'c@example.com','C','x',now()),($3,'x@example.com','X','x',now())`,[owner,cashier,outsider]);
+  await client.query(`INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES
+   ($1,'s1','S1',$3,now()+interval '30 days'),($2,'s2','S2',$4,now()+interval '30 days')`,[shopA,shopB,owner,outsider]);
+  await client.query(`INSERT INTO memberships(shop_id,user_id,role,active) VALUES
+   ($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)`,[shopA,owner,cashier,shopB,outsider]);
+  await client.query(`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval '1 hour'),($3,$4,now()+interval '1 hour'),($5,$6,now()+interval '1 hour')`,[hashTok(ownerTok),owner,hashTok(cashierTok),cashier,hashTok(outTok),outsider]);
+  await client.query(`INSERT INTO catalog_products(id,shop_id,name,unit_price_minor,active) VALUES ($1,$2,'Tea',5000,true)`,[product,shopA]);
+  await client.query(`INSERT INTO restaurant_floors(id,shop_id,name,sort_order,created_by,updated_by) VALUES ($1,$2,'Main',0,$3,$3)`,[floor,shopA,owner]);
+  await client.query(`INSERT INTO restaurant_tables(id,shop_id,floor_id,name,seats,status,created_by,updated_by) VALUES ($1,$2,$3,'T1',4,'FREE',$4,$4)`,[table,shopA,floor,owner]);
+
+  const h=(tok)=>({cookie:`ozzyl_session=${tok}`,'x-ozzyl-client':'1'});
+  const noAuth=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets`});
+  assert.equal(noAuth.statusCode,401);
+  const outsiderRes=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets`,headers:h(outTok)});
+  assert.equal(outsiderRes.statusCode,403);
+
+  const create=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets`,headers:h(cashierTok),payload:{tableId:table,note:'dine in'}});
+  assert.equal(create.statusCode,200);
+  const ticket=create.json();
+  assert.equal(ticket.status,'OPEN'); assert.equal(ticket.ticketNo,1);
+
+  const addItem=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{productId:product,nameSnapshot:'Tea',qty:2}});
+  assert.equal(addItem.statusCode,200);
+  const item=addItem.json();
+  assert.equal(item.qty,2);
+  const updItem=await app.inject({method:'PATCH',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}`,headers:h(cashierTok),payload:{qty:3,note:'less sugar'}});
+  assert.equal(updItem.statusCode,200);
+  assert.equal(updItem.json().qty,3);
+  assert.equal(updItem.json().note,'less sugar');
+
+  const detail=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}`,headers:h(ownerTok)});
+  assert.equal(detail.statusCode,200);
+  const d=detail.json();
+  assert.equal(d.items.length,1);
+  assert.equal(d.ticket.tableName,'T1');
+  assert.equal(d.ticket.floorName,'Main');
+
+  // item void-safe endpoint: auth/tenant checks
+  const voidNoAuth=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:{'x-ozzyl-client':'1'}});
+  assert.equal(voidNoAuth.statusCode,401,voidNoAuth.body);
+  const voidOutsider=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:h(outTok)});
+  assert.equal(voidOutsider.statusCode,403,voidOutsider.body);
+  const voidWrongShop=await app.inject({method:'POST',url:`/api/shops/${shopB}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:h(outTok)});
+  assert.equal(voidWrongShop.statusCode,404,voidWrongShop.body);
+
+  // create a second item to void (keeps first item for existing KOT/handoff assertions)
+  const addItem2=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{nameSnapshot:'Water',qty:1}});
+  assert.equal(addItem2.statusCode,200);
+  const item2=addItem2.json();
+
+  const voidOk=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item2.id}/void`,headers:h(cashierTok)});
+  assert.equal(voidOk.statusCode,200,voidOk.body);
+  assert.equal(voidOk.json().status,'VOIDED');
+  assert.equal(voidOk.json().id,item2.id);
+
+  // idempotent void-safe
+  const voidAgain=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item2.id}/void`,headers:h(ownerTok)});
+  assert.equal(voidAgain.statusCode,200,voidAgain.body);
+  assert.equal(voidAgain.json().status,'VOIDED');
+
+  // DELETE alias is also void-safe (soft void, no hard delete)
+  const addItem3=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{nameSnapshot:'Juice',qty:1}});
+  assert.equal(addItem3.statusCode,200);
+  const item3=addItem3.json();
+  const delAlias=await app.inject({method:'DELETE',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item3.id}`,headers:h(cashierTok)});
+  assert.equal(delAlias.statusCode,200,delAlias.body);
+  assert.equal(delAlias.json().status,'VOIDED');
+
+  // voided items remain in detail but are marked VOIDED; active item unchanged
+  const detailAfterVoid=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}`,headers:h(ownerTok)});
+  assert.equal(detailAfterVoid.statusCode,200);
+  const dav=detailAfterVoid.json();
+  assert.equal(dav.items.length,3);
+  assert.equal(dav.items.find((x)=>x.id===item.id).status,'OPEN');
+  assert.equal(dav.items.find((x)=>x.id===item2.id).status,'VOIDED');
+  assert.equal(dav.items.find((x)=>x.id===item3.id).status,'VOIDED');
+
+  // missing item -> 404
+  const voidMissing=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/99999999-9999-4999-8999-999999999999/void`,headers:h(ownerTok)});
+  assert.equal(voidMissing.statusCode,404,voidMissing.body);
+
+  const status=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/status`,headers:h(ownerTok),payload:{status:'SERVED'}});
+  assert.equal(status.statusCode,200);
+  assert.equal(status.json().status,'SERVED');
+
+  // close then block add
+  const cancel=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/status`,headers:h(ownerTok),payload:{status:'CANCELLED'}});
+  assert.equal(cancel.statusCode,200);
+  const blocked=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{nameSnapshot:'Late',qty:1}});
+  assert.equal(blocked.statusCode,409);
+
+  // void blocked on closed ticket
+  const voidClosed=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:h(ownerTok)});
+  assert.equal(voidClosed.statusCode,409,voidClosed.body);
+
+  // tenant isolation
+  const cross=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}`,headers:h(outTok)});
+  assert.equal(cross.statusCode,403);
+
+  const summary=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/summary`,headers:h(ownerTok)});
+  assert.equal(summary.statusCode,200);
+  const sb=summary.json();
+  assert.ok(Array.isArray(sb.ticketsByStatus));
+  assert.ok(Array.isArray(sb.openTicketsByTable));
+  assert.equal(sb.openTicketsByTable[0].tableName,'T1');
+
+  const openByTable=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tables/${table}/open-tickets`,headers:h(ownerTok)});
+  assert.equal(openByTable.statusCode,200);
+  assert.equal(Array.isArray(openByTable.json()),true);
+  assert.equal(openByTable.json().length,0);
+
+  const kot=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/kot`,headers:h(cashierTok)});
+  assert.equal(kot.statusCode,200);
+  const kb=kot.json();
+  assert.equal(kb.kind,'RESTAURANT_KOT_DRAFT');
+  assert.equal(kb.postingAllowed,false);
+  assert.equal(kb.table.name,'T1');
+  assert.equal(kb.items.length,3);
+  assert.equal(kb.items[0].name,'Tea');
+  assert.equal(kb.items[0].status,'OPEN');
+  assert.equal(kb.items[1].name,'Water');
+  assert.equal(kb.items[1].status,'VOIDED');
+  assert.equal(kb.items[2].name,'Juice');
+  assert.equal(kb.items[2].status,'VOIDED');
+
+  const handoff=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/bill-handoff`,headers:h(cashierTok)});
+  assert.equal(handoff.statusCode,200);
+  const hb=handoff.json();
+  assert.equal(hb.kind,'RESTAURANT_BILL_HANDOFF_DRAFT');
+  assert.equal(hb.postingAllowed,false);
+  assert.equal(hb.canonicalCheckout,'/api/shops/:shopId/bills');
+  assert.equal(hb.cartLines.length,1);
+  assert.equal(hb.cartLines[0].qty,3);
+  assert.equal(hb.cartLines[0].description,'Tea');
+  assert.equal(hb.cartLines[0].quantity,'3');
+
+  const fin=(await client.query(`SELECT (SELECT count(*)::int FROM invoices)+(SELECT count(*)::int FROM invoice_payments)+(SELECT count(*)::int FROM stock_movements) AS n`)).rows[0].n;
+  assert.equal(Number(fin),0);
+  console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');
+  console.log('REST01A_TICKET_SUMMARY_PASS');
+  console.log('REST01A_TICKET_OPEN_BY_TABLE_PASS');
+  console.log('REST01A_TICKET_ITEM_UPDATE_PASS');
+  console.log('REST01A_TICKET_ITEM_VOID_SAFE_PASS');
+  console.log('REST01A_TICKET_KOT_READ_PASS');
+  console.log('REST01A_TICKET_BILL_HANDOFF_PASS');
+  console.log('REST01A_TICKET_NO_FINANCIAL_SIDE_EFFECTS_PASS');
+  console.log('REST01A_TICKET_PG18_QA_PASS');
+  await app.close();
+  await pool.end();
+ }catch(e){ try{await app.close();}catch{} try{await pool.end();}catch{} throw e; }
+} finally {
+ if(client) await client.end().catch(()=>{});
+ if(started) try{execFileSync('docker',['rm','-f',tag],{stdio:'ignore'});}catch{}
+}
