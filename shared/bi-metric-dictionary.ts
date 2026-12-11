@@ -143,6 +143,18 @@ export const BI_METRIC_DICTIONARY: readonly BiMetricDefinition[] = [
     shopScoped: true,
     unknownNotZero: true,
     notes: 'Read-only outstanding = original-paid-AP offset; bucketed by receipt age. Due-date terms not modeled (UNKNOWN_RECEIPT_AGE_ONLY). Not GL posting/certified subledger.'
+  },
+  {
+    id: 'ar.aging_outstanding_issue_date',
+    label: 'AR aging outstanding (issue-date only)',
+    sourceClass: 'operational',
+    endpointOrModule: 'src/retail/ar-aging-contract.ts',
+    dateBasis: 'all_time_snapshot',
+    moneyBasis: 'integer_minor',
+    ownerOnly: true,
+    shopScoped: true,
+    unknownNotZero: true,
+    notes: 'Pure contract only (no endpoint yet). Outstanding bucketed by invoice issue-date age; due terms not modeled (UNKNOWN_TERMS_ISSUE_DATE_AGE_ONLY).'
   }
 ] as const;
 
@@ -171,7 +183,8 @@ export const BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE = {
   'customer-intelligence': '/api/shops/:shopId/customers/intelligence',
   'g16-finance': 'src/branch/g16-reports.ts',
   'gl-journal-report': 'src/retail/gl-journal-report.ts',
-  'ap-aging': '/api/shops/:shopId/ap-aging'
+  'ap-aging': '/api/shops/:shopId/ap-aging',
+  'ar-aging': 'src/retail/ar-aging-contract.ts'
 } as const;
 
 export type BiKnownAnchor = keyof typeof BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE;
