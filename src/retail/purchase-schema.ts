@@ -84,7 +84,8 @@ export const purchaseReceiptInput=z.object({
       batchNumber:z.string().trim().min(2).max(80),
       manufacturer:z.string().trim().min(2).max(160).optional(),
       expiresOn:z.iso.date(),
-      sourceReference:z.string().trim().min(8).max(160)
+      sourceReference:z.string().trim().min(8).max(160),
+       printedMrp:z.strictObject({amountMinor:z.string().regex(/^[1-9][0-9]{0,10}$/).refine(v=>BigInt(v)<=10000000000n),baseUnits:z.string().regex(/^[1-9][0-9]{0,9}$/).refine(v=>BigInt(v)<=1000000000n)}).optional()
     }).optional(),
     serialNumbers:z.array(z.string().trim().min(4).max(120)).max(500).optional(),
     physicalPack:explicitSerialPackReceipt.optional()
