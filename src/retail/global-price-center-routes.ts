@@ -173,11 +173,14 @@ export function registerGlobalPriceCenterRoutes(app:FastifyInstance):void{
      WHERE shop_id=$1 AND id=$2 AND unit_price_minor=$4::bigint RETURNING id`,
      [shopId,row.productId,row.newPriceMinor,row.oldPriceMinor]);
     if(saved.rowCount!==1)fail(409,'PRICE_CENTER_PRICE_CHANGED');
+    const unit=await tx.query<{version:number}>(`SELECT version FROM product_selling_units
+     WHERE shop_id=$1 AND product_id=$2 AND is_default`,[shopId,row.productId]);
+    if(unit.rowCount!==1||unit.rows[0].version<=row.unitVersion)fail(409,'PRICE_CENTER_UNIT_HISTORY_MISSING');
     await tx.query(`INSERT INTO audit_events(shop_id,user_id,action,target_id,detail)
      VALUES($1,$2,'RETAIL_PRODUCT_PRICE_CHANGED',$3,$4::jsonb)`,
      [shopId,actor.id,row.productId,JSON.stringify({
       oldPriceMinor:row.oldPriceMinor,newPriceMinor:row.newPriceMinor,
-      costPriceMinor:row.oldCostMinor,reason:input.reason,
+      costPriceMinor:row.oldCostMinor,reason:input.reason,unitVersion:unit.rows[0].version,
       source:'GLOBAL_PRICE_CENTER',approvalDigest
      })]);
    }
@@ -197,11 +200,15 @@ export function registerGlobalPriceCenterRoutes(app:FastifyInstance):void{
     product_id:string;product_name:string;unit_code:string;old_minor:string|null;new_minor:string;
     reason:string;actor_user_id:string|null;recorded_at:Date;unit_version:number;
    }>(`SELECT e.product_id,p.name AS product_name,p.unit_code,e.old_retail_price_minor::text AS old_minor,
-    e.new_retail_price_minor::text AS new_minor,v.reason,e.actor_user_id,e.recorded_at,e.unit_version
+    e.new_retail_price_minor::text AS new_minor,COALESCE(h.change_reason,v.reason) AS reason,e.actor_user_id,e.recorded_at,e.unit_version
     FROM product_selling_unit_price_events e JOIN product_selling_unit_versions v
     ON v.shop_id=e.shop_id AND v.product_id=e.product_id AND v.unit_id=e.unit_id AND v.version=e.unit_version
     JOIN product_selling_units u ON u.shop_id=e.shop_id AND u.product_id=e.product_id AND u.id=e.unit_id
     JOIN catalog_products p ON p.shop_id=e.shop_id AND p.id=e.product_id
+    LEFT JOIN LATERAL (SELECT a.detail->>'reason' AS change_reason FROM audit_events a
+      WHERE a.shop_id=e.shop_id AND a.target_id=e.product_id AND a.action='RETAIL_PRODUCT_PRICE_CHANGED'
+        AND a.detail->>'unitVersion'=e.unit_version::text
+      ORDER BY a.created_at DESC,a.id DESC LIMIT 1) h ON true
     WHERE e.shop_id=$1 AND u.is_default AND ($2::uuid IS NULL OR e.product_id=$2)
     ORDER BY e.recorded_at DESC,e.product_id,e.unit_version DESC LIMIT $3 OFFSET $4`,
     [shopId,q.productId??null,q.limit+1,q.offset]);
