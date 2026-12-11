@@ -33,6 +33,7 @@ import {g15ShopParams,g15OfflineDraftPublish} from './g15-shop-setting-schema.js
 import {readG15Setting,writeG15Setting,g15DeploymentReady} from './g15-shop-setting-repository.js';
 import {registerRestaurantSettingRoutes} from './restaurant-setting-routes.js';
 import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
+import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -566,6 +567,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
   await registerRetailCatalogRoutes(app);
   await registerRestaurantFloorRoutes(app);
+  await registerRestaurantTicketRoutes(app);
   await registerPhysicalPackRoutes(app);
   await registerMixedBundleRoutes(app);
   await registerScaleRoutes(app);

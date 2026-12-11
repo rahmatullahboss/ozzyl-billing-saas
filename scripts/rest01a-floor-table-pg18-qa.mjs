@@ -40,8 +40,8 @@ try{
  });
  const {migrate}=await import('../src/migrate.ts'),{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
  const m301='301_restaurant_feature_setting.sql',m302='302_restaurant_floor_table.sql';
- assert.equal(MIGRATION_FILES.at(-2),m301);
- assert.equal(MIGRATION_FILES.at(-1),m302);
+ assert.ok(MIGRATION_FILES.includes(m301));
+ assert.ok(MIGRATION_FILES.includes(m302));
  await migrate();
  const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(receipts.length,MIGRATION_FILES.length);

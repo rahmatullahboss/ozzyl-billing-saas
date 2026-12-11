@@ -1,0 +1,94 @@
+import type {PoolClient} from 'pg';
+import {scopedTx} from './db.js';
+
+export class RestaurantTicketError extends Error {
+  constructor(public readonly statusCode:number, public readonly code:string, message:string){super(message);this.name='RestaurantTicketError';}
+}
+const fail=(status:number,code:string,message:string):never=>{throw new RestaurantTicketError(status,code,message);};
+export interface Actor {id:string;shopId:string;role:string;active?:boolean}
+
+async function authorizeWrite(tx:PoolClient, actor:Actor){
+  const r=await tx.query('SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE',[actor.shopId,actor.id]);
+  const m=r.rows[0];
+  if(!m || !m.active || m.invite_revoked_at || !['OWNER','CASHIER'].includes(m.role)) fail(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
+  if(m.subscription_disabled_at || (m.subscription_mode!=='ONGOING' && new Date(m.active_until).getTime()<=Date.now())) fail(403,'SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ হয়েছে');
+}
+function row(r:Record<string,unknown>){
+  return {id:String(r.id),shopId:String(r.shop_id),tableId:String(r.table_id),ticketNo:Number(r.ticket_no),status:String(r.status),note:r.note==null?null:String(r.note),version:Number(r.version)};
+}
+function itemRow(r:Record<string,unknown>){
+  return {id:String(r.id),ticketId:String(r.ticket_id),productId:r.product_id==null?null:String(r.product_id),nameSnapshot:String(r.name_snapshot),qty:Number(r.qty),note:r.note==null?null:String(r.note),status:String(r.status)};
+}
+
+export async function listRestaurantTickets(shopId:string, status?:string){
+  return scopedTx(shopId, async tx=>{
+    const r=await tx.query(
+      `SELECT id,shop_id,table_id,ticket_no,status,note,version FROM restaurant_tickets WHERE shop_id=$1 AND ($2::text IS NULL OR status=$2) ORDER BY opened_at DESC,id DESC LIMIT 200`,
+      [shopId,status??null]
+    );
+    return {tickets:r.rows.map(row)};
+  });
+}
+
+export async function createRestaurantTicket(actor:Actor,input:{tableId:string;note?:string|null}){
+  return scopedTx(actor.shopId, async tx=>{
+    await authorizeWrite(tx,actor);
+    const t=await tx.query('SELECT id FROM restaurant_tables WHERE shop_id=$1 AND id=$2 AND active=true',[actor.shopId,input.tableId]);
+    if(!t.rows[0]) fail(404,'TABLE_NOT_FOUND','সক্রিয় টেবিল পাওয়া যায়নি');
+    await tx.query("SELECT pg_advisory_xact_lock(hashtext('rest-ticket-no'), hashtext($1::text))",[actor.shopId]);
+    const no=await tx.query('SELECT COALESCE(MAX(ticket_no),0)+1 AS next_no FROM restaurant_tickets WHERE shop_id=$1',[actor.shopId]);
+    const nextNo=Number(no.rows[0]?.next_no ?? 1);
+    const r=await tx.query(
+      `INSERT INTO restaurant_tickets(shop_id,table_id,ticket_no,status,note,opened_by) VALUES($1,$2,$3,'OPEN',$4,$5)
+       RETURNING id,shop_id,table_id,ticket_no,status,note,version`,
+      [actor.shopId,input.tableId,nextNo,input.note?.trim()||null,actor.id]
+    );
+    return row(r.rows[0]);
+  });
+}
+
+export async function addRestaurantTicketItem(actor:Actor,ticketId:string,input:{productId?:string|null;nameSnapshot:string;qty:number;note?:string|null}){
+  return scopedTx(actor.shopId, async tx=>{
+    await authorizeWrite(tx,actor);
+    const ticket=await tx.query(`SELECT id,status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,ticketId]);
+    const tk=ticket.rows[0];
+    if(!tk) fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
+    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))) fail(409,'TICKET_CLOSED','এই টিকিটে আর আইটেম যোগ করা যাবে না');
+    if(input.productId){
+      const p=await tx.query('SELECT id FROM catalog_products WHERE shop_id=$1 AND id=$2 AND active=true',[actor.shopId,input.productId]);
+      if(!p.rows[0]) fail(404,'PRODUCT_NOT_FOUND','পণ্য পাওয়া যায়নি');
+    }
+    const r=await tx.query(
+      `INSERT INTO restaurant_ticket_items(shop_id,ticket_id,product_id,name_snapshot,qty,note,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)
+       RETURNING id,ticket_id,product_id,name_snapshot,qty,note,status`,
+      [actor.shopId,ticketId,input.productId??null,input.nameSnapshot.trim(),input.qty,input.note?.trim()||null,actor.id]
+    );
+    await tx.query(`UPDATE restaurant_tickets SET updated_at=clock_timestamp(), version=version+1 WHERE shop_id=$1 AND id=$2`,[actor.shopId,ticketId]);
+    return itemRow(r.rows[0]);
+  });
+}
+
+export async function updateRestaurantTicketStatus(actor:Actor,ticketId:string,status:string){
+  return scopedTx(actor.shopId, async tx=>{
+    await authorizeWrite(tx,actor);
+    const r=await tx.query(
+      `UPDATE restaurant_tickets SET status=$3, updated_at=clock_timestamp(), version=version+1,
+        closed_at=CASE WHEN $3 IN ('BILLED','VOIDED','CANCELLED') THEN clock_timestamp() ELSE closed_at END,
+        closed_by=CASE WHEN $3 IN ('BILLED','VOIDED','CANCELLED') THEN $2 ELSE closed_by END
+       WHERE shop_id=$1 AND id=$4 AND status NOT IN ('BILLED','VOIDED','CANCELLED')
+       RETURNING id,shop_id,table_id,ticket_no,status,note,version`,
+      [actor.shopId,actor.id,status,ticketId]
+    );
+    if(!r.rows[0]) fail(409,'TICKET_NOT_UPDATABLE','টিকিট পাওয়া যায়নি বা বন্ধ হয়ে গেছে');
+    return row(r.rows[0]);
+  });
+}
+
+export async function getRestaurantTicket(shopId:string,ticketId:string){
+  return scopedTx(shopId, async tx=>{
+    const t=await tx.query(`SELECT id,shop_id,table_id,ticket_no,status,note,version FROM restaurant_tickets WHERE shop_id=$1 AND id=$2`,[shopId,ticketId]);
+    if(!t.rows[0]) fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
+    const items=await tx.query(`SELECT id,ticket_id,product_id,name_snapshot,qty,note,status FROM restaurant_ticket_items WHERE shop_id=$1 AND ticket_id=$2 ORDER BY created_at ASC,id ASC LIMIT 500`,[shopId,ticketId]);
+    return {ticket:row(t.rows[0]), items:items.rows.map(itemRow)};
+  });
+}

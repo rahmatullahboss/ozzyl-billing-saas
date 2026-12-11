@@ -1,0 +1,17 @@
+import {z} from 'zod';
+const uuid=z.string().uuid();
+export const restaurantShopParams=z.object({shopId:uuid}).strict();
+export const restaurantTicketParams=restaurantShopParams.extend({ticketId:uuid}).strict();
+export const ticketCreateSchema=z.object({
+  tableId:uuid,
+  note:z.string().trim().min(1).max(500).nullable().optional()
+}).strict();
+export const ticketItemAddSchema=z.object({
+  productId:uuid.nullable().optional(),
+  nameSnapshot:z.string().trim().min(1).max(160),
+  qty:z.number().int().min(1).max(100000),
+  note:z.string().trim().min(1).max(300).nullable().optional()
+}).strict();
+export const ticketStatusSchema=z.object({
+  status:z.enum(['OPEN','SENT_TO_KITCHEN','READY','SERVED','BILL_REQUESTED','CANCELLED'])
+}).strict();

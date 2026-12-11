@@ -1,0 +1,56 @@
+import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
+import {ZodError} from 'zod';
+import {actorFromRequest, shopActor} from './auth.js';
+import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema} from './restaurant-ticket-schema.js';
+import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket} from './restaurant-ticket-repository.js';
+
+async function requireMember(request:FastifyRequest, shopId:string){
+  const actor=await actorFromRequest(request);
+  if(!actor) throw new RestaurantTicketError(401,'NOT_AUTHENTICATED','লগইন করুন');
+  const member=await shopActor(request, shopId);
+  if(!member) throw new RestaurantTicketError(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
+  return member;
+}
+async function guarded(reply:FastifyReply, run:()=>Promise<unknown>){
+  try { return await run(); }
+  catch (e) {
+    if (e instanceof RestaurantTicketError) return reply.code(e.statusCode).send({code:e.code,message:e.message});
+    if (e instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
+    if (e && typeof e==='object' && 'code' in e && (e as any).code==='23505') return reply.code(409).send({code:'RESTAURANT_CONFLICT',message:'একই তথ্য আবার পাঠানো হয়েছে বা দ্বন্দ্ব আছে'});
+    if (e && typeof e==='object' && 'code' in e && ((e as any).code==='23503' || (e as any).code==='23514')) return reply.code(422).send({code:'RESTAURANT_CONSTRAINT',message:'Restaurant তথ্যের শর্ত পূরণ হয়নি'});
+    throw e;
+  }
+}
+
+export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promise<void>{
+  const mutation={config:{rateLimit:{max:60,timeWindow:'1 minute'}}} as const;
+  app.get('/api/shops/:shopId/restaurant/tickets', (request,reply)=>guarded(reply, async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    await requireMember(request, shopId);
+    const status = typeof (request as any).query?.status==='string' ? (request as any).query.status : undefined;
+    return listRestaurantTickets(shopId, status);
+  }));
+  app.post('/api/shops/:shopId/restaurant/tickets', mutation, (request,reply)=>guarded(reply, async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    const member=await requireMember(request, shopId);
+    const input=ticketCreateSchema.parse((request as any).body);
+    return createRestaurantTicket({id:member.id,shopId,role:member.role,active:member.active}, input);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId', (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    await requireMember(request, shopId);
+    return getRestaurantTicket(shopId,ticketId);
+  }));
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/items', mutation, (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    const member=await requireMember(request, shopId);
+    const input=ticketItemAddSchema.parse((request as any).body);
+    return addRestaurantTicketItem({id:member.id,shopId,role:member.role,active:member.active}, ticketId, input);
+  }));
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/status', mutation, (request,reply)=>guarded(reply, async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    const member=await requireMember(request, shopId);
+    const input=ticketStatusSchema.parse((request as any).body);
+    return updateRestaurantTicketStatus({id:member.id,shopId,role:member.role,active:member.active}, ticketId, input.status);
+  }));
+}
