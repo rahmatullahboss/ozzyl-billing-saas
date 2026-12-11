@@ -37,7 +37,7 @@ test('360px owner review uses exact margin suggestion, commit-only, repeat same 
  });
  const medicine=page.getByRole('checkbox',{name:/Medicine/});
  await expect(medicine).toBeDisabled();
- await page.getByRole('button',{name:/Use suggestion|প্রস্তাব নিন/}).click();
+ await page.getByRole('button',{name:/Use suggestion|প্রস্তাব নিন/}).first().click();
  await expect(page.getByRole('checkbox',{name:/Biscuit/})).toBeChecked();
  await expect(page.getByLabel(/New price Biscuit|নতুন মূল্য Biscuit/)).toHaveValue('118.75');
  await page.getByPlaceholder(/supplier increase and approved margin|নতুন ক্রয়মূল্য/).fill('New supplier prices and margin reviewed');
