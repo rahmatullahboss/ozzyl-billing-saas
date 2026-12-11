@@ -293,6 +293,7 @@ export const MIGRATION_FILES=[
   '301_restaurant_feature_setting.sql',
   '302_restaurant_floor_table.sql',
   '303_restaurant_ticket_scaffold.sql',
+  '304_hr_employee_master.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
