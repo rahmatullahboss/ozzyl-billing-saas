@@ -35,11 +35,53 @@ export const OFFLINE_QUEUE_REJECT_CODES = [
   'INVALID_IDEMPOTENCY_KEY',
   'INVALID_PAYLOAD_HASH',
   'INVALID_STATUS',
+  'FORBIDDEN_FINANCIAL_FIELD',
+  'INVALID_DRAFT_STATUS',
 ] as const;
 export type OfflineQueueRejectCode = (typeof OFFLINE_QUEUE_REJECT_CODES)[number];
 
 const MAX_ID = 128;
 const MAX_HASH = 256;
+
+/**
+ * Fields that must never be present on a draft-only offline queue entry.
+ * Offline safety gate: no cached price reuse / no unsafe financial sync.
+ * Presence of any of these is fail-closed rejected.
+ */
+export const OFFLINE_QUEUE_FORBIDDEN_FINANCIAL_FIELDS = [
+  'price',
+  'prices',
+  'unitPrice',
+  'unitPriceMinor',
+  'total',
+  'totalMinor',
+  'subtotal',
+  'subtotalMinor',
+  'grandTotal',
+  'amount',
+  'amountMinor',
+  'payment',
+  'paymentMethod',
+  'cashAmount',
+  'changeAmount',
+  'stock',
+  'inventory',
+  'availableStock',
+  'sync',
+  'syncNow',
+  'commit',
+  'payload',
+  'cart',
+  'lines',
+  'items',
+] as const;
+
+function findForbiddenOfflineFinancialField(input: Record<string, unknown>): string | null {
+  for (const field of OFFLINE_QUEUE_FORBIDDEN_FINANCIAL_FIELDS) {
+    if (Object.prototype.hasOwnProperty.call(input, field)) return field;
+  }
+  return null;
+}
 
 function isRecord(value: unknown): value is Record<string, unknown> {
   return typeof value === 'object' && value !== null && !Array.isArray(value);
@@ -111,6 +153,14 @@ export function validateOfflineQueueEntry(
     return err('INVALID_STATUS', 'status must be draft, pending_sync, rejected, or synced.');
   }
 
+  const forbidden = findForbiddenOfflineFinancialField(input);
+  if (forbidden) {
+    return err(
+      'FORBIDDEN_FINANCIAL_FIELD',
+      `Forbidden financial/sync field "${forbidden}" is not allowed on offline queue entries.`,
+    );
+  }
+
   const entry: OfflineQueueEntry = Object.freeze({
     shopId: shopId.trim(),
     deviceId: deviceId.trim(),
@@ -133,6 +183,32 @@ export function assertOfflineQueueEntry(
   opts: Readonly<{ now?: Date | string | number }> = {},
 ): OfflineQueueEntry {
   const result = validateOfflineQueueEntry(input, opts);
+  if (!result.ok) {
+    const error = new Error(result.message);
+    (error as Error & { code?: string }).code = result.code;
+    throw error;
+  }
+  return result.entry;
+}
+
+/** Validate and require draft-only status. Fail-closed: non-draft statuses are rejected. */
+export function validateDraftOnlyOfflineQueueEntry(
+  input: unknown,
+  opts: Readonly<{ now?: Date | string | number }> = {},
+): OfflineQueueValidationResult {
+  const result = validateOfflineQueueEntry(input, opts);
+  if (!result.ok) return result;
+  if (result.entry.status !== 'draft') {
+    return err('INVALID_DRAFT_STATUS', 'Offline queue entry must be draft-only.');
+  }
+  return result;
+}
+
+export function assertDraftOnlyOfflineQueueEntry(
+  input: unknown,
+  opts: Readonly<{ now?: Date | string | number }> = {},
+): OfflineQueueEntry {
+  const result = validateDraftOnlyOfflineQueueEntry(input, opts);
   if (!result.ok) {
     const error = new Error(result.message);
     (error as Error & { code?: string }).code = result.code;
