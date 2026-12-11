@@ -1,6 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import type {RosterShift} from '../shared/hr-roster-contract.ts';
-import {HR_ROSTER_PRESETS,selectRosterShift,describeRosterShift,type HrRosterPreset} from '../shared/hr-roster-presets.ts';
+import {HR_ROSTER_PRESETS,selectRosterShift,describeRosterShift,formatRosterClock,presetForRosterShift,type HrRosterPreset} from '../shared/hr-roster-presets.ts';
 import './restaurant-owner-settings.css';
 
 type Employee={id:string;shopId:string;name:string;department:string;roleTitle:string;joinDate:string;status:'active'|'inactive'};
@@ -66,7 +66,12 @@ export function HrRosterPanel({shopId}:{shopId:string}){
   const activeStaff=employees.filter(e=>e.status==='active');
   function beginEdit(id:string){
     if(!ready||busy)return;
-    setEditing(id);setPreset('MORNING');setStart('08:00');setEnd('14:00');setNextDay(false);
+    const existing=assignments.find(a=>a.employeeId===id);
+    const shift=existing?.shift;
+    setEditing(id);setPreset(shift?presetForRosterShift(shift):'MORNING');
+    setStart(shift?.kind==='SHIFT'?formatRosterClock(shift.startMinute):'08:00');
+    setEnd(shift?.kind==='SHIFT'?formatRosterClock(shift.endMinute):'14:00');
+    setNextDay(shift?.kind==='SHIFT'?shift.endDayOffset===1:false);
     setMessage('');setError('');
   }
   async function save(){
