@@ -23,7 +23,7 @@ function mapRow(r:any):HrEmployeeMasterRecord{
 }
 
 export async function createHrEmployee(actor:Actor,input:unknown):Promise<HrEmployeeMasterRecord>{
-  if(!actor.active || actor.role!=='OWNER') forbidden();
+  if(actor.role!=='OWNER') forbidden();
   const data=hrEmployeeCreateInputSchema.parse({...((input as any)||{}), shopId:actor.shopId});
   return scopedTx(actor.shopId, async (tx:PoolClient)=>{
     const q=await tx.query(
@@ -48,7 +48,7 @@ export async function listHrEmployees(shopId:string):Promise<HrEmployeeMasterRec
 }
 
 export async function updateHrEmployee(actor:Actor,employeeId:string,input:unknown):Promise<HrEmployeeMasterRecord>{
-  if(!actor.active || actor.role!=='OWNER') forbidden();
+  if(actor.role!=='OWNER') forbidden();
   const patch=hrEmployeeUpdateInputSchema.parse(input);
   return scopedTx(actor.shopId, async (tx:PoolClient)=>{
     const cur=await tx.query(`SELECT id FROM hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,employeeId]);
