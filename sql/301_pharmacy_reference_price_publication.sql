@@ -152,3 +152,32 @@ BEGIN
 END $fn$;
 REVOKE ALL ON FUNCTION public.platform_publish_medicine_prices(uuid,text,uuid,text,text,text,jsonb) FROM PUBLIC,ozzyl_app;
 GRANT EXECUTE ON FUNCTION public.platform_publish_medicine_prices(uuid,text,uuid,text,text,text,jsonb) TO ozzyl_auth_control_writer;
+
+-- Bounded admin-only audit reader. Publication rows are immutable.
+CREATE FUNCTION public.platform_medicine_price_history(p_actor uuid,p_hash text,p_publication uuid,p_offset integer,p_limit integer)
+RETURNS jsonb LANGUAGE plpgsql VOLATILE SECURITY DEFINER SET search_path=pg_catalog,pg_temp AS $fn$
+DECLARE result jsonb; total integer;
+BEGIN
+ IF NOT public.platform_subscription_plan_admin_locked(p_actor,p_hash) THEN
+  RAISE EXCEPTION 'MEDICINE_PRICE_ADMIN_REQUIRED' USING ERRCODE='42501'; END IF;
+ IF p_offset IS NULL OR p_offset NOT BETWEEN 0 AND 100000 OR p_limit IS NULL OR p_limit NOT BETWEEN 1 AND 100 THEN
+  RAISE EXCEPTION 'INVALID_MEDICINE_PRICE_HISTORY_PAGE' USING ERRCODE='22023'; END IF;
+ IF p_publication IS NULL THEN
+  SELECT count(*)::integer INTO total FROM public.medicine_reference_price_publications;
+  SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.recorded_at DESC,r.id DESC),'[]'::jsonb) INTO result FROM (
+   SELECT id,actor_id,input_sha256,preview_sha256,evidence_reference,proposed_count,changed_count,recorded_at
+   FROM public.medicine_reference_price_publications ORDER BY recorded_at DESC,id DESC OFFSET p_offset LIMIT p_limit
+  ) r;
+ ELSE
+  SELECT count(*)::integer INTO total FROM public.medicine_reference_price_revisions WHERE publication_id=p_publication;
+  SELECT coalesce(jsonb_agg(to_jsonb(r) ORDER BY r.reference_id),'[]'::jsonb) INTO result FROM (
+   SELECT v.reference_id,c.source,c.source_key,c.brand_name,c.generic_name,c.strength,c.dosage_form,c.manufacturer,c.pack_size,
+    v.previous_mrp_minor::text AS previous_mrp_minor,v.new_mrp_minor::text AS new_mrp_minor
+   FROM public.medicine_reference_price_revisions v JOIN public.medicine_reference_catalog c ON c.id=v.reference_id
+   WHERE v.publication_id=p_publication ORDER BY v.reference_id OFFSET p_offset LIMIT p_limit
+  ) r;
+ END IF;
+ RETURN jsonb_build_object('items',result,'total',total,'offset',p_offset,'limit',p_limit);
+END $fn$;
+REVOKE ALL ON FUNCTION public.platform_medicine_price_history(uuid,text,uuid,integer,integer) FROM PUBLIC,ozzyl_app;
+GRANT EXECUTE ON FUNCTION public.platform_medicine_price_history(uuid,text,uuid,integer,integer) TO ozzyl_auth_control_writer;
