@@ -44,8 +44,16 @@ for(const [key,value] of Object.entries({
 }))assert.equal(oldEnv[key],value,'GL05BN_FEATURE_FLAG_DRIFT_'+key);
 assert.notEqual(oldEnv.DEALER_PUBLIC_APPLICATION_ENABLED,'true');
 const files=(app.Config.Labels?.['com.docker.compose.project.config_files']??'').split(',');
-assert.ok(files.length>=91&&files.every(existsSync),'GL05BN_COMPOSE_HISTORY_MISSING');
+assert.ok(files.length>=92&&files.every(existsSync),'GL05BN_COMPOSE_HISTORY_MISSING');
 const base=['compose','--env-file',envFile,...files.flatMap(x=>['-f',x])];
+// A once-deployed Compose stack is NOT reconstructible from file names alone.
+// Deleted worktrees may be restored from a later, materially different commit.
+// Require the exact effective service hash of the currently healthy app before
+// any rollout, even if a locally reconstructed config differs only in image.
+const effectiveHash=docker([...base,'--profile','setup','config','--hash','app'],75000)
+ .match(/[a-f0-9]{64}/)?.[0]??null;
+assert.equal(effectiveHash,app.Config.Labels?.['com.docker.compose.config-hash'],
+ 'GL05BN_PARENT_COMPOSE_CONFIG_HASH_DRIFT');
 const parsed=add=>JSON.parse(docker([...base,...add.flatMap(x=>['-f',root+'/ops/releases/'+x]),
  '--profile','setup','config','--format','json'],75000));
 const current=parsed([]);
