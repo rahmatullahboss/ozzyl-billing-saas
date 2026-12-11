@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildRosterBoard,rosterWindowDays} from '../shared/hr-roster-board.ts';
+import {buildRosterBoard,rosterWindowDays,formatRosterMinutes} from '../shared/hr-roster-board.ts';
 import type {BoardAssignment,BoardEmployee} from '../shared/hr-roster-board.ts';
 const employees:BoardEmployee[]=[
   {id:'emp-a',name:'A',status:'active',joinDate:'2026-01-01'},
@@ -70,4 +70,12 @@ test('rejects duplicate staff or assignment responses exceeding server bound',()
 
 test('rejects roster assignments before employee joined',()=>{
   assert.throws(()=>buildRosterBoard('2026-12-12',employees,[a('emp-b','2026-12-12',morning)]),RangeError);
+});
+
+test('exact duration labels retain minute precision',()=>{
+  assert.equal(formatRosterMinutes(1),'0h 1m');
+  assert.equal(formatRosterMinutes(465),'7h 45m');
+  assert.equal(formatRosterMinutes(1440),'24h 0m');
+  for(const invalid of [-1,1.5,Infinity,NaN])
+    assert.throws(()=>formatRosterMinutes(invalid),RangeError);
 });
