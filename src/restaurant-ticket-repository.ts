@@ -161,6 +161,19 @@ export async function getRestaurantTicketKot(shopId:string,ticketId:string){
   }, {readOnly:true});
 }
 
+export async function listOpenRestaurantTicketsByTable(shopId:string, tableId:string){
+  return scopedTx(shopId, async tx=>{
+    const t=await tx.query(`SELECT id FROM restaurant_tables WHERE shop_id=$1 AND id=$2`,[shopId,tableId]);
+    if(!t.rows[0]) fail(404,'TABLE_NOT_FOUND','টেবিল পাওয়া যায়নি');
+    const r=await tx.query(
+      `SELECT id,shop_id,table_id,ticket_no,status,note,version,opened_at
+         FROM restaurant_tickets
+        WHERE shop_id=$1 AND table_id=$2 AND status IN ('DRAFT','OPEN','SENT_TO_KITCHEN','READY','SERVED','BILL_REQUESTED')
+        ORDER BY opened_at ASC,id ASC LIMIT 100`,[shopId,tableId]);
+    return r.rows.map(row);
+  }, {readOnly:true});
+}
+
 export async function restaurantSummary(shopId:string){
   return scopedTx(shopId, async tx=>{
     const byStatus=await tx.query(`SELECT status, COUNT(*)::int AS count FROM restaurant_tickets WHERE shop_id=$1 GROUP BY status ORDER BY status`,[shopId]);

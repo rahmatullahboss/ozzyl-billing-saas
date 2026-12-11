@@ -2,7 +2,7 @@ import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest, shopActor} from './auth.js';
 import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema} from './restaurant-ticket-schema.js';
-import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem} from './restaurant-ticket-repository.js';
+import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
   const actor=await actorFromRequest(request);
@@ -28,6 +28,13 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const {shopId}=restaurantShopParams.parse((request as any).params);
     await requireMember(request, shopId);
     return restaurantSummary(shopId);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tables/:tableId/open-tickets', (request,reply)=>guarded(reply, async()=>{
+    const p=(request as any).params as {shopId:string;tableId:string};
+    const {shopId}=restaurantShopParams.parse({shopId:p.shopId});
+    const tableId=z.string().uuid().parse(p.tableId);
+    await requireMember(request, shopId);
+    return listOpenRestaurantTicketsByTable(shopId, tableId);
   }));
   app.get('/api/shops/:shopId/restaurant/tickets', (request,reply)=>guarded(reply, async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);

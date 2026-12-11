@@ -96,6 +96,11 @@ try{
   assert.ok(Array.isArray(sb.openTicketsByTable));
   assert.equal(sb.openTicketsByTable[0].tableName,'T1');
 
+  const openByTable=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tables/${table}/open-tickets`,headers:h(ownerTok)});
+  assert.equal(openByTable.statusCode,200);
+  assert.equal(Array.isArray(openByTable.json()),true);
+  assert.equal(openByTable.json().length,0);
+
   const kot=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/kot`,headers:h(cashierTok)});
   assert.equal(kot.statusCode,200);
   const kb=kot.json();
@@ -118,6 +123,7 @@ try{
   assert.equal(Number(fin),0);
   console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');
   console.log('REST01A_TICKET_SUMMARY_PASS');
+  console.log('REST01A_TICKET_OPEN_BY_TABLE_PASS');
   console.log('REST01A_TICKET_ITEM_UPDATE_PASS');
   console.log('REST01A_TICKET_KOT_READ_PASS');
   console.log('REST01A_TICKET_BILL_HANDOFF_PASS');
