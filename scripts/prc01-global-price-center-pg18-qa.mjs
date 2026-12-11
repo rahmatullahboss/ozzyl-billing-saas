@@ -62,7 +62,9 @@ try{
  assert.equal((await send('GET','?search=Rice',undefined,cashierToken)).statusCode,403);
  assert.equal((await send('GET','?search=Rice',undefined,ownerToken,undefined,otherShop)).statusCode,403);
  pass('anonymous cashier and cross-shop access rejected');
- const signal=ok(await send('GET','?search=Rice&targetMarginBps=2000'));
+ const signalResponse=await send('GET','?search=Rice&targetMarginBps=2000');
+ assert.equal(signalResponse.headers['cache-control'],'no-store');
+ const signal=ok(signalResponse);
  assert.equal(signal.items.length,1);
  assert.equal(signal.items[0].costBasis,'MANUAL_CATALOG_COST');
  assert.equal(signal.items[0].suggestedPriceMinor,'10000'); // 80 / 0.8
