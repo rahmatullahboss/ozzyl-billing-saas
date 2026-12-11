@@ -118,6 +118,8 @@ try{
   assert.equal(hb.canonicalCheckout,'/api/shops/:shopId/bills');
   assert.equal(hb.cartLines.length,1);
   assert.equal(hb.cartLines[0].qty,3);
+  assert.equal(hb.cartLines[0].description,'Tea');
+  assert.equal(hb.cartLines[0].quantity,'3');
 
   const fin=(await client.query(`SELECT (SELECT count(*)::int FROM invoices)+(SELECT count(*)::int FROM invoice_payments)+(SELECT count(*)::int FROM stock_movements) AS n`)).rows[0].n;
   assert.equal(Number(fin),0);

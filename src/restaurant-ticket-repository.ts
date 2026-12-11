@@ -134,7 +134,14 @@ export async function getRestaurantTicketBillHandoff(shopId:string,ticketId:stri
       postingAllowed:false,
       canonicalCheckout:'/api/shops/:shopId/bills',
       ticket:{id:String(tk.id),ticketNo:Number(tk.ticket_no),status:String(tk.status),tableId:String(tk.table_id),tableName:String(tk.table_name),floorName:String(tk.floor_name)},
-      cartLines:items.rows.map(r=>({productId:r.product_id==null?null:String(r.product_id),name:String(r.name_snapshot),qty:Number(r.qty),note:r.note==null?null:String(r.note)}))
+      cartLines:items.rows.map(r=>({
+        productId:r.product_id==null?null:String(r.product_id),
+        description:String(r.name_snapshot),
+        name:String(r.name_snapshot),
+        quantity:String(Number(r.qty)),
+        qty:Number(r.qty),
+        note:r.note==null?null:String(r.note)
+      }))
     };
   }, {readOnly:true});
 }
