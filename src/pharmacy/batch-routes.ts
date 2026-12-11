@@ -145,6 +145,8 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         [shopId,query.productId??null]);
       const batches=await tx.query(
         `SELECT id,product_id,batch_number,expires_on::text,
+           to_jsonb(pharmacy_batches)->>'printed_mrp_minor' AS printed_mrp_minor,
+           to_jsonb(pharmacy_batches)->>'printed_mrp_base_units' AS printed_mrp_base_units,
           saleable_pieces::text,quarantined_pieces::text,recalled,
           evidence_reference,created_at,purchase_receipt_line_id,
           (expires_on-(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date) AS days_to_expiry,
