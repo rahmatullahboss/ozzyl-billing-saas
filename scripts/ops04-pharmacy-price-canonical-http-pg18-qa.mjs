@@ -88,12 +88,23 @@ try{
   assert.equal((await db.query('SELECT relforcerowsecurity f FROM pg_class WHERE oid=$1::regclass',[table])).rows[0].f,true);
  }
  pass('least privilege and FORCE RLS');
+ const getHistory=(query='',token=adminToken)=>server.inject({method:'GET',url:'/api/platform/medicine-prices/history'+query,remoteAddress:'10.17.3.'+(++seq),
+ headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'}});
+ assert.equal((await getHistory('',merchantToken)).statusCode,403);
+ const audit=ok(await getHistory());assert.equal(audit.total,2);
+ assert.ok(audit.items.some(p=>p.id===approval.publicationId&&p.changed_count===2));
+ const revisions=ok(await getHistory('?publicationId='+approval.publicationId));
+ assert.equal(revisions.total,2);
+ assert.deepEqual(revisions.items.map(r=>[r.source_key,r.previous_mrp_minor,r.new_mrp_minor]).sort(),[['101','1000','1200'],['102',null,'800']]);
+ assert.equal((await getHistory('?limit=101')).statusCode,422);
+ pass('admin-only publication history and exact immutable old/new price readback');
+
  await db.query('UPDATE platform_admins SET enabled=false WHERE user_id=$1',[admin]);
  assert.equal((await send('publish',approval)).statusCode,403);
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/7 PASS');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/8 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
