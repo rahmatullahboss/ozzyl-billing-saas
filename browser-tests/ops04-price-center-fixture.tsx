@@ -1,0 +1,1 @@
+import React from 'react';import{createRoot}from'react-dom/client';import{PharmacyPriceUpdateCenter}from'../web/pharmacy/PharmacyPriceUpdateCenter.js';import'../web/platform.css';createRoot(document.getElementById('root')!).render(<main><PharmacyPriceUpdateCenter/></main>);
