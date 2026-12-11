@@ -562,6 +562,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                     <input maxLength={160} minLength={2} required disabled={busy||!active||!!receiptRetry.current}
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.manufacturer??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,[line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                         batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                         expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
                         sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??'',
@@ -574,6 +575,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.batchNumber??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                           manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:e.target.value,
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
@@ -586,6 +588,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.expiresOn??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                           manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:e.target.value,
@@ -598,6 +601,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.sourceReference??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                           manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
