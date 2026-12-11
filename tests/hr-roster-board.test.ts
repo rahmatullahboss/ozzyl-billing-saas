@@ -67,3 +67,7 @@ test('rejects duplicate staff or assignment responses exceeding server bound',()
   const tooMany=Array.from({length:1001},(_,i)=>a('emp-a','2026-12-12',morning,i+1));
   assert.throws(()=>buildRosterBoard('2026-12-12',employees,tooMany),RangeError);
 });
+
+test('rejects roster assignments before employee joined',()=>{
+  assert.throws(()=>buildRosterBoard('2026-12-12',employees,[a('emp-b','2026-12-12',morning)]),RangeError);
+});
