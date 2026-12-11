@@ -65,6 +65,7 @@ import {registerG12ExpiryRoutes} from './commerce/held-cart-expiry-route.js';
 import {registerPhysicalPackRoutes} from './commerce/mus03-pack-routes.js';
 import {registerMixedBundleRoutes} from './commerce/mus03-bundle-routes.js';
 import {registerScaleRoutes} from './commerce/mus04-scale-routes.js';
+import {registerPlatformMedicinePriceRoutes} from './pharmacy/platform-price-routes.js';
 import {registerPharmacyBatchRoutes} from './pharmacy/batch-routes.js';
 import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
@@ -1063,6 +1064,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       throw error;
     }finally{client.release();}
   });
+  registerPlatformMedicinePriceRoutes(app,requirePlatformAdmin);
   // COM-01: settings-only subscription catalog, never a payment, entitlement or access writer.
   app.get('/api/platform/subscription-plan-settings',async(request,reply)=>{
     const actor=await requirePlatformAdmin(request);
