@@ -99,6 +99,24 @@ try{
  const apRow=(await db.query('SELECT receipt_id FROM purchase_payables WHERE shop_id=$1 AND id=$2',[shop,ap])).rows[0];
  assert.ok(apRow?.receipt_id);
  const receiptId=apRow.receipt_id;
+ const choices=ok(await send('/accounting/supplier-ap-receipts'));
+ assert.equal(choices.mode,'SUPPLIER_AP_RECEIPT_CHOICES_READONLY');
+ assert.deepEqual(choices.items.map(x=>[x.receiptId,x.originalMinor]),[[receiptId,'500']]);
+ assert.ok(Number.isFinite(Date.parse(choices.items[0].receivedAt))&&choices.items[0].receivedAt.endsWith('Z'));
+ assert.equal(choices.nextCursor,null);
+ assert.deepEqual([choices.bankSettlementVerified,choices.journalPostingEnabled,choices.canPostJournal],[false,false,false]);
+ const noOwnerChoices=await server.inject({method:'GET',
+  url:'/api/shops/'+shop+'/accounting/supplier-ap-receipts'});
+ assert.equal(noOwnerChoices.statusCode,401);
+ const otherShopChoices=await server.inject({method:'GET',
+  url:'/api/shops/'+randomUUID()+'/accounting/supplier-ap-receipts',
+  headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+ assert.equal(otherShopChoices.statusCode,403);
+ const badCursor=await server.inject({method:'GET',
+  url:'/api/shops/'+shop+'/accounting/supplier-ap-receipts?beforeId='+receiptId,
+  headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+ assert.equal(badCursor.statusCode,422);
+ console.log('GL05BN_AUTHENTICATED_OWNER_SOURCE_RECEIPT_PICKER_SCOPE_AND_NODML_PASS');
  const auditPath='/accounting/grn-ap-journal/'+receiptId;
  const [inventoryAccount,apAccount,cashAccount]=Array.from({length:3},()=>randomUUID());
  await admin.query("INSERT INTO gl_chart_accounts(shop_id,id,code,name,kind,active,created_by) VALUES($1,$2,'INV-GRN','Inventory','ASSET',true,$5),($1,$3,'AP-SET','Supplier AP','LIABILITY',true,$5),($1,$4,'CASH-CLR','Recorded cash clearing','ASSET',true,$5)",[shop,inventoryAccount,apAccount,cashAccount,owner]);

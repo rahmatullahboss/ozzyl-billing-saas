@@ -245,6 +245,6 @@ export function GLInventoryAssetParity({shopId}:{shopId:string}){
    </div>}
   </details>
   <GLGrnApJournalReadback shopId={shopId}/>
-  <GLSupplierApReconciliation shopId={shopId}/>
+  <GLSupplierApReconciliation key={shopId} shopId={shopId}/>
  </section>;
 }

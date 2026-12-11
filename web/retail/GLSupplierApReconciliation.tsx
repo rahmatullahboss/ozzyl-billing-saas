@@ -1,4 +1,5 @@
-import React,{useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
+import {GLSupplierApReceiptChoices} from './GLSupplierApReceiptChoices.js';
 import './gl-fiscal-calendar.css';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const statuses={
@@ -49,28 +50,37 @@ const money=(v:string|null)=>v===null?'যাচাইকৃত নয়':
 export function GLSupplierApReconciliation({shopId}:{shopId:string}){
  const [receipt,setReceipt]=useState(''),[busy,setBusy]=useState(false);
  const [report,setReport]=useState<Report|null>(null),[error,setError]=useState('');
+ const active=useRef<AbortController|null>(null);
+ useEffect(()=>{
+  setReceipt('');setReport(null);setError('');setBusy(false);
+  return ()=>active.current?.abort();
+ },[shopId]);
  async function check(){
   const id=receipt.trim().toLowerCase();
   setReport(null);setError('');
   if(busy)return;
   if(!uuid.test(id)){setError('সঠিক Receipt ID (UUID) প্রয়োজন।');return;}
+  const ac=new AbortController();active.current?.abort();active.current=ac;
   setBusy(true);
   try{
    const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+
     '/accounting/supplier-ap-reconciliation/'+encodeURIComponent(id),{
-    credentials:'same-origin',headers:{Accept:'application/json'}});
+    credentials:'same-origin',headers:{Accept:'application/json'},signal:ac.signal});
    if(!response.ok)throw Error(response.status===403?'Owner permission প্রয়োজন।':
     'Reconciliation পাওয়া যায়নি (HTTP '+response.status+')');
    const value=await response.json() as Report;
    if(!validate(value,id))throw Error('Reconciliation প্রমাণ অসম্পূর্ণ; আবার পরীক্ষা করুন।');
-   setReport(value);
-  }catch(e){setError((e as Error).message)}finally{setBusy(false);}
+   if(!ac.signal.aborted)setReport(value);
+  }catch(e){if(!ac.signal.aborted)setError((e as Error).message)}
+  finally{if(!ac.signal.aborted)setBusy(false);}
  }
  return <section className="g17-fiscal-preview" aria-label="Supplier AP GL reconciliation">
   <details>
    <summary>Supplier AP ↔ GL Reconciliation (Read-only)</summary>
-   <p className="g17-fiscal-note">একটি Purchase Receipt ID দিয়ে posted AP, recorded due,
+   <p className="g17-fiscal-note">Recent Supplier Receipt থেকে বাছাই করুন অথবা Receipt ID দিয়ে posted AP, recorded due,
     Cash/Return/Refund journal এবং bank-অযাচাইকৃত পার্থক্য দেখুন। কোনো posting হবে না।</p>
+   <GLSupplierApReceiptChoices key={shopId} shopId={shopId}
+    onSelect={id=>{active.current?.abort();setBusy(false);setReceipt(id);setReport(null);setError('')}}/>
    <form onSubmit={e=>{e.preventDefault();void check();}}>
     <label htmlFor="supplier-ap-gl-receipt">Purchase Receipt ID</label>
     <input id="supplier-ap-gl-receipt" aria-label="Supplier AP reconciliation receipt"

@@ -242,6 +242,40 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
        return loadSupplierApGlReconciliationTx(tx,shopId,receiptId);
      },true);}catch(error){return errorMapping(error);}
     });
+   // GL05BN: Owner receipt picker for read-only AP↔GL reconciliation.
+   // A bounded keyset page of real supplier payables, never fabricated
+   // settlement or a journal posting approval. No source table mutations.
+   app.get('/api/shops/:shopId/accounting/supplier-ap-receipts',
+    {config:{rateLimit:{max:10,timeWindow:'1 minute'}}},async(request,reply)=>{
+     reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+     const {shopId}=params.parse(request.params);await assertOwner(request,shopId);
+     const cursor=z.strictObject({
+      beforeAt:z.string().datetime({offset:true}).optional(),
+      beforeId:uuid.optional()
+     }).refine(x=>Boolean(x.beforeAt)===Boolean(x.beforeId),{
+      message:'Both receipt cursor fields are required'}).parse(request.query);
+     try{return await authTransaction(request,shopId,async tx=>{
+      await tx.query("SELECT set_config('statement_timeout','5000',true)");
+      const q=await tx.query<{receiptId:string;receivedAt:Date;originalMinor:string}>(`
+       SELECT r.id AS "receiptId",r.created_at AS "receivedAt",
+        p.original_amount_minor::text AS "originalMinor"
+       FROM public.purchase_receipts r
+       JOIN public.purchase_payables p ON p.shop_id=r.shop_id AND p.receipt_id=r.id
+       WHERE r.shop_id=$1::uuid AND p.shop_id=$1::uuid
+        AND ($2::timestamptz IS NULL OR (r.created_at,r.id)<($2::timestamptz,$3::uuid))
+       ORDER BY r.created_at DESC,r.id DESC LIMIT 21
+      `,[shopId,cursor.beforeAt??null,cursor.beforeId??null]);
+      const items=q.rows.slice(0,20).map(r=>({
+       receiptId:r.receiptId,receivedAt:r.receivedAt.toISOString(),
+       originalMinor:r.originalMinor
+      }));
+      const last=items[items.length-1];
+      return {mode:'SUPPLIER_AP_RECEIPT_CHOICES_READONLY' as const,items,
+       nextCursor:q.rows.length>20&&last?{beforeAt:last.receivedAt,beforeId:last.receiptId}:null,
+       journalPostingEnabled:false as const,bankSettlementVerified:false as const,
+       canPostJournal:false as const};
+     },true);}catch(error){return errorMapping(error);}
+    });
    // GL05Q original COGS readback.
    app.get('/api/shops/:shopId/accounting/return-cogs-source/:invoiceId',
    {config:{rateLimit:{max:8,timeWindow:'1 minute'}}},async(request,reply)=>{

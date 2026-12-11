@@ -422,6 +422,93 @@ test('GL05BJ 390px Owner source-linked AP GL readback keeps recorded bank unveri
  await page.getByText('Supplier AP ↔ GL Reconciliation (Read-only)').click();
  await expect(page.getByLabel('Supplier AP reconciliation receipt')).toHaveValue('');
 });
+test('GL05BN 390px Owner recent AP receipt picker paginates and selects without posting or shop leakage',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const list=Array.from({length:20},(_,i)=>({
+  receiptId:'33333333-3333-4333-8333-'+String(i+1).padStart(12,'0'),
+  receivedAt:new Date(Date.UTC(2026,11,11,10,0,0)-i*1000).toISOString(),
+  originalMinor:String((20-i)*100)
+ }));
+ const older={receiptId:'33333333-3333-4333-8333-000000000021',
+  receivedAt:'2026-12-10T10:00:00.000Z',originalMinor:'500'};
+ const readMethods:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()!=='GET')throw Error('Receipt picker must never write');
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-11',...flags}});
+  if(url.pathname.endsWith('/accounting/supplier-ap-receipts')){
+   readMethods.push(req.method());
+   const shop=url.pathname.split('/')[3];
+   if(shop===b)return route.fulfill({json:{
+    mode:'SUPPLIER_AP_RECEIPT_CHOICES_READONLY',items:[],nextCursor:null,
+    journalPostingEnabled:false,bankSettlementVerified:false,canPostJournal:false
+   }});
+   const olderPage=url.searchParams.has('beforeAt');
+   if(olderPage){
+    expect(url.searchParams.get('beforeAt')).toBe(list[19].receivedAt);
+    expect(url.searchParams.get('beforeId')).toBe(list[19].receiptId);
+   }
+   return route.fulfill({json:{
+    mode:'SUPPLIER_AP_RECEIPT_CHOICES_READONLY',
+    items:olderPage?[older]:list,
+    nextCursor:olderPage?null:{beforeAt:list[19].receivedAt,beforeId:list[19].receiptId},
+    journalPostingEnabled:false,bankSettlementVerified:false,canPostJournal:false
+   }});
+  }
+  if(url.pathname.includes('/accounting/supplier-ap-reconciliation/')){
+   expect(url.pathname.endsWith(older.receiptId)).toBe(true);
+   readMethods.push(req.method());
+   return route.fulfill({json:{
+    mode:'SUPPLIER_AP_SOURCE_LINKED_RECONCILIATION_READONLY',
+    receiptId:older.receiptId,status:'ORIGINAL_AP_JOURNAL_NOT_POSTED',
+    reason:'ORIGINAL_AP_JOURNAL_NOT_POSTED',
+    sourceConsistent:true,linkedJournalEvidenceMatches:false,
+    originalMinor:'500',recordedDueMinor:'500',postedApRemainingMinor:null,
+    operationalGlGapMinor:null,recordedNoncashMinor:null,
+    refundClaimRemainingMinor:null,
+    counts:{payments:'0',returns:'0',refunds:'0',journals:'0',
+      missingCash:'0',missingReturn:'0',missingRefund:'0'},
+    bankSettlementVerified:false,externalCashAttested:false,
+    journalPostingEnabled:false,fullFinancialStatementsCertified:false,
+    canPostJournal:false
+   }});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ await outer.getByText('Supplier AP ↔ GL Reconciliation (Read-only)').click();
+ const panel=outer.getByRole('region',{name:'Supplier AP GL reconciliation'});
+ const picker=panel.getByRole('group',{name:'Supplier AP receipt choices'});
+ await picker.getByRole('button',{name:'Find recent Supplier Receipts'}).click();
+ await expect(picker.getByRole('button',{name:/Use receipt /})).toHaveCount(20);
+ await picker.getByRole('button',{name:'Older receipts'}).click();
+ await expect(picker.getByRole('button',{name:/Use receipt /})).toHaveCount(1);
+ await picker.getByRole('button',{name:'Use receipt '+older.receiptId}).click();
+ await expect(panel.getByLabel('Supplier AP reconciliation receipt')).toHaveValue(older.receiptId);
+ await expect(panel.getByLabel('supplier ap gl reconciliation result')).toHaveCount(0);
+ await panel.getByRole('button',{name:'Reconcile AP / GL'}).click();
+ await expect(panel.getByLabel('supplier ap gl reconciliation result')).toContainText('Posting: OFF');
+ await expect(panel.getByLabel('supplier ap gl reconciliation result')).toContainText('Original AP:');
+ expect(readMethods).toEqual(['GET','GET','GET']);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ await page.getByText('Supplier AP ↔ GL Reconciliation (Read-only)').click();
+ const second=page.getByRole('region',{name:'Supplier AP GL reconciliation'});
+ await expect(second.getByLabel('Supplier AP reconciliation receipt')).toHaveValue('');
+ await expect(second.getByLabel('supplier ap gl reconciliation result')).toHaveCount(0);
+ const secondPicker=second.getByRole('group',{name:'Supplier AP receipt choices'});
+ await secondPicker.getByRole('button',{name:'Find recent Supplier Receipts'}).click();
+ await expect(secondPicker).toContainText('কোনো Supplier Purchase Receipt নেই');
+ await expect(secondPicker).not.toContainText(older.receiptId.slice(-8));
+ expect(readMethods).toEqual(['GET','GET','GET','GET']);
+});
 test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result reuse',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const inv='33333333-3333-4333-8333-333333333333',writes:string[]=[];

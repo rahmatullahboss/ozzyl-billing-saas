@@ -9,6 +9,17 @@
 .g17-fiscal-actions button{min-height:40px}
 .g17-fiscal-preview{padding:12px;border:1px solid var(--line,#d7e2e5);border-radius:8px;font-size:.85rem}
 .g17-fiscal-preview p{margin:6px 0;line-height:1.5}
+.gl05bn-picker{margin:12px 0;padding:12px;min-width:0;border:1px solid var(--line,#d7e2e5);
+ border-radius:10px;background:var(--surface,#fff)}
+.gl05bn-receipt-list{list-style:none;margin:9px 0;padding:0;display:grid;gap:7px}
+.gl05bn-receipt-list li{display:flex;gap:10px;align-items:center;justify-content:space-between;
+ padding:10px;border:1px solid var(--line,#d7e2e5);border-radius:8px;min-width:0}
+.gl05bn-receipt-list li>div{min-width:0;overflow-wrap:anywhere}
+.gl05bn-receipt-list small{display:block;margin-top:3px;color:var(--text-muted,#536979);line-height:1.5}
+.gl05bn-picker button{min-height:40px}
+.gl05bn-picker [role="alert"]{color:#b42318}
+@media(max-width:420px){.gl05bn-receipt-list li{align-items:flex-start;flex-wrap:wrap}}
+
 .gl05az-readback{min-width:0;overflow-wrap:anywhere;margin-top:12px}
 .gl05az-readback details>summary{cursor:pointer;font-weight:650}
 .gl05az-readback input{box-sizing:border-box;display:block;width:100%;max-width:470px;min-height:40px;padding:8px;margin:7px 0 12px;border:1px solid var(--line,#d7e2e5);border-radius:8px}
