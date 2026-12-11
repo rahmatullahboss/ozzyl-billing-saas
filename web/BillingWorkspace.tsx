@@ -5,6 +5,7 @@ import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,q
 import type {ShopProduct} from './StoreTools.js';
 import {activeSellingUnits,availableInSellingUnit,selectedSellingUnit,sellingUnitPriceHint,stepSellingQuantity,type SellingUnitProduct} from './commerce/selling-unit-presentation.js';
 import {SerialSelection} from './SerialSelection.js';
+import {PharmacyBatchPricePreview} from './PharmacyBatchPricePreview.js';
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 const serialUiEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','web',import.meta.env);
 import {usePosKeyboardShortcuts,PosShortcutHints,PosSearchFeedback} from './retail/PosEnhancements.js';
@@ -183,6 +184,10 @@ function BillingItem({row,index,count,locked,products,shopId,sourceLocationId,on
     <strong className="pos-line-total">{lineTotal===null?'—':formatBDT(lineTotal)}</strong>
     <button type="button" className="pos-remove" disabled={locked||count===1} aria-label={t('bill.item')+' '+(index+1)+' '+t('bill.removeVerb')}
       title={t('bill.removeItem')} onClick={()=>onRemoveRow(row.id)}><Trash2 size={16}/></button>
+    {row.productId&&sourceLocationId&&unit==='PCS'&&!usingBundle&&!usingScale&&<PharmacyBatchPricePreview
+      shopId={shopId} productId={row.productId} locationId={sourceLocationId}
+      quantity={row.quantity} sellingUnitId={row.sellingUnitId} price={row.price}
+      disabled={locked} language={language}/>}
     {serialUiEnabled&&row.productId&&<SerialSelection shopId={shopId} productId={row.productId} sourceLocationId={sourceLocationId}
       quantity={row.quantity} sellingFactor={row.sellingUnitId?(selected?.baseUnitsPerUnit??'0'):'1'}
       packSellingUnitId={sourceLocationId&&selected&&['BOX','CARTON'].includes(selected.code)?selected.id:undefined}
