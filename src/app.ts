@@ -39,6 +39,7 @@ import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import {registerHrLeaveRoutes} from './hr/leave-routes.js';
 import {registerAssetRoutes} from './assets/asset-routes.js';
 import {registerCrmLeadRoutes} from './crm/lead-routes.js';
+import {registerCrmLeadActivityRoutes} from './crm/lead-activity-routes.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -578,6 +579,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerHrLeaveRoutes(app);
   await registerAssetRoutes(app);
   await registerCrmLeadRoutes(app);
+  await registerCrmLeadActivityRoutes(app);
   await registerPhysicalPackRoutes(app);
   await registerMixedBundleRoutes(app);
   await registerScaleRoutes(app);
