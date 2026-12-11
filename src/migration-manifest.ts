@@ -298,6 +298,7 @@ export const MIGRATION_FILES=[
   '306_hr_leave_requests.sql',
   '307_asset_register.sql',
   '308_crm_leads.sql',
+  '309_crm_lead_activities.sql',
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
