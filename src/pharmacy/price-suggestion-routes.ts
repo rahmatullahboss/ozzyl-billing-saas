@@ -28,7 +28,8 @@ async function owner(request:FastifyRequest,shopId:string){
   if(process.env.NODE_ENV==='production'&&process.env.ENABLE_MUS04_PHARMACY!=='true')fail(404,'PHARMACY_NOT_ACTIVATED');
   if(!await actorFromRequest(request))fail(401,'NOT_AUTHENTICATED');
   const actor=await shopActor(request,shopId);
-  if(!actor||actor.role!=='OWNER')fail(403,'PHARMACY_OWNER_REQUIRED');
+  if(!actor)throw new HttpError(403,'PHARMACY_OWNER_REQUIRED','PHARMACY_OWNER_REQUIRED');
+  if(actor.role!=='OWNER')fail(403,'PHARMACY_OWNER_REQUIRED');
   if(!activeSubscription(actor))fail(403,'SUBSCRIPTION_EXPIRED');
   return actor;
 }
