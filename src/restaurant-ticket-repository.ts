@@ -92,3 +92,22 @@ export async function getRestaurantTicket(shopId:string,ticketId:string){
     return {ticket:row(t.rows[0]), items:items.rows.map(itemRow)};
   });
 }
+
+export async function restaurantSummary(shopId:string){
+  return scopedTx(shopId, async tx=>{
+    const byStatus=await tx.query(`SELECT status, COUNT(*)::int AS count FROM restaurant_tickets WHERE shop_id=$1 GROUP BY status ORDER BY status`,[shopId]);
+    const openByTable=await tx.query(`
+      SELECT t.id AS table_id, t.name AS table_name, COUNT(rt.id)::int AS open_tickets
+      FROM restaurant_tables t
+      LEFT JOIN restaurant_tickets rt ON rt.shop_id=t.shop_id AND rt.table_id=t.id AND rt.status IN ('DRAFT','OPEN','SENT_TO_KITCHEN','READY','SERVED','BILL_REQUESTED')
+      WHERE t.shop_id=$1 AND t.active=true
+      GROUP BY t.id,t.name
+      ORDER BY t.name ASC, t.id ASC
+      LIMIT 500`,[shopId]);
+    return {
+      ticketsByStatus: byStatus.rows.map(r=>({status:String(r.status),count:Number(r.count)})),
+      openTicketsByTable: openByTable.rows.map(r=>({tableId:String(r.table_id),tableName:String(r.table_name),openTickets:Number(r.open_tickets)}))
+    };
+  }, {readOnly:true});
+}
+
