@@ -97,6 +97,43 @@ try{
  assert.equal(history.items.filter(x=>[p1,p2].includes(x.productId)&&x.newPriceMinor!=='10000'&&x.newPriceMinor!=='12000').length,2);
  assert.ok(history.items.some(x=>x.productId===p1&&x.oldPriceMinor==='10000'&&x.newPriceMinor==='12500'&&x.actorUserId===owner&&x.reason===reason));
  pass('existing MUS01 immutable default price history reused');
+ // An old disabled/UNKNOWN pharmacy control is still an actual regulated
+ // product. Never let the general price publisher bypass lot MRP authority.
+ await db.query("INSERT INTO pharmacy_product_controls(shop_id,product_id) VALUES($1,$2)",[shop,p3]);
+ const protectedUnit=await unit(p3);
+ const restricted=await send('POST','/preview',{reason,rows:[{
+  productId:p3,oldPriceMinor:'5000',expectedCostPriceMinor:null,
+  expectedUnitVersion:protectedUnit.version,newPriceMinor:'6000'
+ }]});
+ assert.equal(restricted.statusCode,409,restricted.body);
+ assert.equal(ok(await send('GET','?search=Soap')).items[0].regulated,true);
+ pass('ordinary price center refuses all Pharmacy-controlled products, including disabled controls');
+
+ // Entire set remains atomic when one product changes AFTER an approved
+ // preview. No stale proposal can partially update the first product.
+ const v1=await unit(p1),v2=await unit(p2);
+ const batch={reason,rows:[
+  {productId:p1,oldPriceMinor:'12500',expectedCostPriceMinor:'8000',expectedUnitVersion:v1.version,newPriceMinor:'14500'},
+  {productId:p2,oldPriceMinor:'13000',expectedCostPriceMinor:'9500',expectedUnitVersion:v2.version,newPriceMinor:'15000'}
+ ]};
+ const batchPreview=ok(await send('POST','/preview',batch));
+ await db.query("UPDATE catalog_products SET cost_price_minor=9600 WHERE shop_id=$1 AND id=$2",[shop,p2]);
+ assert.equal((await send('POST','/publish',{...batch,previewDigest:batchPreview.previewDigest,confirmed:true},
+  ownerToken,randomUUID())).statusCode,409);
+ assert.equal((await db.query("SELECT unit_price_minor::text p FROM catalog_products WHERE shop_id=$1 AND id=$2",[shop,p1])).rows[0].p,'12500');
+ assert.equal((await db.query("SELECT unit_price_minor::text p FROM catalog_products WHERE shop_id=$1 AND id=$2",[shop,p2])).rows[0].p,'13000');
+ assert.equal((await db.query("SELECT count(*)::int n FROM audit_events WHERE shop_id=$1 AND action='RETAIL_PRODUCT_PRICE_CHANGED'",[shop])).rows[0].n,2);
+ pass('atomic whole-batch approval rejects changed receipt/catalog cost before any price mutation');
+
+ // A successful request key cannot be reused to approve a different preview.
+ const after=await unit(p1);
+ const alternative={reason,rows:[{productId:p1,oldPriceMinor:'12500',
+  expectedCostPriceMinor:'8000',expectedUnitVersion:after.version,newPriceMinor:'14700'}]};
+ const alternativePreview=ok(await send('POST','/preview',alternative));
+ assert.equal((await send('POST','/publish',{...alternative,previewDigest:alternativePreview.previewDigest,confirmed:true},ownerToken,key)).statusCode,409);
+ assert.equal((await db.query("SELECT unit_price_minor::text p FROM catalog_products WHERE shop_id=$1 AND id=$2",[shop,p1])).rows[0].p,'12500');
+ pass('original idempotency key rejects different valid later preview without new writes');
+
  const stale=ok(await send('POST','/preview',{reason,rows:[{...rows[0],oldPriceMinor:'12500',expectedUnitVersion:(await unit(p1)).version,newPriceMinor:'13500'}]}));
  const staleBody={reason,rows:[{...rows[0],oldPriceMinor:'12500',expectedUnitVersion:(await unit(p1)).version,newPriceMinor:'13500'}],previewDigest:stale.previewDigest,confirmed:true};
  await db.query("UPDATE catalog_products SET unit_price_minor=14000 WHERE shop_id=$1 AND id=$2",[shop,p1]);
@@ -107,7 +144,7 @@ try{
  assert.equal((await send('GET','/history',undefined,ownerToken)).statusCode,403);
  assert.equal((await send('POST','/publish',approved,ownerToken,key)).statusCode,403);
  pass('revoked owner cannot read history or replay completed approval');
- console.log('PRC01_GLOBAL_PRICE_PG18_QA '+passed+'/8 PASS');
+ console.log('PRC01_GLOBAL_PRICE_PG18_QA '+passed+'/11 PASS');
 }finally{
  await app?.close().catch(()=>{});await dbModule?.pool.end().catch(()=>{});
  await db?.end().catch(()=>{});if(started)docker('rm','-f',name);
