@@ -104,6 +104,7 @@ import {registerCustomerInvoiceRoutes} from './customer-invoice-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
+import {registerGlobalPriceCenterRoutes} from './retail/global-price-center-routes.js';
 import {registerRetailCatalogImportRoutes} from './retail/catalog-import-routes.js';
 import {registerShopOnboardingRoutes} from './retail/onboarding-routes.js';
 import {registerDealerRoutes} from './dealer/dealer-routes.js';
@@ -573,6 +574,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
   await registerRetailCatalogRoutes(app);
+  registerGlobalPriceCenterRoutes(app); // PRC-01: default catalog retail prices only; no Pharmacy writer.
   await registerRestaurantFloorRoutes(app);
   await registerRestaurantTicketRoutes(app);
   await registerHrEmployeeRoutes(app);
