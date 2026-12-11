@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import './pharmacy-custody.css';
 import {BatchPriceQuotePanel} from '../pharmacy/BatchPriceQuotePanel.js';
+import {PharmacyPriceSuggestions} from '../pharmacy/PharmacyPriceSuggestions.js';
 import {verifyPharmacyBulkHoldReply,type PharmacyBulkHoldBody} from './pharmacy-bulk-hold-evidence.js';
 
 type Product={id:string;name:string;legal_class:string;enabled:boolean;
@@ -248,6 +249,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         {p.low_stock&&<p role="status">Low eligible lot stock (configured threshold)</p>}
       </article>)}
     </div>
+    {products.length>0&&<PharmacyPriceSuggestions shopId={shopId} products={products.map(p=>({id:p.id,name:p.name}))}/>}
     <h4>Original supplier lots</h4>
     <label>Select batch
       <select value={batchId} disabled={busy||relocationRetry} onChange={e=>{setBatchId(e.target.value);pending.current=null;setRelocationConfirmed(false);setRelocationDestination('');}}>
