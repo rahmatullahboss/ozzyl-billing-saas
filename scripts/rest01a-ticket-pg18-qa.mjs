@@ -78,6 +78,50 @@ try{
   assert.equal(d.ticket.tableName,'T1');
   assert.equal(d.ticket.floorName,'Main');
 
+  // item void-safe endpoint: auth/tenant checks
+  const voidNoAuth=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:{'x-ozzyl-client':'1'}});
+  assert.equal(voidNoAuth.statusCode,401,voidNoAuth.body);
+  const voidOutsider=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:h(outTok)});
+  assert.equal(voidOutsider.statusCode,403,voidOutsider.body);
+  const voidWrongShop=await app.inject({method:'POST',url:`/api/shops/${shopB}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:h(outTok)});
+  assert.equal(voidWrongShop.statusCode,404,voidWrongShop.body);
+
+  // create a second item to void (keeps first item for existing KOT/handoff assertions)
+  const addItem2=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{nameSnapshot:'Water',qty:1}});
+  assert.equal(addItem2.statusCode,200);
+  const item2=addItem2.json();
+
+  const voidOk=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item2.id}/void`,headers:h(cashierTok)});
+  assert.equal(voidOk.statusCode,200,voidOk.body);
+  assert.equal(voidOk.json().status,'VOIDED');
+  assert.equal(voidOk.json().id,item2.id);
+
+  // idempotent void-safe
+  const voidAgain=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item2.id}/void`,headers:h(ownerTok)});
+  assert.equal(voidAgain.statusCode,200,voidAgain.body);
+  assert.equal(voidAgain.json().status,'VOIDED');
+
+  // DELETE alias is also void-safe (soft void, no hard delete)
+  const addItem3=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{nameSnapshot:'Juice',qty:1}});
+  assert.equal(addItem3.statusCode,200);
+  const item3=addItem3.json();
+  const delAlias=await app.inject({method:'DELETE',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item3.id}`,headers:h(cashierTok)});
+  assert.equal(delAlias.statusCode,200,delAlias.body);
+  assert.equal(delAlias.json().status,'VOIDED');
+
+  // voided items remain in detail but are marked VOIDED; active item unchanged
+  const detailAfterVoid=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}`,headers:h(ownerTok)});
+  assert.equal(detailAfterVoid.statusCode,200);
+  const dav=detailAfterVoid.json();
+  assert.equal(dav.items.length,3);
+  assert.equal(dav.items.find((x)=>x.id===item.id).status,'OPEN');
+  assert.equal(dav.items.find((x)=>x.id===item2.id).status,'VOIDED');
+  assert.equal(dav.items.find((x)=>x.id===item3.id).status,'VOIDED');
+
+  // missing item -> 404
+  const voidMissing=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/99999999-9999-4999-8999-999999999999/void`,headers:h(ownerTok)});
+  assert.equal(voidMissing.statusCode,404,voidMissing.body);
+
   const status=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/status`,headers:h(ownerTok),payload:{status:'SERVED'}});
   assert.equal(status.statusCode,200);
   assert.equal(status.json().status,'SERVED');
@@ -87,6 +131,10 @@ try{
   assert.equal(cancel.statusCode,200);
   const blocked=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{nameSnapshot:'Late',qty:1}});
   assert.equal(blocked.statusCode,409);
+
+  // void blocked on closed ticket
+  const voidClosed=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}/void`,headers:h(ownerTok)});
+  assert.equal(voidClosed.statusCode,409,voidClosed.body);
 
   // tenant isolation
   const cross=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}`,headers:h(outTok)});
@@ -110,8 +158,13 @@ try{
   assert.equal(kb.kind,'RESTAURANT_KOT_DRAFT');
   assert.equal(kb.postingAllowed,false);
   assert.equal(kb.table.name,'T1');
-  assert.equal(kb.items.length,1);
+  assert.equal(kb.items.length,3);
   assert.equal(kb.items[0].name,'Tea');
+  assert.equal(kb.items[0].status,'OPEN');
+  assert.equal(kb.items[1].name,'Water');
+  assert.equal(kb.items[1].status,'VOIDED');
+  assert.equal(kb.items[2].name,'Juice');
+  assert.equal(kb.items[2].status,'VOIDED');
 
   const handoff=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/bill-handoff`,headers:h(cashierTok)});
   assert.equal(handoff.statusCode,200);
@@ -130,6 +183,7 @@ try{
   console.log('REST01A_TICKET_SUMMARY_PASS');
   console.log('REST01A_TICKET_OPEN_BY_TABLE_PASS');
   console.log('REST01A_TICKET_ITEM_UPDATE_PASS');
+  console.log('REST01A_TICKET_ITEM_VOID_SAFE_PASS');
   console.log('REST01A_TICKET_KOT_READ_PASS');
   console.log('REST01A_TICKET_BILL_HANDOFF_PASS');
   console.log('REST01A_TICKET_NO_FINANCIAL_SIDE_EFFECTS_PASS');
