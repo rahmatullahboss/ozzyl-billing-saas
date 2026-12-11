@@ -26,6 +26,7 @@
 | COM-01 | P0 | Extend existing Subscription Control Center with versioned configurable plans, prices, trial/renewal and entitlements; preserve current merchant access/history. |
 | COM-02 | P0 | Extend existing Dealer/CP66–73 with versioned global/per-partner/plan/event commission settings, exact preview, signed legacy contract compatibility, verified receipt accrual and payout; no second ledger. |
 | OPS-07 | P0 | Repository/issue hygiene, backup-role reconciliation, recovery evidence custody; do not run new backups/restores for docs-only work. No production checkout or dirty worktree deletion. |
+| PRC-01 | P1 | Reuse existing default catalog prices, MUS01 immutable price versions, original supplier GRN cost and Owner permissions for all-product Global Price Center: exact margin suggestions, read-only bulk preview, explicit guarded approval, tenant-scoped replay/history; Pharmacy MRP remains a special protected policy, not a second generic price writer. |
 | GL-01 | P1 | G16 canonical source readiness / historical gaps: no invented financial facts. |
 | GL-02 | P1 | Shop-level chart of accounts, session-proven permissions and revisions; fiscal calendar configuration; no journal activation yet. |
 | GL-03 | P1 | Opening balance evidence + category-compatible mapping / exact debit-credit draft preflight; unknown ≠ zero, no automatic balancing equity. |
