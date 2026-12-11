@@ -432,11 +432,11 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           const batch=await tx.query<{id:string}>(
             `INSERT INTO pharmacy_batches
               (shop_id,product_id,batch_number,expires_on,evidence_reference,
-               created_by,purchase_receipt_line_id${manufacturerReady?',manufacturer_snapshot':''})
-             VALUES($1,$2,$3,$4,$5,$6,$7${manufacturerReady?',$8':''}) RETURNING id`,
+               created_by,purchase_receipt_line_id${manufacturerReady?',manufacturer_snapshot':''}${mrpReady?',printed_mrp_minor,printed_mrp_base_units':''})
+             VALUES($1,$2,$3,$4,$5,$6,$7${manufacturerReady?',$8':''}${mrpReady?(manufacturerReady?',$9,$10':',$8,$9'):''}) RETURNING id`,
             [shopId,line.product_id,input.pharmacyBatch.batchNumber,
              input.pharmacyBatch.expiresOn,input.pharmacyBatch.sourceReference,
-             actor.id,received.rows[0].id,...(manufacturerReady?[input.pharmacyBatch.manufacturer]:[])]);
+             actor.id,received.rows[0].id,...(manufacturerReady?[input.pharmacyBatch.manufacturer]:[]),...(mrpReady?[input.pharmacyBatch.printedMrp?.amountMinor??null,input.pharmacyBatch.printedMrp?.baseUnits??null]:[])]);
           if(batch.rowCount!==1)fail(409,'PHARMACY_GRN_LOT_INSERT_FAILED',
             'Supplier GRN থেকে medicine batch তৈরি হয়নি');
         }
