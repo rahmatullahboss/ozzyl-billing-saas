@@ -64,7 +64,12 @@ try{
 
   const addItem=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items`,headers:h(cashierTok),payload:{productId:product,nameSnapshot:'Tea',qty:2}});
   assert.equal(addItem.statusCode,200);
-  assert.equal(addItem.json().qty,2);
+  const item=addItem.json();
+  assert.equal(item.qty,2);
+  const updItem=await app.inject({method:'PATCH',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}`,headers:h(cashierTok),payload:{qty:3,note:'less sugar'}});
+  assert.equal(updItem.statusCode,200);
+  assert.equal(updItem.json().qty,3);
+  assert.equal(updItem.json().note,'less sugar');
 
   const detail=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}`,headers:h(ownerTok)});
   assert.equal(detail.statusCode,200);
@@ -107,12 +112,13 @@ try{
   assert.equal(hb.postingAllowed,false);
   assert.equal(hb.canonicalCheckout,'/api/shops/:shopId/bills');
   assert.equal(hb.cartLines.length,1);
-  assert.equal(hb.cartLines[0].qty,2);
+  assert.equal(hb.cartLines[0].qty,3);
 
   const fin=(await client.query(`SELECT (SELECT count(*)::int FROM invoices)+(SELECT count(*)::int FROM invoice_payments)+(SELECT count(*)::int FROM stock_movements) AS n`)).rows[0].n;
   assert.equal(Number(fin),0);
   console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');
   console.log('REST01A_TICKET_SUMMARY_PASS');
+  console.log('REST01A_TICKET_ITEM_UPDATE_PASS');
   console.log('REST01A_TICKET_KOT_READ_PASS');
   console.log('REST01A_TICKET_BILL_HANDOFF_PASS');
   console.log('REST01A_TICKET_NO_FINANCIAL_SIDE_EFFECTS_PASS');

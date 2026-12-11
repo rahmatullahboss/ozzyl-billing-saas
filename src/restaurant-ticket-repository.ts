@@ -93,6 +93,30 @@ export async function getRestaurantTicket(shopId:string,ticketId:string){
   });
 }
 
+export async function updateRestaurantTicketItem(actor:Actor,ticketId:string,itemId:string,input:{nameSnapshot?:string;qty?:number;note?:string|null;status?:string}){
+  return scopedTx(actor.shopId, async tx=>{
+    await authorizeWrite(tx,actor);
+    const ticket=await tx.query(`SELECT id,status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,ticketId]);
+    const tk=ticket.rows[0];
+    if(!tk) fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
+    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))) fail(409,'TICKET_CLOSED','বন্ধ টিকিটের আইটেম বদলানো যাবে না');
+    const r=await tx.query(
+      `UPDATE restaurant_ticket_items SET
+        name_snapshot=COALESCE($4,name_snapshot),
+        qty=COALESCE($5,qty),
+        note=CASE WHEN $6::boolean THEN $7 ELSE note END,
+        status=COALESCE($8,status),
+        updated_at=clock_timestamp()
+       WHERE shop_id=$1 AND ticket_id=$2 AND id=$3
+       RETURNING id,ticket_id,product_id,name_snapshot,qty,note,status`,
+      [actor.shopId,ticketId,itemId,input.nameSnapshot?.trim()??null,input.qty??null,input.note!==undefined,input.note?.trim()??null,input.status??null]
+    );
+    if(!r.rows[0]) fail(404,'TICKET_ITEM_NOT_FOUND','আইটেম পাওয়া যায়নি');
+    await tx.query(`UPDATE restaurant_tickets SET updated_at=clock_timestamp(), version=version+1 WHERE shop_id=$1 AND id=$2`,[actor.shopId,ticketId]);
+    return itemRow(r.rows[0]);
+  });
+}
+
 export async function getRestaurantTicketBillHandoff(shopId:string,ticketId:string){
   return scopedTx(shopId, async tx=>{
     const t=await tx.query(

@@ -15,3 +15,10 @@ export const ticketItemAddSchema=z.object({
 export const ticketStatusSchema=z.object({
   status:z.enum(['OPEN','SENT_TO_KITCHEN','READY','SERVED','BILL_REQUESTED','CANCELLED'])
 }).strict();
+
+export const ticketItemUpdateSchema=z.object({
+  nameSnapshot:z.string().trim().min(1).max(160).optional(),
+  qty:z.number().int().min(1).max(100000).optional(),
+  note:z.string().trim().min(1).max(300).nullable().optional(),
+  status:z.enum(['OPEN','SENT_TO_KITCHEN','READY','SERVED','VOIDED']).optional()
+}).strict().refine(v=>v.nameSnapshot!==undefined||v.qty!==undefined||v.note!==undefined||v.status!==undefined,{message:'EMPTY_UPDATE'});
