@@ -35,6 +35,7 @@ import {registerRestaurantSettingRoutes} from './restaurant-setting-routes.js';
 import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
 import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
 import {registerHrEmployeeRoutes} from './hr/employee-routes.js';
+import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -570,6 +571,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerRestaurantFloorRoutes(app);
   await registerRestaurantTicketRoutes(app);
   await registerHrEmployeeRoutes(app);
+  await registerHrAttendanceRoutes(app);
   await registerPhysicalPackRoutes(app);
   await registerMixedBundleRoutes(app);
   await registerScaleRoutes(app);
