@@ -24,3 +24,20 @@ test('identity mismatch cannot be published',async({page})=>{
  await expect(page.getByText(/Publication blocked|প্রকাশ করা যাবে না/)).toBeVisible();
  await expect(page.getByRole('button',{name:/Approve and publish|অনুমোদন ও প্রকাশ/})).toBeDisabled();
 });
+test('mobile lookup shows exact reference price and record timestamp, not sale authorization',async({page})=>{
+ const medicine={id:'qa-record',source:'HMS',sourceKey:'101',brandName:'Example',genericName:'Generic',strength:'500 mg',dosageForm:'Tablet',manufacturer:'Company',packSize:'10 tablets',mrpMinor:'1200',referenceUpdatedAt:'2026-12-11T00:00:00Z',sourceVerified:false};
+ await page.route('**/api/shops/*/pharmacy/medicines?*',route=>route.fulfill({json:{medicines:[medicine],externalCandidates:[],catalogHasData:true,fallbackStatus:'not_needed',saleAllowed:false}}));
+ await page.goto('/browser-tests/ops04-price-center-fixture.html?lookup=1');
+ await page.getByRole('searchbox').fill('Ex');
+ await expect(page.getByText('৳12.00',{exact:true})).toBeVisible();
+ await expect(page.getByText(/উৎসের প্যাক|Source pack/)).toContainText('10 tablets');
+ await expect(page.getByText(/রেকর্ড পরিবর্তন|Record updated/)).toBeVisible();
+ await expect(page.getByText(/ব্যাচের MRP বা বর্তমান বাজারমূল্যের নিশ্চয়তা নয়|Not a verified batch MRP/)).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+test('empty reference catalog distinguishes unimported data from unmatched medicine',async({page})=>{
+ await page.route('**/api/shops/*/pharmacy/medicines?*',route=>route.fulfill({json:{medicines:[],externalCandidates:[],catalogHasData:false,fallbackStatus:'disabled',saleAllowed:false}}));
+ await page.goto('/browser-tests/ops04-price-center-fixture.html?lookup=1');
+ await page.getByRole('searchbox').fill('Ex');
+ await expect(page.getByText(/রেফারেন্স ডাটাবেজে এখনো কোনো ওষুধ import করা হয়নি|The reference catalog has not been populated yet/)).toBeVisible();
+});
