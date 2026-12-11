@@ -117,15 +117,19 @@ try{
 
  const strip=randomUUID();
  await read(tx=>tx.query("INSERT INTO product_selling_units(id,shop_id,product_id,code,label,base_units_per_unit,retail_price_minor) VALUES($1,$2,$3,'STRIP','QA strip',4,480)",[strip,shop,product]));
- const tracked=await (async()=>{
+ const reserve=async(price)=>{
   const tx=await appPool.connect();try{
    await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
-   const invoice=(await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$2,$3,'POSTED',960,0,true,$4,'PENDING','PICKUP_LATER') RETURNING id",[shop,++number,actor,branchA])).rows[0].id;
-   const line=(await tx.query("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code,selling_unit_id,selling_unit_code,selling_factor,base_stock_units,selling_quantity,selling_unit_price_minor,selling_price_tier,selling_unit_version) VALUES($1,$2,1,$3,2,480,960,$4,true,'PCS',$5,'STRIP',4,8,2,480,'RETAIL',1) RETURNING id",[shop,invoice,label,product,strip])).rows[0].id;
+   const invoice=(await tx.query("INSERT INTO invoices(shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,issue_branch_id,delivery_stage,handover_method) VALUES($1,$2,$3,'POSTED',$5,0,true,$4,'PENDING','PICKUP_LATER') RETURNING id",[shop,++number,actor,branchA,price*2])).rows[0].id;
+   const line=(await tx.query("INSERT INTO invoice_lines(shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor,product_id,requires_delivery,unit_code,selling_unit_id,selling_unit_code,selling_factor,base_stock_units,selling_quantity,selling_unit_price_minor,selling_price_tier,selling_unit_version) VALUES($1,$2,1,$3,2,$6,$7,$4,true,'PCS',$5,'STRIP',4,8,2,$6,'RETAIL',1) RETURNING id",[shop,invoice,label,product,strip,price,price*2])).rows[0].id;
    await tx.query("SELECT g16_apply_original_tracked_order_line($1,$2,$3,$4,$5,$6,'OWNER',1,'RESERVE',NULL,NULL)",[shop,invoice,line,locA,actor,session]);
    await tx.query('COMMIT');return {invoice,line};
   }catch(e){await tx.query('ROLLBACK');throw e;}finally{tx.release();}
- })();
+ };
+ await assert.rejects(reserve(481),/PHARMACY_BATCH_MRP_EXCEEDED/);
+ assert.deepEqual(await balance(),[0,8,2]);
+ pass('above-MRP reservation rejected before handover');
+ const tracked=await reserve(480);
  for(let i=0;i<2;i++){
   const tx=await appPool.connect();try{
    await tx.query('BEGIN');await tx.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
@@ -137,7 +141,7 @@ try{
  assert.deepEqual(await balance(),[0,0,2]);
  pass('exact four-piece selling-unit price and two partial handovers preserve existing original invoice');
  await realDb.pool.end();
- console.log('BATCH_MRP_QA '+passed+'/8 PASS');
+ console.log('BATCH_MRP_QA '+passed+'/9 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
