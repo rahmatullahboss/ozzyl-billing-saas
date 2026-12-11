@@ -365,6 +365,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           fail(403,'PHARMACY_INDEPENDENT_APPROVAL_REQUIRED','Pharmacy approval নেই');
       }
       const manufacturerReady=pharmacyNeeded&&(await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.pharmacy_batches'::regclass AND attname='manufacturer_snapshot' AND NOT attisdropped) AS ready`)).rows[0]?.ready===true;
+       const mrpReady=pharmacyNeeded&&(await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.pharmacy_batches'::regclass AND attname='printed_mrp_minor' AND NOT attisdropped) AS ready`)).rows[0]?.ready===true;
       const today=(await tx.query<{today:string}>(
         "SELECT (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS today")).rows[0].today;
       for(const {input,line} of chosen){
@@ -385,6 +386,7 @@ export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
           fail(422,'PHARMACY_GRN_ORIGINAL_BATCH_REQUIRED',
             'Medicine purchase must be measured in whole tablet/base pieces');
         const batchInput=input.pharmacyBatch!;
+         if(batchInput.printedMrp&&!mrpReady)fail(409,'PHARMACY_BATCH_MRP_MIGRATION_REQUIRED','Batch MRP schema is not ready');
         if(manufacturerReady&&!batchInput.manufacturer)fail(422,'PHARMACY_GRN_MANUFACTURER_REQUIRED','মূল প্যাকেটের প্রস্তুতকারকের নাম দিন');
         if(!manufacturerReady&&batchInput.manufacturer)fail(409,'PHARMACY_MANUFACTURER_MIGRATION_REQUIRED','Manufacturer evidence schema is not ready');
         const d=new Date(batchInput.expiresOn+'T00:00:00Z');
