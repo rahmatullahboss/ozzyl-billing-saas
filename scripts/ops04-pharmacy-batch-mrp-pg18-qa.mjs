@@ -104,6 +104,38 @@ try{
  assert.equal((await send(quotePath(locA,1,randomUUID()))).statusCode,409);
  assert.deepEqual((await read(tx=>tx.query("SELECT saleable_pieces::int qty FROM pharmacy_batches WHERE shop_id=$1 ORDER BY expires_on",[shop]))).rows.map(x=>x.qty),[5,10,3]);
  pass('real location-bound mixed price quote, unknown and shortage without stock writes');
+ 
+ // Exactly owner-confirmed master mapping. Purchase price observations are
+ // suggestions only and do not mutate master, selling price or lot evidence.
+ const reference=(await db.query(`INSERT INTO medicine_reference_catalog
+   (source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,mrp_minor)
+   VALUES ('HMS','qa-medicine-1','Synthetic pharmacy QA','Generic','500 mg','Tablet','Synthetic Manufacturer','10 pcs',1100)
+   RETURNING id`)).rows[0].id;
+ const refLink=(baseUnits,expectedBindingEventId=null)=>({action:'LINK',productId:product,referenceId:reference,
+  referencePriceBaseUnits:baseUnits,expectedBindingEventId,expectedProductName:nameForMedicine,
+  evidenceReference:'Synthetic owner-confirmed source pack and label',
+  expectedReference:{brandName:nameForMedicine,strength:'500 mg',dosageForm:'Tablet',manufacturer:'Synthetic Manufacturer',packSize:'10 pcs'},
+  confirmed:true});
+ const linkKey=randomUUID();
+ assert.equal((await send('/pharmacy/reference-links',{...refLink('10'),expectedReference:{...refLink('10').expectedReference,manufacturer:'Wrong'}})).statusCode,409);
+ const linked=ok(await send('/pharmacy/reference-links',refLink('10'),linkKey));
+ assert.equal(linked.replayed,false);
+ assert.equal(ok(await send('/pharmacy/reference-links',refLink('10'),linkKey)).replayed,true);
+ assert.equal((await send('/pharmacy/reference-links',refLink('20'),linkKey)).statusCode,409);
+ assert.equal((await send('/pharmacy/reference-links',refLink('10'),randomUUID())).statusCode,409);
+ const observations=ok(await send('/pharmacy/price-suggestions?productId='+product));
+ assert.equal(observations.saleAllowed,false);assert.equal(observations.publicationAuthorized,false);
+ assert.deepEqual(observations.suggestions.map(x=>[x.batchNumber,x.status,x.proposedReferenceMrpMinor]).sort(),
+  [['LEGACY-UNKNOWN','UNKNOWN_BATCH_PRICE',null],['NEW-LOT','PRICE_DIFFERENCE_REVIEW','1200'],['OLD-LOT','PRICE_DIFFERENCE_REVIEW','1000']]);
+ assert.equal((await db.query("SELECT mrp_minor::text p FROM medicine_reference_catalog WHERE id=$1",[reference])).rows[0].p,'1100');
+ const detach={action:'UNLINK',productId:product,expectedProductName:nameForMedicine,expectedBindingEventId:linked.eventId,
+  evidenceReference:'Synthetic source identity review rollback',confirmed:true};
+ const detached=ok(await send('/pharmacy/reference-links',detach));
+ assert.equal(detached.action,'UNLINK');assert.equal(ok(await send('/pharmacy/price-suggestions')).suggestions.length,0);
+ assert.equal((await send('/pharmacy/reference-links',refLink('10',linked.eventId))).statusCode,409);
+ await assert.rejects(read(tx=>tx.query("DELETE FROM pharmacy_reference_binding_events WHERE shop_id=$1",[shop])),/PHARMACY_REFERENCE_BINDING_IMMUTABLE/);
+ assert.equal((await db.query("SELECT count(*)::int n FROM pharmacy_reference_binding_events WHERE shop_id=$1",[shop])).rows[0].n,2);
+ pass('owner evidence-bound medicine mapping, GRN suggestions, replay, stale protection and immutable unlink');
  let number=2000;
  async function sale(location,branch,qty,price){
   const tx=await appPool.connect();try{
@@ -155,7 +187,7 @@ try{
  assert.deepEqual(await balance(),[0,0,2]);
  pass('exact four-piece selling-unit price and two partial handovers preserve existing original invoice');
  await realDb.pool.end();
- console.log('BATCH_MRP_QA '+passed+'/10 PASS');
+ console.log('BATCH_MRP_QA '+passed+'/11 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
