@@ -28,6 +28,7 @@ function g16DatabaseError(error:unknown):never{
   const status=e.code==='42501'?403:
     e.code==='23514'||e.code==='23505'?409:0;
   if(status){
+    if(e.code==='23514'&&e.message==='PHARMACY_BATCH_MRP_EXCEEDED')throw new HttpError(409,e.message,'নির্বাচিত ব্যাচের MRP-এর বেশি দাম। মূল্য কমান অথবা আলাদা লাইনে বিক্রি করুন।');
     const safe=typeof e.message==='string'&&/^G16_[A-Z0-9_]{3,90}$/.test(e.message)
       ?e.message:(status===403?'G16_POSTING_DENIED':'G16_STOCK_OR_INVOICE_CONFLICT');
     return fail(safe,status);
