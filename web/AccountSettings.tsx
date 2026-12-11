@@ -10,6 +10,7 @@ import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
 import {RestaurantTicketPanel} from './RestaurantTicketPanel.js';
 import {HrEmployeePanel} from './HrEmployeePanel.js';
 import {AssetRegisterPanel} from './AssetRegisterPanel.js';
+import {CrmLeadPanel} from './CrmLeadPanel.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 import {CommerceCapabilitiesSettings} from './CommerceCapabilitiesSettings.js';
@@ -79,6 +80,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       {owner&&<RestaurantTicketPanel key={'rest-tickets-'+shop.id} shopId={shop.id}/> }
       {owner&&<HrEmployeePanel key={'hr-'+shop.id} shopId={shop.id}/> }
       {owner&&<AssetRegisterPanel key={'asset-'+shop.id} shopId={shop.id}/> }
+      {owner&&<CrmLeadPanel key={'crm-'+shop.id} shopId={shop.id}/> }
       {owner&&<section id="settings-capabilities" className="panel account-settings-section account-settings-permissions" aria-label={t('settings.permissions')}>
         <details className="account-permission-details">
           <summary><ShieldCheck size={18}/> {t('settings.permissions')} <span>{t('settings.permissionsDetail')}</span></summary>
