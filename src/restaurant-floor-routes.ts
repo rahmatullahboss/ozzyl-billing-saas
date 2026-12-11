@@ -31,25 +31,26 @@ export async function registerRestaurantFloorRoutes(app:FastifyInstance):Promise
     await requireRestaurantMember(request, shopId, false);
     return listFloorsWithTables(shopId);
   }));
-  app.post('/api/shops/:shopId/restaurant/floors', (request,reply)=>guarded(reply, async()=>{
+  const mutation = {config:{rateLimit:{max:30,timeWindow:'1 minute'}}} as const;
+  app.post('/api/shops/:shopId/restaurant/floors', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=floorCreateSchema.parse((request as any).body);
     return createFloor({id:member.id, shopId, role:member.role, active:member.active}, input);
   }));
-  app.patch('/api/shops/:shopId/restaurant/floors/:floorId', (request,reply)=>guarded(reply, async()=>{
+  app.patch('/api/shops/:shopId/restaurant/floors/:floorId', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,floorId}=restaurantFloorParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=floorUpdateSchema.parse((request as any).body);
     return updateFloor({id:member.id, shopId, role:member.role, active:member.active}, floorId, input);
   }));
-  app.post('/api/shops/:shopId/restaurant/floors/:floorId/tables', (request,reply)=>guarded(reply, async()=>{
+  app.post('/api/shops/:shopId/restaurant/floors/:floorId/tables', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,floorId}=restaurantFloorParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=tableCreateSchema.parse((request as any).body);
     return createTable({id:member.id, shopId, role:member.role, active:member.active}, floorId, input);
   }));
-  app.patch('/api/shops/:shopId/restaurant/tables/:tableId', (request,reply)=>guarded(reply, async()=>{
+  app.patch('/api/shops/:shopId/restaurant/tables/:tableId', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,tableId}=restaurantTableParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=tableUpdateSchema.parse((request as any).body);

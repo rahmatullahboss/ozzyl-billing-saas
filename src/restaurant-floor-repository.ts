@@ -10,11 +10,11 @@ export interface RestaurantActor { id:string; shopId:string; role:string; active
 
 async function authorizeOwnerWrite(tx:PoolClient, actor:RestaurantActor){
   const r = await tx.query(
-    'SELECT m.role,m.active,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE',
+    'SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE',
     [actor.shopId, actor.id]
   );
   const m = r.rows[0];
-  if (!m || m.role !== 'OWNER' || !m.active) fail(403,'FORBIDDEN','দোকানের মালিকের অনুমতি প্রয়োজন');
+  if (!m || m.role !== 'OWNER' || !m.active || m.invite_revoked_at) fail(403,'FORBIDDEN','দোকানের মালিকের অনুমতি প্রয়োজন');
   if (m.subscription_disabled_at || (m.subscription_mode !== 'ONGOING' && new Date(m.active_until).getTime() <= Date.now()))
     fail(403,'SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ হয়েছে');
 }
