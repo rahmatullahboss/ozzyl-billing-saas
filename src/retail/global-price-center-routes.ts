@@ -140,29 +140,30 @@ export function registerGlobalPriceCenterRoutes(app:FastifyInstance):void{
  }));
  app.post('/api/shops/:shopId/retail/price-center/preview',{config:{rateLimit:{max:15,timeWindow:'1 minute'}}},(request,reply)=>guard(reply,async()=>{
   const {shopId}=params.parse(request.params),actor=await requireOwner(request,shopId),input=priceChangeInput.parse(request.body);
-  return scopedTx(shopId,async tx=>{
+  const result=await scopedTx(shopId,async tx=>{
    await ownerInTx(tx,shopId,actor.id,false);
    const rows=await currentRows(tx,shopId,input.rows,false);
-   return reply.header('cache-control','no-store').send({
+   return {
     previewDigest:previewDigest(shopId,input),reason:input.reason,rows,
     changedCount:rows.length,approvalRequired:true,applied:false,
     existingInvoicesUnchanged:true
-   });
+   };
   },{readOnly:true,isolation:'REPEATABLE READ'});
+  return reply.header('cache-control','no-store').send(result);
  }));
  app.post('/api/shops/:shopId/retail/price-center/publish',{config:{rateLimit:{max:6,timeWindow:'1 minute'}}},(request,reply)=>guard(reply,async()=>{
   const {shopId}=params.parse(request.params),actor=await requireOwner(request,shopId),raw=publishInput.parse(request.body);
   const {previewDigest:approvalDigest,confirmed,...input}=raw;
   if(previewDigest(shopId,input)!==approvalDigest)fail(409,'PRICE_CENTER_PREVIEW_CHANGED');
   const key=keyFor(request),action='RETAIL_PRICE_CENTER_PUBLISH',requestHash=hash({shopId,approvalDigest,reason:input.reason,rows:orderedRows(input.rows)});
-  return scopedTx(shopId,async tx=>{
+  const result=await scopedTx(shopId,async tx=>{
    await ownerInTx(tx,shopId,actor.id,true);
    await tx.query(`INSERT INTO idempotency_keys(shop_id,action,idem_key,request_hash)
     VALUES($1,$2,$3,$4) ON CONFLICT DO NOTHING`,[shopId,action,key,requestHash]);
    const idem=await tx.query<{request_hash:string;response_json:any}>(`SELECT request_hash,response_json FROM idempotency_keys
      WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE`,[shopId,action,key]);
    if(idem.rowCount!==1||idem.rows[0].request_hash!==requestHash)fail(409,'PRICE_CENTER_IDEMPOTENCY_CONFLICT');
-   if(idem.rows[0].response_json)return reply.header('cache-control','no-store').send({...idem.rows[0].response_json,replayed:true});
+   if(idem.rows[0].response_json)return {...idem.rows[0].response_json,replayed:true};
    const rows=await currentRows(tx,shopId,input.rows,true);
    // MUS01's existing default unit trigger records immutable before/after
    // versions and enforces the canonical default-unit price sync.
@@ -183,12 +184,14 @@ export function registerGlobalPriceCenterRoutes(app:FastifyInstance):void{
    const response={changedCount:rows.length,requestKey:key,previewDigest:approvalDigest,existingInvoicesUnchanged:true};
    await tx.query(`UPDATE idempotency_keys SET response_json=$4::jsonb
     WHERE shop_id=$1 AND action=$2 AND idem_key=$3`,[shopId,action,key,JSON.stringify(response)]);
-   return reply.header('cache-control','no-store').send({...response,replayed:false});
+   return {...response,replayed:false};
   });
+  // Never acknowledge success before the financial/catalog transaction COMMIT.
+  return reply.header('cache-control','no-store').send(result);
  }));
  app.get('/api/shops/:shopId/retail/price-center/history',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guard(reply,async()=>{
   const {shopId}=params.parse(request.params),actor=await requireOwner(request,shopId),q=historyQuery.parse(request.query);
-  return scopedTx(shopId,async tx=>{
+  const history=await scopedTx(shopId,async tx=>{
    await ownerInTx(tx,shopId,actor.id,false);
    const result=await tx.query<{
     product_id:string;product_name:string;unit_code:string;old_minor:string|null;new_minor:string;
@@ -202,11 +205,12 @@ export function registerGlobalPriceCenterRoutes(app:FastifyInstance):void{
     WHERE e.shop_id=$1 AND u.is_default AND ($2::uuid IS NULL OR e.product_id=$2)
     ORDER BY e.recorded_at DESC,e.product_id,e.unit_version DESC LIMIT $3 OFFSET $4`,
     [shopId,q.productId??null,q.limit+1,q.offset]);
-   return reply.header('cache-control','no-store').send({items:result.rows.slice(0,q.limit).map(r=>({
+   return {items:result.rows.slice(0,q.limit).map(r=>({
     productId:r.product_id,productName:r.product_name,unitCode:r.unit_code,
     oldPriceMinor:r.old_minor,newPriceMinor:r.new_minor,reason:r.reason,
     actorUserId:r.actor_user_id,recordedAt:r.recorded_at,version:r.unit_version
-   })),hasMore:result.rows.length>q.limit,nextOffset:result.rows.length>q.limit?q.offset+q.limit:null});
+   })),hasMore:result.rows.length>q.limit,nextOffset:result.rows.length>q.limit?q.offset+q.limit:null};
   },{readOnly:true,isolation:'REPEATABLE READ'});
+  return reply.header('cache-control','no-store').send(history);
  }));
 }
