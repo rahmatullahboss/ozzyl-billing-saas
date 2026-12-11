@@ -4,6 +4,7 @@
 **Owner:** A00; contributor `prc01-global-price-center`.
 **Base Main at branch creation:** `8744142ab8493bf076cc8a08d688944393b868fe`.
 **Branch:** `feat/prc01-global-price-center-20261211`.
+**Review:** [Draft PR #153](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/153); depends on baseline Main typecheck recovery before release.
 
 ## Product scope and reuse
 
