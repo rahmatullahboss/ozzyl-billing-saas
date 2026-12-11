@@ -197,23 +197,23 @@ Latest documented 2026-12-11 GL05BN: merged locally verified candidate, app depl
 
 | Workstream | Accountable | State / claim | Branch/base/owned files | Next action / dependency |
 |---|---|---|---|---|
-| OPS-07 / integration | A00 | PARTIAL / UNCLAIMED | — | Resolve exact Compose lineage; coordinate all claims and SQL |
-| GL-01..07 | A01 | Existing matrix / UNCLAIMED | — | Resume actual GL04-07 gaps; GL05BN release via A00; no posting bypass |
-| INV-01 | A02 | Existing matrix / UNCLAIMED | — | Reuse reorder and PO draft; lead time & quote evidence |
-| ERP-PROC-01 | A02 | DISCOVERY / UNCLAIMED | — | Audit purchase flow and RFQ/approval/three-way match gaps |
-| ERP-ARAP-01 | A02 | DISCOVERY / UNCLAIMED | — | Terms/ageing and statements; event contract A01 |
-| ERP-DIST-01 | A02 | DISCOVERY / UNCLAIMED | — | Wholesale/distribution and route workflow gaps |
-| HR-01 | A03 | NEXT / UNCLAIMED | — | Staff reuse, attendance/roster then payroll; A01 posting |
-| ERP-ASSET-01 | A04 | DISCOVERY / UNCLAIMED | — | Asset register and lifecycle; A01 depreciation events |
-| ERP-BUDGET-01 | A04 | DISCOVERY / UNCLAIMED | — | Budget dimensions, approvals, variance; A01/A09 |
-| CRM-01 / WEB-01 | A05 | Existing matrix / UNCLAIMED | — | CRM, storefront and consent gap inventory |
-| COM-01 / COM-02 | A06 | Existing matrix / UNCLAIMED | — | Reuse latest commercial receipts; verified activation and commission |
-| OFF-01 | A07 | PARTIAL / UNCLAIMED | — | Safe offline scope contract, draft-only until approved |
-| PAY-01 / TAX-01 | A08 | Existing matrix / UNCLAIMED | — | Official applicability/provider discovery, safe sandbox |
-| ERP-TREAS-01 | A08 | DISCOVERY / UNCLAIMED | — | Statement import and transfer evidence; A01 |
-| ERP-BI-01 | A09 | DISCOVERY / UNCLAIMED | — | Metric dictionary, source parity and bounded dashboard |
-| PHARM-01 | A10 | DISCOVERY / UNCLAIMED | — | Reconcile current Main with pharmacy handoffs, legal activation separate |
-| REST-01 | A11 | DISCOVERY / UNCLAIMED | — | Optional Restaurant design then KOT/KDS and recipe inventory |
-| OPS-01..06 | A12 | Existing matrix / UNCLAIMED | — | Targeted POS readiness; signed v44 evidence reuse |
+| OPS-07 / integration | A00 | IN_PROGRESS / CLAIMED A00 | `task/a00-erp-orchestrator-20261211` @ `14ede991c00e0a482a759de2cac56fe4884f3638`; owned: `docs/erp-evidence/**`, tracker reconciliation row only | Compose hash drift reproduced read-only (`7c244d1d...` running vs `e321867b...` reconstructed); guard remains fail-closed. Need exact original deploy context/hash parity proof before GL05BN app-only release. No prod mutation. |
+| GL-01..07 | A01 | Existing matrix / UNCLAIMED (delegation attempted, quota-blocked) | — | Resume actual GL04-07 gaps; GL05BN release blocked by OPS-07 compose lineage; no posting bypass |
+| INV-01 | A02 | Existing matrix / UNCLAIMED (delegation attempted, quota-blocked) | — | Reuse reorder and PO draft; lead time & quote evidence |
+| ERP-PROC-01 | A02 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Audit purchase flow and RFQ/approval/three-way match gaps |
+| ERP-ARAP-01 | A02 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Terms/ageing and statements; event contract A01 |
+| ERP-DIST-01 | A02 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Wholesale/distribution and route workflow gaps |
+| HR-01 | A03 | NEXT / UNCLAIMED (delegation attempted, quota-blocked) | — | Staff reuse, attendance/roster then payroll; A01 posting |
+| ERP-ASSET-01 | A04 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Asset register and lifecycle; A01 depreciation events |
+| ERP-BUDGET-01 | A04 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Budget dimensions, approvals, variance; A01/A09 |
+| CRM-01 / WEB-01 | A05 | Existing matrix / UNCLAIMED (delegation attempted, quota-blocked) | — | CRM, storefront and consent gap inventory |
+| COM-01 / COM-02 | A06 | Existing matrix / UNCLAIMED (delegation attempted, quota-blocked) | — | Reuse latest commercial receipts; verified activation and commission |
+| OFF-01 | A07 | PARTIAL / UNCLAIMED (delegation attempted, quota-blocked) | — | Safe offline scope contract, draft-only until approved |
+| PAY-01 / TAX-01 | A08 | Existing matrix / UNCLAIMED (delegation attempted, quota-blocked) | — | Official applicability/provider discovery, safe sandbox |
+| ERP-TREAS-01 | A08 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Statement import and transfer evidence; A01 |
+| ERP-BI-01 | A09 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Metric dictionary, source parity and bounded dashboard |
+| PHARM-01 | A10 | DISCOVERY / A00 direct audit recorded (delegation quota-blocked) | evidence: `docs/erp-evidence/PHARM-01/A10-source-audit-20261211.md` @ `14ede991` | Source anchors/manifests present (26 pharmacy SQL entries). No code change. Genuine runtime/legal gaps remain external/verification-only; do not rebuild or weaken gate. |
+| REST-01 | A11 | DISCOVERY / UNCLAIMED (delegation attempted, quota-blocked) | — | Optional Restaurant design then KOT/KDS and recipe inventory |
+| OPS-01..06 | A12 | Existing matrix / UNCLAIMED (delegation attempted, quota-blocked) | — | Targeted POS readiness; signed v44 evidence reuse |
 
 Claim fields: ID, agent, branch, exact base SHA, files, upstream dependencies, next slice, implementation SHA, test evidence, release SHA/state, blocker and updated date. Each independently owned evidence file is under docs/erp-evidence/<ID>/ (not a separate status tracker). A00 updates the above claims and existing status rows non-destructively before integration and after release. Docs-only update: no production action.
