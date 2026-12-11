@@ -301,6 +301,49 @@ try{
  assert.equal(otherTenant.statusCode,403);
  console.log('GL05BJ_OWNER_HTTP_AUTH_BOUNDARY_SOURCE_GL_RECONCILIATION_PASS');
  console.log('GL05BJ_SOURCE_TO_GL_JOURNAL_PARITY_BANK_GAP_AND_REFUND_CLAIM_285PLUS_PASS');
+ // GL05BM: only in the disposable PG18 QA container. Simulate receipt
+ // corruption by bypassing immutable triggers in a rolled-back transaction.
+ const tamperCases=[
+  [original.journal_id,'ORIGINAL_GRN_JOURNAL_CONFLICT',null],
+  [posted[0].journal_id,'LINKED_JOURNAL_CONFLICT','CASH_PAYMENT_JOURNAL_INVALID'],
+  [returns[0].journal_id,'LINKED_JOURNAL_CONFLICT','SUPPLIER_RETURN_JOURNAL_INVALID'],
+  [postedRefund[0].journal_id,'LINKED_JOURNAL_CONFLICT','CASH_REFUND_JOURNAL_INVALID']
+ ];
+ for(const [journalId,expected,reason] of tamperCases){
+  const corrupt=await db.connect();
+  try{
+   await corrupt.query('BEGIN');
+   await corrupt.query("SET LOCAL session_replication_role='replica'");
+   await corrupt.query("SELECT set_config('app.shop_id',$1,true),set_config('app.g17_bearer_token',$2,true)",[shop,token]);
+   const altered=await corrupt.query("UPDATE gl_journal_entries SET receipt_digest=repeat('0',64) WHERE shop_id=$1 AND id=$2 RETURNING id",[shop,journalId]);
+   assert.equal(altered.rowCount,1);
+   const result=(await corrupt.query('SELECT status,reason FROM public.g17_supplier_ap_gl_reconcile($1,$2)',[shop,receiptId])).rows[0];
+   assert.equal(result.status,expected,JSON.stringify(result));
+   if(reason)assert.equal(result.reason,reason);
+  }finally{
+   await corrupt.query('ROLLBACK').catch(()=>{});
+   corrupt.release();
+  }
+  const clean=await call('g17_supplier_ap_gl_reconcile',receiptId);
+  assert.equal(clean.status,'RECORDED_NONCASH_NOT_BANK_VERIFIED');
+  assert.equal(clean.linked_journals_valid,true);
+ }
+ const corruptAudit=await db.connect();
+ try{
+  await corruptAudit.query('BEGIN');
+  await corruptAudit.query("SET LOCAL session_replication_role='replica'");
+  await corruptAudit.query("SELECT set_config('app.shop_id',$1,true),set_config('app.g17_bearer_token',$2,true)",[shop,token]);
+  const changed=await corruptAudit.query("UPDATE gl_journal_source_audit SET source_digest=repeat('0',64) WHERE shop_id=$1 AND journal_id=$2 RETURNING journal_id",[shop,postedRefund[0].journal_id]);
+  assert.equal(changed.rowCount,1);
+  const damaged=(await corruptAudit.query('SELECT status,reason FROM public.g17_supplier_ap_gl_reconcile($1,$2)',[shop,receiptId])).rows[0];
+  assert.equal(damaged.status,'LINKED_JOURNAL_CONFLICT');
+  assert.equal(damaged.reason,'CASH_REFUND_JOURNAL_INVALID');
+ }finally{
+  await corruptAudit.query('ROLLBACK').catch(()=>{});
+  corruptAudit.release();
+ }
+ assert.equal((await call('g17_supplier_ap_gl_reconcile',receiptId)).status,'RECORDED_NONCASH_NOT_BANK_VERIFIED');
+ console.log('GL05BM_ISOLATED_RECEIPT_AND_AUDIT_TAMPER_5_NEGATIVE_CASES_PASS');
  const noPosting=(await db.query("SELECT (SELECT count(*)::int FROM gl_journal_entries WHERE shop_id=$1) journals, (SELECT count(*)::int FROM gl_journal_source_audit WHERE shop_id=$1) audit,has_function_privilege('ozzyl_app','public.g17_post_verified_purchase_ap_engine(uuid,uuid)','EXECUTE') writer",[shop])).rows[0];
  assert.deepEqual(noPosting,{journals:5,audit:5,writer:false});
  console.log('GL05BE_CANONICAL_PAYMENT_RETURN_REFUND_DRAWER_AND_AP_RECORDED_RECONCILIATION_PASS');
