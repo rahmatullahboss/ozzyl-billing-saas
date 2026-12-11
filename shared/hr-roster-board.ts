@@ -83,3 +83,10 @@ export function buildRosterBoard(start:string,employees:readonly BoardEmployee[]
   });
   return {days,rows,totals,totalPlannedMinutes:rows.reduce((sum,r)=>sum+r.plannedMinutes,0)};
 }
+
+/** Exact duration display; decimal hours would round one-minute shifts incorrectly. */
+export function formatRosterMinutes(minutes:number):string{
+  if(!Number.isSafeInteger(minutes)||minutes<0||minutes>31*500*1440)
+    throw new RangeError('INVALID_ROSTER_DURATION');
+  return Math.floor(minutes/60)+'h '+minutes%60+'m';
+}
