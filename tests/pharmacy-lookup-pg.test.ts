@@ -1,7 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
-import {readFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
@@ -48,13 +48,10 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
         url:'/api/shops/'+shopId+'/pharmacy/medicines?q='+encodeURIComponent(q),
         headers:{cookie,'x-ozzyl-client':'1'}});
     }
-    const uninstalled=await lookup(a.sid,a.cookie,'Ace');
-    assert.equal(uninstalled.statusCode,503,uninstalled.body);
-    assert.equal(uninstalled.json().code,'HMS_MEDICINE_CATALOG_NOT_READY');
-    assert.equal(uninstalled.json().saleAllowed,false);
-    const candidate=await readFile(new URL('../docs/pharmacy/sql/UNNUMBERED-medicine-reference-catalog-candidate.sql',import.meta.url),'utf8');
-    assert.match(candidate,/ARCHITECTURE CANDIDATE ONLY/);
-    await admin.query(candidate);
+    const installed=await lookup(a.sid,a.cookie,'Ace');
+    assert.equal(installed.statusCode,200,installed.body);
+    assert.equal(installed.json().saleAllowed,false);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM schema_migrations WHERE filename='301_pharmacy_reference_price_publication.sql'")).rows[0].n,1);
     const privileges=await admin.query(`
       SELECT has_table_privilege('ozzyl_app','medicine_reference_catalog','SELECT') AS can_read,
         has_table_privilege('ozzyl_app','medicine_reference_catalog','INSERT') AS can_insert,
