@@ -1,0 +1,8 @@
+.restaurant-owner-setting{min-width:0;overflow-wrap:anywhere}
+.restaurant-owner-toggle{display:flex;gap:9px;align-items:flex-start;font-weight:650;margin:12px 0}
+.restaurant-owner-toggle input{width:18px;height:18px;flex:none}
+.restaurant-owner-note{font-size:.84rem;line-height:1.5;margin-top:10px}
+.restaurant-owner-error{color:var(--danger,#aa2424)}
+.restaurant-owner-success{color:var(--success,#176d46)}
+.restaurant-owner-actions{display:flex;gap:8px;flex-wrap:wrap}
+@media(max-width:480px){.restaurant-owner-actions button{max-width:100%;white-space:normal}}
