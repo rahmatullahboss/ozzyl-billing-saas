@@ -533,7 +533,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       return reply.code(forbidden?403:409).send({
         code:blocked,
         message:forbidden?'Pharmacy বিক্রি বা dispensing-এর অনুমোদন নেই':
-          'ওষুধের মূল ব্যাচ, মেয়াদ অথবা স্টকের নিরাপত্তা যাচাই হয়নি'
+          blocked==='PHARMACY_BATCH_MRP_EXCEEDED'?'নির্বাচিত ব্যাচের গায়ে লেখা MRP-এর বেশি দাম। মূল্য কমান বা আলাদা লাইনে বিক্রি করুন।':
+           'ওষুধের মূল ব্যাচ, মেয়াদ অথবা স্টকের নিরাপত্তা যাচাই হয়নি'
       });
     }
     if(error&&typeof error==='object'&&(error as {code?:string}).code==='23505'&&
