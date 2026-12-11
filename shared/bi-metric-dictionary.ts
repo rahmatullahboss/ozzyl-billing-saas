@@ -149,3 +149,35 @@ export function assertBiMetricDictionaryUnique(ids: readonly string[] = BI_METRI
     seen.add(id);
   }
 }
+
+export const BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE = {
+  reports: '/api/shops/:shopId/reports',
+  'report-cashflow': 'src/report-cashflow.ts',
+  'report-event-export': '/api/shops/:shopId/reports/events.csv',
+  'retail-analytics': '/api/shops/:shopId/retail/analytics/insights',
+  'product-intelligence': '/api/shops/:shopId/retail/product-intelligence',
+  'customer-intelligence': '/api/shops/:shopId/customers/intelligence',
+  'g16-finance': 'src/branch/g16-reports.ts',
+  'gl-journal-report': 'src/retail/gl-journal-report.ts'
+} as const;
+
+export type BiKnownAnchor = keyof typeof BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE;
+
+export function getBiMetricDefinitionByEndpointOrModule(
+  endpointOrModule: string
+): BiMetricDefinition | undefined {
+  return BI_METRIC_DICTIONARY.find((metric) => metric.endpointOrModule === endpointOrModule);
+}
+
+export function assertBiMetricDictionaryCoverage(
+  anchors: readonly BiKnownAnchor[] = Object.keys(BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE) as BiKnownAnchor[],
+  anchorMap: Readonly<Record<string, string>> = BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE
+): void {
+  for (const anchor of anchors) {
+    const endpointOrModule = anchorMap[anchor];
+    const metric = endpointOrModule ? getBiMetricDefinitionByEndpointOrModule(endpointOrModule) : undefined;
+    if (!metric) {
+      throw new Error(`BI_METRIC_DICTIONARY_MISSING_ANCHOR:${anchor}:${endpointOrModule ?? ''}`);
+    }
+  }
+}
