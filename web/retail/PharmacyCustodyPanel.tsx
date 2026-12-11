@@ -5,7 +5,7 @@ import {verifyPharmacyBulkHoldReply,type PharmacyBulkHoldBody} from './pharmacy-
 type Product={id:string;name:string;legal_class:string;enabled:boolean;
   physical_base:string;saleable_base:string;quarantine_base:string;
   provenanced_saleable_base:string;in_transit_base?:string;low_stock?:boolean};
-type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
+type Lot={id:string;product_id:string;batch_number:string;expires_on:string;printed_mrp_minor?:string|null;printed_mrp_base_units?:string|null;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
   source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
