@@ -155,6 +155,18 @@ export const BI_METRIC_DICTIONARY: readonly BiMetricDefinition[] = [
     shopScoped: true,
     unknownNotZero: true,
     notes: 'Pure contract only (no endpoint yet). Outstanding bucketed by invoice issue-date age; due terms not modeled (UNKNOWN_TERMS_ISSUE_DATE_AGE_ONLY).'
+  },
+  {
+    id: 'ap.supplier_ledger_read_only',
+    label: 'Supplier ledger (read-only)',
+    sourceClass: 'operational',
+    endpointOrModule: '/api/shops/:shopId/suppliers/:supplierId/ledger',
+    dateBasis: 'all_time_snapshot',
+    moneyBasis: 'integer_minor',
+    ownerOnly: true,
+    shopScoped: true,
+    unknownNotZero: true,
+    notes: 'Read-only payable/payment/AP-offset ledger rows by supplier. Due-date terms not modeled (UNKNOWN_RECEIPT_AGE_ONLY). Not GL posting/certified subledger.'
   }
 ] as const;
 
@@ -184,7 +196,8 @@ export const BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE = {
   'g16-finance': 'src/branch/g16-reports.ts',
   'gl-journal-report': 'src/retail/gl-journal-report.ts',
   'ap-aging': '/api/shops/:shopId/ap-aging',
-  'ar-aging': 'src/retail/ar-aging-contract.ts'
+  'ar-aging': 'src/retail/ar-aging-contract.ts',
+  'supplier-ledger': '/api/shops/:shopId/suppliers/:supplierId/ledger'
 } as const;
 
 export type BiKnownAnchor = keyof typeof BI_KNOWN_ANCHOR_ENDPOINT_OR_MODULE;

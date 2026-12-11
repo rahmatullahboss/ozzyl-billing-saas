@@ -78,7 +78,8 @@ test('BI metric dictionary validates coverage for key existing anchors', () => {
     'report-cashflow',
     'report-event-export',
     'reports',
-    'retail-analytics'
+    'retail-analytics',
+    'supplier-ledger'
   ]);
 
   assert.doesNotThrow(() => assertBiMetricDictionaryCoverage());
