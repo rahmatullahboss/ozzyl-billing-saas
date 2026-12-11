@@ -1,5 +1,5 @@
 import React,{useEffect,useRef,useState} from 'react';
-import {formatBDT} from '../src/money.js';
+const money=(minor:string)=>{const n=BigInt(minor);return '৳'+(n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');};
 
 type BatchPriceLine={quantity:string;unitPriceMinor:string;batchIds:string[]};
 type PriceQuote={
@@ -43,20 +43,21 @@ export function PharmacyBatchPricePreview({shopId,productId,locationId,quantity,
   finally{if(run===serial.current)setLoading(false);}
  }
  const fresh=confirmedFor===fingerprint&&quote!==null;
- return <div className="pharmacy-batch-price-preview" data-testid="pharmacy-batch-price-preview">
+ return <details className="pharmacy-batch-price-preview" data-testid="pharmacy-batch-price-preview">
+  <summary>{language==='bn'?'Pharmacy ব্যাচের মূল্য যাচাই (Owner)':'Pharmacy batch pricing (Owner)'}</summary>
   <button type="button" disabled={disabled||loading||!/^[1-9]\d{0,8}$/.test(quantity)}
    onClick={()=>void preview()}>{loading?(language==='bn'?'যাচাই হচ্ছে…':'Checking…'):
     (language==='bn'?'FEFO ব্যাচের দাম দেখুন':'Check FEFO batch prices')}</button>
   {error&&<small role="alert">{language==='bn'?'ব্যাচ মূল্য যাচাই হয়নি: ':'Batch quote unavailable: '}{error}</small>}
   {fresh&&<div role="status">
    <strong>{language==='bn'?'শুধু মূল্য-পরামর্শ · বিল নয়':'Price guidance only · not a sale'}</strong>
-   <p>{language==='bn'?'সম্ভাব্য মোট: ':'Suggested total: '}{formatBDT(Number(quote.totalMinor))}
+   <p>{language==='bn'?'সম্ভাব্য মোট: ':'Suggested total: '}{money(quote.totalMinor)}
      {quote.mixedPrice?(language==='bn'?' · একাধিক ব্যাচ মূল্য':' · mixed batch prices'):''}</p>
-   <ul>{quote.lines.map((line,i)=><li key={i}>{line.quantity} × {formatBDT(Number(line.unitPriceMinor))}
+   <ul>{quote.lines.map((line,i)=><li key={i}>{line.quantity} × {money(line.unitPriceMinor)}
      {' · '}{language==='bn'?'ব্যাচ':'batches'}: {line.batchIds.map(id=>id.slice(0,8)).join(', ')}</li>)}</ul>
    {quote.requiresPriceChange&&<p role="alert">{language==='bn'?'বর্তমান দামে সব ব্যাচ বিক্রি করা যাবে না। সংশ্লিষ্ট ব্যাচের সীমা মেনে সঠিক বিলের লাইন নির্ধারণ করুন।':'Current price may exceed a batch limit. Review invoice lines before checkout.'}</p>}
    {quote.requiresManualReview&&<p role="alert">{language==='bn'?'কিছু ব্যাচের MRP অজানা বা মূল্য শূন্য; ম্যানুয়াল যাচাই প্রয়োজন।':'Unknown batch MRP or zero suggestion; manual review required.'}</p>}
-   <small>{language==='bn'?'এই ফল স্টক সংরক্ষণ করে না। বিল দেওয়ার সময় সার্ভার আবার প্রকৃত FEFO ব্যাচ ও দাম যাচাই করবে।':'This does not reserve stock. Canonical FEFO and price validation run again at checkout.'}</small>
+   <small>{language==='bn'?'এটি Catalog Retail Price-এর ভিত্তিতে পরামর্শ; বিলের বর্তমান Manual/Wholesale Price-এর অনুমোদন নয়। স্টক সংরক্ষণ করে না। বিল দেওয়ার সময় সার্ভার আবার প্রকৃত FEFO ব্যাচ ও দাম যাচাই করবে।':'This advice uses catalog retail price, not any manual/wholesale price in this bill. No stock is reserved. Canonical FEFO checks again at checkout.'}</small>
   </div>}
- </div>;
+ </details>;
 }
