@@ -41,3 +41,23 @@ test('empty reference catalog distinguishes unimported data from unmatched medic
  await page.getByRole('searchbox').fill('Ex');
  await expect(page.getByText(/রেফারেন্স ডাটাবেজে এখনো কোনো ওষুধ import করা হয়নি|The reference catalog has not been populated yet/)).toBeVisible();
 });
+
+test('mobile batch quote shows split total, requires fresh preview and never posts stock',async({page})=>{
+ let requests=0;
+ await page.route('**/api/shops/*/pharmacy/price-quote?*',route=>{
+  requests++;expect(route.request().method()).toBe('GET');
+  expect(new URL(route.request().url()).searchParams.get('quantity')).toBe('6');
+  return route.fulfill({json:{productId:'qa-product',locationId:'qa-location',factor:'1',configuredPriceMinor:'1200',totalMinor:'6200',unknownMrpQuantity:'0',requiresManualReview:false,advisoryOnly:true,saleAllowed:false,lines:[{quantity:'5',unitPriceMinor:'1000',batchIds:['old']},{quantity:'1',unitPriceMinor:'1200',batchIds:['new']}]}});
+ });
+ await page.goto('/browser-tests/ops04-price-center-fixture.html?quote=1');
+ await page.getByRole('spinbutton').fill('6');
+ await page.getByRole('button',{name:/Preview price/}).click();
+ await expect(page.getByText(/Suggested total: ৳62.00/)).toBeVisible();
+ await expect(page.getByText('5 × ৳10.00')).toBeVisible();
+ await page.getByRole('button',{name:/Preview price/}).click();
+ await expect.poll(()=>requests).toBe(2);
+ await expect(page.getByText(/Suggested total: ৳62.00/)).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+ await page.getByRole('spinbutton').fill('7');
+ await expect(page.getByText(/Suggested total/)).toHaveCount(0);
+});
