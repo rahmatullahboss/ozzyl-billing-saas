@@ -2,16 +2,19 @@ import React,{useEffect,useState} from 'react';
 import {Search,ShieldAlert} from 'lucide-react';
 import {useLanguage} from '../i18n.js';
 import './medicine-lookup.css';
+import {ShopMedicineEvidenceForm} from './ShopMedicineEvidenceForm.js';
 
 type MedicineIdentity={
-  id?:string;source:'HMS'|'DGDA'|'MEDEX';sourceKey:string;
+  id?:string;source:'HMS'|'DGDA'|'MEDEX'|'SHOP_EVIDENCE';sourceKey:string;
   brandName:string;genericName:string|null;strength:string|null;
   dosageForm:string|null;manufacturer:string|null;packSize?:string|null;
   mrpMinor?:string|null;sourceVerified?:boolean;referenceUpdatedAt?:string;
+  priceBasis?:'PACK'|'UNIT'|null;registrationNo?:string|null;evidenceReference?:string;
 };
 type LookupResult={
   medicines:MedicineIdentity[];externalCandidates:MedicineIdentity[];
   fallbackStatus:string;saleAllowed:false;catalogHasData?:boolean;
+  shopEvidence?:MedicineIdentity[];evidenceCaptureAvailable?:boolean;
 };
 
 /** Owner-facing reference preview within existing Product Catalog, never a second POS. */
@@ -22,6 +25,8 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
   const [result,setResult]=useState<LookupResult|null>(null);
   const [busy,setBusy]=useState(false);
   const [externalAttempt,setExternalAttempt]=useState(0);
+  const [lookupRevision,setLookupRevision]=useState(0);
+  const [notice,setNotice]=useState('');
   const [message,setMessage]=useState('');
   const query=term.trim();
   useEffect(()=>{
@@ -46,8 +51,9 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
       }finally{if(!controller.signal.aborted)setBusy(false);}
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[shopId,query,bn,externalAttempt]);
-  const medicines=[...(result?.medicines??[]),...(result?.externalCandidates??[])];
+  },[shopId,query,bn,externalAttempt,lookupRevision]);
+  const localMedicines=[...(result?.medicines??[]),...(result?.shopEvidence??[])];
+  const medicines=[...localMedicines,...(result?.externalCandidates??[])];
   const price=(v:string|null|undefined)=>{
     if(typeof v!=='string'||!/^[1-9][0-9]{0,10}$/.test(v))return null;
     const n=BigInt(v);if(n>10000000000n)return null;
@@ -65,7 +71,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
     </header>
     <label className="ozzyl-medicine-query">
       <Search size={18} aria-hidden="true"/>
-      <input type="search" value={term} maxLength={80} onChange={e=>{const next=e.target.value;if(next.trim()!==query){setResult(null);setMessage('');setExternalAttempt(0);}setTerm(next);}}
+      <input type="search" value={term} maxLength={80} onChange={e=>{const next=e.target.value;if(next.trim()!==query){setResult(null);setMessage('');setNotice('');setExternalAttempt(0);}setTerm(next);}}
         aria-label={bn?'ওষুধের নাম':'Medicine name'}
         placeholder={bn?'কমপক্ষে ২ অক্ষর লিখুন':'Enter at least 2 characters'}/>
     </label>
@@ -73,6 +79,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
       <span>{bn?'এটি শুধুই ওষুধ শনাক্ত করার রেফারেন্স। এই স্ক্রিন থেকে বিক্রি, প্রেসক্রিপশন অনুমোদন বা স্টক পরিবর্তন করা যায় না।':
       'Reference-only lookup. This screen does not authorize dispensing, validate prescriptions or change stock.'}</span>
     </div>
+    {notice&&<p role="status">{notice}</p>}
     {busy&&<p role="status">{bn?'খোঁজা হচ্ছে...':'Searching...'}</p>}
     {!busy&&message&&<p role="status" className="ozzyl-medicine-error">{message}</p>}
     {!busy&&query.length>=2&&result&&medicines.length===0&&<p role="status">
@@ -85,15 +92,17 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
           <small>{m.genericName||'—'} · {m.manufacturer||'—'}</small>
           {m.id&&<div className="ozzyl-medicine-price-info">
             <span>{bn?'রেফারেন্স মূল্য':'Reference price'}: <strong>{price(m.mrpMinor)??(bn?'অজানা':'Unknown')}</strong></span>
+            {m.priceBasis&&<small>{bn?'মূল্যের ভিত্তি':'Price basis'}: {m.priceBasis==='PACK'?(bn?'প্যাক':'Pack'):(bn?'ইউনিট':'Unit')}</small>}
             {m.packSize&&<small>{bn?'উৎসের প্যাক':'Source pack'}: {m.packSize}</small>}
             {recordDate(m.referenceUpdatedAt)&&<small>{bn?'রেকর্ড পরিবর্তন':'Record updated'}: {recordDate(m.referenceUpdatedAt)}</small>}
             <small>{bn?'ব্যাচের MRP বা বর্তমান বাজারমূল্যের নিশ্চয়তা নয়।':'Not a verified batch MRP or current market price.'}</small>
           </div>}
+          {m.source==='SHOP_EVIDENCE'&&<><small>{bn?'মালিকের দেওয়া প্রাথমিক প্রমাণ — স্বাধীনভাবে যাচাইকৃত নয়।':'Owner-attested primary evidence — not independently verified.'}</small>{m.registrationNo&&<small>DAR: {m.registrationNo}</small>}{m.evidenceReference&&<small>{bn?'প্রমাণ নম্বর':'Evidence reference'}: {m.evidenceReference}</small>}</>}
         </div>
-        <span className="ozzyl-medicine-source">{m.source}{m.sourceVerified?' · registry checked':''}</span>
+        <span className="ozzyl-medicine-source">{m.source==='SHOP_EVIDENCE'?(bn?'নিজস্ব রেফারেন্স':'Shop reference'):m.source}{m.sourceVerified?' · registry checked':''}</span>
       </article>)}
     </div>}
-    {!busy&&result&&result.medicines.length===0&&query.length>=2&&<div className="ozzyl-medicine-advisory" role="region" aria-label={bn?'বাহ্যিক উৎস যাচাই':'Check external sources'}>
+    {!busy&&result&&localMedicines.length===0&&query.length>=2&&<div className="ozzyl-medicine-advisory" role="region" aria-label={bn?'বাহ্যিক উৎস যাচাই':'Check external sources'}>
       <div className="ozzyl-medicine-main">
         <strong>{bn?'নিজস্ব ডাটাবেজে নেই — উৎস যাচাই করুন':'Not in local catalog — verify the source'}</strong>
         <small>{bn?'DGDA-তে নিবন্ধন ও ওষুধের প্যাকেট বা প্রস্তুতকারকের কাছে পরিচয়, প্যাক এবং বর্তমান MRP মিলিয়ে নিন।':'Check registration in DGDA and confirm identity, pack and current MRP against the package or manufacturer.'}</small>
@@ -105,6 +114,13 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
         {result.externalCandidates.length>0&&<small>{bn?'বাহ্যিক ফলাফল শুধু সম্ভাব্য রেফারেন্স; যাচাই বা ডাটাবেজে সংরক্ষণ হয়নি।':'External matches are candidates only; not verified or saved to the catalog.'}</small>}
       </div>
     </div>}
+    {!busy&&result?.evidenceCaptureAvailable===true&&localMedicines.length===0&&query.length>=2&&<details>
+      <summary>{bn?'প্রাথমিক প্রমাণ থেকে নতুন ওষুধ যোগ করুন':'Add one medicine from primary evidence'}</summary>
+      <ShopMedicineEvidenceForm key={shopId+'|'+query} shopId={shopId} query={query} bn={bn} onSaved={(brand,replayed)=>{
+       setTerm(brand);setExternalAttempt(0);setResult(null);setLookupRevision(n=>n+1);
+       setNotice(replayed?(bn?'আগে সংরক্ষিত রেফারেন্স পুনরায় পাওয়া গেছে।':'Existing reference recovered.'):(bn?'নিজস্ব রেফারেন্স সংরক্ষিত হয়েছে।':'Shop reference saved.'));
+      }}/>
+    </details>}
   </section>;
 }
 export default MedicineMasterLookup;
