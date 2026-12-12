@@ -11,7 +11,13 @@ async function request<T>(url:string,body?:unknown):Promise<T>{
   const r=await fetch(url,{method:body===undefined?'GET':'POST',cache:'no-store',credentials:'same-origin',redirect:'error',
     headers:{Accept:'application/json','x-ozzyl-client':'1',...(body===undefined?{}:{'content-type':'application/json'})},
     ...(body===undefined?{}:{body:JSON.stringify(body)})});
-  if(!r.ok) throw new Error('HTTP_'+r.status);
+  if(!r.ok){
+    if(r.status===409){
+      const failure=await r.json().catch(()=>null) as {code?:unknown}|null;
+      if(failure?.code==='LEAVE_APPROVAL_OVERLAP')throw new Error('LEAVE_APPROVAL_OVERLAP');
+    }
+    throw new Error('HTTP_'+r.status);
+  }
   return await r.json() as T;
 }
 export function HrLeavePanel({shopId}:{shopId:string}){
@@ -42,8 +48,10 @@ export function HrLeavePanel({shopId}:{shopId:string}){
     inFlight.current=true;setBusy(true);setError('');setMessage('');
     try{if(action)await action();await refresh();}
     catch(e){
-      if(mounted.current){setReady(false);setError(e instanceof Error&&e.message==='HTTP_409'
-        ?'এই আবেদন ইতিমধ্যে চূড়ান্ত হয়েছে। Refresh করুন।'
+      if(mounted.current){setReady(false);setError(e instanceof Error&&e.message==='LEAVE_APPROVAL_OVERLAP'
+        ?'এই কর্মীর একই তারিখে অন্য একটি Approved Leave আছে। আগে আবেদনগুলো যাচাই করুন।'
+        :e instanceof Error&&e.message==='HTTP_409'
+        ?'আবেদনের অবস্থা বদলেছে অথবা অনুরোধে সংঘর্ষ হয়েছে। Refresh করুন।'
         :action?'ফলাফল নিশ্চিত করা যায়নি। Refresh করে তালিকায় আবেদন বা সিদ্ধান্ত আছে কি না যাচাই করুন; সরাসরি আবার পাঠাবেন না।':'ছুটির তথ্য লোড হয়নি। Refresh করুন।');}
     }finally{inFlight.current=false;if(mounted.current)setBusy(false);}
   }
