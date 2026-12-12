@@ -8,7 +8,8 @@ if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIO
 for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  if(process.env[k])throw Error('EXTERNAL_DATABASE_FORBIDDEN_'+k);
 const tag='hr-leave-api-'+randomBytes(4).toString('hex'),db='hrleaveapi';
-const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex');
+const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex'),
+ writerPassword=randomBytes(24).toString('hex');
 const d=args=>execFileSync('docker',args,{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
 let started=false,client;
 try{
@@ -52,7 +53,23 @@ try{
  await client.query('DELETE FROM users WHERE id=$1',[legacyUser]);
  // Same candidate must be admissible only on the now-clean isolated fixture.
  await client.query(sql);
+ await client.query(readFileSync(new URL('../sql/candidates/hr_leave_restricted_decision_writer_UNNUMBERED.sql',import.meta.url),'utf8'));
+ // Disposable QA-only LOGIN. Production credentials remain owner-provisioned.
+ await client.query("CREATE ROLE hr_leave_qa_writer LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '"+writerPassword+"'");
+ await client.query('GRANT ozzyl_hr_leave_decision_writer TO hr_leave_qa_writer');
+ process.env.HR_LEAVE_DECISION_DATABASE_URL=
+   'postgres://hr_leave_qa_writer:'+writerPassword+'@127.0.0.1:'+port+'/'+db;
+ process.env.HR_LEAVE_LOCAL_QA='YES';
  const {pool,scopedTx}=await import('../src/db.ts');
+ const {scopedHrLeaveDecisionTx,closeHrLeaveWriterForLocalQa,isIsolatedHrLeaveWriter}=
+   await import('../src/hr/leave-decision-writer.ts');
+ assert.equal(isIsolatedHrLeaveWriter(process.env.DATABASE_URL,ownerUrl,
+   process.env.HR_LEAVE_DECISION_DATABASE_URL),true);
+ assert.equal(isIsolatedHrLeaveWriter(process.env.DATABASE_URL,ownerUrl,
+   process.env.DATABASE_URL),false);
+ const acl=await client.query("SELECT has_column_privilege('ozzyl_app','public.hr_leave_requests','status','UPDATE') AS generic_writer,has_column_privilege('hr_leave_qa_writer','public.hr_leave_requests','status','UPDATE') AS restricted_writer");
+ assert.equal(acl.rows[0].generic_writer,false);
+ assert.equal(acl.rows[0].restricted_writer,true);
  // row_security=off deliberately errors under a tenant-bound RLS role. A
  // cross-tenant historical audit must not silently see only that role's shop.
  await assert.rejects(scopedTx('44444444-4444-4444-8444-444444444444',async tx=>{
@@ -115,12 +132,18 @@ try{
  assert.equal(savedConflict.status,'PENDING');
  assert.equal(savedConflict.decided_by,null);
  assert.equal(savedConflict.decided_at,null);
- // A raw app-role UPDATE skips the HTTP approval checks; SQL must still enforce overlap.
- await assert.rejects(scopedTx(shop, tx=>tx.query(
+ // Generic POS SQL MUST NOT update approved decisions, even using raw SQL.
+ await assert.rejects(scopedTx(shop,tx=>tx.query(
+   "UPDATE public.hr_leave_requests SET status='APPROVED',decided_by=$3,decided_at=now() WHERE shop_id=$1 AND id=$2",
+   [shop,conflicting.id,owner]
+ )),error=>error?.code==='42501');
+ // The independent writer cannot bypass the overlap or decision-evidence rules.
+ const proof={id:owner,shopId:shop,role:'OWNER',sessionTokenHash:hashTok(ownerTok)};
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,tx=>tx.query(
    "UPDATE public.hr_leave_requests SET status='APPROVED',decided_by=$3,decided_at=now() WHERE shop_id=$1 AND id=$2",
    [shop,conflicting.id,owner]
  )),error=>error?.code==='23P01'&&error?.constraint==='hr_leave_approved_no_overlap');
- await assert.rejects(scopedTx(shop, tx=>tx.query(
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,tx=>tx.query(
    "UPDATE public.hr_leave_requests SET status='REJECTED' WHERE shop_id=$1 AND id=$2",
    [shop,conflicting.id]
  )),error=>error?.code==='23514'&&error?.constraint==='hr_leave_decision_evidence_guard');
@@ -128,7 +151,7 @@ try{
    "INSERT INTO public.hr_leave_requests(shop_id,employee_id,from_date,to_date,leave_type,status) VALUES($1,$2,'2026-12-16','2026-12-16','CASUAL','APPROVED')",
    [shop,emp.id]
  )),error=>error?.code==='23514'&&error?.constraint==='hr_leave_pending_insert_guard');
- await assert.rejects(scopedTx(shop,tx=>tx.query(
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,tx=>tx.query(
    "UPDATE public.hr_leave_requests SET status='CANCELLED' WHERE shop_id=$1 AND id=$2",
    [shop,leave.id]
  )),error=>error?.code==='23514'&&error?.constraint==='hr_leave_terminal_decision_guard');
@@ -183,6 +206,7 @@ try{
 
  console.log('HR_LEAVE_API_PG18_PASS', JSON.stringify({id:leave.id,status:decide.json().status,count:list.json().length}));
  await app.close();
+ await closeHrLeaveWriterForLocalQa();
  await pool.end();
 } finally {
  if(client) await client.end().catch(()=>{});
