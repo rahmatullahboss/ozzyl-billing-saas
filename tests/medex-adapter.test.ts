@@ -41,3 +41,19 @@ test('licensed adapter uses fixed HTTPS MedEx host, no caller-controlled URL or 
   else process.env.OZZYL_MEDEX_FALLBACK_ALLOWED=previous;
  }
 });
+
+test('unavailable HTTP or wrong content type is not a successful empty medicine search',async()=>{
+ const previous=process.env.OZZYL_MEDEX_FALLBACK_ALLOWED;
+ process.env.OZZYL_MEDEX_FALLBACK_ALLOWED='true';
+ try{
+  const outage:typeof fetch=async()=>new Response('Unavailable',{status:503,headers:{'content-type':'text/html'}});
+  const wrongType:typeof fetch=async()=>new Response('{}',{status:200,headers:{'content-type':'application/json'}});
+  await assert.rejects(fetchMedexCandidates('OutageExample',outage),/source unavailable/);
+  await assert.rejects(fetchMedexCandidates('WrongTypeExample',wrongType),/source unavailable/);
+  const empty:typeof fetch=async()=>new Response('<html></html>',{status:200,headers:{'content-type':'text/html'}});
+  assert.deepEqual(await fetchMedexCandidates('EmptyExample',empty),[]);
+ }finally{
+  if(previous===undefined)delete process.env.OZZYL_MEDEX_FALLBACK_ALLOWED;
+  else process.env.OZZYL_MEDEX_FALLBACK_ALLOWED=previous;
+ }
+});

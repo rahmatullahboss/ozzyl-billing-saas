@@ -59,6 +59,8 @@ services:
       AUTH_SESSION_DATABASE_URL: ${BILLING_AUTH_SESSION_DATABASE_URL:?Missing session writer credential}
       AUTH_CONTROL_DATABASE_URL: ${BILLING_AUTH_CONTROL_DATABASE_URL:?Missing identity control credential}
       CONSENT_WRITER_DATABASE_URL: ${BILLING_CONSENT_WRITER_DATABASE_URL:?Missing consent writer credential}
+      # Owner-provisioned restricted HR decision login; required before HR ACL rollout.
+      HR_LEAVE_DECISION_DATABASE_URL: ${BILLING_HR_LEAVE_DECISION_DATABASE_URL:-}
       # Separate restricted Dealer LOGIN; never mount migration-owner credentials.
       DEALER_DATABASE_URL: ${BILLING_DEALER_DATABASE_URL:-}
       DEALER_PLATFORM_ENABLED: ${BILLING_DEALER_PLATFORM_ENABLED:-false}

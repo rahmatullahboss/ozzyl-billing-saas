@@ -316,6 +316,23 @@ try{
  assert.equal((await decideLeave(eligibility.id)).statusCode,200);
  console.log('HR_LEAVE_EMPLOYEE_ELIGIBILITY_PASS');
 
+ // Preserve actor evidence even when the existing user FK SET NULL runs.
+ const departedActor='99999999-9999-4999-8999-999999999999';
+ await client.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,'departed@example.com','Synthetic former reviewer','x',now())",[departedActor]);
+ const departedLeave=await createLeave('2027-01-03','2027-01-04');
+ await client.query("UPDATE hr_leave_requests SET status='REJECTED',decided_by=$2,decided_at=now() WHERE id=$1",[departedLeave.id,departedActor]);
+ const actorBefore=(await client.query('SELECT decision_actor_snapshot,decided_at FROM hr_leave_requests WHERE id=$1',[departedLeave.id])).rows[0];
+ assert.equal(actorBefore.decision_actor_snapshot,departedActor);
+ await assert.rejects(client.query('UPDATE hr_leave_requests SET decided_by=NULL WHERE id=$1',[departedLeave.id]),e=>e?.code==='23514');
+ await assert.rejects(client.query('UPDATE hr_leave_requests SET decision_actor_snapshot=$2 WHERE id=$1',[departedLeave.id,owner]),e=>e?.code==='23514');
+ await client.query('DELETE FROM users WHERE id=$1',[departedActor]);
+ const actorAfter=(await client.query('SELECT status,decided_by,decision_actor_snapshot,decided_at FROM hr_leave_requests WHERE id=$1',[departedLeave.id])).rows[0];
+ assert.equal(actorAfter.status,'REJECTED');
+ assert.equal(actorAfter.decided_by,null);
+ assert.equal(actorAfter.decision_actor_snapshot,departedActor);
+ assert.deepEqual(actorAfter.decided_at,actorBefore.decided_at);
+ console.log('HR_LEAVE_ACTOR_RETENTION_PASS');
+
  const cross=await app.inject({method:'GET',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'}});
  assert.equal(cross.statusCode,403);
 

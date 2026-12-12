@@ -11,6 +11,9 @@ import {verifySupplierReturnReply,type SupplierReturnRequest} from './supplier-r
 import type {ReorderPurchasePrefill} from '../../shared/reorder-purchase-handoff.js';
 import {verifySupplierSettlementReply} from './supplier-settlement-evidence.js';
 import {DocumentScanAssist} from '../DocumentScanAssist.js';
+import {appendPurchaseScanLine,purchaseScanCodes,purchaseScanLine,purchaseUnitBarcodeUpdate,type PurchaseScanReply} from './purchase-barcode.js';
+import type {SellingUnitView} from '../../src/retail/selling-unit-schema.js';
+import {manufacturerBarcode} from '../../shared/barcode-standards.js';
 
 type Supplier={id:string;name:string;phone:string|null;contact:string|null;address:string|null;active:boolean};
 type Product={id:string;name:string;sku:string;trackStock:boolean;active:boolean;unitCode?:UnitCode};
@@ -60,8 +63,8 @@ function amount(value:string){
   const n=Number(value);
   return Number.isSafeInteger(n)?formatBDT(n):'পরিমাণ বেশি';
 }
-function PurchaseLineEditor({line,update,remove,products}:{line:PurchaseLine;update:(l:PurchaseLine)=>void;
-  remove:()=>void;products:Product[]}){
+function PurchaseLineEditor({line,update,remove,products,disabled}:{line:PurchaseLine;update:(l:PurchaseLine)=>void;
+  remove:()=>void;products:Product[];disabled:boolean}){
   const {t}=useLanguage();
   const product=products.find(p=>p.id===line.productId);
   let preview='';
@@ -74,23 +77,23 @@ function PurchaseLineEditor({line,update,remove,products}:{line:PurchaseLine;upd
   }catch{preview=t('purchase.verifyQty');}
   return <div className="purchase-line">
     <label>{t('purchase.stockProduct')}
-      <select aria-label={t('purchase.chooseProduct')} required value={line.productId} onChange={e=>update({...line,productId:e.target.value})}>
+      <select aria-label={t('purchase.chooseProduct')} required disabled={disabled} value={line.productId} onChange={e=>update({...line,productId:e.target.value})}>
         <option value="">{t('purchase.chooseProduct')}</option>
         {products.filter(p=>p.active&&p.trackStock).map(p=><option key={p.id} value={p.id}>{p.name} · {p.sku||t('purchase.noSku')} · {UNIT_LABEL[p.unitCode??'PCS']}</option>)}
       </select>
     </label>
-    <label>{t('purchase.packageName')}<input aria-label={t('purchase.packageName')} required maxLength={80}
+    <label>{t('purchase.packageName')}<input aria-label={t('purchase.packageName')} required maxLength={80} disabled={disabled}
       value={line.packageLabel} onChange={e=>update({...line,packageLabel:e.target.value})}/></label>
-    <label>{t('purchase.packs')}<input aria-label={t('purchase.packs')} type="number" min=".001" step=".001" required
+    <label>{t('purchase.packs')}<input aria-label={t('purchase.packs')} type="number" min=".001" step=".001" required disabled={disabled}
       value={line.packQuantity} onChange={e=>update({...line,packQuantity:e.target.value})}/></label>
     <label>{t('purchase.unitsPerPack')} ({UNIT_LABEL[product?.unitCode??'PCS']})
-      <input aria-label="প্যাকেটের ভেতর পরিমাণ" type="number" min=".001" step=".001" required
+      <input aria-label="প্যাকেটের ভেতর পরিমাণ" type="number" min=".001" step=".001" required disabled={disabled}
         value={line.contentQuantity} onChange={e=>update({...line,contentQuantity:e.target.value})}/>
     </label>
-    <label>{t('purchase.unitCost')}<input aria-label="প্রতি প্যাকেট ক্রয়মূল্য" type="number" min="0" step=".01" required
+    <label>{t('purchase.unitCost')}<input aria-label="প্রতি প্যাকেট ক্রয়মূল্য" type="number" min="0" step=".01" required disabled={disabled}
       inputMode="decimal" value={line.unitCostText} onChange={e=>update({...line,unitCostText:e.target.value})}/></label>
     <div className="purchase-line-bottom"><small>{preview?t('purchase.totalQty')+': '+preview:t('purchase.chooseProduct')}</small>
-      <button type="button" className="secondary" onClick={remove}>{t('purchase.removeLine')}</button></div>
+      <button type="button" className="secondary" disabled={disabled} onClick={remove}>{t('purchase.removeLine')}</button></div>
   </div>;
 }
 export default function SupplierPurchases({shopId,active,prefill}:{
@@ -108,6 +111,19 @@ export default function SupplierPurchases({shopId,active,prefill}:{
   const [productsLoaded,setProductsLoaded]=useState(false);
   const [supplierId,setSupplierId]=useState(''),[reference,setReference]=useState('');
   const [lines,setLines]=useState<PurchaseLine[]>([emptyLine()]);
+  const [scanProducts,setScanProducts]=useState<Product[]>([]);
+  const [scanCode,setScanCode]=useState('');
+  const [scanMessage,setScanMessage]=useState('');
+  const [unknownCode,setUnknownCode]=useState('');
+  const [linkProductId,setLinkProductId]=useState('');
+  const [confirmedBaseUnit,setConfirmedBaseUnit]=useState(false);
+  const [linkUnits,setLinkUnits]=useState<SellingUnitView[]>([]);
+  const [linkUnitId,setLinkUnitId]=useState('');
+  const [linkUnitsLoading,setLinkUnitsLoading]=useState(false);
+  const [linkUnitsError,setLinkUnitsError]=useState('');
+  const scanInput=useRef<HTMLInputElement>(null);
+  const currentShop=useRef(shopId);currentShop.current=shopId;
+  const displayedProducts=[...products,...scanProducts.filter(p=>!products.some(x=>x.id===p.id))];
   const [details,setDetails]=useState<OrderDetails|null>(null);
   const [busy,setBusy]=useState(false),[loading,setLoading]=useState(false),[error,setError]=useState(''),[notice,setNotice]=useState('');
   const inFlight=useRef(false); // same-tick duplicate financial submits must not start
@@ -160,6 +176,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
   }
   useEffect(()=>{
     let cancelled=false;setSerialCapability(false);setSerialText({});setPackDrafts({});setDestination('');
+    setScanProducts([]);setScanCode('');setScanMessage('');setUnknownCode('');setLinkProductId('');setConfirmedBaseUnit(false);setLines([emptyLine()]);
     void request<{enabled:boolean}>(base+'/warranty/serial-capability')
       .then(r=>{if(!cancelled)setSerialCapability(r.enabled);}).catch(()=>undefined);
     setSuppliers([]);setOrders([]);setDetails(null);setCashSettlementEnabled(false);setCashShifts([]);setPaymentShift('');setRefundShift('');void reload();
@@ -186,6 +203,17 @@ export default function SupplierPurchases({shopId,active,prefill}:{
       existing[0].unitCostText===''? [{...emptyLine(),productId:match.id,
         packageLabel:'',packQuantity:'',contentQuantity:'',unitCostText:''}]:existing);
   },[planning,products,productsLoaded]);
+  useEffect(()=>{
+    let cancelled=false;
+    setLinkUnits([]);setLinkUnitId('');setConfirmedBaseUnit(false);setLinkUnitsError('');setLinkUnitsLoading(false);
+    if(!unknownCode||!linkProductId)return;
+    setLinkUnitsLoading(true);
+    void request<{units:SellingUnitView[]}>(base+'/retail/products/'+encodeURIComponent(linkProductId)+'/selling-units')
+      .then(r=>{if(!cancelled)setLinkUnits(r.units.filter(u=>u.active&&!u.isDefault&&!u.barcode&&u.productId===linkProductId));})
+      .catch(e=>{if(!cancelled)setLinkUnitsError((e as Error).message);})
+      .finally(()=>{if(!cancelled)setLinkUnitsLoading(false);});
+    return()=>{cancelled=true;};
+  },[shopId,unknownCode,linkProductId]);
   async function run(action:()=>Promise<void>,allowReceiptRetry=false,allowReturnRetry=false){
     if(inFlight.current)return;
     if(receiptRetry.current&&!allowReceiptRetry){setError(language==='bn'?'আগের Receipt একই অনুরোধে আগে সম্পন্ন করুন।':'Resolve the uncertain receipt using the same request first.');return;}
@@ -197,6 +225,68 @@ export default function SupplierPurchases({shopId,active,prefill}:{
     finally{inFlight.current=false;setBusy(false);}
   }
   const editingLocked=busy||!active||retry.current!==null||Boolean(receiptRetry.current)||Boolean(returnRetry.current);
+  async function scanPurchase(){
+    if(editingLocked||inFlight.current||!scanCode.trim())return;
+    const targetShop=shopId;
+    setScanMessage('');setUnknownCode('');setLinkProductId('');setConfirmedBaseUnit(false);
+    await run(async()=>{
+      const codes=purchaseScanCodes(scanCode);
+      let match:PurchaseScanReply;
+      try{
+        match=await request<PurchaseScanReply>(base+'/selling-units/scan/'+encodeURIComponent(codes.unitCode));
+      }catch(e){
+        if((e as {status?:number}).status!==404)throw e;
+        if(!codes.productCode)throw Error(language==='bn'?'এই বারকোডটি পরিচিত নয়। পণ্যের নাম দিয়ে খুঁজুন।':'Unknown barcode. Search by product name.');
+        try{
+          match=await request<PurchaseScanReply>(base+'/products/scan/'+encodeURIComponent(codes.productCode));
+        }catch(error){
+          if((error as {status?:number}).status!==404)throw error;
+          if(currentShop.current===targetShop){
+            const gtin=manufacturerBarcode(scanCode);
+            if(gtin)setUnknownCode(gtin.code);
+            setScanMessage(language==='bn'?'কোডটি নতুন। সঠিক পণ্য ও বিক্রয় ইউনিট নির্বাচন করে লিংক করুন।':'Unknown barcode. Select the correct product and selling unit to link it.');
+          }
+          return;
+        }
+      }
+      if(currentShop.current!==targetShop)return;
+      const line=purchaseScanLine(match);
+      if(lines.length>=50&&!lines.some(x=>!x.productId&&!x.unitCostText))throw Error('PURCHASE_SCAN_LINE_LIMIT');
+      const product=match.product!;
+      setScanProducts(old=>[...old.filter(p=>p.id!==product.id),product]);
+      setLines(old=>appendPurchaseScanLine(old,line));
+      setScanCode('');
+      setScanMessage(language==='bn'?product.name+' যোগ হয়েছে। প্যাক ও ক্রয়মূল্য যাচাই করুন।':product.name+' added. Verify package quantity and purchase cost.');
+    });
+    if(currentShop.current===targetShop)scanInput.current?.focus();
+  }
+  async function linkPurchaseBarcode(){
+    if(editingLocked||inFlight.current||linkUnitsLoading||!unknownCode||!linkProductId||!linkUnitId||!confirmedBaseUnit)return;
+    const targetShop=shopId;
+    await run(async()=>{
+      if(lines.length>=50&&!lines.some(x=>!x.productId&&!x.unitCostText))throw Error('PURCHASE_SCAN_LINE_LIMIT');
+      let match:PurchaseScanReply;
+      if(linkUnitId==='base'){
+        match=await request<PurchaseScanReply>(base+'/purchases/barcode-link','POST',
+          {productId:linkProductId,code:unknownCode,confirmedBaseUnit:true});
+      }else{
+        const unit=linkUnits.find(u=>u.id===linkUnitId&&u.productId===linkProductId);
+        if(!unit)throw Error('PURCHASE_UNIT_LINK_UNAVAILABLE');
+        await request(base+'/retail/products/'+encodeURIComponent(linkProductId)+'/selling-units/'+encodeURIComponent(unit.id),'PATCH',
+          purchaseUnitBarcodeUpdate(unit,unknownCode));
+        match=await request<PurchaseScanReply>(base+'/selling-units/scan/'+encodeURIComponent(unknownCode));
+        if(match.product?.id!==linkProductId||match.sellingUnit?.sellingUnitCode!==unit.code)
+          throw Error('PURCHASE_UNIT_LINK_READBACK_MISMATCH');
+      }
+      if(currentShop.current!==targetShop)return;
+      const line=purchaseScanLine(match),product=match.product!;
+      setScanProducts(old=>[...old.filter(p=>p.id!==product.id),product]);
+      setLines(old=>appendPurchaseScanLine(old,line));
+      setUnknownCode('');setLinkProductId('');setConfirmedBaseUnit(false);setScanCode('');
+      setScanMessage(language==='bn'?product.name+'-এর বারকোড লিংক হয়েছে। প্যাক ও ক্রয়মূল্য পূরণ করুন।':product.name+' barcode linked. Enter package quantity and purchase cost.');
+    });
+    if(currentShop.current===targetShop)scanInput.current?.focus();
+  }
   async function saveSupplier(event:React.FormEvent){
     event.preventDefault();
     await run(async()=>{
@@ -515,8 +605,36 @@ export default function SupplierPurchases({shopId,active,prefill}:{
         <label>{t('purchase.reference')}<input aria-label="Purchase Reference" maxLength={80} value={reference}
           disabled={editingLocked} onChange={e=>setReference(e.target.value)}/></label>
         <label>{t('purchase.productSearch')}<input aria-label="Purchase Product Search" maxLength={100}
-          value={search} onChange={e=>setSearch(e.target.value)} placeholder={t('purchase.productPlaceholder')}/></label>
-        {lines.map((line,i)=><PurchaseLineEditor key={i} line={line} products={products}
+          value={search} disabled={editingLocked} onChange={e=>{setSearch(e.target.value);setLinkProductId('');setConfirmedBaseUnit(false);}} placeholder={t('purchase.productPlaceholder')}/></label>
+        <label>{language==='bn'?'বারকোড স্ক্যান / লিখুন':'Scan / enter barcode'}
+          <input ref={scanInput} aria-label="Purchase barcode" value={scanCode} maxLength={128}
+            disabled={editingLocked} onChange={e=>{setScanCode(e.target.value);setScanMessage('');setUnknownCode('');setLinkProductId('');setConfirmedBaseUnit(false);}}
+            onKeyDown={e=>{if(e.key==='Enter'){e.preventDefault();void scanPurchase();}}}/>
+        </label>
+        <button type="button" className="secondary" disabled={editingLocked||!scanCode.trim()} onClick={()=>void scanPurchase()}>{language==='bn'?'স্ক্যান করে যোগ করুন':'Add by barcode'}</button>
+        {scanMessage&&<p role="status">{scanMessage}</p>}
+        {unknownCode&&<div className="purchase-plan-handoff">
+          <strong>{language==='bn'?'নতুন বারকোড':'New barcode'}: {unknownCode}</strong>
+          <label>{language==='bn'?'পণ্যের নাম দিয়ে উপরে খুঁজুন এবং নির্বাচন করুন':'Search by product name above and select'}
+            <select aria-label="Barcode link product" disabled={editingLocked} value={linkProductId} onChange={e=>{setLinkProductId(e.target.value);setConfirmedBaseUnit(false);}}>
+              <option value="">{t('purchase.chooseProduct')}</option>
+              {displayedProducts.filter(p=>p.active&&p.trackStock).map(p=><option key={p.id} value={p.id}>{p.name} · {p.sku} · {UNIT_LABEL[p.unitCode??'PCS']}</option>)}
+            </select>
+          </label>
+          {linkUnitsLoading&&<p role="status">{language==='bn'?'ইউনিট খোঁজা হচ্ছে…':'Loading selling units…'}</p>}
+          {linkUnitsError&&<p role="status">{linkUnitsError}</p>}
+          <label>{language==='bn'?'এই কোড কোন প্যাকের?':'Which selling unit is this code for?'}
+            <select aria-label="Barcode link unit" disabled={editingLocked||!linkProductId||linkUnitsLoading} value={linkUnitId} onChange={e=>{setLinkUnitId(e.target.value);setConfirmedBaseUnit(false);}}>
+              <option value="">{language==='bn'?'ইউনিট নির্বাচন করুন':'Choose selling unit'}</option>
+              <option value="base">{language==='bn'?'মূল বিক্রয় ইউনিট':'Base selling unit'}</option>
+              {linkUnits.map(u=><option key={u.id} value={u.id}>{u.label} ({u.code}) · {u.baseUnitsPerUnit} base units</option>)}
+            </select>
+          </label>
+          <small>{language==='bn'?'বক্স/পাতা তালিকায় না থাকলে আগে Catalog-এ ইউনিট সেট করুন। নতুন ওষুধ হলে Medicine Master দেখে Catalog-এ যোগ করুন।':'If the box/strip is not listed, configure its unit in Catalog first. For a new medicine, use Medicine Master and add it to Catalog.'}</small>
+          <label><input type="checkbox" checked={confirmedBaseUnit} disabled={editingLocked||!linkProductId||!linkUnitId||linkUnitsLoading} onChange={e=>setConfirmedBaseUnit(e.target.checked)}/>{language==='bn'?'নিশ্চিত করছি: বারকোডটি নির্বাচিত পণ্য এবং এই নির্দিষ্ট ইউনিটের।':'I confirm the barcode belongs to this product and selected selling unit.'}</label>
+          <button type="button" className="secondary" disabled={editingLocked||!linkProductId||!linkUnitId||!confirmedBaseUnit||linkUnitsLoading} onClick={()=>void linkPurchaseBarcode()}>{language==='bn'?'বারকোড লিংক ও যোগ করুন':'Link barcode and add'}</button>
+        </div>}
+        {lines.map((line,i)=><PurchaseLineEditor key={i} line={line} products={displayedProducts} disabled={editingLocked}
           update={next=>setLines(prev=>prev.map((x,j)=>j===i?next:x))}
           remove={()=>setLines(prev=>prev.filter((_,j)=>j!==i))}/>)}
         <div className="purchase-form-actions">
@@ -562,6 +680,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                     <input maxLength={160} minLength={2} required disabled={busy||!active||!!receiptRetry.current}
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.manufacturer??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,[line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                         batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                         expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
                         sourceReference:prev[line.purchaseOrderLineId]?.sourceReference??'',
@@ -574,6 +693,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.batchNumber??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                           manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:e.target.value,
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',
@@ -586,6 +706,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.expiresOn??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                           manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:e.target.value,
@@ -598,6 +719,7 @@ export default function SupplierPurchases({shopId,active,prefill}:{
                       value={pharmacyReceipt[line.purchaseOrderLineId]?.sourceReference??''}
                       onChange={e=>setPharmacyReceipt(prev=>({...prev,
                         [line.purchaseOrderLineId]:{
+                           ...prev[line.purchaseOrderLineId],
                           manufacturer:prev[line.purchaseOrderLineId]?.manufacturer??'',
                           batchNumber:prev[line.purchaseOrderLineId]?.batchNumber??'',
                           expiresOn:prev[line.purchaseOrderLineId]?.expiresOn??'',

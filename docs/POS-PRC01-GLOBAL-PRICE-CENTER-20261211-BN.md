@@ -1,10 +1,10 @@
 # PRC-01 — Global Price Center (2026-12-11)
 
-**State:** RELEASE CANDIDATE / LOCAL QA + TYPECHECK + BUILD PASS, **NOT MAIN OR PRODUCTION UNTIL CUTOVER VERIFICATION**.
+**State:** **LIVE VERIFIED** — Main source `76fe71d5fceb8d9aad8c459ff6b3c5cbc99f1b6f`, image `ozzyl-billing:prc01-global-price-20261211`, schema receipts 296/296. [Production evidence](POS-PRC01-GLOBAL-PRICE-LIVE-20261211-BN.md).
 **Owner:** A00; contributor `prc01-global-price-center`.
 **Base Main at branch creation:** `8744142ab8493bf076cc8a08d688944393b868fe`.
 **Branch:** `feat/prc01-global-price-center-20261211`.
-**Review:** [PR #153](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/153), ready for guarded non-force Main integration after reviewer/local QA evidence.
+**Review:** [Merged PR #153](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/153); [guarded release PR #154](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/154), both merged.
 
 ## Product scope and reuse
 
@@ -57,7 +57,7 @@ Gross margin is `(retail - cost)/retail`, **not markup on cost**. Recommended re
 - No automatic supplier/company price publication, web scraping, live feed, outbound price sync or real merchant catalog import. No statutory MRP/DGDA claim. Pharmacy reference pricing and printed lot MRP remain separate guarded specialization.
 - The CSV loads at most 100 rows per approval. Large lists must be split into independent auditable batches. No bulk cost edits: GRN and original accounting costs remain immutable.
 - No invoice, stock movement, reservation, supplier payment, COGS, VAT, discounts or General Ledger posting changes. Existing invoices retain original unit price; future quotes use authoritative current catalog price.
-- **Pending**: Main integration, live image-only service cutover with correctly reviewed 10 additive Main migrations pending in Production, post-deploy authenticated Owner UAT and physical Android device acceptance. No Main merge, production migration or deployment performed at this documentation checkpoint.
+- **Completed after this historical checkpoint:** Main integration and guarded live image cutover, canonical SQL301–310 applied (286→296), live App and PostgreSQL Healthy, anonymous price authorization 401. **Still optional postdeploy:** authenticated real Owner UAT and Android physical device acceptance; no APK published. [See exact production release](POS-PRC01-GLOBAL-PRICE-LIVE-20261211-BN.md).
 
 ## Scoped Production preflight (read-only, 2026-12-11)
 

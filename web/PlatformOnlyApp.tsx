@@ -1,5 +1,6 @@
 import React,{useEffect,useState} from 'react';
-import {ChevronRight,LogOut,Shield,Users} from 'lucide-react';
+import {ChevronRight,LogOut,Shield,Users,Pill} from 'lucide-react';
+import {PharmacyPriceUpdateCenter} from './pharmacy/PharmacyPriceUpdateCenter.js';
 import {PlatformSubscriptionDashboard} from './PlatformSubscriptionDashboard.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
@@ -13,15 +14,16 @@ const DealerAdminDashboard=React.lazy(async()=>({default:(await import('./platfo
  * Production API currently returns adminReady=false until separately approved.
  */
 export const DEALER_ADMIN_BACKEND_READY=false;
-type PlatformPage='subscriptions'|'dealers';
-const pathPage=():PlatformPage=>(window.location.pathname.replace(/\/+$/,'')||'/')==='/platform/dealers'?'dealers':'subscriptions';
+type PlatformPage='subscriptions'|'dealers'|'medicines';
+const pathPage=():PlatformPage=>{const path=window.location.pathname.replace(/\/+$/,'');return path==='/platform/dealers'?'dealers':path==='/platform/medicines'?'medicines':'subscriptions';};
 
 export function PlatformOnlyApp({
   name,onLogout,sessionScope,hasShops=false
 }:{
   name:string;onLogout:()=>void;sessionScope:string;hasShops?:boolean;
 }){
-  const {t}=useLanguage();
+  const {t,language}=useLanguage();
+  const medicineLabel=language==='bn'?'ওষুধের মূল্য':'Medicine Prices';
   const [page,setPage]=useState<PlatformPage>(pathPage);
   const [dealerStatus,setDealerStatus]=useState<{scope:string;flags:DealerCapabilities}|null>(null);
   const [dealerProbeBusy,setDealerProbeBusy]=useState(false);
@@ -46,7 +48,7 @@ export function PlatformOnlyApp({
     return ()=>window.removeEventListener('popstate',onPop);
   },[]);
   function navigate(next:PlatformPage){
-    const destination=next==='dealers'?'/platform/dealers':'/platform';
+    const destination=next==='dealers'?'/platform/dealers':next==='medicines'?'/platform/medicines':'/platform';
     if(window.location.pathname!==destination)window.history.pushState(null,'',destination);
     setPage(next);
   }
@@ -59,13 +61,14 @@ export function PlatformOnlyApp({
           onClick={()=>navigate('subscriptions')}><Shield size={18}/> {t('platform.subscriptionManage')}</button>
         <button type="button" className={page==='dealers'?'active':''} aria-current={page==='dealers'?'page':undefined}
           onClick={()=>navigate('dealers')}><Users size={18}/> {t('platform.dealerManage')}</button>
+        <button type="button" className={page==='medicines'?'active':''} aria-current={page==='medicines'?'page':undefined} onClick={()=>navigate('medicines')}><Pill size={18}/> {medicineLabel}</button>
         {hasShops&&<a href="/">{t('platform.backShop')}</a>}
       </nav>
       <div className="sidebar-bottom"><span><Shield size={15}/>PLATFORM ADMIN</span>
         <button type="button" onClick={onLogout}><LogOut size={18}/>{t('platform.logout')}</button></div>
     </aside>
     <main className="content">
-      <header className="topbar"><div className="location">Ozzyl Billing <ChevronRight size={14}/> {t(page==='dealers'?'platform.dealerManage':'platform.title')}</div>
+      <header className="topbar"><div className="location">Ozzyl Billing <ChevronRight size={14}/> {page==='medicines'?medicineLabel:t(page==='dealers'?'platform.dealerManage':'platform.title')}</div>
         <div className="profile"><span className="avatar">{name.slice(0,1)}</span><div><strong>{name}</strong><small>Platform Admin</small></div></div></header>
       <nav className="platform-mobile-tabs" aria-label={t('platform.mobileMenu')}>
         <button type="button" className={page==='subscriptions'?'active':''}
@@ -74,6 +77,7 @@ export function PlatformOnlyApp({
         <button type="button" className={page==='dealers'?'active':''}
           aria-current={page==='dealers'?'page':undefined}
           onClick={()=>navigate('dealers')}><Users size={16}/> {t('platform.dealerManage')}</button>
+        <button type="button" className={page==='medicines'?'active':''} aria-current={page==='medicines'?'page':undefined} onClick={()=>navigate('medicines')}><Pill size={18}/> {medicineLabel}</button>
         {hasShops&&<a href="/">{t('platform.backShop')}</a>}
       </nav>
       <div className="page">
@@ -81,6 +85,7 @@ export function PlatformOnlyApp({
         {page==='subscriptions'?<><div className="platform-only-toolbar"><strong>{t('platform.eyebrow')}</strong><LanguageSwitcher compact/>
           <button className="secondary" type="button" onClick={onLogout}><LogOut size={16}/>{t('platform.logout')}</button></div>
           <PlatformSubscriptionDashboard/></>:
+          page==='medicines'?<><div className="platform-only-toolbar"><strong>{medicineLabel}</strong><LanguageSwitcher compact/><button className="secondary" type="button" onClick={onLogout}><LogOut size={16}/>{t('platform.logout')}</button></div><PharmacyPriceUpdateCenter key={sessionScope}/></>:
           dealerBackendReady?
             <React.Suspense fallback={<p role="status">{t('platform.dealerLoading')}</p>}><DealerAdminDashboard authorized={true} sessionScope={sessionScope}
               enableWrites={dealerFlags?.writesReady===true}

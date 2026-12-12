@@ -75,7 +75,9 @@ import {registerG12ExpiryRoutes} from './commerce/held-cart-expiry-route.js';
 import {registerPhysicalPackRoutes} from './commerce/mus03-pack-routes.js';
 import {registerMixedBundleRoutes} from './commerce/mus03-bundle-routes.js';
 import {registerScaleRoutes} from './commerce/mus04-scale-routes.js';
+import {registerPlatformMedicinePriceRoutes} from './pharmacy/platform-price-routes.js';
 import {registerPharmacyBatchRoutes} from './pharmacy/batch-routes.js';
+import {registerPharmacyReadinessRoutes} from './pharmacy/activation-readiness-routes.js';
 import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
 import {couponLinesFromCanonicalCheckout,CouponCanonicalMoneyError} from './commerce/mus-g11-coupon-canonical-lines.js';
@@ -129,6 +131,7 @@ import {registerG16BranchRoutes} from './branch/g16-routes.js';
 import {assertG16OriginalStockFlowSupportedTx} from './branch/g16-stock-compatibility.js';
 import {maybePostG16ImmediateSaleTx,stampG16OriginalPaymentTx,prepareG16ImmediateFinanceSourceTx} from './branch/g16-immediate-sale.js';
 import {registerMedicineLookupRoutes} from './pharmacy/medicine-lookup-routes.js';
+import {registerPharmacyPriceSuggestions} from './pharmacy/price-suggestion-routes.js';
 import {attributePostedCashPayment} from './retail/cash-shift-repository.js';
 import {TaxConfirmationSchema} from './retail/tax-schema.js';
 import {calculateBillDiscount,DiscountError} from './bill-discount.js';
@@ -543,7 +546,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       return reply.code(forbidden?403:409).send({
         code:blocked,
         message:forbidden?'Pharmacy বিক্রি বা dispensing-এর অনুমোদন নেই':
-          'ওষুধের মূল ব্যাচ, মেয়াদ অথবা স্টকের নিরাপত্তা যাচাই হয়নি'
+          blocked==='PHARMACY_BATCH_MRP_EXCEEDED'?'নির্বাচিত ব্যাচের গায়ে লেখা MRP-এর বেশি দাম। মূল্য কমান বা আলাদা লাইনে বিক্রি করুন।':
+           'ওষুধের মূল ব্যাচ, মেয়াদ অথবা স্টকের নিরাপত্তা যাচাই হয়নি'
       });
     }
     if(error&&typeof error==='object'&&(error as {code?:string}).code==='23505'&&
@@ -588,6 +592,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerMixedBundleRoutes(app);
   await registerScaleRoutes(app);
   await registerPharmacyBatchRoutes(app);
+  registerPharmacyReadinessRoutes(app); // Owner-only diagnostics, even when dispensing OFF.
   await registerRetailCatalogImportRoutes(app);
   registerShopOnboardingRoutes(app);
   await registerProductMediaRoutes(app);
@@ -617,6 +622,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   // This flag only mounts routes; it never promotes shop inventory authority.
   if(process.env.OZZYL_G16_RUNTIME_ENABLED==='true')registerG16BranchRoutes(app);
   registerMedicineLookupRoutes(app); // Reference lookup only; Pharmacy dispensing remains OFF.
+  registerPharmacyPriceSuggestions(app); // Owner-linked original GRN observations; no price writer.
   registerCustomerRoutes(app,{requireShop,requireActive});
   // Read-only status works while schema is not installed; writes need a
   // dedicated restricted credential, owner authorization and 101 applied.
@@ -1084,6 +1090,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       throw error;
     }finally{client.release();}
   });
+  registerPlatformMedicinePriceRoutes(app,requirePlatformAdmin);
   // REST-01a: Owner opt-in for Restaurant/Cafe module scaffold (default OFF). No posting/KOT/stock/payment authority.
   registerRestaurantSettingRoutes(app,{requireShop,requireActive,sessionTokenHash,cookieName,authControlClient});
 

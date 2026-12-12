@@ -509,6 +509,169 @@ test('GL05BN 390px Owner recent AP receipt picker paginates and selects without 
  await expect(secondPicker).not.toContainText(older.receiptId.slice(-8));
  expect(readMethods).toEqual(['GET','GET','GET','GET']);
 });
+test('GL05BP mobile Owner AP readiness is source-only, no posting or other-shop data reuse',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const calls:string[]=[];
+ const receipt='33333333-3333-4333-8333-333333333333';
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()!=='GET')throw Error('Readiness check must never write');
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-11',...flags}});
+  const shop=url.pathname.split('/')[3];
+  if(url.pathname.endsWith('/accounting/all-account-mapping')){
+   calls.push(shop+' mapping');
+   return route.fulfill({json:{mode:'PAYMENT_MAPPING_CONFIG_ONLY',
+    mapping:shop===a?{revision:'2',slots:{
+     INVENTORY_ASSET:{accountId:receipt,accountRevision:'1'},
+     SUPPLIER_AP_PAYABLE:{accountId:'33333333-3333-4333-8333-333333333334',accountRevision:'1'},
+     CASH_RECORDED_CLEARING:{accountId:'33333333-3333-4333-8333-333333333335',accountRevision:'1'}
+    }}:null,staleSlots:shop===a?['SUPPLIER_AP_PAYABLE']:[],
+    canPostJournal:false,settlementVerified:false,
+    supplierAdjustmentMappingSupported:false}});
+  }
+  if(url.pathname.endsWith('/accounting/supplier-ap-receipts')){
+   calls.push(shop+' receipt');
+   return route.fulfill({json:{mode:'SUPPLIER_AP_RECEIPT_CHOICES_READONLY',
+    items:shop===a?[{receiptId:receipt,receivedAt:'2026-12-11T05:00:00.000Z',
+     originalMinor:'500'}]:[],nextCursor:null,
+    bankSettlementVerified:false,journalPostingEnabled:false,canPostJournal:false}});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ const panel=outer.getByRole('region',{name:'Supplier AP admission readiness'});
+ await panel.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ await panel.getByRole('button',{name:'Review Supplier AP Readiness'}).click();
+ const checklist=panel.getByLabel('Supplier AP evidence checklist');
+ await expect(checklist).toContainText('Financial Journal Posting: OFF');
+ await expect(checklist).toContainText('GO-LIVE: NO-GO');
+ await expect(checklist).toContainText('Saved Account Mapping: 2/3');
+ await expect(checklist).toContainText('SUPPLIER_AP_PAYABLE');
+ await expect(checklist).toContainText('অন্তত একটি recorded receipt');
+ await expect(checklist).toContainText('NOT VERIFIED');
+ expect(calls.sort()).toEqual([a+' mapping',a+' receipt'].sort());
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ const second=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await second.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ await expect(second.getByLabel('Supplier AP evidence checklist')).toHaveCount(0);
+ await second.getByRole('button',{name:'Review Supplier AP Readiness'}).click();
+ await expect(second.getByLabel('Supplier AP evidence checklist')).toContainText('কোনো linked Supplier Purchase Receipt–Payable source পাওয়া যায়নি');
+ await expect(second.getByLabel('Supplier AP evidence checklist')).toContainText('Saved Account Mapping: 0/3');
+ await expect(second.getByLabel('Supplier AP evidence checklist')).not.toContainText('Revision 2');
+ expect(calls.sort()).toEqual([a+' mapping',a+' receipt',b+' mapping',b+' receipt'].sort());
+});
+test('GL05BT mobile Owner receipt and payable integrity checks shop-local counts, fail-closed and no writes',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const reads:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()!=='GET')throw Error('GL05BT source scan must never write');
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-12',...flags}});
+  if(url.pathname.endsWith('/accounting/supplier-ap-source-integrity')){
+   const shop=url.pathname.split('/')[3];reads.push(shop);
+   return route.fulfill({json:{
+    mode:'SUPPLIER_AP_SOURCE_INTEGRITY_READONLY',
+    status:shop===a?'RECORDED_SOURCE_CONFLICT':'NO_RECORDED_AP_SOURCE',
+    scanLimit:10000,scanComplete:true,
+    receiptCount:shop===a?'2':'0',payableCount:shop===a?'1':'0',
+    missingPayableCount:shop===a?'1':'0',
+    amountMismatchCount:'0',unlinkedPayableCount:'0',
+    financialPostingStatus:'NO_GO',canPostJournal:false,
+    bankSettlementVerified:false,mappingApprovalVerified:false,
+    journalAuditVerified:false
+   }});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ const group=outer.getByRole('region',{name:'Supplier AP admission readiness'});
+ await group.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const integrity=group.getByRole('group',{name:'Supplier AP source integrity'});
+ await integrity.getByRole('button',{name:'Check Receipt–Payable Integrity'}).click();
+ await expect(integrity.getByLabel('Supplier AP source integrity result')).toContainText('SOURCE CONFLICT');
+ await expect(integrity.getByLabel('Supplier AP source integrity result')).toContainText('Missing payable 1');
+ await expect(integrity.getByLabel('Supplier AP source integrity result')).toContainText('Journal Posting: OFF');
+ expect(reads).toEqual([a]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ const other=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await other.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const next=other.getByRole('group',{name:'Supplier AP source integrity'});
+ await expect(next.getByLabel('Supplier AP source integrity result')).toHaveCount(0);
+ await next.getByRole('button',{name:'Check Receipt–Payable Integrity'}).click();
+ await expect(next.getByLabel('Supplier AP source integrity result')).toContainText('NO SOURCE');
+ await expect(next.getByLabel('Supplier AP source integrity result')).toContainText('Journal Posting: OFF');
+ expect(reads).toEqual([a,b]);
+});
+test('GL05BZ 390px Owner payment method evidence never certifies external payout or leaks shop',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const reads:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url()),shop=url.pathname.split('/')[3];
+  if(req.method()!=='GET')throw Error('GL05BZ must never write');
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-12',...flags}});
+  if(url.pathname.endsWith('/accounting/supplier-ap-payment-evidence')){
+   reads.push(shop);
+   return route.fulfill({json:{
+    mode:'SUPPLIER_AP_PAYMENT_METHOD_EVIDENCE_READONLY',
+    status:shop===a?'RECORDED_METHODS_NOT_DISBURSEMENT_VERIFIED':
+     'NO_RECORDED_SUPPLIER_PAYMENTS',
+    scanLimit:10000,scanComplete:true,paymentCount:shop===a?'2':'0',
+    cashCount:shop===a?'1':'0',bankCount:shop===a?'1':'0',mobileCount:'0',
+    invalidSourceCount:'0',cashMinor:shop===a?'150':'0',
+    bankMinor:shop===a?'200':'0',mobileMinor:'0',
+    canPostJournal:false,bankDisbursementVerified:false,
+    cashHandoverVerified:false,mobileDisbursementVerified:false,
+    supplierSettlementCertified:false,approvedMappingVerified:false
+   }});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ await mount(page);
+ const panel=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await panel.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const audit=panel.getByRole('group',{name:'Supplier AP payment evidence'});
+ await audit.getByRole('button',{name:'Review Recorded Payment Evidence'}).click();
+ await expect(audit.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('External disbursement NOT VERIFIED');
+ await expect(audit.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('Bank 1 (৳2.00)');
+ await expect(audit.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('Financial Posting: OFF');
+ expect(reads).toEqual([a]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ const other=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await other.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const next=other.getByRole('group',{name:'Supplier AP payment evidence'});
+ await expect(next.getByLabel('Supplier AP payment evidence result')).toHaveCount(0);
+ await next.getByRole('button',{name:'Review Recorded Payment Evidence'}).click();
+ await expect(next.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('NO RECORDED PAYMENT');
+ expect(reads).toEqual([a,b]);
+});
 test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result reuse',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const inv='33333333-3333-4333-8333-333333333333',writes:string[]=[];

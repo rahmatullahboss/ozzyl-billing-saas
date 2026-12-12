@@ -5,6 +5,8 @@ import type {PoolClient} from 'pg';
 import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
+import {planBatchPriceQuote} from './batch-price-quote.js';
+import {PharmacyAllocationError} from './fefo-allocation.js';
 
 const uuid=z.string().uuid();
 const params=z.strictObject({shopId:uuid});
@@ -74,6 +76,18 @@ async function assertOwnerTx(tx:PoolClient,shopId:string,userId:string,lockForWr
     member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now())
     fail(403,'SUBSCRIPTION_EXPIRED');
 }
+/** A read-only MRP quote is available to verified dispensing operators, never
+ * a general cashier or a user whose membership has been revoked. */
+async function assertPriceQuoteActorTx(tx:PoolClient,shopId:string,userId:string){
+  const current=await tx.query<{role:string;active:boolean;invite_revoked_at:Date|null;active_until:Date;subscription_mode:string;subscription_disabled_at:Date|null}>(
+    `SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at
+       FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2`,[shopId,userId]);
+  const member=current.rows[0];
+  if(!member||!member.active||member.invite_revoked_at||!['OWNER','CASHIER'].includes(member.role))
+    fail(403,'PHARMACY_OPERATOR_NOT_ACTIVE');
+  if(member.subscription_disabled_at||member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now())
+    fail(403,'SUBSCRIPTION_EXPIRED');
+}
 async function requireCustodyTable(tx:PoolClient,table:string){
   const exists=await tx.query<{ready:boolean}>('SELECT to_regclass($1) IS NOT NULL AS ready',
     ['public.'+table]);
@@ -114,6 +128,50 @@ async function finishMutation(tx:PoolClient,shopId:string,action:string,key:stri
  * the existing supplier GRN writer, never the legacy standalone stock-in.
  */
 export async function registerPharmacyBatchRoutes(app:FastifyInstance){
+  // Verified pharmacy operator preview: current source location, exact selling
+  // unit and free original lots. Never a reservation or dispensing approval.
+  app.get('/api/shops/:shopId/pharmacy/price-quote',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>{
+    const {shopId}=params.parse(request.params);
+    const actor=await authorize(request,shopId,false);
+    const q=z.strictObject({productId:uuid,locationId:uuid,sellingUnitId:uuid.optional(),
+      quantity:z.string().regex(/^[1-9][0-9]{0,8}$/),requestedUnitPriceMinor:z.string().regex(/^(0|[1-9][0-9]{0,10})$/).refine(v=>BigInt(v)<=10000000000n).optional()}).parse(request.query);
+    return scopedTx(shopId,async tx=>{
+      await assertPriceQuoteActorTx(tx,shopId,actor.id);
+      const ready=(await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.pharmacy_batches'::regclass
+        AND attname='printed_mrp_minor' AND NOT attisdropped) AND to_regclass('public.pharmacy_g16_batch_claims') IS NOT NULL AS ready`)).rows[0]?.ready;
+      if(!ready)fail(503,'PHARMACY_BATCH_MRP_MIGRATION_REQUIRED');
+      const source=(await tx.query<{factor:string;price:string;today:string}>(`SELECT COALESCE(u.base_units_per_unit,1)::text AS factor,
+        COALESCE(u.retail_price_minor,p.unit_price_minor)::text AS price,
+        (transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date::text AS today
+        FROM catalog_products p JOIN pharmacy_product_controls c ON c.shop_id=p.shop_id AND c.product_id=p.id
+        JOIN g16_shop_authority a ON a.shop_id=p.shop_id AND a.mode='ACTIVE'
+        JOIN inventory_locations l ON l.shop_id=p.shop_id AND l.id=$3 AND l.active AND l.kind='SALEABLE'
+        JOIN branches br ON br.shop_id=l.shop_id AND br.id=l.branch_id AND br.active
+        JOIN pharmacy_global_authority g ON g.singleton_id=1 AND g.approved
+        LEFT JOIN product_selling_units u ON u.shop_id=p.shop_id AND u.product_id=p.id AND u.id=$4 AND u.active
+        WHERE p.shop_id=$1 AND p.id=$2 AND p.active AND p.track_stock AND p.unit_code='PCS'
+          AND c.enabled AND c.legal_class='OTC' AND c.regulatory_verified_at IS NOT NULL AND c.approved_at IS NOT NULL
+          AND ($4::uuid IS NULL OR u.id IS NOT NULL)
+          AND EXISTS(SELECT 1 FROM pharmacy_operator_approvals o JOIN pharmacy_operator_verification_requests v
+            ON v.shop_id=o.shop_id AND v.operator_user_id=o.user_id WHERE o.shop_id=p.shop_id AND o.user_id=$5 AND o.active
+            AND v.status='VERIFIED' AND v.verified_at IS NOT NULL AND v.verified_by<>v.operator_user_id AND v.verified_by<>v.requested_by
+            AND NOT EXISTS(SELECT 1 FROM pharmacy_operator_verification_requests later WHERE later.shop_id=v.shop_id AND later.operator_user_id=v.operator_user_id
+              AND (later.requested_at,later.id)>(v.requested_at,v.id)))`,[shopId,q.productId,q.locationId,q.sellingUnitId??null,actor.id])).rows[0];
+      if(!source)fail(409,'PHARMACY_PRICE_QUOTE_SOURCE_UNAVAILABLE');
+      const lots=await tx.query<{batchId:string;expiresOn:string;freeBase:string;printedMrpMinor:string|null;printedMrpBaseUnits:string|null}>(`SELECT b.id AS "batchId",b.expires_on::text AS "expiresOn",
+        GREATEST(0,b.saleable_pieces-COALESCE((SELECT sum(c.reserved_base) FROM pharmacy_g16_batch_claims c
+          WHERE c.shop_id=b.shop_id AND c.batch_id=b.id),0))::text AS "freeBase",
+        b.printed_mrp_minor::text AS "printedMrpMinor",b.printed_mrp_base_units::text AS "printedMrpBaseUnits"
+        FROM pharmacy_batches b JOIN g16_pharmacy_lot_location v ON v.shop_id=b.shop_id AND v.product_id=b.product_id AND v.batch_id=b.id
+        WHERE b.shop_id=$1 AND b.product_id=$2 AND v.location_proven AND v.transit_line_id IS NULL AND v.source_location_id=$3
+          AND b.purchase_receipt_line_id IS NOT NULL AND b.saleable_pieces>0 AND b.quarantined_pieces=0 AND NOT b.recalled
+        ORDER BY b.expires_on,b.id LIMIT 5001`,[shopId,q.productId,q.locationId]);
+      try{return {productId:q.productId,locationId:q.locationId,sellingUnitId:q.sellingUnitId??null,factor:source!.factor,configuredPriceMinor:q.requestedUnitPriceMinor??source!.price,
+        ...planBatchPriceQuote({lots:lots.rows,today:source!.today,quantity:q.quantity,factor:source!.factor,configuredPriceMinor:q.requestedUnitPriceMinor??source!.price})};}
+      catch(e){if(e instanceof PharmacyAllocationError)fail(409,e.code);throw e;}
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+
   app.get('/api/shops/:shopId/pharmacy/batches',async request=>{
     const {shopId}=params.parse(request.params);
     const actor=await authorize(request,shopId);
@@ -145,6 +203,8 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         [shopId,query.productId??null]);
       const batches=await tx.query(
         `SELECT id,product_id,batch_number,expires_on::text,
+           to_jsonb(pharmacy_batches)->>'printed_mrp_minor' AS printed_mrp_minor,
+           to_jsonb(pharmacy_batches)->>'printed_mrp_base_units' AS printed_mrp_base_units,
           saleable_pieces::text,quarantined_pieces::text,recalled,
           evidence_reference,created_at,purchase_receipt_line_id,
           (expires_on-(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date) AS days_to_expiry,

@@ -1,11 +1,13 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import './pharmacy-custody.css';
+import {BatchPriceQuotePanel} from '../pharmacy/BatchPriceQuotePanel.js';
+import {PharmacyPriceSuggestions} from '../pharmacy/PharmacyPriceSuggestions.js';
 import {verifyPharmacyBulkHoldReply,type PharmacyBulkHoldBody} from './pharmacy-bulk-hold-evidence.js';
 
 type Product={id:string;name:string;legal_class:string;enabled:boolean;
   physical_base:string;saleable_base:string;quarantine_base:string;
   provenanced_saleable_base:string;in_transit_base?:string;low_stock?:boolean};
-type Lot={id:string;product_id:string;batch_number:string;expires_on:string;
+type Lot={id:string;product_id:string;batch_number:string;expires_on:string;printed_mrp_minor?:string|null;printed_mrp_base_units?:string|null;
   purchase_receipt_line_id:string|null;custody_status:string;recalled:boolean;
   saleable_pieces:string;quarantined_pieces:string;evidence_reference:string;
   source_location_id?:string|null;location_name?:string|null;location_proven?:boolean;transit_phase?:'FORWARD'|'REVERSE'|null;days_to_expiry?:number;near_expiry?:boolean;
@@ -247,6 +249,7 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
         {p.low_stock&&<p role="status">Low eligible lot stock (configured threshold)</p>}
       </article>)}
     </div>
+    {products.length>0&&<PharmacyPriceSuggestions shopId={shopId} products={products.map(p=>({id:p.id,name:p.name}))}/>}
     <h4>Original supplier lots</h4>
     <label>Select batch
       <select value={batchId} disabled={busy||relocationRetry} onChange={e=>{setBatchId(e.target.value);pending.current=null;setRelocationConfirmed(false);setRelocationDestination('');}}>
@@ -265,6 +268,8 @@ export default function PharmacyCustodyPanel({shopId}:Readonly<{shopId:string}>)
       {chosen.original_grn_cost&&<p>Original receipt cost: ৳{(BigInt(chosen.original_grn_cost.originalCostMinor)/100n).toString()}.{(BigInt(chosen.original_grn_cost.originalCostMinor)%100n).toString().padStart(2,'0')} / {chosen.original_grn_cost.originalBase} pcs (acquisition evidence, not posted COGS)</p>}
       {chosen.location_proven!==undefined&&<p>Batch custody: {chosen.transit_phase==='FORWARD'?'In transit to destination — dispensing blocked':chosen.transit_phase==='REVERSE'?'Returning to origin — dispensing blocked':chosen.location_proven?chosen.location_name:'Unverified — location dispensing blocked'}</p>}
       {chosen.location_proven!==undefined&&<p>Original GRN location: {chosen.original_grn_location?chosen.original_grn_location.locationName+' ('+chosen.original_grn_location.locationCode+')':'Not proven'}</p>}
+      <p>Printed MRP: {chosen.printed_mrp_minor&&chosen.printed_mrp_base_units?'৳'+(BigInt(chosen.printed_mrp_minor)/100n).toString()+'.'+(BigInt(chosen.printed_mrp_minor)%100n).toString().padStart(2,'0')+' / '+chosen.printed_mrp_base_units+' pcs':'Unknown — no verified printed price'}</p>
+      {chosen.location_proven&&chosen.source_location_id&&!chosen.transit_phase&&!held.includes(chosen.custody_status)&&<BatchPriceQuotePanel key={shopId+':'+chosen.product_id+':'+chosen.source_location_id} shopId={shopId} productId={chosen.product_id} locationId={chosen.source_location_id} locationName={chosen.location_name??'Source location'}/>}
       {held.includes(chosen.custody_status)&&<p>This lot is not eligible for new dispensing.</p>}
     </section>}
     <div className="pharmacy-forms">

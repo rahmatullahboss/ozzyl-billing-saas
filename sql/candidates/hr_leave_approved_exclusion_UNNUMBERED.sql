@@ -44,6 +44,11 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE='P0001',
       MESSAGE='HR_LEAVE_EXISTING_APPROVED_OVERLAP_HOLD';
   END IF;
+  -- Preserve the original decision actor independently of the nullable live
+  -- user FK. Existing verified decisions retain exactly their prior actor UUID.
+  ALTER TABLE public.hr_leave_requests ADD COLUMN decision_actor_snapshot uuid;
+  UPDATE public.hr_leave_requests SET decision_actor_snapshot=decided_by
+    WHERE status<>'PENDING';
   -- Restore the enclosing migrator's GUC; do not change later migrations.
   PERFORM set_config('row_security',prior_row_security,true);
 END
@@ -60,6 +65,11 @@ ALTER TABLE public.hr_leave_requests
     daterange(from_date,to_date,'[]') WITH &&
   ) WHERE (status='APPROVED');
 
+ALTER TABLE public.hr_leave_requests ADD CONSTRAINT hr_leave_actor_snapshot_integrity
+  CHECK ((status='PENDING' AND decision_actor_snapshot IS NULL)
+    OR (status<>'PENDING' AND decision_actor_snapshot IS NOT NULL
+      AND (decided_by IS NULL OR decided_by=decision_actor_snapshot)));
+
 -- Fail-closed insert/decision evidence guard. Ordinary requests must start
 -- PENDING; a terminal decision must contain an actor and decision timestamp.
 -- Terminal status and the original decision evidence are immutable by app SQL.
@@ -68,7 +78,7 @@ RETURNS trigger LANGUAGE plpgsql AS $body$
 BEGIN
   IF TG_OP='INSERT' THEN
     IF NEW.status <> 'PENDING' OR NEW.decided_by IS NOT NULL OR
-       NEW.decided_at IS NOT NULL THEN
+       NEW.decided_at IS NOT NULL OR NEW.decision_actor_snapshot IS NOT NULL THEN
       RAISE EXCEPTION USING ERRCODE='23514',
         CONSTRAINT='hr_leave_pending_insert_guard',
         MESSAGE='HR_LEAVE_INITIAL_STATUS_MUST_BE_PENDING';
@@ -77,8 +87,12 @@ BEGIN
   END IF;
   IF OLD.status <> 'PENDING' THEN
     IF NEW.status IS DISTINCT FROM OLD.status OR
-       NEW.decided_by IS DISTINCT FROM OLD.decided_by OR
-       NEW.decided_at IS DISTINCT FROM OLD.decided_at THEN
+       NEW.decision_actor_snapshot IS DISTINCT FROM OLD.decision_actor_snapshot OR
+       NEW.decided_at IS DISTINCT FROM OLD.decided_at OR
+       (NEW.decided_by IS DISTINCT FROM OLD.decided_by AND NOT (
+         NEW.decided_by IS NULL AND OLD.decided_by IS NOT NULL AND
+         NOT EXISTS(SELECT 1 FROM public.users WHERE id=OLD.decided_by)
+       )) THEN
       RAISE EXCEPTION USING ERRCODE='23514',
         CONSTRAINT='hr_leave_terminal_decision_guard',
         MESSAGE='HR_LEAVE_TERMINAL_DECISION_IMMUTABLE';
@@ -89,7 +103,9 @@ BEGIN
         CONSTRAINT='hr_leave_decision_evidence_guard',
         MESSAGE='HR_LEAVE_DECISION_EVIDENCE_REQUIRED';
     END IF;
-  ELSIF NEW.decided_by IS NOT NULL OR NEW.decided_at IS NOT NULL THEN
+    NEW.decision_actor_snapshot := NEW.decided_by;
+  ELSIF NEW.decided_by IS NOT NULL OR NEW.decided_at IS NOT NULL OR
+        NEW.decision_actor_snapshot IS NOT NULL THEN
     RAISE EXCEPTION USING ERRCODE='23514',
       CONSTRAINT='hr_leave_pending_decision_guard',
       MESSAGE='HR_LEAVE_PENDING_HAS_DECISION_EVIDENCE';
@@ -101,7 +117,7 @@ CREATE TRIGGER hr_leave_decision_guard_insert
 BEFORE INSERT ON public.hr_leave_requests
 FOR EACH ROW EXECUTE FUNCTION public.hr_leave_decision_evidence_guard();
 CREATE TRIGGER hr_leave_decision_guard_update
-BEFORE UPDATE OF status,decided_by,decided_at ON public.hr_leave_requests
+BEFORE UPDATE OF status,decided_by,decided_at,decision_actor_snapshot ON public.hr_leave_requests
 FOR EACH ROW EXECUTE FUNCTION public.hr_leave_decision_evidence_guard();
 
 -- These structural checks are NOT proof of which HTTP user authorized a
