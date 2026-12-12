@@ -148,6 +148,19 @@ try{
    headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'},
    payload:{status:'APPROVED'}});
  assert.equal(otherDecision.statusCode,200);
+ // Same shop but a different employee may receive the same dates.
+ const peer=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/employees`,
+   headers:ownerHeaders,payload:{name:'Peer',phone:'+8801711998888',
+   roleTitle:'Cashier',department:'Sales',joinDate:'2026-12-01',status:'active'}});
+ assert.equal(peer.statusCode,200);
+ const peerLeave=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves`,
+   headers:ownerHeaders,payload:{employeeId:peer.json().id,
+   fromDate:'2026-12-12',toDate:'2026-12-13',leaveType:'OTHER'}});
+ assert.equal(peerLeave.statusCode,200);
+ const peerDecision=await decideLeave(peerLeave.json().id);
+ assert.equal(peerDecision.statusCode,200);
+ assert.equal(peerDecision.json().status,'APPROVED');
+
  const cross=await app.inject({method:'GET',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'}});
  assert.equal(cross.statusCode,403);
 
