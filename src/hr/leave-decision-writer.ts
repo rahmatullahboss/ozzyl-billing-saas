@@ -1,0 +1,135 @@
+import pg,{type PoolClient} from 'pg';
+import {config} from '../config.js';
+import {HttpError} from '../http-error.js';
+import {DB_TRANSACTION_LIMITS,isBrokenDatabaseConnection,
+  isConfirmedCommitRejection,uncertainCommitError} from '../db-transaction-policy.js';
+
+type DecisionActor={id:string;shopId:string;role:string;sessionTokenHash:string};
+const rawWriterUrl=process.env.HR_LEAVE_DECISION_DATABASE_URL??null;
+const writerPool=rawWriterUrl?new pg.Pool({connectionString:rawWriterUrl,max:2,
+  idleTimeoutMillis:15000,connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs}):null;
+writerPool?.on('error',()=>{/* idle broken connections are removed by pg; no credential logs */});
+
+const unavailable=()=>new HttpError(503,'HR_LEAVE_DECISION_WRITER_NOT_READY',
+  'নিরাপদ Leave Approval সাময়িকভাবে প্রস্তুত নয়');
+const rejected=()=>new HttpError(403,'HR_LEAVE_OWNER_SESSION_REVOKED',
+  'বর্তমান অনুমোদন পুনরায় যাচাই করা যায়নি');
+
+function sameDb(a:URL,b:URL){
+  return a.protocol===b.protocol&&a.hostname===b.hostname&&
+    a.port===b.port&&a.pathname===b.pathname;
+}
+/** Pure configuration guard: no network, credential changes or fallback. */
+export function isIsolatedHrLeaveWriter(appUrl:string,ownerUrl:string,writerUrl:string,
+  otherPrivilegedUrls:readonly (string|null|undefined)[]=[]):boolean{
+  try{
+    const app=new URL(appUrl),owner=new URL(ownerUrl),writer=new URL(writerUrl);
+    if(!sameDb(app,writer)||!app.username||!owner.username||
+       !writer.username||!writer.password||!app.password||
+       writer.username==='ozzyl_app'||writer.username==='ozzyl_owner'||
+       writer.username===app.username||writer.username===owner.username||
+       writer.password===app.password||writer.password===owner.password||
+       writerUrl===appUrl||writerUrl===ownerUrl)return false;
+    for(const otherUrl of otherPrivilegedUrls){
+      if(!otherUrl)continue;
+      const other=new URL(otherUrl);
+      if(writer.username===other.username||writer.password===other.password||
+         writerUrl===otherUrl)return false;
+    }
+    return true;
+  }catch{return false;}
+}
+
+async function checkRole(client:PoolClient):Promise<void>{
+  const r=await client.query<{allowed:boolean}>(`
+    SELECT r.rolcanlogin AND NOT r.rolsuper AND NOT r.rolcreatedb
+       AND NOT r.rolcreaterole AND NOT r.rolreplication AND NOT r.rolbypassrls
+       AND session_user=current_user
+       AND session_user NOT IN ('ozzyl_app','ozzyl_owner')
+       AND pg_has_role(session_user,'ozzyl_hr_leave_decision_writer','USAGE')
+       AND NOT pg_has_role('ozzyl_app','ozzyl_hr_leave_decision_writer','MEMBER')
+       AND NOT has_column_privilege('ozzyl_app',
+           'public.hr_leave_requests','status','UPDATE') AS allowed
+    FROM pg_roles r WHERE r.rolname=session_user`);
+  if(r.rows[0]?.allowed!==true)throw unavailable();
+}
+
+async function checkOwnerSession(client:PoolClient,actor:DecisionActor):Promise<void>{
+  if(actor.role!=='OWNER'||typeof actor.id!=='string'||!actor.id||
+     typeof actor.sessionTokenHash!=='string'||!/^[a-f0-9]{64}$/.test(actor.sessionTokenHash))
+    throw rejected();
+  const result=await client.query(`
+    SELECT 1 FROM public.sessions s
+    JOIN public.users u ON u.id=s.user_id
+    JOIN public.memberships m ON m.user_id=u.id
+    JOIN public.shops sh ON sh.id=m.shop_id
+    WHERE s.token_hash=$1 AND s.user_id=$2
+      AND s.expires_at>clock_timestamp() AND u.email_verified_at IS NOT NULL
+      AND m.shop_id=$3 AND m.role='OWNER'
+      AND m.active=true AND m.invite_revoked_at IS NULL
+    LIMIT 1`,[actor.sessionTokenHash,actor.id,actor.shopId]);
+  if(!result.rows[0])throw rejected();
+}
+
+/**
+ * Restricted, independent server-only authority for PENDING->terminal
+ * Leave decisions. No generic POS DB fallback or SET ROLE. The browser
+ * never receives the database credential or the session digest.
+ */
+export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
+  callback:(client:PoolClient)=>Promise<T>):Promise<T>{
+  if(!rawWriterUrl||!writerPool||
+     !isIsolatedHrLeaveWriter(config.databaseUrl,config.ownerUrl,rawWriterUrl,[
+       config.authSessionDatabaseUrl,config.authControlDatabaseUrl,
+       config.consentWriterDatabaseUrl,config.domainControlDatabaseUrl,
+       config.cashRefundDatabaseUrl,config.commerceCapabilityDatabaseUrl,
+       config.dealerDatabaseUrl,config.dealerPublicIntakeDatabaseUrl]))
+    throw unavailable();
+  let client:PoolClient|undefined;
+  let begun=false,committing=false,discard=false;
+  try{
+    client=await writerPool.connect();
+    await client.query('BEGIN');
+    begun=true;
+    await client.query(
+      "SELECT set_config('statement_timeout',$1,true),"+
+      "set_config('lock_timeout',$2,true),"+
+      "set_config('idle_in_transaction_session_timeout',$3,true)",
+      [String(DB_TRANSACTION_LIMITS.writeStatementMs)+'ms',
+       String(DB_TRANSACTION_LIMITS.lockMs)+'ms',
+       String(DB_TRANSACTION_LIMITS.idleInTransactionMs)+'ms']
+    );
+    await checkRole(client);
+    await client.query("SELECT set_config('app.shop_id',$1,true)",[actor.shopId]);
+    await checkOwnerSession(client,actor);
+    const result=await callback(client);
+    // No automatic replay on an uncertain COMMIT.
+    committing=true;
+    await client.query('COMMIT');
+    committing=false;begun=false;
+    return result;
+  }catch(error){
+    if(committing&&!isConfirmedCommitRejection(error)){
+      discard=true;
+      throw uncertainCommitError(error);
+    }
+    if(isBrokenDatabaseConnection(error)){
+      discard=true;
+      throw unavailable();
+    }
+    if(begun&&client){
+      try{await client.query('ROLLBACK');}catch{discard=true;}
+    }
+    throw error;
+  }finally{
+    if(client){if(discard)client.release(new Error('Unreliable HR Leave decision connection'));
+      else client.release();}
+  }
+}
+
+/** Local disposable QA cleanup only; never expose over public HTTP. */
+export async function closeHrLeaveWriterForLocalQa():Promise<void>{
+  if(config.production||process.env.HR_LEAVE_LOCAL_QA!=='YES')
+    throw new Error('HR_LEAVE_LOCAL_QA_ONLY');
+  await writerPool?.end();
+}
