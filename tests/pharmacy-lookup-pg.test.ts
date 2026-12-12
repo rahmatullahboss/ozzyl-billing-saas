@@ -90,10 +90,14 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     await writeFile(reviewFile,JSON.stringify(rights.manifest),{mode:0o600});
     const rowFile=join(temporary,'row-provenance.json');
     await writeFile(rowFile,JSON.stringify(rights.signRowProvenance(original)),{mode:0o600});
+    const trustFile=join(temporary,'rights-reviewer-trust.json');
+    await writeFile(trustFile,JSON.stringify(rights.trustRegistry.manifest),{mode:0o600});
     const applyFlags=['--apply','--expect-source-rows=2','--approved-export-sha256='+dry.exportSha256,
-      '--signed-rights-manifest='+reviewFile,'--signed-row-provenance='+rowFile];
+      '--signed-rights-manifest='+reviewFile,'--signed-row-provenance='+rowFile,
+      '--signed-reviewer-registry='+trustFile];
     const signedEnv={OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
-      OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:rights.publicKeySpkiBase64};
+      OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:rights.trustRegistry.rootSpkiBase64,
+      OZZYL_HMS_REVIEWER_TRUST_SHA256:rights.trustRegistry.sha256};
     const apply=importer(exportFile,applyFlags,signedEnv);
     assert.equal(apply.status,0,apply.stderr);
     const again=importer(exportFile,applyFlags,signedEnv);
@@ -132,11 +136,15 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     await writeFile(changedReviewFile,JSON.stringify(changedRights.manifest),{mode:0o600});
     const changedRowFile=join(temporary,'changed-row-provenance.json');
     await writeFile(changedRowFile,JSON.stringify(changedRights.signRowProvenance(changed)),{mode:0o600});
+    const changedTrustFile=join(temporary,'changed-reviewer-trust.json');
+    await writeFile(changedTrustFile,JSON.stringify(changedRights.trustRegistry.manifest),{mode:0o600});
     const blocked=importer(drift,[
       '--apply','--expect-source-rows=2','--approved-export-sha256='+digest,
-      '--signed-rights-manifest='+changedReviewFile,'--signed-row-provenance='+changedRowFile
+      '--signed-rights-manifest='+changedReviewFile,'--signed-row-provenance='+changedRowFile,
+       '--signed-reviewer-registry='+changedTrustFile
     ],{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
-      OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:changedRights.publicKeySpkiBase64});
+      OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:changedRights.trustRegistry.rootSpkiBase64,
+       OZZYL_HMS_REVIEWER_TRUST_SHA256:changedRights.trustRegistry.sha256});
     assert.notEqual(blocked.status,0,'Changed HMS master may not overwrite verified catalog rows');
     const unchanged=await admin.query(
       "SELECT mrp_minor::text AS minor FROM medicine_reference_catalog WHERE source='HMS' AND source_key=$1",

@@ -7,7 +7,7 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import pg from 'pg';
-import {makeSyntheticHmsRightsReview} from '../tests/helpers/hms-rights-fixture.mjs';
+import {makeSyntheticHmsRightsReview,makeSyntheticHmsReviewerRegistry} from '../tests/helpers/hms-rights-fixture.mjs';
 if(process.env.NODE_ENV!=='test')throw Error('ISOLATED_LOCAL_QA_ONLY');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','DEALER_DATABASE_URL'])if(process.env[k])throw Error('EXTERNAL_DB_TARGET_FORBIDDEN_'+k);
 const name='ozzyl-price-canonical-'+randomUUID().slice(0,12);
@@ -64,16 +64,39 @@ try{
    await writeFile(reviewFile,JSON.stringify(signedRefresh.manifest),{mode:0o600});
    const feedProofFile=join(stageDir,'refresh-per-row.json');
    await writeFile(feedProofFile,JSON.stringify(signedRefresh.signRowProvenance(feedRows)),{mode:0o600});
+   const feedTrustFile=join(stageDir,'refresh-reviewer-registry.json');
+   await writeFile(feedTrustFile,JSON.stringify(signedRefresh.trustRegistry.manifest),{mode:0o600});
    const flags=[source,out,'--expect-source-rows=3',
     '--approved-export-sha256='+feedHash,'--signed-rights-manifest='+reviewFile,
-    '--signed-row-provenance='+feedProofFile];
+    '--signed-row-provenance='+feedProofFile,
+     '--signed-reviewer-registry='+feedTrustFile];
   const env={...process.env,OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'yes',
-    OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signedRefresh.publicKeySpkiBase64};
+    OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:signedRefresh.trustRegistry.rootSpkiBase64,
+     OZZYL_HMS_REVIEWER_TRUST_SHA256:signedRefresh.trustRegistry.sha256};
   const invoke=(extra={})=>spawnSync(process.execPath,['scripts/stage-hms-medicine-refresh.mjs',...flags],{env:{...env,...extra},encoding:'utf8',timeout:30000});
   assert.notEqual(invoke({DATABASE_URL:url('postgres',rootPass)}).status,0);
   assert.notEqual(invoke({OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'no'}).status,0);
-   assert.notEqual(invoke({OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:''}).status,0);
-   assert.notEqual(invoke({OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:makeSyntheticHmsRightsReview(feedHash,3).publicKeySpkiBase64}).status,0);
+   assert.notEqual(invoke({OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:''}).status,0);
+   assert.notEqual(invoke({OZZYL_HMS_REVIEWER_TRUST_SHA256:'0'.repeat(64)}).status,0);
+   const stageRevoked=makeSyntheticHmsReviewerRegistry([{
+    reviewerId:signedRefresh.manifest.reviewerId,
+    keySpkiBase64:signedRefresh.publicKeySpkiBase64,
+    status:'REVOKED',validFrom:signedRefresh.manifest.approvedOn,
+    validUntil:signedRefresh.manifest.expiresOn
+   }],{revision:2});
+   const stageRevokedPath=join(stageDir,'revoked-registry.json');
+   await writeFile(stageRevokedPath,JSON.stringify(stageRevoked.manifest),{mode:0o600});
+   const stageRevokedArgs=flags.map(x=>x.startsWith('--signed-reviewer-registry=')
+    ?'--signed-reviewer-registry='+stageRevokedPath:x);
+   const deniedStage=spawnSync(process.execPath,
+    ['scripts/stage-hms-medicine-refresh.mjs',...stageRevokedArgs],{
+      env:{...env,OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:stageRevoked.rootSpkiBase64,
+       OZZYL_HMS_REVIEWER_TRUST_SHA256:stageRevoked.sha256,
+       DATABASE_URL:'postgres://denied:denied@127.0.0.1:1/never'},
+      encoding:'utf8',timeout:30000});
+   assert.notEqual(deniedStage.status,0);
+   assert.match(deniedStage.stderr,/HMS_REVIEWER_REVOKED_OR_UNKNOWN/);
+   assert.doesNotMatch(deniedStage.stderr,/ECONNREFUSED/);
   const staged=invoke();assert.equal(staged.status,0,staged.stderr);
   const manifest=JSON.parse(await readFile(join(out,'manifest.json'),'utf8'));
   assert.equal(manifest.counts.changedPrice,2);assert.equal(manifest.counts.newIdentity,1);assert.equal(manifest.applied,false);
@@ -81,6 +104,8 @@ try{
    assert.match(manifest.sourceRightsReviewDigest,/^[a-f0-9]{64}$/);
    assert.match(manifest.perRowProvenanceDigest,/^[a-f0-9]{64}$/);
    assert.equal(manifest.perRowProvenanceCount,3);
+   assert.equal(manifest.reviewerTrustDigest,signedRefresh.trustRegistry.sha256);
+   assert.equal(manifest.reviewerTrustRevision,1);
   const prices=await db.query("SELECT source_key,mrp_minor::text p FROM medicine_reference_catalog ORDER BY source_key");
   assert.deepEqual(prices.rows,[{source_key:'101',p:'1000'},{source_key:'102',p:null}]);
   assert.equal((await db.query('SELECT count(*)::int n FROM medicine_reference_price_publications')).rows[0].n,0);
@@ -104,16 +129,42 @@ try{
   await writeFile(signedFile,JSON.stringify(signed.manifest),{mode:0o600});
    const rowFile=join(importDir,'signed-row-evidence.json');
    await writeFile(rowFile,JSON.stringify(signed.signRowProvenance(sample)),{mode:0o600});
+   const trustFile=join(importDir,'signed-trust-registry.json');
+   await writeFile(trustFile,JSON.stringify(signed.trustRegistry.manifest),{mode:0o600});
   const flags=['--expect-source-rows=2','--approved-export-sha256='+hash,
-    '--signed-rights-manifest='+signedFile,'--signed-row-provenance='+rowFile];
+    '--signed-rights-manifest='+signedFile,'--signed-row-provenance='+rowFile,
+     '--signed-reviewer-registry='+trustFile];
   const env={...process.env,OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
-    OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signed.publicKeySpkiBase64};
+    OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:signed.trustRegistry.rootSpkiBase64,
+     OZZYL_HMS_REVIEWER_TRUST_SHA256:signed.trustRegistry.sha256};
   const invoke=(args,environment=env)=>spawnSync(process.execPath,['scripts/import-hms-medicines.mjs',input,...args],
    {env:environment,encoding:'utf8',timeout:30000});
   const preview=invoke(['--dry-run',...flags]);assert.equal(preview.status,0,preview.stderr);
    const previewProof=JSON.parse(preview.stdout);
    assert.equal(previewProof.perRowProvenanceCount,2);
    assert.match(previewProof.perRowProvenanceDigest,/^[a-f0-9]{64}$/);
+   assert.equal(previewProof.reviewerTrustDigest,signed.trustRegistry.sha256);
+   const revoked=makeSyntheticHmsReviewerRegistry([{
+    reviewerId:signed.manifest.reviewerId,keySpkiBase64:signed.publicKeySpkiBase64,
+    status:'REVOKED',validFrom:signed.manifest.approvedOn,validUntil:signed.manifest.expiresOn
+   }],{revision:2});
+   const revokedPath=join(importDir,'reviewer-revoked.json');
+   await writeFile(revokedPath,JSON.stringify(revoked.manifest),{mode:0o600});
+   const revokedFlags=flags.map(x=>x.startsWith('--signed-reviewer-registry=')
+    ?'--signed-reviewer-registry='+revokedPath:x);
+   const revokedAttempt=invoke(['--apply',...revokedFlags],{
+     ...env,DATABASE_OWNER_URL:'postgres://denied:denied@127.0.0.1:1/never',
+     OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:revoked.rootSpkiBase64,
+     OZZYL_HMS_REVIEWER_TRUST_SHA256:revoked.sha256});
+   assert.notEqual(revokedAttempt.status,0);
+   assert.match(revokedAttempt.stderr,/HMS_REVIEWER_REVOKED_OR_UNKNOWN/);
+   assert.doesNotMatch(revokedAttempt.stderr,/ECONNREFUSED/);
+   const rollbackAttempt=invoke(['--apply',...flags],{
+     ...env,DATABASE_OWNER_URL:'postgres://denied:denied@127.0.0.1:1/never',
+     OZZYL_HMS_REVIEWER_TRUST_SHA256:revoked.sha256});
+   assert.notEqual(rollbackAttempt.status,0);
+   assert.match(rollbackAttempt.stderr,/HMS_REVIEWER_REGISTRY_PIN_MISMATCH/);
+   assert.doesNotMatch(rollbackAttempt.stderr,/ECONNREFUSED/);
    const noRowProof=invoke(['--apply',...flags.filter(x=>!x.startsWith('--signed-row-provenance='))]);
    assert.notEqual(noRowProof.status,0);
    assert.match(noRowProof.stderr,/APPLY_BLOCKED/);
@@ -136,10 +187,13 @@ try{
   await writeFile(driftSignedFile,JSON.stringify(signedDrift.manifest),{mode:0o600});
    const driftProofFile=join(importDir,'signed-drift-rows.json');
    await writeFile(driftProofFile,JSON.stringify(signedDrift.signRowProvenance(sample)),{mode:0o600});
+   const driftTrustFile=join(importDir,'signed-drift-trust.json');
+   await writeFile(driftTrustFile,JSON.stringify(signedDrift.trustRegistry.manifest),{mode:0o600});
   const altered=invoke(['--apply','--expect-source-rows=2',
    '--approved-export-sha256='+driftHash,'--signed-rights-manifest='+driftSignedFile,
-    '--signed-row-provenance='+driftProofFile],
-   {...env,OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signedDrift.publicKeySpkiBase64});
+    '--signed-row-provenance='+driftProofFile,'--signed-reviewer-registry='+driftTrustFile],
+   {...env,OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:signedDrift.trustRegistry.rootSpkiBase64,
+      OZZYL_HMS_REVIEWER_TRUST_SHA256:signedDrift.trustRegistry.sha256});
   assert.notEqual(altered.status,0);assert.match(altered.stderr,/HMS_REFERENCE_DRIFT_REQUIRES_REVIEW/);
   assert.deepEqual((await db.query(query)).rows,before);
   pass('real PG18 HMS import: strict source hash, apply, replay, drift rollback');

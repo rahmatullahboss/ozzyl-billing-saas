@@ -8,6 +8,7 @@ import {stageHmsReferenceRefresh} from '../src/pharmacy/hms-reference-refresh-st
 import {createHash} from 'node:crypto';
 import {verifyHmsRightsReview,readSignedHmsRightsFile} from '../src/pharmacy/hms-source-rights-review.mjs';
 import {verifyHmsRowProvenance,readSignedHmsRowProvenanceFile,projectHmsProvenanceRows} from '../src/pharmacy/hms-row-provenance.mjs';
+import {verifyHmsReviewerRegistry,readSignedHmsReviewerRegistryFile,hmsUnsignedReviewerIdentity} from '../src/pharmacy/hms-reviewer-trust-registry.mjs';
 const [sourcePath,outputPath,...flags]=process.argv.slice(2);
 const hashFlag=flags.find(f=>f.startsWith('--approved-export-sha256='));
 const countFlag=flags.find(f=>f.startsWith('--expect-source-rows='));
@@ -15,23 +16,28 @@ const rightsFlag=flags.find(f=>f.startsWith('--signed-rights-manifest='));
 const rightsFile=rightsFlag?.slice('--signed-rights-manifest='.length);
 const rowsFlag=flags.find(f=>f.startsWith('--signed-row-provenance='));
 const rowsFile=rowsFlag?.slice('--signed-row-provenance='.length);
+const trustFlag=flags.find(f=>f.startsWith('--signed-reviewer-registry='));
+const trustFile=trustFlag?.slice('--signed-reviewer-registry='.length);
 const approvedSha256=hashFlag?.slice('--approved-export-sha256='.length);
 const expectedRows=Number(countFlag?.slice('--expect-source-rows='.length));
 let client;
 try{
- if(!sourcePath?.endsWith('.ndjson')||!outputPath||flags.length!==4||
+ if(!sourcePath?.endsWith('.ndjson')||!outputPath||flags.length!==5||
  flags.filter(x=>x.startsWith('--expect-source-rows=')).length!==1||
  flags.filter(x=>x.startsWith('--approved-export-sha256=')).length!==1||
  flags.filter(x=>x.startsWith('--signed-rights-manifest=')).length!==1||
  flags.filter(x=>x.startsWith('--signed-row-provenance=')).length!==1||
- !rightsFile?.endsWith('.json')||!rowsFile?.endsWith('.json')||
+ flags.filter(x=>x.startsWith('--signed-reviewer-registry=')).length!==1||
+ !rightsFile?.endsWith('.json')||!rowsFile?.endsWith('.json')||!trustFile?.endsWith('.json')||
  flags.some(x=>!x.startsWith('--expect-source-rows=')&&
   !x.startsWith('--approved-export-sha256=')&&!x.startsWith('--signed-rights-manifest=')&&
-  !x.startsWith('--signed-row-provenance='))||
+  !x.startsWith('--signed-row-provenance=')&&
+  !x.startsWith('--signed-reviewer-registry='))||
  !/^[a-f0-9]{64}$/.test(approvedSha256??'')||
  !Number.isSafeInteger(expectedRows)||expectedRows<1||expectedRows>100000||
  process.env.OZZYL_HMS_MEDICINE_REFRESH_APPROVED!=='yes'||!process.env.DATABASE_URL||
- !process.env.OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64)
+  !process.env.OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64||
+ !/^[a-f0-9]{64}$/.test(process.env.OZZYL_HMS_REVIEWER_TRUST_SHA256??''))
  throw Error('APPROVED_FEED_COUNT_HASH_AND_READONLY_DB_REQUIRED');
  const info=await lstat(sourcePath,{bigint:true});
  if(!info.isFile()||info.isSymbolicLink()||info.size===0n||info.size>32n*1024n*1024n)
@@ -54,11 +60,16 @@ try{
  // Validate complete source shape/count before opening any database connection.
  stageHmsReferenceRefresh(bytes,[],{expectedRows,approvedSha256});
  // This is not a licence discovery system; only a signed external review receipt.
- const review=verifyHmsRightsReview(await readSignedHmsRightsFile(rightsFile),
-  approvedSha256,expectedRows,process.env.OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64);
+ const rightsBytes=await readSignedHmsRightsFile(rightsFile);
+ const signer=hmsUnsignedReviewerIdentity(rightsBytes);
+ const trust=verifyHmsReviewerRegistry(await readSignedHmsReviewerRegistryFile(trustFile),
+  process.env.OZZYL_HMS_REVIEWER_TRUST_SHA256,
+  process.env.OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64,
+  signer.reviewerId,signer.approvedOn);
+ const review=verifyHmsRightsReview(rightsBytes,
+  approvedSha256,expectedRows,trust.keySpkiBase64);
  const lineage=verifyHmsRowProvenance(await readSignedHmsRowProvenanceFile(rowsFile),
-  projectHmsProvenanceRows(bytes),review,approvedSha256,
-  process.env.OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64);
+  projectHmsProvenanceRows(bytes),review,approvedSha256,trust.keySpkiBase64);
  const {default:pg}=await import('pg');
  client=new pg.Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:5000,statement_timeout:30000});
  await client.connect();
@@ -75,6 +86,8 @@ try{
  result.manifest.sourceRightsReviewDigest=review.reviewDigest;
  result.manifest.perRowProvenanceDigest=lineage.provenanceDigest;
  result.manifest.perRowProvenanceCount=lineage.recordedRows;
+ result.manifest.reviewerTrustDigest=trust.registryDigest;
+ result.manifest.reviewerTrustRevision=trust.registryRevision;
  result.manifest.commercialRightsIndependentlyConfirmedBySoftware=false;
  await client.query('COMMIT');
  // Fail on existing directory. Manifest is the final completion marker.

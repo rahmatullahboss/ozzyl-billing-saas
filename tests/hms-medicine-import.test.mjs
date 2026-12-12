@@ -25,15 +25,18 @@ function run(rows,mode='--dry-run',other=[],envOverride={},signedRights=false){
    const manifest=join(dir,'signed-rights.json');
    if(signed)writeFileSync(manifest,JSON.stringify(signed.manifest),{mode:0o600});
    const rowsManifest=join(dir,'signed-row-provenance.json');
+   const trustFile=join(dir,'signed-reviewer-trust.json');
+   if(signed)writeFileSync(trustFile,JSON.stringify(signed.trustRegistry.manifest),{mode:0o600});
    if(signed){
     let proof;
     try{proof=signed.signRowProvenance(rows);}
     catch{proof=signed.signRowProvenance(rows.map((_,i)=>approved(i+1)));}
     writeFileSync(rowsManifest,JSON.stringify(proof),{mode:0o600});
    }
-  return spawnSync(process.execPath,[importer,input,mode,...other,...(signed?['--signed-rights-manifest='+manifest,'--signed-row-provenance='+rowsManifest]:[])],{
+  return spawnSync(process.execPath,[importer,input,mode,...other,...(signed?['--signed-rights-manifest='+manifest,'--signed-row-provenance='+rowsManifest,'--signed-reviewer-registry='+trustFile]:[])],{
    env:{...process.env,DATABASE_OWNER_URL:'',OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'',
-     ...(signed?{OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signed.publicKeySpkiBase64}:{}),
+     ...(signed?{OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:signed.trustRegistry.rootSpkiBase64,
+       OZZYL_HMS_REVIEWER_TRUST_SHA256:signed.trustRegistry.sha256}:{}),
      ...envOverride},
    encoding:'utf8'
   });
