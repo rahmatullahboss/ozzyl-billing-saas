@@ -109,3 +109,45 @@ test('owner reference mapping and GRN price review on 360px mobile',async({page}
  await expect(page.getByText('LOT-01')).toHaveCount(0);
  expect(requests.map(x=>x.action)).toEqual(['LINK','UNLINK']);
 });
+
+
+test('360px pharmacy FEFO quote applies exact two-price draft, no automatic posting',async({page})=>{
+ let calls=0;
+ const q={productId:'qa-product',locationId:'qa-location',sellingUnitId:null,factor:'1',configuredPriceMinor:'1200',
+   totalMinor:'6200',unknownMrpQuantity:'0',requiresManualReview:false,requiresPriceChange:true,mixedPrice:true,
+   advisoryOnly:true,saleAllowed:false,quoteDigest:'a'.repeat(64),
+   lines:[{quantity:'5',unitPriceMinor:'1000',batchIds:['old']},{quantity:'1',unitPriceMinor:'1200',batchIds:['new']}],
+   allocations:[{batchId:'old',expiresOn:'2027-02-01',quantity:'5',baseUnits:'5',ceilingMinor:'1000',suggestedUnitPriceMinor:'1000'},
+    {batchId:'new',expiresOn:'2027-03-01',quantity:'1',baseUnits:'1',ceilingMinor:'1200',suggestedUnitPriceMinor:'1200'}]};
+ await page.route('**/api/shops/*/pharmacy/price-quote?*',route=>{
+   calls++;const url=new URL(route.request().url());
+   expect(route.request().method()).toBe('GET');
+   expect(url.searchParams.get('requestedUnitPriceMinor')).toBe('1200');
+   expect(url.searchParams.get('quantity')).toBe('6');
+   return route.fulfill({json:q});
+ });
+ await page.goto('/browser-tests/ops04-bill-draft-fixture.html');
+ await page.getByText('Pharmacy ব্যাচের মূল্য যাচাই (Owner)').click();
+ await page.getByRole('button',{name:'FEFO ব্যাচের দাম দেখুন'}).click();
+ await expect(page.getByRole('button',{name:'প্রস্তাবিত দাম ও লাইন ড্রাফটে বসান'})).toBeVisible();
+ await page.getByRole('button',{name:'প্রস্তাবিত দাম ও লাইন ড্রাফটে বসান'}).click();
+ await expect(page.getByTestId('draft-lines').getByRole('listitem')).toHaveText(['5 · 10.00','1 · 12.00']);
+ expect(calls).toBe(1);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);
+});
+test('unknown batch MRP has no auto-apply control and changing quantity invalidates quote',async({page})=>{
+ await page.route('**/api/shops/*/pharmacy/price-quote?*',route=>route.fulfill({json:{
+  productId:'qa-product',locationId:'qa-location',sellingUnitId:null,factor:'1',configuredPriceMinor:'1200',
+  totalMinor:'7200',unknownMrpQuantity:'6',requiresManualReview:true,requiresPriceChange:false,mixedPrice:false,
+  advisoryOnly:true,saleAllowed:false,quoteDigest:'b'.repeat(64),
+  lines:[{quantity:'6',unitPriceMinor:'1200',batchIds:['unknown']}],
+  allocations:[{batchId:'unknown',expiresOn:'2027-02-01',quantity:'6',baseUnits:'6',ceilingMinor:null,suggestedUnitPriceMinor:'1200'}]
+ }}));
+ await page.goto('/browser-tests/ops04-bill-draft-fixture.html');
+ await page.getByText('Pharmacy ব্যাচের মূল্য যাচাই (Owner)').click();
+ await page.getByRole('button',{name:'FEFO ব্যাচের দাম দেখুন'}).click();
+ await expect(page.getByText(/কিছু ব্যাচের MRP অজানা/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'প্রস্তাবিত দাম ও লাইন ড্রাফটে বসান'})).toHaveCount(0);
+ await page.getByTestId('draft-quantity').fill('7');
+ await expect(page.getByText(/সম্ভাব্য মোট:/)).toHaveCount(0);
+});
