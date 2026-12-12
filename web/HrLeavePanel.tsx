@@ -1,8 +1,10 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {LEAVE_DECISIONS,type LeaveDecision} from '../shared/hr-leave-decision.ts';
+import type {UsageLeave} from '../shared/hr-approved-leave-usage.ts';
+import {HrApprovedLeaveUsagePanel} from './HrApprovedLeaveUsagePanel';
 import './restaurant-owner-settings.css';
 type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';joinDate:string};
-type Leave={id:string;shopId:string;employeeId:string;fromDate:string;toDate:string;leaveType:string;status:string;reason:string|null};
+type Leave=UsageLeave&{shopId:string;reason:string|null};
 const types=['CASUAL','SICK','UNPAID','OTHER'] as const;
 type LeaveType=typeof types[number];
 async function request<T>(url:string,body?:unknown):Promise<T>{
@@ -86,7 +88,9 @@ export function HrLeavePanel({shopId}:{shopId:string}){
       {['PENDING','APPROVED','REJECTED','CANCELLED','ALL'].map(s=><option key={s}>{s}</option>)}
     </select></label>
     {busy&&<p role="status">লোড হচ্ছে…</p>}
-    {ready&&<><p>{visible.length} টি প্রদর্শিত আবেদন (সর্বশেষ সর্বোচ্চ ৫০০)।</p>
+    {ready&&<>
+      <HrApprovedLeaveUsagePanel shopId={shopId} employees={employees} leaves={leaves}/>
+      <p>{visible.length} টি প্রদর্শিত আবেদন (সর্বশেষ সর্বোচ্চ ৫০০)।</p>
       <div style={{overflowX:'auto'}}><table><thead><tr><th>Employee</th><th>Period</th><th>Type</th><th>Status</th><th>Reason</th><th>Decision</th></tr></thead>
         <tbody>{visible.map(l=><tr key={l.id}><td>{names.get(l.employeeId)||l.employeeId}</td><td>{l.fromDate} – {l.toDate}</td>
           <td>{l.leaveType}</td><td>{l.status}</td><td>{l.reason||'—'}</td><td>{l.status==='PENDING'&&LEAVE_DECISIONS.map(s=>
