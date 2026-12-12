@@ -167,6 +167,12 @@ try{
  const writerScope=(await client.query("SELECT has_column_privilege('hr_leave_qa_writer','public.hr_leave_requests','reason','UPDATE') AS can_change_reason,has_column_privilege('ozzyl_app','public.hr_leave_requests','reason','UPDATE') AS app_can_change_reason")).rows[0];
  assert.equal(writerScope.can_change_reason,false);
  assert.equal(writerScope.app_can_change_reason,true);
+ // A dedicated HR login must refuse accidental inheritance of an auth/session
+ // writer capability. This grant/revoke exists only inside the disposable DB.
+ await client.query('GRANT ozzyl_auth_session_writer TO hr_leave_qa_writer WITH INHERIT TRUE');
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
+   error=>error?.statusCode===503&&error?.code==='HR_LEAVE_DECISION_WRITER_NOT_READY');
+ await client.query('REVOKE ozzyl_auth_session_writer FROM hr_leave_qa_writer');
  // Repo itself requires current Owner proof, not only the independent SQL LOGIN.
  await assert.rejects(scopedHrLeaveDecisionTx({...proof,role:'CASHIER'},
    async()=>undefined),error=>error?.statusCode===403);
