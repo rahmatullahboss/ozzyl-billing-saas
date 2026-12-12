@@ -62,9 +62,41 @@ try{
  const crossDecision=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves/${leave.id}/decision`,headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'},payload:{status:'APPROVED'}});
  assert.equal(crossDecision.statusCode,403);
 
+ const ownerHeaders={cookie:`ozzyl_session=${ownerTok}`,'x-ozzyl-client':'1'};
+ const createLeave=async(fromDate,toDate)=>{
+   const r=await app.inject({method:'POST',url:`/api/shops/${shop}/hr/leaves`,headers:ownerHeaders,
+     payload:{employeeId:emp.id,fromDate,toDate,leaveType:'SICK'}});
+   assert.equal(r.statusCode,200);
+   return r.json();
+ };
+ const decideLeave=(id,status='APPROVED')=>app.inject({method:'POST',
+   url:`/api/shops/${shop}/hr/leaves/${id}/decision`,
+   headers:ownerHeaders,payload:{status}});
+ const conflicting=await createLeave('2026-12-13','2026-12-15');
+ const overlap=await decideLeave(conflicting.id);
+ assert.equal(overlap.statusCode,409);
+ assert.equal(overlap.json().code,'LEAVE_APPROVAL_OVERLAP');
+ const savedConflict=(await client.query('SELECT status,decided_by,decided_at FROM hr_leave_requests WHERE id=$1',[conflicting.id])).rows[0];
+ assert.equal(savedConflict.status,'PENDING');
+ assert.equal(savedConflict.decided_by,null);
+ assert.equal(savedConflict.decided_at,null);
+ const adjacent=await createLeave('2026-12-14','2026-12-15');
+ const adjacentDecision=await decideLeave(adjacent.id);
+ assert.equal(adjacentDecision.statusCode,200);
+ assert.equal(adjacentDecision.json().status,'APPROVED');
+ const concurrentA=await createLeave('2026-12-20','2026-12-21');
+ const concurrentB=await createLeave('2026-12-21','2026-12-22');
+ const concurrent=await Promise.all([decideLeave(concurrentA.id),decideLeave(concurrentB.id)]);
+ assert.deepEqual(concurrent.map(x=>x.statusCode).sort(),[200,409]);
+ assert.equal(concurrent.find(x=>x.statusCode===409)?.json().code,'LEAVE_APPROVAL_OVERLAP');
+ const decisionStatuses=(await client.query('SELECT status,count(*)::int AS n FROM hr_leave_requests WHERE shop_id=$1 AND id=ANY($2::uuid[]) GROUP BY status',
+   [shop,[concurrentA.id,concurrentB.id]])).rows;
+ assert.equal(decisionStatuses.find(x=>x.status==='APPROVED')?.n,1);
+ assert.equal(decisionStatuses.find(x=>x.status==='PENDING')?.n,1);
+
  const list=await app.inject({method:'GET',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${ownerTok}`,'x-ozzyl-client':'1'}});
  assert.equal(list.statusCode,200);
- assert.equal(list.json().length,1);
+ assert.equal(list.json().length,5);
 
  const cross=await app.inject({method:'GET',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'}});
  assert.equal(cross.statusCode,403);
