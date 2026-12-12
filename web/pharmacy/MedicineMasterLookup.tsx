@@ -65,7 +65,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
     </header>
     <label className="ozzyl-medicine-query">
       <Search size={18} aria-hidden="true"/>
-      <input type="search" value={term} maxLength={80} onChange={e=>{setResult(null);setMessage('');setExternalAttempt(0);setTerm(e.target.value);}}
+      <input type="search" value={term} maxLength={80} onChange={e=>{const next=e.target.value;if(next.trim()!==query){setResult(null);setMessage('');setExternalAttempt(0);}setTerm(next);}}
         aria-label={bn?'ওষুধের নাম':'Medicine name'}
         placeholder={bn?'কমপক্ষে ২ অক্ষর লিখুন':'Enter at least 2 characters'}/>
     </label>
@@ -76,7 +76,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
     {busy&&<p role="status">{bn?'খোঁজা হচ্ছে...':'Searching...'}</p>}
     {!busy&&message&&<p role="status" className="ozzyl-medicine-error">{message}</p>}
     {!busy&&query.length>=2&&result&&medicines.length===0&&<p role="status">
-      {result.catalogHasData===false?(bn?'রেফারেন্স ডাটাবেজে এখনো কোনো ওষুধ import করা হয়নি।':'The reference catalog has not been populated yet.'):(bn?'এই নামে কোনো ওষুধ পাওয়া যায়নি।':'No medicine matched the search.')}
+      {result.catalogHasData===false?(bn?'রেফারেন্স ডাটাবেজে এখনো কোনো ওষুধ import করা হয়নি।':'The reference catalog has not been populated yet.'):(bn?'নিজস্ব ডাটাবেজে এই নামে কোনো ওষুধ পাওয়া যায়নি।':'No medicine matched in the local catalog.')}
     </p>}
     {!busy&&medicines.length>0&&<div className="ozzyl-medicine-results" role="region" aria-label={bn?'ওষুধের ফলাফল':'Medicine matches'}>
       {medicines.map(m=><article key={m.source+'-'+m.sourceKey} className="ozzyl-medicine-result">
@@ -100,6 +100,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
         <a href="https://adr.dgdagov.info/medicines" target="_blank" rel="noopener noreferrer">{bn?'DGDA নিবন্ধিত ওষুধ অনুসন্ধান':'Search DGDA registered medicines'}</a>
         {result.fallbackStatus==='available'&&<button type="button" className="secondary" onClick={()=>setExternalAttempt(n=>n+1)}>{bn?'অনুমোদিত বাহ্যিক উৎসে খুঁজুন':'Search authorized external source'}</button>}
         {result.fallbackStatus==='unavailable'&&<><small role="status">{bn?'বাহ্যিক উৎস এখন সাড়া দিচ্ছে না; এটি ওষুধ না থাকার প্রমাণ নয়।':'External source unavailable; this does not establish that the medicine is absent.'}</small><button type="button" className="secondary" onClick={()=>setExternalAttempt(n=>n+1)}>{bn?'আবার চেষ্টা করুন':'Retry external lookup'}</button></>}
+        {result.fallbackStatus==='searched'&&result.externalCandidates.length===0&&<small>{bn?'অনুমোদিত বাহ্যিক অনুসন্ধানেও কোনো ফল পাওয়া যায়নি।':'No candidates were returned by the authorized external source.'}</small>}
         {result.fallbackStatus==='disabled'&&<small>{bn?'স্বয়ংক্রিয় বাহ্যিক অনুসন্ধানের অনুমতি নেই। নিজস্ব প্রাথমিক প্রমাণ সংগ্রহ করুন।':'Automated external lookup is not authorized. Collect independent primary evidence.'}</small>}
         {result.externalCandidates.length>0&&<small>{bn?'বাহ্যিক ফলাফল শুধু সম্ভাব্য রেফারেন্স; যাচাই বা ডাটাবেজে সংরক্ষণ হয়নি।':'External matches are candidates only; not verified or saved to the catalog.'}</small>}
       </div>
