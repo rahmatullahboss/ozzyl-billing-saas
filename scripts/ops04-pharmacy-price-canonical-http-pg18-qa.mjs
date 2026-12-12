@@ -237,6 +237,7 @@ try{
  assert.equal((await evidence({...evidencePayload,priceBasis:null})).statusCode,422);
  assert.equal((await evidence({...evidencePayload,mrpMinor:'10000000001'})).statusCode,422);
  assert.equal((await evidence({...evidencePayload,source:'MEDEX'})).statusCode,422);
+ assert.equal((await evidence({...evidencePayload,brandName:'Example',genericName:'Generic',manufacturer:'Company'})).statusCode,409);
  pass('single medicine primary evidence rejects unconfirmed, invalid and foreign inputs');
  const attempts=await Promise.all([evidence(),evidence()]);
  assert.deepEqual(attempts.map(r=>r.statusCode).sort(),[200,201],attempts.map(r=>r.body).join(' '));
