@@ -66,12 +66,13 @@ try{
  assert.equal(concurrent.filter(r=>r.status==='fulfilled').length,1);
  assert.equal(concurrent.filter(r=>r.status==='rejected'&&String(r.reason).includes('ROSTER_OVERLAP')).length,1);
  const cross={...actor,shopId:other};
- assert.equal((await listRoster(cross,{from:'2026-12-12',to:'2026-12-31'})).items.length,0);
+ await assert.rejects(listRoster(cross,{from:'2026-12-12',to:'2026-12-31'}),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
  await assert.rejects(assignRoster(cross,input('2026-12-15',off)),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
  await assert.rejects(assignRoster({...actor,role:'CASHIER'},input('2026-12-15',off)),/ROSTER_OWNER_REQUIRED/);
  await assert.rejects(assignRoster(actor,input('2026-11-30',off)),/ROSTER_EMPLOYEE_INELIGIBLE/);
  await assert.rejects(assignRoster({...actor,sessionTokenHash:''},input('2026-12-15',off)),/ROSTER_SESSION_REQUIRED/);
  await client.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,owner]);
+ await assert.rejects(listRoster(actor,{from:'2026-12-12',to:'2026-12-13'}),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
  await assert.rejects(assignRoster(actor,input('2026-12-15',off)),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
  await client.query("UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2",[shop,owner]);
  await client.query("UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE token_hash=$1",[hash]);
