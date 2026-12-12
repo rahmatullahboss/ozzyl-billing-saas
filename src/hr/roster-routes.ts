@@ -30,7 +30,7 @@ export function registerHrRosterRoutes(app:FastifyInstance){
   app.get('/api/shops/:shopId/hr/roster',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=params.parse(request.params);
     const actor=await owner(request,shopId,false);
-    return listRoster(actor,request.query);
+    return listRoster({...actor,sessionTokenHash:sessionTokenHash(request.cookies[cookieName]??'')},request.query);
   }));
   app.put('/api/shops/:shopId/hr/roster',{config:{rateLimit:{max:60,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{
     const {shopId}=params.parse(request.params);
