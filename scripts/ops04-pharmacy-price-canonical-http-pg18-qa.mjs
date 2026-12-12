@@ -259,6 +259,35 @@ try{
   await role.query('ROLLBACK');
  }finally{await role.end();}
  pass('single-row concurrent replay, drift rejection, private lookup, no global publication and RLS');
+ const revisionPayload={registrationNo:'QA-DAR-456',mrpMinor:'1450',priceBasis:'PACK',evidenceKind:'PACKAGE_LABEL',
+ evidenceReference:'SYNTHETIC-PACK-02',independentPrimaryEvidence:true,expectedRevision:0,reason:'Updated printed price'};
+ const revision=(payload=revisionPayload,shopId=shop,token=merchantToken)=>server.inject({method:'POST',
+ url:'/api/shops/'+shopId+'/pharmacy/medicine-evidence/'+a.id+'/revisions',remoteAddress:'10.17.7.'+(++seq),
+ headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'},payload});
+ const history=(shopId=shop,token=merchantToken)=>server.inject({method:'GET',
+ url:'/api/shops/'+shopId+'/pharmacy/medicine-evidence/'+a.id+'/revisions',remoteAddress:'10.17.8.'+(++seq),
+ headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'}});
+ assert.equal(ok(await lookupEvidence('PrimaryQA')).shopEvidence[0].revisionNo,0);
+ assert.equal((await revision(revisionPayload,shop,cashierToken)).statusCode,403);
+ assert.equal((await revision(revisionPayload,shop2,adminToken)).statusCode,404);
+ assert.equal((await history(shop2,adminToken)).statusCode,404);
+ assert.equal((await revision({...revisionPayload,priceBasis:null})).statusCode,422);
+ const revs=await Promise.all([revision(),revision()]);
+ assert.deepEqual(revs.map(x=>x.statusCode).sort(),[200,201],revs.map(x=>x.body).join(' '));
+ assert.equal(revs[0].json().id,revs[1].json().id);
+ assert.equal((await revision({...revisionPayload,mrpMinor:'1500'})).statusCode,409);
+ const latest=ok(await lookupEvidence('PrimaryQA')).shopEvidence[0];
+ assert.equal(latest.revisionNo,1);assert.equal(latest.mrpMinor,'1450');
+ const audited=ok(await history());assert.equal(audited.latestRevision,1);
+ assert.equal(audited.original.mrp_minor,'1250');assert.equal(audited.revisions[0].mrp_minor,'1450');
+ const clear=await revision({...revisionPayload,expectedRevision:1,mrpMinor:null,priceBasis:null,registrationNo:null,reason:'Unknown printed price'});
+ assert.equal(clear.statusCode,201,clear.body);
+ assert.equal(ok(await lookupEvidence('PrimaryQA')).shopEvidence[0].mrpMinor,null);
+ assert.equal(ok(await revision()).revisionNo,1);
+ assert.equal(ok(await lookupEvidence('PrimaryQA')).shopEvidence[0].revisionNo,2);
+ assert.equal(ok(await history()).original.mrp_minor,'1250');
+ pass('private revision history, replay, stale conflict and shop isolation');
+
  const beforeFlag=process.env.OZZYL_MEDEX_FALLBACK_ALLOWED,realFetch=globalThis.fetch;let externalCalls=0;
  try{
   delete process.env.OZZYL_MEDEX_FALLBACK_ALLOWED;
@@ -325,8 +354,8 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- assert.equal(passed,14,'OPS04_EXPECTED_HTTP_TEST_COUNT');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/14 PASS');
+ assert.equal(passed,15,'OPS04_EXPECTED_HTTP_TEST_COUNT');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/15 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
