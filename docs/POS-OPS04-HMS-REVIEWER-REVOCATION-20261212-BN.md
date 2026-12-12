@@ -42,3 +42,13 @@ node scripts/import-hms-medicines.mjs /private/hms-master.ndjson --dry-run \
 - **No production source rights, trusted root key or reviewer registry exists yet. No real HMS data imported; Pharmacy dispensing remains OFF.**
 
 **MERGED / OFFLINE REVIEWER REVOCATION VERIFIED_LOCAL.** Implementation SHA `8f4968c4`, non-force Main integration merge SHA `74d40ec5`; latest Main may advance with unrelated work. Cross-Main typecheck 39/39 source tests, isolated PG18 299/299 and price/import 11/11 all PASS. Live service not redeployed; do not mistake this code integration for a Production source authorization.
+
+
+## Phase 14 — Canonical key identity and independent root (2026-12-12)
+
+- Scope: OPS-04, offline shared trust validator and its existing tests; base `bd588c31`, task `task/ops04-reviewer-key-separation-20261212`, implementation `1a58e0be`, tested source `d69592bd`. Integration owner A00. No schema, application, Android or deployment changes.
+- Local Node crypto reproduced that a DER SPKI with an appended byte can parse into the identical Ed25519 public key. Comparing raw base64 strings alone cannot establish distinct key identity.
+- Require exact canonical DER/SPKI round-trip encoding for both root and reviewers before accepting a registry. Reject a root public key appearing in any reviewer entry, including revoked entries. This enforces cryptographic role separation, not proof of independent human control.
+- Local pcare Node tests using exact GitHub source copied into an automatically cleaned disposable temporary directory and a minimal environment: **41/41 PASS** across six HMS source suites, including importer subprocess tests; reviewer trust tests **10/10 PASS** (included in 41). Synthetic keys and source rows only. No database connection or production credentials used.
+- No new full TypeScript, PG18 migration replay, or authenticated HTTP run in this phase; existing Phase 13 results are historical evidence, not a new PASS. The changed module is the pre-DB offline trust validator; no SQL, HTTP or runtime application changes.
+- **Production import and dispensing remain HOLD.** Independent rights documents, source export, independently controlled root/reviewer keys and authorized operator configuration still required.
