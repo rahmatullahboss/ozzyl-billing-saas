@@ -28,7 +28,7 @@ try{
    posted++;const v=req.postDataJSON();
    assert.equal(v.brandName,'PrimaryQA');assert.equal(v.mrpMinor,'1250');assert.equal(v.priceBasis,'PACK');assert.equal(v.independentPrimaryEvidence,true);
    stored={id:'private-qa',source:'SHOP_EVIDENCE',sourceKey:'private-qa',brandName:v.brandName,genericName:v.genericName,strength:v.strength,dosageForm:v.dosageForm,manufacturer:v.manufacturer,packSize:v.packSize,mrpMinor:v.mrpMinor,priceBasis:v.priceBasis,sourceVerified:false,evidenceReference:v.evidenceReference,referenceUpdatedAt:new Date().toISOString()};
-   return reply({id:stored.id,ownerAttested:true,sourceVerified:false,globalPublished:false,saleAllowed:false,replayed:false},201);
+   return reply({id:stored.id,brandName:stored.brandName,genericName:stored.genericName,ownerAttested:true,sourceVerified:false,globalPublished:false,saleAllowed:false,replayed:false},201);
   }
   if(!url.pathname.endsWith('/medicines'))return reply({},404);
   lookupRequests++;const q=url.searchParams.get('q'),external=url.searchParams.get('external')==='1';
