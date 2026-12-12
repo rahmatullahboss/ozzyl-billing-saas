@@ -49,7 +49,7 @@ const counts=sql("SELECT (SELECT count(*) FROM public.pharmacy_batches),"+
  " (SELECT count(*) FROM public.pharmacy_product_controls WHERE enabled),"+
  " (SELECT count(*) FROM public.pharmacy_operator_approvals WHERE active),"+
  " COALESCE((SELECT approved::text FROM public.pharmacy_global_authority WHERE singleton_id=1),'false')");
-assert.equal(counts,'0|0|0|f','OPS04_PHARMACY_AUTHORITY_OR_BATCHES_EXIST');
+assert.equal(counts,'0|0|0|false','OPS04_PHARMACY_AUTHORITY_OR_BATCHES_EXIST');
 const schemaNames=[...MIGRATION_FILES];assert.deepEqual(schemaNames.slice(296),pending,'OPS04_PENDING_MIGRATIONS_DRIFT');
 const installed=sql('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename');
 const ledger=installed.split('\n').filter(Boolean).map(v=>v.split('|'));
