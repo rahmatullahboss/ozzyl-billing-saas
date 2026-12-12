@@ -2,6 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {RosterShift} from '../shared/hr-roster-contract.ts';
 import {buildRosterBoard,rosterWindowDays,formatRosterMinutes} from '../shared/hr-roster-board.ts';
 import {HR_ROSTER_PRESETS,selectRosterShift,describeRosterShift,formatRosterClock,presetForRosterShift,type HrRosterPreset} from '../shared/hr-roster-presets.ts';
+import {HrRosterAttendanceReviewPanel} from './HrRosterAttendanceReviewPanel';
 import './restaurant-owner-settings.css';
 
 type Employee={id:string;shopId:string;name:string;department:string;roleTitle:string;joinDate:string;status:'active'|'inactive'};
@@ -184,6 +185,9 @@ export function HrRosterPanel({shopId}:{shopId:string}){
         })}</tbody>
       </table>
     </div>}
+    {ready&&day&&view==='DAY'&&<HrRosterAttendanceReviewPanel
+      key={shopId+':'+day+':'+retry}
+      shopId={shopId} day={day} employees={employees} assignments={assignments}/>}
     {board&&<div style={{overflowX:'auto'}}>
       <p>সাত দিনের পরিকল্পিত Shift (start-date ভিত্তিক)। রাতের Shift পরের দিনে শেষ হলেও শুরু হওয়া দিনের হিসাবেই ঘণ্টা দেখানো হয়েছে; এটি উপস্থিতির হিসাব নয়।</p>
       <table>
