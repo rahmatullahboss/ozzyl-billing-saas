@@ -264,13 +264,13 @@ try{
  const revision=(payload=revisionPayload,shopId=shop,token=merchantToken)=>server.inject({method:'POST',
  url:'/api/shops/'+shopId+'/pharmacy/medicine-evidence/'+a.id+'/revisions',remoteAddress:'10.17.7.'+(++seq),
  headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'},payload});
- const history=(shopId=shop,token=merchantToken)=>server.inject({method:'GET',
+ const revisionHistory=(shopId=shop,token=merchantToken)=>server.inject({method:'GET',
  url:'/api/shops/'+shopId+'/pharmacy/medicine-evidence/'+a.id+'/revisions',remoteAddress:'10.17.8.'+(++seq),
  headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'}});
  assert.equal(ok(await lookupEvidence('PrimaryQA')).shopEvidence[0].revisionNo,0);
  assert.equal((await revision(revisionPayload,shop,cashierToken)).statusCode,403);
  assert.equal((await revision(revisionPayload,shop2,adminToken)).statusCode,404);
- assert.equal((await history(shop2,adminToken)).statusCode,404);
+ assert.equal((await revisionHistory(shop2,adminToken)).statusCode,404);
  assert.equal((await revision({...revisionPayload,priceBasis:null})).statusCode,422);
  const revs=await Promise.all([revision(),revision()]);
  assert.deepEqual(revs.map(x=>x.statusCode).sort(),[200,201],revs.map(x=>x.body).join(' '));
@@ -278,14 +278,14 @@ try{
  assert.equal((await revision({...revisionPayload,mrpMinor:'1500'})).statusCode,409);
  const latest=ok(await lookupEvidence('PrimaryQA')).shopEvidence[0];
  assert.equal(latest.revisionNo,1);assert.equal(latest.mrpMinor,'1450');
- const audited=ok(await history());assert.equal(audited.latestRevision,1);
+ const audited=ok(await revisionHistory());assert.equal(audited.latestRevision,1);
  assert.equal(audited.original.mrp_minor,'1250');assert.equal(audited.revisions[0].mrp_minor,'1450');
  const clear=await revision({...revisionPayload,expectedRevision:1,mrpMinor:null,priceBasis:null,registrationNo:null,reason:'Unknown printed price'});
  assert.equal(clear.statusCode,201,clear.body);
  assert.equal(ok(await lookupEvidence('PrimaryQA')).shopEvidence[0].mrpMinor,null);
  assert.equal(ok(await revision()).revisionNo,1);
  assert.equal(ok(await lookupEvidence('PrimaryQA')).shopEvidence[0].revisionNo,2);
- assert.equal(ok(await history()).original.mrp_minor,'1250');
+ assert.equal(ok(await revisionHistory()).original.mrp_minor,'1250');
  pass('private revision history, replay, stale conflict and shop isolation');
 
  const beforeFlag=process.env.OZZYL_MEDEX_FALLBACK_ALLOWED,realFetch=globalThis.fetch;let externalCalls=0;
