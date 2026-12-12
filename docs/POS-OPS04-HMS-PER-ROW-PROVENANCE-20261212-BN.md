@@ -32,3 +32,7 @@ A future approved initial `--apply` is a separate privileged action requiring `O
 - `env -u CI NODE_ENV=test node --import tsx scripts/ops04-pharmacy-price-canonical-http-pg18-qa.mjs` — real isolated PostgreSQL 18 canonical migration apply/replay **299/299 PASS**, source admission, strict role and real platform HTTP **11/11 PASS**.
 - `npm run typecheck` plus `git diff --check`.
 - Synthetic Ed25519 keys exist **only in disposable test processes**. Actual external source rights and row provenance are still unverified; **Pharmacy dispensing remains OFF**.
+
+## Main integration receipt
+- Implementation commit: **`edc47521`**. Clean non-force merge into refreshed Main: **`9d9127052038d4b9e57b872d704c7f388c75f3f5`**; intervening GL05BT changes retained with no conflicts. Combined Main TypeScript and source tests 31/31 PASS. Previous isolated PG18 299/299 and HTTP 11/11 evidence remains applicable because no Pharmacy SQL/API runtime changed during integration.
+- Status **MERGED / OFFLINE PER-ROW PROVENANCE VERIFIED_LOCAL**. This is not a Production app deployment or HMS data import. The last Production app remains its prior healthy Pharmacy Readiness image, existing 299 migrations remain unchanged, and Pharmacy activation stays OFF.
