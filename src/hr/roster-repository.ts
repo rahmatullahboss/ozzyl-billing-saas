@@ -3,7 +3,7 @@ import {scopedTx} from '../db.js';
 import {rosterAssignmentSchema,rosterReadSchema} from './roster-schema.js';
 import {rosterIntervalsOverlap,type RosterShift} from '../../shared/hr-roster-contract.js';
 
-type Actor={shopId:string;id:string;role:string;active:boolean};
+type Actor={shopId:string;id:string;role:string;active:boolean;sessionTokenHash:string};
 export type RosterRecord={id:string;shopId:string;employeeId:string;date:string;revision:number;requestId:string;shift:RosterShift};
 function fail(statusCode:number,code:string):never{
   throw Object.assign(new Error(code),{statusCode,code});
@@ -20,11 +20,33 @@ function sameShift(a:RosterShift,b:RosterShift){
   return a.kind===b.kind&&a.startMinute===b.startMinute&&a.endMinute===b.endMinute&&a.endDayOffset===b.endDayOffset;
 }
 function checkOwner(actor:Actor){if(actor.role!=='OWNER'||actor.active!==true)fail(403,'ROSTER_OWNER_REQUIRED');}
+/** Transaction-local authenticated owner and subscription verification.
+ * This still does not substitute for a separately restricted DB INSERT authority.
+ */
+async function requireLiveRosterWrite(tx:PoolClient,actor:Actor):Promise<void>{
+  if(typeof actor.sessionTokenHash!=='string'||!/^[0-9a-f]{64}$/.test(actor.sessionTokenHash))
+    fail(401,'ROSTER_SESSION_REQUIRED');
+  const proof=await tx.query(`
+    SELECT 1 FROM public.sessions se
+    JOIN public.users u ON u.id=se.user_id
+    JOIN public.memberships m ON m.user_id=se.user_id
+    JOIN public.shops sh ON sh.id=m.shop_id
+    WHERE se.token_hash=$1 AND se.user_id=$2
+      AND se.expires_at > now() AND u.email_verified_at IS NOT NULL
+      AND m.shop_id=$3 AND m.role='OWNER' AND m.active=true
+      AND m.invite_revoked_at IS NULL
+      AND sh.subscription_disabled_at IS NULL
+      AND (sh.subscription_mode='ONGOING' OR sh.active_until > now())
+    LIMIT 1
+  `,[actor.sessionTokenHash,actor.id,actor.shopId]);
+  if(!proof.rows[0])fail(403,'ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED');
+}
 /** Candidate only: route admission requires separate live session/entitlement and DB writer-boundary review. */
 export async function assignRoster(actor:Actor,input:unknown):Promise<RosterRecord>{
   checkOwner(actor);
   const v=rosterAssignmentSchema.parse(input);
   return scopedTx(actor.shopId,async(tx:PoolClient)=>{
+    await requireLiveRosterWrite(tx,actor);
     // Employee lock serializes all dates of one employee, including adjacent overnight shifts.
     const e=await tx.query('SELECT status,join_date::text AS join_date FROM public.hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE',[actor.shopId,v.employeeId]);
     if(!e.rows[0])fail(404,'ROSTER_EMPLOYEE_NOT_FOUND');
