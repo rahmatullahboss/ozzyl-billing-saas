@@ -151,3 +151,33 @@ test('unknown batch MRP has no auto-apply control and changing quantity invalida
  await page.getByTestId('draft-quantity').fill('7');
  await expect(page.getByText(/সম্ভাব্য মোট:/)).toHaveCount(0);
 });
+
+test('360px Pharmacy readiness shows blockers without writing or offering activation',async({page})=>{
+ let reads=0;
+ const checks=[
+  'DEPLOYMENT_FLAG','GLOBAL_APPROVAL','APPROVED_HMS_SOURCE','REFERENCE_CATALOG',
+  'VERIFIED_OTC_PRODUCTS','INDEPENDENT_OPERATOR','G16_AUTHORITY','LOCATION_STOCK'
+ ].map(id=>({id,state:id==='APPROVED_HMS_SOURCE'?'EXTERNAL_REVIEW_REQUIRED':'BLOCKED'}));
+ await page.route('**/api/shops/*/pharmacy/activation-readiness',route=>{
+  expect(route.request().method()).toBe('GET');reads++;
+  return route.fulfill({json:{shopId:'00000000-0000-4000-8000-000000000001',
+   mode:'READ_ONLY_ACTIVATION_DIAGNOSTICS',saleAllowed:false,
+   activationAuthorized:false,noWrites:true,checks,
+   counts:{referenceRows:0,reviewedOtcProducts:0,independentlyApprovedOperators:0,provenancedSellableLots:0}}});
+ });
+ await page.goto('/browser-tests/ops04-price-center-fixture.html?readiness=1');
+ await expect(page.getByText('Pharmacy dispensing: বন্ধ / অননুমোদিত')).toBeVisible();
+ await expect(page.getByText(/HMS উৎসের লাইসেন্স ও অনুমোদন/)).toBeVisible();
+ await expect(page.getByText(/HMS রেফারেন্স: 0/)).toBeVisible();
+ await expect(page.getByRole('button',{name:'আবার যাচাই করুন'})).toBeVisible();
+ await page.getByRole('button',{name:'আবার যাচাই করুন'}).click();
+ await expect.poll(()=>reads).toBe(2);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth)).toBe(true);
+});
+test('Owner-only readiness failure never shows a false green activation',async({page})=>{
+ await page.route('**/api/shops/*/pharmacy/activation-readiness',route=>route.fulfill({status:403,json:{code:'PHARMACY_OWNER_REQUIRED'}}));
+ await page.goto('/browser-tests/ops04-price-center-fixture.html?readiness=1');
+ await expect(page.getByText(/শুধু অনুমোদিত দোকানমালিক/)).toBeVisible();
+ await expect(page.getByText(/Pharmacy dispensing: বন্ধ/)).toHaveCount(0);
+});
+

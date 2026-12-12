@@ -75,6 +75,24 @@ try{
  const day=n=>new Date(Date.now()+n*86400000).toISOString().slice(0,10);
  const send=(path,payload,key=randomUUID())=>server.inject({method:payload?'POST':'GET',url:'/api/shops/'+shop+path,remoteAddress:'10.17.4.'+(++seq),headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1','idempotency-key':key},...(payload?{payload}:{})});
  const ok=r=>{assert.ok(r.statusCode>=200&&r.statusCode<300,r.body);return r.json();};
+ const readinessPath='/pharmacy/activation-readiness';
+ const beforeReadiness=ok(await send(readinessPath));
+ assert.equal(beforeReadiness.mode,'READ_ONLY_ACTIVATION_DIAGNOSTICS');
+ assert.equal(beforeReadiness.noWrites,true);
+ assert.equal(beforeReadiness.activationAuthorized,false);
+ assert.equal(beforeReadiness.saleAllowed,false);
+ assert.equal(beforeReadiness.counts.referenceRows,0);
+ assert.equal(beforeReadiness.counts.reviewedOtcProducts,1);
+ assert.equal(beforeReadiness.counts.independentlyApprovedOperators,1);
+ assert.equal(beforeReadiness.counts.provenancedSellableLots,0);
+ assert.equal(beforeReadiness.checks.find(x=>x.id==='APPROVED_HMS_SOURCE').state,'EXTERNAL_REVIEW_REQUIRED');
+ assert.equal(beforeReadiness.checks.find(x=>x.id==='LOCATION_STOCK').state,'BLOCKED');
+ const anon=await server.inject({method:'GET',url:'/api/shops/'+shop+readinessPath,headers:{'x-ozzyl-client':'1'}});
+ assert.equal(anon.statusCode,401);
+ const otherShop=await server.inject({method:'GET',url:'/api/shops/'+randomUUID()+readinessPath,
+  headers:{cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'}});
+ assert.equal(otherShop.statusCode,403);
+ pass('owner-only read-only Pharmacy readiness reports blockers while dispensing remains unapproved');
  const receipt=(number,qty,expiry,mrp,location=locA)=>({destinationLocationId:location,lines:[{purchaseOrderLineId:purchaseLine,receivePacks:String(qty),pharmacyBatch:{batchNumber:number,manufacturer:'Synthetic Manufacturer',expiresOn:day(expiry),sourceReference:'QA-'+number,...(mrp?{printedMrp:mrp}:{})}}]});
  const path='/purchases/'+order+'/receipts';
  const old=receipt('OLD-LOT',5,30,{amountMinor:'1000',baseUnits:'10'});
@@ -84,6 +102,11 @@ try{
  const rows=await read(tx=>tx.query('SELECT id,batch_number,printed_mrp_minor::text AS price,printed_mrp_base_units::text AS basis,saleable_pieces::int AS qty FROM pharmacy_batches WHERE shop_id=$1 ORDER BY expires_on',[shop]));
  assert.deepEqual(rows.rows.map(x=>[x.batch_number,x.price,x.basis,x.qty]),[['OLD-LOT','1000','10',5],['NEW-LOT','1200','10',10],['LEGACY-UNKNOWN',null,null,3]]);
  pass('real HTTP GRN, exact printed pack price, replay and unknown price');
+ const afterGrnReadiness=ok(await send(readinessPath));
+ assert.equal(afterGrnReadiness.counts.provenancedSellableLots,2);
+ assert.equal(afterGrnReadiness.saleAllowed,false);
+ assert.equal(afterGrnReadiness.checks.find(x=>x.id==='LOCATION_STOCK').state,'PASS');
+ pass('read-only readiness observes only eligible printed-MRP GRN lots, never authorizes dispensing');
  const bad=await send(path,receipt('BAD-LOT',1,100,{amountMinor:'0',baseUnits:'10'}));assert.equal(bad.statusCode,422,bad.body);
  await assert.rejects(read(tx=>tx.query("UPDATE pharmacy_batches SET printed_mrp_minor=999 WHERE shop_id=$1 AND id=$2",[shop,rows.rows[0].id])),/PHARMACY_BATCH_MRP_IMMUTABLE/);
  pass('invalid price and immutable source evidence');

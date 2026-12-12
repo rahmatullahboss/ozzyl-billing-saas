@@ -77,6 +77,7 @@ import {registerMixedBundleRoutes} from './commerce/mus03-bundle-routes.js';
 import {registerScaleRoutes} from './commerce/mus04-scale-routes.js';
 import {registerPlatformMedicinePriceRoutes} from './pharmacy/platform-price-routes.js';
 import {registerPharmacyBatchRoutes} from './pharmacy/batch-routes.js';
+import {registerPharmacyReadinessRoutes} from './pharmacy/activation-readiness-routes.js';
 import {validateScaleInvoiceLineTx} from './commerce/mus04-scale-scan.js';
 import {expandMixedBundleCheckoutTx} from './commerce/mus03-bundle-expansion.js';
 import {couponLinesFromCanonicalCheckout,CouponCanonicalMoneyError} from './commerce/mus-g11-coupon-canonical-lines.js';
@@ -591,6 +592,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerMixedBundleRoutes(app);
   await registerScaleRoutes(app);
   await registerPharmacyBatchRoutes(app);
+  registerPharmacyReadinessRoutes(app); // Owner-only diagnostics, even when dispensing OFF.
   await registerRetailCatalogImportRoutes(app);
   registerShopOnboardingRoutes(app);
   await registerProductMediaRoutes(app);
