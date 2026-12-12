@@ -1,0 +1,9 @@
+# OPS-04 Phase 17 — Private medicine reference correction and history (2026-12-12)
+
+Base and exact live parent `9820d5bd`. Phase 16 independently rechecked: app image `ozzyl-billing:ops04-primary-medicine-20261212` and PostgreSQL both healthy. Prior release returned LIVE_VERIFIED, schema 300, preserved protected rows/runtime and denied anonymous access.
+
+New SQL315 records append-only private evidence revisions, with tenant/evidence composite FK, RLS, immutable original and revision rows. Owners can revise printed MRP and PACK/UNIT basis, DAR number and primary evidence; reason required. No brand/generic/strength/form/manufacturer/pack identity edits. Identical retries return the original revision receipt; changed stale requests fail; historical retry cannot roll back latest values. Readback shows latest correction including explicit unknown/null price, and original plus latest 20 revisions. No shared catalog, stock, sale, global price, automatic MedEx lookup or HMS change.
+
+Exact-source isolated local QA: TypeScript passed on `d4a5ef41` (subsequent changes to QA scripts only). The first PG18 run encountered duplicate test variable name, corrected in `6a8560ba`. Actual canonical migration apply/replay **301/301**, HTTP/PG **15/15** PASS at `6a8560ba`. Mobile Chromium actual shared UI with mock API **3/3 PASS** at `2bb90956` (including correction and original history). Test data is synthetic; disposable PostgreSQL and checkout cleaned. No authenticated production test writes.
+
+Release: exact-parent guarded migration/app release script `scripts/ops04-primary-medicine-revision-release.mjs`, preserves existing configuration and flags and rolls back app on failed health verification; no destructive schema rollback. Live receipt will be recorded only after successful apply/readback.
