@@ -2,7 +2,8 @@ import React,{useEffect,useState} from 'react';
 import {Search,ShieldAlert} from 'lucide-react';
 import {useLanguage} from '../i18n.js';
 import './medicine-lookup.css';
-import {ShopMedicineEvidenceForm} from './ShopMedicineEvidenceForm.js';
+import {ShopMedicineEvidenceForm,type RevisionSeed} from './ShopMedicineEvidenceForm.js';
+import {ShopMedicineEvidenceHistory} from './ShopMedicineEvidenceHistory.js';
 
 type MedicineIdentity={
   id?:string;source:'HMS'|'DGDA'|'MEDEX'|'SHOP_EVIDENCE';sourceKey:string;
@@ -10,6 +11,7 @@ type MedicineIdentity={
   dosageForm:string|null;manufacturer:string|null;packSize?:string|null;
   mrpMinor?:string|null;sourceVerified?:boolean;referenceUpdatedAt?:string;
   priceBasis?:'PACK'|'UNIT'|null;registrationNo?:string|null;evidenceReference?:string;
+  evidenceKind?:RevisionSeed['evidenceKind'];revisionNo?:number;
 };
 type LookupResult={
   medicines:MedicineIdentity[];externalCandidates:MedicineIdentity[];
@@ -98,6 +100,14 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
             <small>{bn?'ব্যাচের MRP বা বর্তমান বাজারমূল্যের নিশ্চয়তা নয়।':'Not a verified batch MRP or current market price.'}</small>
           </div>}
           {m.source==='SHOP_EVIDENCE'&&<><small>{bn?'মালিকের দেওয়া প্রাথমিক প্রমাণ — স্বাধীনভাবে যাচাইকৃত নয়।':'Owner-attested primary evidence — not independently verified.'}</small>{m.registrationNo&&<small>DAR: {m.registrationNo}</small>}{m.evidenceReference&&<small>{bn?'প্রমাণ নম্বর':'Evidence reference'}: {m.evidenceReference}</small>}</>}
+          {m.source==='SHOP_EVIDENCE'&&m.id&&typeof m.revisionNo==='number'&&m.genericName&&m.strength&&m.dosageForm&&m.manufacturer&&m.packSize&&m.evidenceKind&&m.evidenceReference&&<>
+            <details><summary>{bn?'মূল্য ও প্রমাণ সংশোধন':'Revise price and evidence'}</summary>
+              <ShopMedicineEvidenceForm key={m.id+'-'+m.revisionNo} shopId={shopId} query={query} bn={bn}
+                revision={{id:m.id,revisionNo:m.revisionNo,brandName:m.brandName,genericName:m.genericName,strength:m.strength,dosageForm:m.dosageForm,manufacturer:m.manufacturer,packSize:m.packSize,registrationNo:m.registrationNo??null,mrpMinor:m.mrpMinor??null,priceBasis:m.priceBasis??null,evidenceKind:m.evidenceKind,evidenceReference:m.evidenceReference}}
+                onSaved={()=>{setResult(null);setExternalAttempt(0);setLookupRevision(n=>n+1);setNotice(bn?'সংশোধন সংরক্ষিত; পুরোনো ইতিহাস অক্ষত।':'Revision saved; original history retained.');}}/>
+            </details>
+            <ShopMedicineEvidenceHistory key={m.id+'-history-'+m.revisionNo} shopId={shopId} evidenceId={m.id} bn={bn}/>
+          </>}
         </div>
         <span className="ozzyl-medicine-source">{m.source==='SHOP_EVIDENCE'?(bn?'নিজস্ব রেফারেন্স':'Shop reference'):m.source}{m.sourceVerified?' · registry checked':''}</span>
       </article>)}
