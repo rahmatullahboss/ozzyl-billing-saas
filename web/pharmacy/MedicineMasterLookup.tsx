@@ -21,16 +21,17 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
   const [term,setTerm]=useState('');
   const [result,setResult]=useState<LookupResult|null>(null);
   const [busy,setBusy]=useState(false);
+  const [externalAttempt,setExternalAttempt]=useState(0);
   const [message,setMessage]=useState('');
   const query=term.trim();
   useEffect(()=>{
     setResult(null);setMessage('');
     if(query.length<2){setBusy(false);return;}
+    setBusy(true);
     const controller=new AbortController();
     const timer=setTimeout(async()=>{
-      setBusy(true);
       try{
-        const response=await fetch('/api/shops/'+shopId+'/pharmacy/medicines?q='+encodeURIComponent(query),{
+        const response=await fetch('/api/shops/'+shopId+'/pharmacy/medicines?q='+encodeURIComponent(query)+(externalAttempt>0?'&external=1':''),{
           credentials:'same-origin',signal:controller.signal,
           headers:{'x-ozzyl-client':'1'}
         });
@@ -45,7 +46,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
       }finally{if(!controller.signal.aborted)setBusy(false);}
     },250);
     return ()=>{clearTimeout(timer);controller.abort();};
-  },[shopId,query,bn]);
+  },[shopId,query,bn,externalAttempt]);
   const medicines=[...(result?.medicines??[]),...(result?.externalCandidates??[])];
   const price=(v:string|null|undefined)=>{
     if(typeof v!=='string'||!/^[1-9][0-9]{0,10}$/.test(v))return null;
@@ -59,12 +60,12 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
   return <section className="panel ozzyl-medicine-preview" aria-label={bn?'ওষুধের রেফারেন্স':'Medicine reference lookup'}>
     <header>
       <h2>{bn?'HMS ওষুধের ডাটাবেজ':'HMS Medicine Master'}</h2>
-      <p>{bn?'HMS-এর Brand/Generic নাম দিয়ে ওষুধ খুঁজুন। MedEx fallback অনুমোদন না থাকলে বন্ধ থাকবে।':
-        'Find medicine identities by brand or generic name. MedEx fallback remains disabled until authorized.'}</p>
+      <p>{bn?'প্রথমে নিজস্ব ডাটাবেজে Brand/Generic দিয়ে খুঁজুন। না পেলে বাইরের উৎস যাচাই করুন।':
+        'Search the local medicine reference first. Check external sources only if no local match is found.'}</p>
     </header>
     <label className="ozzyl-medicine-query">
       <Search size={18} aria-hidden="true"/>
-      <input type="search" value={term} maxLength={80} onChange={e=>setTerm(e.target.value)}
+      <input type="search" value={term} maxLength={80} onChange={e=>{setResult(null);setMessage('');setExternalAttempt(0);setTerm(e.target.value);}}
         aria-label={bn?'ওষুধের নাম':'Medicine name'}
         placeholder={bn?'কমপক্ষে ২ অক্ষর লিখুন':'Enter at least 2 characters'}/>
     </label>
@@ -92,9 +93,17 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
         <span className="ozzyl-medicine-source">{m.source}{m.sourceVerified?' · registry checked':''}</span>
       </article>)}
     </div>}
-    {result?.fallbackStatus==='disabled'&&query.length>=2&&!busy&&<p className="ozzyl-medicine-footnote">
-      {bn?'MedEx স্বয়ংক্রিয় অনুসন্ধান বর্তমানে বন্ধ।':'Automated MedEx lookup is currently disabled.'}
-    </p>}
+    {!busy&&result&&result.medicines.length===0&&query.length>=2&&<div className="ozzyl-medicine-advisory" role="region" aria-label={bn?'বাহ্যিক উৎস যাচাই':'Check external sources'}>
+      <div className="ozzyl-medicine-main">
+        <strong>{bn?'নিজস্ব ডাটাবেজে নেই — উৎস যাচাই করুন':'Not in local catalog — verify the source'}</strong>
+        <small>{bn?'DGDA-তে নিবন্ধন ও ওষুধের প্যাকেট বা প্রস্তুতকারকের কাছে পরিচয়, প্যাক এবং বর্তমান MRP মিলিয়ে নিন।':'Check registration in DGDA and confirm identity, pack and current MRP against the package or manufacturer.'}</small>
+        <a href="https://adr.dgdagov.info/medicines" target="_blank" rel="noopener noreferrer">{bn?'DGDA নিবন্ধিত ওষুধ অনুসন্ধান':'Search DGDA registered medicines'}</a>
+        {result.fallbackStatus==='available'&&<button type="button" className="secondary" onClick={()=>setExternalAttempt(n=>n+1)}>{bn?'অনুমোদিত বাহ্যিক উৎসে খুঁজুন':'Search authorized external source'}</button>}
+        {result.fallbackStatus==='unavailable'&&<><small role="status">{bn?'বাহ্যিক উৎস এখন সাড়া দিচ্ছে না; এটি ওষুধ না থাকার প্রমাণ নয়।':'External source unavailable; this does not establish that the medicine is absent.'}</small><button type="button" className="secondary" onClick={()=>setExternalAttempt(n=>n+1)}>{bn?'আবার চেষ্টা করুন':'Retry external lookup'}</button></>}
+        {result.fallbackStatus==='disabled'&&<small>{bn?'স্বয়ংক্রিয় বাহ্যিক অনুসন্ধানের অনুমতি নেই। নিজস্ব প্রাথমিক প্রমাণ সংগ্রহ করুন।':'Automated external lookup is not authorized. Collect independent primary evidence.'}</small>}
+        {result.externalCandidates.length>0&&<small>{bn?'বাহ্যিক ফলাফল শুধু সম্ভাব্য রেফারেন্স; যাচাই বা ডাটাবেজে সংরক্ষণ হয়নি।':'External matches are candidates only; not verified or saved to the catalog.'}</small>}
+      </div>
+    </div>}
   </section>;
 }
 export default MedicineMasterLookup;
