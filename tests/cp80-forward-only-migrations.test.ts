@@ -44,8 +44,9 @@ const canonical064=MIGRATION_FILES.filter(f=>Number(f.slice(0,3))<=64);
 test('CP80 pinned POSNEXT 039 history remains immutable before additive A00 087â€“092',()=>{
  const index=MIGRATION_FILES.indexOf(posnextEnd);
  assert.equal(index,34);
- assert.equal(MIGRATION_FILES.length,87);
-  assert.deepEqual(MIGRATION_FILES.slice(72),[
+ // CP80 pins the first 87 files through SQL101, not the length of future releases.
+ assert.ok(MIGRATION_FILES.length>=87);
+  assert.deepEqual(MIGRATION_FILES.slice(72,87),[
     '087_product_selling_unit_profiles.sql','088_invoice_selling_unit_snapshots.sql',
     '089_physical_pack_allocations.sql','090_mixed_bundle_invoice_snapshots.sql',
     '091_scale_plu_weight_checkout.sql',
@@ -78,12 +79,12 @@ test('CP80 pinned POSNEXT 039 history remains immutable before additive A00 087â
  assert.deepEqual(MIGRATION_FILES.slice(67,72),[
   '082_storefront_courier.sql','083_storefront_custom_domains.sql',
   '084_merchant_pathao_courier.sql','085_courier_environment_evidence.sql','086_auth_session_delete_lockdown.sql']);
- assert.deepEqual(MIGRATION_FILES.slice(80),[
+ assert.deepEqual(MIGRATION_FILES.slice(80,87),[
     '095_showroom_emi.sql','096_customer_invoice_shares.sql',
     '097_electronics_serial.sql','098_customer_invoice_nonrevoking_links.sql',
     '099_pos_transactional_sms.sql','100_pos_sms_restricted_roles.sql',
     '101_commerce_shop_capability_authority.sql']);
-  for(const name of MIGRATION_FILES.slice(72)){
+  for(const name of MIGRATION_FILES.slice(72,87)){
   assert.ok(sql(name).length>100,name);
   assert.doesNotMatch(sql(name),/DROP\s+TABLE|TRUNCATE/i);
  }

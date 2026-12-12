@@ -23,10 +23,15 @@ try{
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,
   DATABASE_URL:'postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/'+db,
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
+ const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
+ const migration='316_hr_leave_decision_integrity.sql';
+ assert.equal(MIGRATION_FILES.at(-1),migration);
+ // Only this disposable fixture temporarily selects the canonical historical prefix.
+ // Restore the real manifest before the upgrade; never change the production migrator.
+ const historicalPrefix=MIGRATION_FILES.pop();
  const {migrate}=await import('../src/migrate.ts');
- await migrate();
- // Isolated loopback PostgreSQL fixture only; never apply to live schema.
- const sql=readFileSync(new URL('../sql/candidates/hr_leave_approved_exclusion_UNNUMBERED.sql',import.meta.url),'utf8');
+ try{await migrate();}finally{MIGRATION_FILES.push(historicalPrefix);}
+ const sql=readFileSync(new URL('../sql/'+migration,import.meta.url),'utf8');
  const installed=(await client.query("SELECT 1 FROM pg_extension WHERE extname='btree_gist'")).rowCount>0;
  if(!installed){
    await assert.rejects(client.query(sql),
@@ -61,12 +66,16 @@ try{
    await client.query(sql);
    assert.equal((await client.query('SHOW row_security')).rows[0].row_security,'on');
    assert.equal((await client.query('SHOW lock_timeout')).rows[0].lock_timeout,'2s');
-   await client.query('COMMIT');
+   // Roll back the manual rehearsal, then run the real canonical upgrade.
+   await client.query('ROLLBACK');
  }catch(error){
    await client.query('ROLLBACK');
    throw error;
  }
- await client.query(readFileSync(new URL('../sql/candidates/hr_leave_restricted_decision_writer_UNNUMBERED.sql',import.meta.url),'utf8'));
+ await migrate();
+ const receipt=(await client.query('SELECT checksum FROM schema_migrations WHERE filename=$1',[migration])).rows[0];
+ assert.equal(receipt?.checksum,createHash('sha256').update(sql).digest('hex'));
+ await migrate();
  // Disposable QA-only LOGIN. Production credentials remain owner-provisioned.
  await client.query("CREATE ROLE hr_leave_qa_writer LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '"+writerPassword+"'");
  await client.query('GRANT ozzyl_hr_leave_decision_writer TO hr_leave_qa_writer WITH INHERIT TRUE');

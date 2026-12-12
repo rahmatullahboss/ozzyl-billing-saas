@@ -25,9 +25,10 @@ try{
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
  const {migrate}=await import('../src/migrate.ts');
  await migrate();
- await client.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
- await client.query(readFileSync(new URL('../sql/candidates/hr_leave_approved_exclusion_UNNUMBERED.sql',import.meta.url),'utf8'));
- await client.query(readFileSync(new URL('../sql/candidates/hr_leave_restricted_decision_writer_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const migration='316_hr_leave_decision_integrity.sql';
+ const sql=readFileSync(new URL('../sql/'+migration,import.meta.url),'utf8');
+ assert.equal((await client.query('SELECT checksum FROM schema_migrations WHERE filename=$1',[migration])).rows[0]?.checksum,createHash('sha256').update(sql).digest('hex'));
+ await migrate();
  await client.query("CREATE ROLE hr_leave_qa_writer LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '"+writerPassword+"'");
  await client.query('GRANT ozzyl_hr_leave_decision_writer TO hr_leave_qa_writer WITH INHERIT TRUE');
  process.env.HR_LEAVE_DECISION_DATABASE_URL='postgres://hr_leave_qa_writer:'+writerPassword+
