@@ -1,14 +1,15 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import {planBatchPriceQuote} from '../src/pharmacy/batch-price-quote.js';
-import {buildBatchPriceDraftSplit} from '../web/pharmacy-batch-draft-split.js';
+import {buildBatchPriceDraftSplit,type BatchSplitRow} from '../web/pharmacy-batch-draft-split.js';
 const today='2026-12-12', productId='product',locationId='location';
-const lots=[
+type Lot={batchId:string;expiresOn:string;freeBase:string;printedMrpMinor:string|null;printedMrpBaseUnits:string|null};
+const lots:Lot[]=[
  {batchId:'old',expiresOn:'2027-01-01',freeBase:'5',printedMrpMinor:'1000',printedMrpBaseUnits:'10'},
  {batchId:'new',expiresOn:'2027-02-01',freeBase:'10',printedMrpMinor:'1200',printedMrpBaseUnits:'10'}
 ];
-const row={id:'original',productId,description:'Synthetic OTC',quantity:'7',price:'1.20'};
-function quote(configuredPriceMinor='120',sourceLots=lots){
+const row:BatchSplitRow={id:'original',productId,description:'Synthetic OTC',quantity:'7',price:'1.20'};
+function quote(configuredPriceMinor='120',sourceLots:Lot[]=lots){
  const p=planBatchPriceQuote({lots:sourceLots,today,quantity:'7',factor:'1',configuredPriceMinor});
  return {productId,locationId,sellingUnitId:null,factor:'1',configuredPriceMinor,...p};
 }
