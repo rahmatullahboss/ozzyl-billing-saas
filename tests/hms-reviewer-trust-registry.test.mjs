@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {createHash,generateKeyPairSync} from 'node:crypto';
+import {createHash,generateKeyPairSync,sign} from 'node:crypto';
 import {mkdtempSync,writeFileSync,symlinkSync,rmSync} from 'node:fs';
 import {join} from 'node:path';
 import {tmpdir} from 'node:os';
@@ -105,4 +105,29 @@ test('trust registry files reject symlinks and allow ordinary private files',asy
   await assert.rejects(readSignedHmsReviewerRegistryFile(l),/FILE_INVALID/);
   assert.deepEqual(await readSignedHmsReviewerRegistryFile(f),Buffer.from(JSON.stringify(s.trustRegistry.manifest)));
  }finally{rmSync(dir,{recursive:true,force:true});}
+});
+
+test('noncanonical DER cannot disguise duplicate reviewer keys or root keys',()=>{
+ const s=owner(),entry=reviewed(s);
+ const alias=Buffer.concat([Buffer.from(entry.keySpkiBase64,'base64'),Buffer.from([0])]).toString('base64');
+ assert.notEqual(alias,entry.keySpkiBase64);
+ assert.throws(()=>makeSyntheticHmsReviewerRegistry([{...entry,keySpkiBase64:alias}]),/KEY_INVALID/);
+ assert.throws(()=>makeSyntheticHmsReviewerRegistry([entry,{...entry,reviewerId:'OTHER_REVIEWER',keySpkiBase64:alias}]),/KEY_INVALID/);
+ const trust=s.trustRegistry;
+ const rootAlias=Buffer.concat([Buffer.from(trust.rootSpkiBase64,'base64'),Buffer.from([0])]).toString('base64');
+ assert.throws(()=>verifyHmsReviewerRegistry(Buffer.from(JSON.stringify(trust.manifest)),
+  trust.sha256,rootAlias,s.manifest.reviewerId,s.manifest.approvedOn),/KEY_INVALID/);
+});
+test('root authority cannot also be listed as a reviewer',()=>{
+ const s=owner(),entry=reviewed(s);
+ const {publicKey,privateKey}=generateKeyPairSync('ed25519');
+ const root=publicKey.export({format:'der',type:'spki'}).toString('base64');
+ for(const status of ['ACTIVE','REVOKED']){
+  const {signature:discard,...record}=s.trustRegistry.manifest;
+  record.reviewers=[{...entry,keySpkiBase64:root,status}];
+  const signature=sign(null,makeHmsReviewerRegistryPayload(record),privateKey).toString('base64');
+  const bytes=Buffer.from(JSON.stringify({...record,signature}));
+  assert.throws(()=>verifyHmsReviewerRegistry(bytes,createHash('sha256').update(bytes).digest('hex'),
+   root,entry.reviewerId,entry.validFrom),/ROOT_KEY_REUSED/);
+ }
 });
