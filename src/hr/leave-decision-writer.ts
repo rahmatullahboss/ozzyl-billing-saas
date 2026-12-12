@@ -19,21 +19,28 @@ function sameDb(a:URL,b:URL){
   return a.protocol===b.protocol&&a.hostname===b.hostname&&
     a.port===b.port&&a.pathname===b.pathname;
 }
+function dbLogin(uri:URL):{user:string;password:string}{
+  // pg connection-string parsing percent-decodes credentials. Compare
+  // decoded identity to block equivalent percent-encoded credential reuse.
+  return {user:decodeURIComponent(uri.username),
+    password:decodeURIComponent(uri.password)};
+}
 /** Pure configuration guard: no network, credential changes or fallback. */
 export function isIsolatedHrLeaveWriter(appUrl:string,ownerUrl:string,writerUrl:string,
   otherPrivilegedUrls:readonly (string|null|undefined)[]=[]):boolean{
   try{
     const app=new URL(appUrl),owner=new URL(ownerUrl),writer=new URL(writerUrl);
-    if(!sameDb(app,writer)||!app.username||!owner.username||
-       !writer.username||!writer.password||!app.password||
-       writer.username==='ozzyl_app'||writer.username==='ozzyl_owner'||
-       writer.username===app.username||writer.username===owner.username||
-       writer.password===app.password||writer.password===owner.password||
+    const a=dbLogin(app),o=dbLogin(owner),w=dbLogin(writer);
+    if(!sameDb(app,writer)||!a.user||!o.user||
+       !w.user||!w.password||!a.password||
+       w.user==='ozzyl_app'||w.user==='ozzyl_owner'||
+       w.user===a.user||w.user===o.user||
+       w.password===a.password||w.password===o.password||
        writerUrl===appUrl||writerUrl===ownerUrl)return false;
     for(const otherUrl of otherPrivilegedUrls){
       if(!otherUrl)continue;
-      const other=new URL(otherUrl);
-      if(writer.username===other.username||writer.password===other.password||
+      const other=dbLogin(new URL(otherUrl));
+      if(w.user===other.user||w.password===other.password||
          writerUrl===otherUrl)return false;
     }
     return true;
