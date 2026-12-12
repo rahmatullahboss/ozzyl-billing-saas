@@ -173,6 +173,7 @@ try{
   const applied=invoke(['--apply',...flags]);assert.equal(applied.status,0,applied.stderr);
   assert.equal(JSON.parse(applied.stdout).importedRows,2);
   const replay=invoke(['--apply',...flags]);assert.equal(replay.status,0,replay.stderr);
+  assert.equal(JSON.parse(replay.stdout).importedRows,0);assert.equal(JSON.parse(replay.stdout).alreadyPresent,2);
   const query="SELECT source_key,mrp_minor::text,source_verified,brand_name FROM medicine_reference_catalog WHERE source='HMS' AND source_key IN ('QAIMP01','QAIMP02') ORDER BY source_key";
   const before=(await db.query(query)).rows;
   assert.deepEqual(before,[
@@ -197,6 +198,27 @@ try{
   assert.notEqual(altered.status,0);assert.match(altered.stderr,/HMS_REFERENCE_DRIFT_REQUIRES_REVIEW/);
   assert.deepEqual((await db.query(query)).rows,before);
   pass('real PG18 HMS import: strict source hash, apply, replay, drift rollback');
+  const missingFeed=[...sample,{...sample[1],id:'QAIMP_ALIAS'}, {...sample[1],id:'QAIMP_NEW',pack_size:'12 capsules'}, {...sample[1],id:'QAIMP_UNKNOWN',pack_size:null}];
+  const missingBytes=Buffer.from(missingFeed.map(r=>JSON.stringify(r)).join('\n')+'\n');
+  await writeFile(input,missingBytes,{mode:0o600});
+  const missingHash=createHash('sha256').update(missingBytes).digest('hex');
+  const signedMissing=makeSyntheticHmsRightsReview(missingHash,missingFeed.length);
+  await writeFile(signedFile,JSON.stringify(signedMissing.manifest),{mode:0o600});
+  await writeFile(rowFile,JSON.stringify(signedMissing.signRowProvenance(missingFeed)),{mode:0o600});
+  await writeFile(trustFile,JSON.stringify(signedMissing.trustRegistry.manifest),{mode:0o600});
+  const missingFlags=['--apply','--missing-only','--expect-source-rows='+missingFeed.length,'--approved-export-sha256='+missingHash,
+   '--signed-rights-manifest='+signedFile,'--signed-row-provenance='+rowFile,'--signed-reviewer-registry='+trustFile];
+  const missingEnv={...env,OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:signedMissing.trustRegistry.rootSpkiBase64,
+   OZZYL_HMS_REVIEWER_TRUST_SHA256:signedMissing.trustRegistry.sha256};
+  const missingApply=invoke(missingFlags,missingEnv);assert.equal(missingApply.status,0,missingApply.stderr);
+  const counts=JSON.parse(missingApply.stdout);
+  assert.deepEqual([counts.importedRows,counts.alreadyPresent,counts.existingKeyDrift,counts.existingIdentity,counts.unresolvedPack],[1,1,1,1,1]);
+  assert.deepEqual((await db.query(query)).rows,before);
+  assert.deepEqual((await db.query("SELECT source_key FROM medicine_reference_catalog WHERE source_key IN ('QAIMP_ALIAS','QAIMP_NEW','QAIMP_UNKNOWN')")).rows,[{source_key:'QAIMP_NEW'}]);
+  const missingReplay=invoke(missingFlags,missingEnv);assert.equal(missingReplay.status,0,missingReplay.stderr);
+  assert.equal(JSON.parse(missingReplay.stdout).importedRows,0);
+  pass('signed missing-only import preserves old price and skips alias and unresolved pack');
+
  }finally{await rm(importDir,{recursive:true,force:true});}
  const {buildApp}=await import('../src/app.ts');database=await import('../src/db.ts');controlDb=await import('../src/auth-control-db.ts');
  server=await buildApp();await server.ready();
@@ -354,8 +376,8 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- assert.equal(passed,15,'OPS04_EXPECTED_HTTP_TEST_COUNT');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/15 PASS');
+ assert.equal(passed,16,'OPS04_EXPECTED_HTTP_TEST_COUNT');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/16 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
