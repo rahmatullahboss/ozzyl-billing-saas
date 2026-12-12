@@ -1,7 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {LEAVE_DECISIONS,type LeaveDecision} from '../shared/hr-leave-decision.ts';
 import type {UsageLeave} from '../shared/hr-approved-leave-usage.ts';
-import {hasExpectedLeaveDecision} from '../shared/hr-leave-acknowledgement.ts';
+import {hasExpectedLeaveCreation,hasExpectedLeaveDecision} from '../shared/hr-leave-acknowledgement.ts';
 import {HrApprovedLeaveUsagePanel} from './HrApprovedLeaveUsagePanel';
 import './restaurant-owner-settings.css';
 type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';joinDate:string};
@@ -65,7 +65,12 @@ function HrLeavePanelForShop({shopId}:{shopId:string}){
   async function create(){
     if(!ready||!selected||!from||!to||from>to||from<selected.joinDate||reason.trim().length>300)return;
     await run(async()=>{
-      await request<Leave>(base+'/leaves',{employeeId,fromDate:from,toDate:to,leaveType:type,reason:reason.trim()||undefined});
+      const submitted={shopId,employeeId,fromDate:from,toDate:to,leaveType:type,reason:reason.trim()||null};
+      const response=await request<unknown>(base+'/leaves',{
+        employeeId,fromDate:from,toDate:to,leaveType:type,reason:submitted.reason??undefined
+      });
+      if(!hasExpectedLeaveCreation(response,submitted))
+        throw new Error('LEAVE_CREATION_ACK_UNCONFIRMED');
       if(mounted.current){setEmployeeId('');setFrom('');setTo('');setReason('');setMessage('আবেদন তৈরি হয়েছে।');}
     });
   }
