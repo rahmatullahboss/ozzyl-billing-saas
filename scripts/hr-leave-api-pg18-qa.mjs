@@ -226,10 +226,13 @@ try{
    );
    await client.query("UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE token_hash=$1",[hashTok(ownerTok)]);
  }),error=>error?.statusCode===403&&error?.code==='HR_LEAVE_OWNER_SESSION_REVOKED');
- assert.equal((await client.query(
+ const rolledBack=(await client.query(
    'SELECT status,decided_by,decided_at FROM public.hr_leave_requests WHERE id=$1',
    [conflicting.id]
- )).rows[0].status,'PENDING');
+ )).rows[0];
+ assert.equal(rolledBack.status,'PENDING');
+ assert.equal(rolledBack.decided_by,null);
+ assert.equal(rolledBack.decided_at,null);
  await client.query("UPDATE sessions SET expires_at=now()+interval '1 hour' WHERE token_hash=$1",[hashTok(ownerTok)]);
  const afterRaw=(await client.query('SELECT status,decided_at FROM hr_leave_requests WHERE id=$1',[conflicting.id])).rows[0];
  assert.equal(afterRaw.status,'PENDING');
