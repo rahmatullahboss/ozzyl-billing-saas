@@ -55,6 +55,13 @@ export function registerShopMedicinePrimaryEvidence(app:FastifyInstance){
    if(!m||m.role!=='OWNER'||m.active!==true||m.invite_revoked_at)fail(403,'PHARMACY_OWNER_REVOKED','Owner access revoked');
    if(m.subscription_disabled_at||(m.subscription_mode!=='ONGOING'&&new Date(m.active_until).getTime()<=Date.now()))fail(403,'SUBSCRIPTION_EXPIRED','Subscription expired');
    if(!await shopMedicineEvidenceAvailable(tx))fail(503,'MEDICINE_EVIDENCE_NOT_READY','Primary evidence storage is not ready');
+   const known=await tx.query<{id:string}>(`SELECT id FROM public.medicine_reference_catalog
+    WHERE lower(btrim(brand_name))=lower($1) AND lower(btrim(generic_name))=lower($2)
+    AND lower(btrim(strength))=lower($3) AND lower(btrim(dosage_form))=lower($4)
+    AND lower(btrim(manufacturer))=lower($5) AND lower(btrim(pack_size))=lower($6) LIMIT 1`,
+    [v.brandName,v.genericName,v.strength,v.dosageForm,v.manufacturer,v.packSize]);
+   if(known.rows.length)fail(409,'MEDICINE_ALREADY_IN_GLOBAL_CATALOG','This medicine identity already exists in the shared reference catalog');
+
    const inserted=await tx.query<{id:string}>(`INSERT INTO public.shop_medicine_primary_evidence(
     shop_id,actor_user_id,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,
     registration_no,mrp_minor,price_basis,evidence_kind,evidence_reference,request_sha256)
@@ -71,6 +78,6 @@ export function registerShopMedicinePrimaryEvidence(app:FastifyInstance){
    if(!prior||prior.request_sha256!==hash)fail(409,'MEDICINE_EVIDENCE_CONFLICT','Existing identity has different evidence; no previous record was changed');
    return {id:prior.id,replayed:true};
   });
-  return reply.code(result.replayed?200:201).send({...result,ownerAttested:true,sourceVerified:false,globalPublished:false,saleAllowed:false});
+  return reply.code(result.replayed?200:201).send({...result,brandName:v.brandName,genericName:v.genericName,ownerAttested:true,sourceVerified:false,globalPublished:false,saleAllowed:false});
  });
 }
