@@ -26,7 +26,11 @@ try{
  await migrate();
  // Candidate applied ONLY to the disposable loopback database after canonical migrations.
  await client.query(readFileSync(new URL('../sql/candidates/hr_roster_revisions_UNNUMBERED.sql',import.meta.url),'utf8'));
- // Isolated QA-only grant exercises repository rules; never used by production schema.
+ // The production candidate must deny the generic app SQL role INSERT.
+ const grants=(await client.query("SELECT has_table_privilege('ozzyl_app','public.hr_roster_revisions','SELECT') AS can_read, has_table_privilege('ozzyl_app','public.hr_roster_revisions','INSERT') AS can_insert")).rows[0];
+ assert.equal(grants.can_read,true);
+ assert.equal(grants.can_insert,false);
+ // Isolated QA-only grant exercises repository logic. Not a production admission proof.
  await client.query('GRANT INSERT ON public.hr_roster_revisions TO ozzyl_app');
  const {pool}=await import('../src/db.ts');
  const {createHrEmployee}=await import('../src/hr/employee-repository.ts');
