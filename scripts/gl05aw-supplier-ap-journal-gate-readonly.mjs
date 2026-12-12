@@ -4,8 +4,9 @@
  */
 import assert from 'node:assert/strict';
 import {execFileSync} from 'node:child_process';
-import {createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
+import {canonicalMigrationFiles,verifyCanonicalMigrationReceipts}
+ from './gl05bs-canonical-migration-proof.mjs';
 import {fileURLToPath} from 'node:url';
 import {dirname,resolve} from 'node:path';
 
@@ -66,31 +67,16 @@ const docker=args=>execFileSync('docker',args,{
 export async function collectLiveSupplierApFacts(){
  const app=JSON.parse(docker(['inspect','ozzyl-billing-app-1']))[0];
  const pg=JSON.parse(docker(['inspect','ozzyl-billing-postgres-1']))[0];
- const manifest=readFileSync(resolve(root,'src/migration-manifest.ts'),'utf8');
- const liveBases=[['271','285_g15_shop_offline_draft_optin.sql'],
-  ['272','286_gl_supplier_ap_liability_mapping_config_only.sql'],
-  ['273','287_gl_verified_original_purchase_ap_post_restricted.sql'],
-   ['274','288_gl_grn_ap_journal_readback_readonly.sql'],
-   ['275','289_shop_owner_subscription_lifecycle_readonly.sql'],
-   ['276','290_platform_plan_renewal_evidence_readonly.sql'],
-   ['277','291_gl_recompute_original_grn_ap_source_digest_readonly.sql'],
-    ['278','292_gl_recompute_grn_ap_journal_receipt_readonly.sql'],
-    ['279','293_platform_subscription_manual_receipt_binding.sql'],
-    ['280','294_gl_grn_ap_adjustment_recorded_source_readonly.sql'],
-    ['281','295_gl_grn_ap_supplier_return_carrying_cost_readonly.sql'],
-    ['282','296_platform_subscription_package_feature_policy.sql'],
-    ['283','297_owner_subscription_package_evidence_readonly.sql'],
-    ['284','298_owner_subscription_latest_activation_evidence_readonly.sql'],
-    ['285','299_gl_supplier_ap_private_cash_return_refund_engines.sql'],
-    ['286','300_gl_supplier_ap_source_to_journal_reconcile_readonly.sql']];
- const expectedSha=Object.fromEntries(liveBases.map(([n,file])=>[n,
-  createHash('sha256').update(readFileSync(resolve(root,'sql/'+file))).digest('hex')]));
+ const manifestFiles=canonicalMigrationFiles(
+  readFileSync(resolve(root,'src/migration-manifest.ts'),'utf8'));
  const sql=[
   'BEGIN TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY;',
   'SELECT json_build_object(',
   " 'migrations',(SELECT count(*)::text FROM public.schema_migrations),",
-  " 'lastMigrationFile',(SELECT filename FROM public.schema_migrations ORDER BY filename DESC LIMIT 1),",
-  " 'lastMigrationChecksum',(SELECT checksum FROM public.schema_migrations ORDER BY filename DESC LIMIT 1),",
+  " 'migrationReceipts',(SELECT COALESCE(json_agg(json_build_object(",
+  "   'filename',filename,'checksum',checksum) ORDER BY filename),'[]'::json)",
+  "  FROM (SELECT filename,checksum FROM public.schema_migrations",
+  "   ORDER BY filename LIMIT 501) receipts),",
   " 'receipts',(SELECT count(*)::text FROM (SELECT id FROM public.purchase_receipts LIMIT 101) t),",
   " 'payables',(SELECT count(*)::text FROM (SELECT id FROM public.purchase_payables LIMIT 101) t),",
   " 'payments',(SELECT count(*)::text FROM (SELECT id FROM public.purchase_supplier_payments LIMIT 1001) t),",
@@ -128,17 +114,21 @@ export async function collectLiveSupplierApFacts(){
  const row=raw.split('\n').find(x=>x.startsWith('{'));
  if(!row)throw Error('GL05AW_NO_READONLY_PROOF');
  const result=JSON.parse(row);
+ const proof=verifyCanonicalMigrationReceipts({
+  manifestFiles,receipts:result.migrationReceipts,reportedCount:result.migrations,
+  sqlTextByFile:file=>readFileSync(resolve(root,'sql',file))
+ });
+ const {migrationReceipts,...facts}=result;
  return {
-  ...result,
-  // DDL and current mapping are not independent merchant accounting approval.
+  ...facts,
+  sourceSchemaProof:{verified:proof.verified,verifiedCount:proof.verifiedCount,
+   reason:proof.sourceSchemaReason,currentMigrationFile:proof.currentMigrationFile??null},
+  // A configured mapping is NOT independent accounting approval.
   approvedApMappingSlot:false,
   approvedApPostingContract:false,
   privateCandidatePresent:result.privateCandidatePresent===true,
-  // A later source/migration change requires independent re-review.
-  sourceChecksumMatched:liveBases.some(([n,file])=>
-    result.migrations===n&&result.lastMigrationFile===file&&
-    result.lastMigrationChecksum===expectedSha[n]&&
-    manifest.includes("'"+file+"'")),
+  // New migrations require SHA verification, never implicit financial admission.
+  sourceChecksumMatched:proof.verified,
   appHealthy:app.State?.Health?.Status==='healthy',
   postgresHealthy:pg.State?.Health?.Status==='healthy'
  };
@@ -149,6 +139,7 @@ if(process.argv.includes('--live-readonly')){
  const facts=await collectLiveSupplierApFacts();
  const report=evaluateSupplierApJournalGate(facts);
  process.stdout.write(JSON.stringify({...report,liveSchemaMigrations:facts.migrations,
+  canonicalSchemaProof:facts.sourceSchemaProof,
   readOnly:true,liveProductionWrites:0,scope:'BOUNDED_AGGREGATES_NO_PII'})+'\n');
  process.exitCode=2; // Expected NO_GO: never suitable as a release approval.
 }
