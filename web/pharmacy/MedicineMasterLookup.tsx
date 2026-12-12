@@ -124,9 +124,10 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
         {result.externalCandidates.length>0&&<small>{bn?'বাহ্যিক ফলাফল শুধু সম্ভাব্য রেফারেন্স; যাচাই বা ডাটাবেজে সংরক্ষণ হয়নি।':'External matches are candidates only; not verified or saved to the catalog.'}</small>}
       </div>
     </div>}
-    {!busy&&result?.evidenceCaptureAvailable===true&&localMedicines.length===0&&query.length>=2&&<details>
-      <summary>{bn?'প্রাথমিক প্রমাণ থেকে নতুন ওষুধ যোগ করুন':'Add one medicine from primary evidence'}</summary>
-      <ShopMedicineEvidenceForm key={shopId+'|'+query} shopId={shopId} query={query} bn={bn} onSaved={(brand,replayed)=>{
+    {!busy&&result?.evidenceCaptureAvailable===true&&query.length>=2&&<details key={shopId+'|'+query+'|'+lookupRevision}>
+      <summary>{localMedicines.length>0?(bn?'কাঙ্ক্ষিত ব্র্যান্ড / মাত্রা / প্যাক নেই? নতুন রেফারেন্স যোগ করুন':'Missing the desired brand, strength or pack? Add a reference'):(bn?'প্রাথমিক প্রমাণ থেকে নতুন ওষুধ যোগ করুন':'Add one medicine from primary evidence')}</summary>
+      {localMedicines.length>0&&<small>{bn?'উপরের মিলগুলো আগে দেখুন। সম্পূর্ণ পরিচয় আলাদা হলে শুধু প্রাথমিক উৎস থেকে নতুন তথ্য দিন।':'Review the matches above first. Add only a distinct identity supported by primary evidence.'}</small>}
+      <ShopMedicineEvidenceForm key={shopId+'|'+query} shopId={shopId} query={localMedicines.length===0?query:''} bn={bn} onSaved={(brand,replayed)=>{
        setTerm(brand);setExternalAttempt(0);setResult(null);setLookupRevision(n=>n+1);
        setNotice(replayed?(bn?'আগে সংরক্ষিত রেফারেন্স পুনরায় পাওয়া গেছে।':'Existing reference recovered.'):(bn?'নিজস্ব রেফারেন্স সংরক্ষিত হয়েছে।':'Shop reference saved.'));
       }}/>
