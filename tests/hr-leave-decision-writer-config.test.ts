@@ -55,3 +55,24 @@ test('rejects percent-encoded equivalent login names or reused secrets',()=>{
   assert.equal(isIsolatedHrLeaveWriter(app,owner,
     'postgres://dedicated_hr_leave:auth_%70assword@'+db,[elevated]),false);
 });
+
+test('blocks SQL connection identity/host overrides, SET options and duplicate parameters',()=>{
+  for(const query of [
+    '?user=ozzyl_app','?password=app_secret',
+    '?host=127.0.0.2','?port=5433','?dbname=other_db',
+    '?database=other_db','?options=-c%20row_security%3Doff',
+    '?sslmode=disable','?sslmode=allow','?sslmode=prefer',
+    '?sslmode=require&sslmode=disable','?channel_binding=disable',
+    '?application_name=hr&options=-c%20statement_timeout%3D0',
+    '?service=other','?target_session_attrs=read-write'
+  ]) assert.equal(isIsolatedHrLeaveWriter(app,owner,writer+query),false,query);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,writer+'#fragment'),false);
+});
+test('allows only supported TLS and connection options without identity override',()=>{
+  for(const query of [
+    '?sslmode=require','?sslmode=verify-full',
+    '?sslmode=verify-ca&channel_binding=require',
+    '?sslrootcert=%2Fetc%2Fssl%2Froot.pem',
+    '?application_name=hr_leave&connect_timeout=5'
+  ]) assert.equal(isIsolatedHrLeaveWriter(app,owner,writer+query),true,query);
+});
