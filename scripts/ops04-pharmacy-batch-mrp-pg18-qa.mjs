@@ -123,7 +123,7 @@ try{
   remoteAddress:'10.18.4.'+(++seq),headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1'}});
  assert.equal((await cashierQuote()).statusCode,409);
  await read(async tx=>{
-  await tx.query("INSERT INTO pharmacy_operator_verification_requests(shop_id,operator_user_id,requested_by,credential_reference) VALUES($1,$2,$2,'SYNTHETIC-CASHIER-QA')",[shop,cashier]);
+  await tx.query("INSERT INTO pharmacy_operator_verification_requests(shop_id,operator_user_id,requested_by,credential_reference) VALUES($1,$2,$3,'SYNTHETIC-CASHIER-QA')",[shop,cashier,actor]);
   await tx.query("UPDATE pharmacy_operator_verification_requests SET status='VERIFIED',verified_by=$3,verified_at=now(),authority_reference='SYNTHETIC-QA' WHERE shop_id=$1 AND operator_user_id=$2",[shop,cashier,reviewer]);
   await tx.query("INSERT INTO pharmacy_operator_approvals(shop_id,user_id,verified_by,active) VALUES($1,$2,$3,true)",[shop,cashier,reviewer]);
  });
