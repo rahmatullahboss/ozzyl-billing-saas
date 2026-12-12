@@ -155,6 +155,29 @@ try{
    "UPDATE public.hr_leave_requests SET status='CANCELLED' WHERE shop_id=$1 AND id=$2",
    [shop,leave.id]
  )),error=>error?.code==='23514'&&error?.constraint==='hr_leave_terminal_decision_guard');
+ // Role identities and session proofs are required on every restricted write.
+ const roleAcl=(await client.query(`
+   SELECT pg_has_role('ozzyl_app','ozzyl_hr_leave_decision_writer','MEMBER') AS app_member,
+     has_any_column_privilege('hr_leave_qa_writer','public.sessions','INSERT') AS session_insert,
+     has_column_privilege('hr_leave_qa_writer','public.memberships','active','UPDATE') AS membership_update
+ `)).rows[0];
+ assert.equal(roleAcl.app_member,false);
+ assert.equal(roleAcl.session_insert,false);
+ assert.equal(roleAcl.membership_update,false);
+ await assert.rejects(scopedHrLeaveDecisionTx({...proof,role:'CASHIER'},
+   async()=>undefined),error=>error?.statusCode===403);
+ await assert.rejects(scopedHrLeaveDecisionTx({...proof,sessionTokenHash:''},
+   async()=>undefined),error=>error?.statusCode===403);
+ await assert.rejects(scopedHrLeaveDecisionTx({...proof,shopId:otherShop},
+   async()=>undefined),error=>error?.statusCode===403);
+ await client.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,owner]);
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
+   error=>error?.statusCode===403);
+ await client.query("UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2",[shop,owner]);
+ await client.query("UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE token_hash=$1",[hashTok(ownerTok)]);
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
+   error=>error?.statusCode===403);
+ await client.query("UPDATE sessions SET expires_at=now()+interval '1 hour' WHERE token_hash=$1",[hashTok(ownerTok)]);
  const afterRaw=(await client.query('SELECT status,decided_at FROM hr_leave_requests WHERE id=$1',[conflicting.id])).rows[0];
  assert.equal(afterRaw.status,'PENDING');
  assert.equal(afterRaw.decided_at,null);
