@@ -1,9 +1,11 @@
 import type {PoolClient} from 'pg';
 import {scopedTx} from '../db.js';
+import {scopedHrLeaveDecisionTx} from './leave-decision-writer.js';
 import {hrLeaveCreateSchema} from './leave-schema.js';
 import {planLeaveDecision} from '../../shared/hr-leave-decision.js';
 
 type Actor={shopId:string; id:string; role:string};
+type DecisionActor=Actor&{sessionTokenHash:string};
 function forbidden():never{ const e:any=new Error('FORBIDDEN'); e.statusCode=403; e.code='FORBIDDEN'; throw e; }
 function notFound():never{ const e:any=new Error('LEAVE_NOT_FOUND'); e.statusCode=404; e.code='LEAVE_NOT_FOUND'; throw e; }
 
@@ -36,18 +38,20 @@ export async function listHrLeaveRequests(shopId:string):Promise<HrLeaveRecord[]
   }, {readOnly:true});
 }
 
-export async function decideHrLeaveRequest(actor:Actor,leaveId:string,status:'APPROVED'|'REJECTED'|'CANCELLED'):Promise<HrLeaveRecord>{
+export async function decideHrLeaveRequest(actor:DecisionActor,leaveId:string,status:'APPROVED'|'REJECTED'|'CANCELLED'):Promise<HrLeaveRecord>{
   if(actor.role!=='OWNER') forbidden();
-  return scopedTx(actor.shopId, async (tx:PoolClient)=>{
-    // Lock the employee before the request row so concurrent approvals for
-    // different requests belonging to one employee serialize consistently.
+  return scopedHrLeaveDecisionTx(actor, async (tx:PoolClient)=>{
+    // A shared shop+employee advisory lock serializes approvals without
+    // granting the decision-only writer mutation privileges over HR employees.
     const target=await tx.query(`SELECT employee_id FROM hr_leave_requests WHERE shop_id=$1 AND id=$2`,[actor.shopId,leaveId]);
     if(!target.rows[0]) notFound();
-    const lockedEmployee=await tx.query(
-      `SELECT id FROM hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE`,
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::text),hashtext($2::text))',
+      [actor.shopId,target.rows[0].employee_id]);
+    const exists=await tx.query(
+      'SELECT id FROM hr_employees WHERE shop_id=$1 AND id=$2',
       [actor.shopId,target.rows[0].employee_id]
     );
-    if(!lockedEmployee.rows[0]) notFound();
+    if(!exists.rows[0]) notFound();
     const cur=await tx.query(
       `SELECT id,shop_id,employee_id,from_date::text,to_date::text,leave_type,status,reason
          FROM hr_leave_requests WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,leaveId]
