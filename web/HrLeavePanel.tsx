@@ -1,6 +1,7 @@
 import React,{useEffect,useRef,useState} from 'react';
 import {LEAVE_DECISIONS,type LeaveDecision} from '../shared/hr-leave-decision.ts';
 import type {UsageLeave} from '../shared/hr-approved-leave-usage.ts';
+import {hasExpectedLeaveDecision} from '../shared/hr-leave-acknowledgement.ts';
 import {HrApprovedLeaveUsagePanel} from './HrApprovedLeaveUsagePanel';
 import './restaurant-owner-settings.css';
 type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';joinDate:string};
@@ -21,6 +22,10 @@ async function request<T>(url:string,body?:unknown):Promise<T>{
   return await r.json() as T;
 }
 export function HrLeavePanel({shopId}:{shopId:string}){
+  // Switching tenants must remount every request, form, confirmation and list.
+  return <HrLeavePanelForShop key={shopId} shopId={shopId}/>;
+}
+function HrLeavePanelForShop({shopId}:{shopId:string}){
   const base='/api/shops/'+encodeURIComponent(shopId)+'/hr';
   const [employees,setEmployees]=useState<Employee[]>([]);
   const [leaves,setLeaves]=useState<Leave[]>([]);
@@ -68,7 +73,8 @@ export function HrLeavePanel({shopId}:{shopId:string}){
     if(!ready||!confirm||!leaves.some(l=>l.id===confirm.id&&l.status==='PENDING'))return;
     const {id,status}=confirm;setConfirm(null);
     await run(async()=>{
-      await request<Leave>(base+'/leaves/'+encodeURIComponent(id)+'/decision',{status});
+      const response=await request<unknown>(base+'/leaves/'+encodeURIComponent(id)+'/decision',{status});
+      if(!hasExpectedLeaveDecision(response,{shopId,id,status}))throw new Error('LEAVE_DECISION_ACK_UNCONFIRMED');
       if(mounted.current)setMessage('সিদ্ধান্ত সংরক্ষিত হয়েছে।');
     });
   }
