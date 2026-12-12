@@ -24,8 +24,10 @@ const rejected=()=>new HttpError(403,'HR_LEAVE_OWNER_SESSION_REVOKED',
   'বর্তমান অনুমোদন পুনরায় যাচাই করা যায়নি');
 function isCapabilitySchemaFailure(error:unknown):boolean{
   const code=(error as {code?:unknown}|null)?.code;
-  // Missing role/schema or privilege loss is setup drift, not a user rejection.
-  return code==='42501'||code==='42704'||code==='42P01'||code==='42703';
+  // Missing SQL role/schema/privilege or a refused standalone writer login
+  // is an operator readiness issue, not a user-facing database exception.
+  return code==='42501'||code==='42704'||code==='42P01'||code==='42703'||
+    code==='28P01'||code==='28000'||code==='3D000'||code==='53300';
 }
 
 function sameDb(a:URL,b:URL){
@@ -144,7 +146,14 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
   let client:PoolClient|undefined;
   let begun=false,committing=false,discard=false;
   try{
-    client=await writerPool.connect();
+    try{client=await writerPool.connect();}
+    catch(error){
+      // Authentication failures and exhausted/paused executor slots must not
+      // expose connection diagnostics, secrets, or cause an approval fallback.
+      if(isCapabilitySchemaFailure(error)||isBrokenDatabaseConnection(error))
+        throw unavailable();
+      throw error;
+    }
     await client.query('BEGIN');
     begun=true;
     await client.query(
@@ -184,6 +193,14 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
     }
     if(isBrokenDatabaseConnection(error)){
       discard=true;
+      throw unavailable();
+    }
+    if(isCapabilitySchemaFailure(error)){
+      // A permission change during the transaction invalidates the writer
+      // boundary. Roll back (if possible) and report a stable readiness code.
+      if(begun&&client){
+        try{await client.query('ROLLBACK');}catch{discard=true;}
+      }
       throw unavailable();
     }
     if(begun&&client){
