@@ -302,7 +302,8 @@ export const MIGRATION_FILES=[
   '310_budget_plans.sql',
   '311_pharmacy_reference_price_publication.sql',
   '312_pharmacy_batch_printed_mrp.sql',
-  '313_pharmacy_reference_binding_suggestions.sql'
+  '313_pharmacy_reference_binding_suggestions.sql',
+  '314_shop_medicine_primary_evidence.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
