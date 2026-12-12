@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict';
 import {randomBytes,createHash} from 'node:crypto';
 import {execFileSync} from 'node:child_process';
+import {readFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import pg from 'pg';
 if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIONS||process.env.CODESPACES)throw Error('LOCAL_TEST_ONLY');
@@ -23,7 +24,10 @@ try{
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
  const {migrate}=await import('../src/migrate.ts');
  await migrate();
- const {pool}=await import('../src/db.ts');
+ // Isolated loopback PostgreSQL fixture only; never apply to live schema.
+ await client.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
+ await client.query(readFileSync(new URL('../sql/candidates/hr_leave_approved_exclusion_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const {pool,scopedTx}=await import('../src/db.ts');
  const {buildApp}=await import('../src/app.ts');
  const app=await buildApp();
  const shop='44444444-4444-4444-8444-444444444444', otherShop='55555555-5555-4555-8555-555555555555';
@@ -80,6 +84,14 @@ try{
  assert.equal(savedConflict.status,'PENDING');
  assert.equal(savedConflict.decided_by,null);
  assert.equal(savedConflict.decided_at,null);
+ // A raw app-role UPDATE skips the HTTP approval checks; SQL must still enforce overlap.
+ await assert.rejects(scopedTx(shop, tx=>tx.query(
+   "UPDATE public.hr_leave_requests SET status='APPROVED' WHERE shop_id=$1 AND id=$2",
+   [shop,conflicting.id]
+ )),error=>error?.code==='23P01'&&error?.constraint==='hr_leave_approved_no_overlap');
+ const afterRaw=(await client.query('SELECT status,decided_at FROM hr_leave_requests WHERE id=$1',[conflicting.id])).rows[0];
+ assert.equal(afterRaw.status,'PENDING');
+ assert.equal(afterRaw.decided_at,null);
  const adjacent=await createLeave('2026-12-14','2026-12-15');
  const adjacentDecision=await decideLeave(adjacent.id);
  assert.equal(adjacentDecision.statusCode,200);
@@ -98,6 +110,18 @@ try{
  assert.equal(list.statusCode,200);
  assert.equal(list.json().length,5);
 
+ const otherEmp=await app.inject({method:'POST',url:`/api/shops/${otherShop}/hr/employees`,
+   headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'},
+   payload:{name:'Other Shop',phone:'+8801711223333',roleTitle:'Cashier',department:'Sales',joinDate:'2026-12-01',status:'active'}});
+ assert.equal(otherEmp.statusCode,200);
+ const otherLeave=await app.inject({method:'POST',url:`/api/shops/${otherShop}/hr/leaves`,
+   headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'},
+   payload:{employeeId:otherEmp.json().id,fromDate:'2026-12-12',toDate:'2026-12-13',leaveType:'SICK'}});
+ assert.equal(otherLeave.statusCode,200);
+ const otherDecision=await app.inject({method:'POST',url:`/api/shops/${otherShop}/hr/leaves/${otherLeave.json().id}/decision`,
+   headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'},
+   payload:{status:'APPROVED'}});
+ assert.equal(otherDecision.statusCode,200);
  const cross=await app.inject({method:'GET',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'}});
  assert.equal(cross.statusCode,403);
 
