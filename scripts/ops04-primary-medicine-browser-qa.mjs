@@ -20,16 +20,24 @@ try{
  browser=await chromium.launch({headless:true,executablePath:chromium.executablePath()});
  const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true});
  await page.addInitScript(()=>localStorage.setItem('ozzyl.billing.ui.language','en'));
- let stored=null,posted=0,externalCalls=0,lookupRequests=0;
+ let stored=null,original=null,posted=0,externalCalls=0,lookupRequests=0,revised=0;
  await page.route('**/api/shops/**/pharmacy/**',async route=>{
   const req=route.request(),url=new URL(req.url());
   const reply=(json,status=200)=>route.fulfill({status,json});
   if(url.pathname.endsWith('/medicine-evidence')&&req.method()==='POST'){
    posted++;const v=req.postDataJSON();
    assert.equal(v.brandName,'PrimaryQA');assert.equal(v.mrpMinor,'1250');assert.equal(v.priceBasis,'PACK');assert.equal(v.independentPrimaryEvidence,true);
-   stored={id:'private-qa',source:'SHOP_EVIDENCE',sourceKey:'private-qa',brandName:v.brandName,genericName:v.genericName,strength:v.strength,dosageForm:v.dosageForm,manufacturer:v.manufacturer,packSize:v.packSize,mrpMinor:v.mrpMinor,priceBasis:v.priceBasis,sourceVerified:false,evidenceReference:v.evidenceReference,referenceUpdatedAt:new Date().toISOString()};
+   stored={id:'private-qa',source:'SHOP_EVIDENCE',sourceKey:'private-qa',brandName:v.brandName,genericName:v.genericName,strength:v.strength,dosageForm:v.dosageForm,manufacturer:v.manufacturer,packSize:v.packSize,mrpMinor:v.mrpMinor,priceBasis:v.priceBasis,sourceVerified:false,evidenceReference:v.evidenceReference,referenceUpdatedAt:new Date().toISOString(),revisionNo:0,evidenceKind:v.evidenceKind,registrationNo:v.registrationNo};
+   original={revision_no:0,registration_no:v.registrationNo,mrp_minor:v.mrpMinor,price_basis:v.priceBasis,evidence_kind:v.evidenceKind,evidence_reference:v.evidenceReference,recorded_at:stored.referenceUpdatedAt,reason:null};
    return reply({id:stored.id,brandName:stored.brandName,genericName:stored.genericName,ownerAttested:true,sourceVerified:false,globalPublished:false,saleAllowed:false,replayed:false},201);
   }
+  if(url.pathname.endsWith('/revisions')&&req.method()==='POST'){
+   const v=req.postDataJSON();revised++;
+   assert.equal(v.expectedRevision,0);assert.equal(v.mrpMinor,'1450');assert.equal(v.reason,'Updated printed price');assert.equal(v.independentPrimaryEvidence,true);assert.equal(v.brandName,undefined);
+   stored={...stored,mrpMinor:v.mrpMinor,priceBasis:v.priceBasis,evidenceReference:v.evidenceReference,evidenceKind:v.evidenceKind,registrationNo:v.registrationNo,revisionNo:1,referenceUpdatedAt:new Date().toISOString()};
+   return reply({id:'revision-qa',revisionNo:1,replayed:false,ownerAttested:true,sourceVerified:false,globalPublished:false,saleAllowed:false},201);
+  }
+  if(url.pathname.endsWith('/revisions')&&req.method()==='GET')return reply({original,revisions:revised?[{...original,revision_no:1,mrp_minor:stored.mrpMinor,evidence_reference:stored.evidenceReference,reason:'Updated printed price'}]:[],latestRevision:revised,saleAllowed:false});
   if(!url.pathname.endsWith('/medicines'))return reply({},404);
   lookupRequests++;const q=url.searchParams.get('q'),external=url.searchParams.get('external')==='1';
   if(external)externalCalls++;
@@ -63,5 +71,20 @@ try{
  await page.getByText('PrimaryQA 500 mg Tablet',{exact:true}).waitFor();assert.equal(externalCalls,1);assert.ok(lookupRequests>=5);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
  console.log('PASS mobile reload, local reuse, explicit external miss and no stale external search');
- console.log('OPS04_PRIMARY_MEDICINE_BROWSER_QA 2/2 PASS');
+ await page.getByText('Revise price and evidence',{exact:true}).first().click();
+ const brandField=page.getByLabel('Brand name',{exact:true});assert.equal(await brandField.getAttribute('readonly'),'');
+ await page.getByLabel('Printed MRP (BDT, if known)',{exact:true}).fill('14.50');
+ await page.getByLabel('Evidence reference (barcode/package/document)',{exact:true}).fill('SYNTHETIC-PACK-02');
+ await page.getByLabel('Reason for revision',{exact:true}).fill('Updated printed price');
+ await page.getByRole('checkbox').check();
+ await page.getByRole('button',{name:'Save revision'}).click();
+ await page.getByText('Revision saved; original history retained.',{exact:true}).waitFor();
+ await page.getByText('৳14.50',{exact:true}).waitFor();
+ await page.getByText('Revision history',{exact:true}).click();
+ await page.getByText('Original record · ৳12.50 Pack',{exact:true}).waitFor();
+ await page.getByText('Revision 1 · ৳14.50 Pack',{exact:true}).waitFor();
+ assert.equal(revised,1);assert.equal(posted,1);assert.equal(externalCalls,1);
+ assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
+ console.log('PASS mobile price revision and original history');
+ console.log('OPS04_PRIMARY_MEDICINE_BROWSER_QA 3/3 PASS');
 }finally{await browser?.close();await new Promise(r=>server?server.close(r):r());await rm(dir,{recursive:true,force:true});}
