@@ -217,6 +217,20 @@ try{
  await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
    error=>error?.statusCode===403);
  await client.query("UPDATE sessions SET expires_at=now()+interval '1 hour' WHERE token_hash=$1",[hashTok(ownerTok)]);
+ // Prove the second owner check prevents committing a pending->terminal write
+ // when the session is revoked after the first check but before COMMIT.
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,async tx=>{
+   await tx.query(
+     "UPDATE public.hr_leave_requests SET status='REJECTED',decided_by=$3,decided_at=now(),updated_at=now() WHERE shop_id=$1 AND id=$2",
+     [shop,conflicting.id,owner]
+   );
+   await client.query("UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE token_hash=$1",[hashTok(ownerTok)]);
+ }),error=>error?.statusCode===403&&error?.code==='HR_LEAVE_OWNER_SESSION_REVOKED');
+ assert.equal((await client.query(
+   'SELECT status,decided_by,decided_at FROM public.hr_leave_requests WHERE id=$1',
+   [conflicting.id]
+ )).rows[0].status,'PENDING');
+ await client.query("UPDATE sessions SET expires_at=now()+interval '1 hour' WHERE token_hash=$1",[hashTok(ownerTok)]);
  const afterRaw=(await client.query('SELECT status,decided_at FROM hr_leave_requests WHERE id=$1',[conflicting.id])).rows[0];
  assert.equal(afterRaw.status,'PENDING');
  assert.equal(afterRaw.decided_at,null);
