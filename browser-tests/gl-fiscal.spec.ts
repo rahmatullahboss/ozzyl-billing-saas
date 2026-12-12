@@ -582,7 +582,7 @@ test('GL05BT mobile Owner receipt and payable integrity checks shop-local counts
    return route.fulfill({json:{
     mode:'SUPPLIER_AP_SOURCE_INTEGRITY_READONLY',
     status:shop===a?'RECORDED_SOURCE_CONFLICT':'NO_RECORDED_AP_SOURCE',
-    scanLimit:100,scanComplete:true,
+    scanLimit:10000,scanComplete:true,
     receiptCount:shop===a?'2':'0',payableCount:shop===a?'1':'0',
     missingPayableCount:shop===a?'1':'0',
     amountMismatchCount:'0',unlinkedPayableCount:'0',
