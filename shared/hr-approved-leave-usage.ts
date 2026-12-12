@@ -40,7 +40,8 @@ export function calculateApprovedLeaveUsage(input:{
   const seenRequests=new Set<string>(),usedDates=new Set<number>();
   const counts:Record<UsageLeaveType,number>={CASUAL:0,SICK:0,UNPAID:0,OTHER:0};
   let pending=0;
-  for(const leave of leaves){
+  // Array.isArray narrows readonly arrays to any[]; retain the validated contract.
+  for(const leave of leaves as readonly UsageLeave[]){
     if(!leave||typeof leave.id!=='string'||!leave.id||seenRequests.has(leave.id)||
        typeof leave.employeeId!=='string'||!leave.employeeId||
        !HR_USAGE_LEAVE_TYPES.includes(leave.leaveType)||
