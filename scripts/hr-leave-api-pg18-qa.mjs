@@ -26,7 +26,21 @@ try{
  await migrate();
  // Isolated loopback PostgreSQL fixture only; never apply to live schema.
  await client.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
- await client.query(readFileSync(new URL('../sql/candidates/hr_leave_approved_exclusion_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const sql=readFileSync(new URL('../sql/candidates/hr_leave_approved_exclusion_UNNUMBERED.sql',import.meta.url),'utf8');
+ // Simulate historical duplicate approved dates in disposable PG18. Admission
+ // MUST stop; never auto-fix historical leave decisions.
+ const legacyShop='66666666-6666-4666-8666-666666666666';
+ const legacyUser='33333333-3333-4333-8333-333333333333';
+ const legacyEmp='77777777-7777-4777-8777-777777777777';
+ await client.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,'legacy@example.com','Legacy','x',now())",[legacyUser]);
+ await client.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,'legacy-hr','Legacy HR',$2,now()+interval '30 days')",[legacyShop,legacyUser]);
+ await client.query("INSERT INTO hr_employees(id,shop_id,name,phone,role_title,department,join_date,status) VALUES($1,$2,'Legacy worker','1711000000','Cashier','Sales','2026-01-01','active')",[legacyEmp,legacyShop]);
+ await client.query("INSERT INTO hr_leave_requests(shop_id,employee_id,from_date,to_date,leave_type,status) VALUES($1,$2,'2026-12-01','2026-12-03','CASUAL','APPROVED'),($1,$2,'2026-12-03','2026-12-04','SICK','APPROVED')",[legacyShop,legacyEmp]);
+ await assert.rejects(client.query(sql),e=>e?.code==='P0001'&&e?.message==='HR_LEAVE_EXISTING_APPROVED_OVERLAP_HOLD');
+ await client.query('DELETE FROM shops WHERE id=$1',[legacyShop]);
+ await client.query('DELETE FROM users WHERE id=$1',[legacyUser]);
+ // Same candidate must be admissible only on the now-clean isolated fixture.
+ await client.query(sql);
  const {pool,scopedTx}=await import('../src/db.ts');
  const {buildApp}=await import('../src/app.ts');
  const app=await buildApp();
