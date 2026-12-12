@@ -22,6 +22,11 @@ const unavailable=()=>new HttpError(503,'HR_LEAVE_DECISION_WRITER_NOT_READY',
   'নিরাপদ Leave Approval সাময়িকভাবে প্রস্তুত নয়');
 const rejected=()=>new HttpError(403,'HR_LEAVE_OWNER_SESSION_REVOKED',
   'বর্তমান অনুমোদন পুনরায় যাচাই করা যায়নি');
+function isCapabilitySchemaFailure(error:unknown):boolean{
+  const code=(error as {code?:unknown}|null)?.code;
+  // Missing role/schema or privilege loss is setup drift, not a user rejection.
+  return code==='42501'||code==='42704'||code==='42P01'||code==='42703';
+}
 
 function sameDb(a:URL,b:URL){
   return a.protocol===b.protocol&&a.hostname===b.hostname&&
@@ -150,14 +155,23 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
        String(DB_TRANSACTION_LIMITS.lockMs)+'ms',
        String(DB_TRANSACTION_LIMITS.idleInTransactionMs)+'ms']
     );
-    await checkRole(client);
-    await client.query("SELECT set_config('app.shop_id',$1,true)",[actor.shopId]);
-    await checkOwnerSession(client,actor);
+    try{
+      await checkRole(client);
+      await client.query("SELECT set_config('app.shop_id',$1,true)",[actor.shopId]);
+      await checkOwnerSession(client,actor);
+    }catch(error){
+      if(isCapabilitySchemaFailure(error))throw unavailable();
+      throw error;
+    }
     const result=await callback(client);
     // Recheck current session and membership after any employee advisory-lock
     // wait, immediately before commit. This reduces (but cannot eliminate)
     // a simultaneous revocation/commit race without a shared lock protocol.
-    await checkOwnerSession(client,actor);
+    try{await checkOwnerSession(client,actor);}
+    catch(error){
+      if(isCapabilitySchemaFailure(error))throw unavailable();
+      throw error;
+    }
     // No automatic replay on an uncertain COMMIT.
     committing=true;
     await client.query('COMMIT');
