@@ -41,6 +41,10 @@ assert.ok(app.HostConfig.CapDrop.includes('ALL'));
 assert.ok(app.HostConfig.SecurityOpt.includes('no-new-privileges:true'));
 const envMap=list=>Object.fromEntries(list.map(v=>{const i=v.indexOf('=');return[v.slice(0,i),v.slice(i+1)];}));
 const liveEnv=envMap(app.Config.Env);
+// Shared Web+Android build must preserve the system-wide inventory defaults.
+// Build-time flags are not present in the server container's runtime Env.
+env.VITE_ENABLE_G07_CYCLE_COUNT='true';
+env.VITE_ENABLE_G08_PRODUCT_VARIANTS='true';
 assert.notEqual(liveEnv.ENABLE_MUS04_PHARMACY,'true','OPS04_PHARMACY_UNEXPECTEDLY_ACTIVE');
 for(const [k,v] of Object.entries({ENABLE_G07_CYCLE_COUNT:'true',ENABLE_G08_PRODUCT_VARIANTS:'true',
  OZZYL_INVENTORY_ROLLOUT:'ALL_SHOPS'}))assert.equal(liveEnv[k],v,'OPS04_EXISTING_FLAG_DRIFT_'+k);
