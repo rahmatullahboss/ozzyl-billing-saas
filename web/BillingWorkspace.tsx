@@ -5,6 +5,7 @@ import {formatStockQuantity,UNIT_LABEL,defaultCartQuantity,baseUnitsToQuantity,q
 import type {ShopProduct} from './StoreTools.js';
 import {activeSellingUnits,availableInSellingUnit,selectedSellingUnit,sellingUnitPriceHint,stepSellingQuantity,type SellingUnitProduct} from './commerce/selling-unit-presentation.js';
 import {SerialSelection} from './SerialSelection.js';
+import type {BatchPriceSuggestion} from './pharmacy-batch-draft-split.js';
 import {PharmacyBatchPricePreview} from './PharmacyBatchPricePreview.js';
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 const serialUiEnabled=commerceDeploymentEnabled('SERIAL_TRACKING','web',import.meta.env);
@@ -67,6 +68,7 @@ export type BillingWorkspaceProps={
   onDiscardHeld?:(id:string)=>void;
   subscriptionBlocked:boolean;
   onChangeRow:(id:string,key:'description'|'quantity'|'price',value:string)=>void;
+  onApplyPharmacyBatchQuote?:(rowId:string,quote:BatchPriceSuggestion)=>void;
   onChooseProduct:(rowId:string,productId:string)=>void;
   /** A00 wires this after server-authorized quote/checkout ships. */
   onChooseSellingUnit?:(rowId:string,unitId:string)=>void;
@@ -94,13 +96,14 @@ function amountForRow(row:BillingRow):number|null{
   catch{return null;}
 }
 
-function BillingItem({row,index,count,locked,products,shopId,sourceLocationId,onChangeRow,onChooseProduct,onSerialNumbersChange,onChooseSellingUnit,onChooseUnitTier,onRemoveRow,canSaveCatalog,onToggleCatalogSave}:{
+function BillingItem({row,index,count,locked,products,shopId,sourceLocationId,onChangeRow,onChooseProduct,onSerialNumbersChange,onChooseSellingUnit,onChooseUnitTier,onRemoveRow,canSaveCatalog,onToggleCatalogSave,onApplyPharmacyBatchQuote}:{
   row:BillingRow;index:number;count:number;locked:boolean;products:ShopProduct[];shopId:string;sourceLocationId?:string;
   onSerialNumbersChange:BillingWorkspaceProps['onSerialNumbersChange'];
   onChangeRow:BillingWorkspaceProps['onChangeRow'];
   onChooseProduct:BillingWorkspaceProps['onChooseProduct'];
   onChooseSellingUnit:BillingWorkspaceProps['onChooseSellingUnit'];
   onChooseUnitTier:BillingWorkspaceProps['onChooseUnitTier'];
+  onApplyPharmacyBatchQuote:BillingWorkspaceProps['onApplyPharmacyBatchQuote'];
   onRemoveRow:BillingWorkspaceProps['onRemoveRow'];
   canSaveCatalog:boolean;
   onToggleCatalogSave:BillingWorkspaceProps['onToggleCatalogSave'];
@@ -187,7 +190,9 @@ function BillingItem({row,index,count,locked,products,shopId,sourceLocationId,on
     {row.productId&&sourceLocationId&&unit==='PCS'&&!usingBundle&&!usingScale&&<PharmacyBatchPricePreview
       shopId={shopId} productId={row.productId} locationId={sourceLocationId}
       quantity={row.quantity} sellingUnitId={row.sellingUnitId} price={row.price}
-      disabled={locked} language={language}/>}
+      disabled={locked} language={language}
+      onApply={!usingUnit&&!row.serialNumbers?.length&&!row.physicalPackIds?.length&&onApplyPharmacyBatchQuote
+        ?quote=>onApplyPharmacyBatchQuote(row.id,quote):undefined}/>}
     {serialUiEnabled&&row.productId&&<SerialSelection shopId={shopId} productId={row.productId} sourceLocationId={sourceLocationId}
       quantity={row.quantity} sellingFactor={row.sellingUnitId?(selected?.baseUnitsPerUnit??'0'):'1'}
       packSellingUnitId={sourceLocationId&&selected&&['BOX','CARTON'].includes(selected.code)?selected.id:undefined}
@@ -198,7 +203,7 @@ function BillingItem({row,index,count,locked,products,shopId,sourceLocationId,on
 
 export function BillingWorkspace({
   shopId,sourceLocationId,customer,onChangeCustomer,walkInAllowed,walkIn,onChangeWalkIn,rows,products,total,netTotal,discountMode,discountValue,discountMinor,discountError,couponCode,couponQuote,couponSignature,couponLines,couponCustomerId,onCouponCode,onCouponQuote,loyaltyMode,loyaltyPoints,loyaltyReferralCode,onLoyaltyMode,onLoyaltyPoints,onLoyaltyReferralCode,onLoyaltyPointDiscount,onDiscountMode,onDiscountValue,method,taxEnabled=false,scanValue,scanBusy,busy,locked:requestLocked,postedBillNumber,heldCarts=[],onHold,onResumeHeld,onDiscardHeld,subscriptionBlocked,onChangeRow,onChooseProduct,
-  canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset,onChooseSellingUnit,onChooseUnitTier,onSerialNumbersChange
+  canSaveCatalog,onToggleCatalogSave,onAddRow,onRemoveRow,onQuickAdd,onQuickAddProduct,onChangeMethod,onChangeScan,onScan,onScanCode,onScanBatch,onSubmit,onAdvanced,onReset,onChooseSellingUnit,onChooseUnitTier,onSerialNumbersChange,onApplyPharmacyBatchQuote
 }:BillingWorkspaceProps){
   const {t,language,number}=useLanguage();
   const locked=requestLocked||subscriptionBlocked||!!postedBillNumber;
@@ -398,7 +403,7 @@ export function BillingWorkspace({
           <div className="pos-lines-scroll" role="region" aria-label={t('bill.items')} tabIndex={0}>
             <div className="pos-line-head"><span>#</span><span>{t('bill.productService')}</span><span>{t('bill.quantity')}</span><span>{t('bill.price')} (৳)</span><span>{t('bill.total')}</span><span/></div>
             {rows.map((row,i)=><BillingItem key={row.id} row={row} index={i} count={rows.length}
-              locked={locked} products={products} shopId={shopId} sourceLocationId={sourceLocationId} onSerialNumbersChange={onSerialNumbersChange} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onChooseSellingUnit={onChooseSellingUnit} onChooseUnitTier={onChooseUnitTier} onRemoveRow={onRemoveRow}
+              locked={locked} products={products} shopId={shopId} sourceLocationId={sourceLocationId} onSerialNumbersChange={onSerialNumbersChange} onChangeRow={onChangeRow} onChooseProduct={onChooseProduct} onChooseSellingUnit={onChooseSellingUnit} onChooseUnitTier={onChooseUnitTier} onApplyPharmacyBatchQuote={onApplyPharmacyBatchQuote} onRemoveRow={onRemoveRow}
               canSaveCatalog={canSaveCatalog} onToggleCatalogSave={onToggleCatalogSave}/>)}
           </div>
           <div className="pos-items-footer">
