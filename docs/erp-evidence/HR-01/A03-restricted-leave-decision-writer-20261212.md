@@ -21,3 +21,8 @@ Canonical 306 grants `ozzyl_app` column-level UPDATE(status, decided_by, decided
 6. Do not claim ProductionReady, Main merge or live rollout until exact image/schema hashes, API readiness and owner acceptance evidence are recorded.
 
 **Not included:** roster write boundary, employee self-service, leave accrual/annual quotas, carry-forward, payroll, attendance auto-approval or approval reversal workflow. Terminal cancellations still require a future explicit audited reversal process.
+
+## Focused least-privilege review — 12 December 2026
+- **Percent-encoded credential aliases:** SQL DSN identity checks now compare decoded username/password, not raw URL fields. A percent-encoded `ozzyl_app`, owner or other privileged login/secret cannot evade the equality guard. Added a seventh configuration regression case in `tests/hr-leave-decision-writer-config.test.ts`. **Prepared; not executed.**
+- **Column-only SELECT:** the NOLOGIN group no longer requests full-table `SELECT` for sessions, users, memberships, shops, employees or leave records. Candidate grants only fields required for the owner/session join and leave decision. The ACL guard fails closed if the role can read `users.password_hash`, `hr_employees.base_salary_minor` or `shops.subscription_mode`. Disposable PG18 QA checks this direct privilege boundary plus necessary `email_verified_at` and session expiry reads. Group or PUBLIC privilege drift that defeats the intended restriction must block admission; do not weaken assertions for convenience.
+- **Unit inventory:** 4 decision + 12 leave usage + 7 credential isolation = **23 authored pure tests** on this branch (plus SQL/HTTP fixtures); no new local QA PASS. The production and Main migration remain untouched.
