@@ -1,6 +1,6 @@
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
-import {actorFromRequest, shopActor, type ShopActor} from '../auth.js';
+import {actorFromRequest, shopActor, cookieName, sessionTokenHash, type ShopActor} from '../auth.js';
 import {createHrLeaveRequest,listHrLeaveRequests,decideHrLeaveRequest} from './leave-repository.js';
 
 const shopParams=z.object({shopId:z.string().uuid()});
@@ -49,6 +49,7 @@ export async function registerHrLeaveRoutes(app:FastifyInstance):Promise<void>{
     const {shopId,leaveId}=leaveParams.parse((request as any).params);
     const member=await requireOwner(request, shopId);
     const body=z.strictObject({status:z.enum(['APPROVED','REJECTED','CANCELLED'])}).parse((request as any).body);
-    return decideHrLeaveRequest({id:member.id,shopId,role:member.role}, leaveId, body.status);
+    return decideHrLeaveRequest({id:member.id,shopId,role:member.role,
+      sessionTokenHash:sessionTokenHash(request.cookies[cookieName]??'')}, leaveId, body.status);
   }));
 }
