@@ -6,6 +6,7 @@ import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
+import {makeSyntheticHmsRightsReview} from './helpers/hms-rights-fixture.mjs';
 
 test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant auth and no dispense',
   {timeout:60_000},async t=>{
@@ -84,10 +85,16 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     assert.equal(dry.exportRows,2);
     assert.equal(dry.uniqueApprovedRows,2);
     assert.equal(dry.rejectedRows,0);
-    const applyFlags=['--apply','--expect-source-rows=2','--approved-export-sha256='+dry.exportSha256];
-    const apply=importer(exportFile,applyFlags,{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+    const rights=makeSyntheticHmsRightsReview(dry.exportSha256,2);
+    const reviewFile=join(temporary,'signed-review.json');
+    await writeFile(reviewFile,JSON.stringify(rights.manifest),{mode:0o600});
+    const applyFlags=['--apply','--expect-source-rows=2','--approved-export-sha256='+dry.exportSha256,
+      '--signed-rights-manifest='+reviewFile];
+    const signedEnv={OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
+      OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:rights.publicKeySpkiBase64};
+    const apply=importer(exportFile,applyFlags,signedEnv);
     assert.equal(apply.status,0,apply.stderr);
-    const again=importer(exportFile,applyFlags,{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+    const again=importer(exportFile,applyFlags,signedEnv);
     assert.equal(again.status,0,again.stderr);
     const matched=await lookup(a.sid,a.cookie,'Ace');
     assert.equal(matched.statusCode,200,matched.body);
@@ -118,9 +125,14 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     const driftPreview=importer(drift,['--dry-run']);
     assert.equal(driftPreview.status,0,driftPreview.stderr);
     const digest=JSON.parse(driftPreview.stdout.trim()).exportSha256 as string;
+    const changedRights=makeSyntheticHmsRightsReview(digest,2);
+    const changedReviewFile=join(temporary,'changed-signed-review.json');
+    await writeFile(changedReviewFile,JSON.stringify(changedRights.manifest),{mode:0o600});
     const blocked=importer(drift,[
-      '--apply','--expect-source-rows=2','--approved-export-sha256='+digest
-    ],{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+      '--apply','--expect-source-rows=2','--approved-export-sha256='+digest,
+      '--signed-rights-manifest='+changedReviewFile
+    ],{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
+      OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:changedRights.publicKeySpkiBase64});
     assert.notEqual(blocked.status,0,'Changed HMS master may not overwrite verified catalog rows');
     const unchanged=await admin.query(
       "SELECT mrp_minor::text AS minor FROM medicine_reference_catalog WHERE source='HMS' AND source_key=$1",

@@ -9,29 +9,36 @@ import {open,lstat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {assertHmsReferenceSnapshot} from '../src/pharmacy/hms-import-reconcile.mjs';
+import {verifyHmsRightsReview,readSignedHmsRightsFile} from '../src/pharmacy/hms-source-rights-review.mjs';
 
 import {mapHmsMedicineRow} from '../src/pharmacy/hms-reference-input.mjs';
 const args=process.argv.slice(2);
 const file=args[0],apply=args.includes('--apply'),dryRun=args.includes('--dry-run');
 const expectedFlag=args.find(x=>x.startsWith('--expect-source-rows='));
 const hashFlag=args.find(x=>x.startsWith('--approved-export-sha256='));
+const rightsFlag=args.find(x=>x.startsWith('--signed-rights-manifest='));
+const rightsFile=rightsFlag?rightsFlag.slice('--signed-rights-manifest='.length):null;
 const repeatedFlags=args.filter(x=>x==='--apply'||x==='--dry-run').length!==1||
  args.filter(x=>x.startsWith('--expect-source-rows=')).length>1||
- args.filter(x=>x.startsWith('--approved-export-sha256=')).length>1;
+ args.filter(x=>x.startsWith('--approved-export-sha256=')).length>1||
+ args.filter(x=>x.startsWith('--signed-rights-manifest=')).length>1;
 const approvedHash=hashFlag?hashFlag.slice('--approved-export-sha256='.length):null;
 const expected=expectedFlag?Number(expectedFlag.slice('--expect-source-rows='.length)):null;
 const flagError=args.slice(1).some(x=>!['--apply','--dry-run'].includes(x)&&
- !x.startsWith('--expect-source-rows=')&&!x.startsWith('--approved-export-sha256='));
+ !x.startsWith('--expect-source-rows=')&&!x.startsWith('--approved-export-sha256=')&&
+ !x.startsWith('--signed-rights-manifest='));
 if(!file||!file.endsWith('.ndjson')||apply===dryRun||flagError||repeatedFlags||
  (expectedFlag!==undefined&&(!Number.isSafeInteger(expected)||expected<1))||
- (approvedHash!==null&&!/^[a-f0-9]{64}$/.test(approvedHash))){
- console.error('Usage: node scripts/import-hms-medicines.mjs /private/export.ndjson (--dry-run | --apply --expect-source-rows=N --approved-export-sha256=HEX64)');
+ (approvedHash!==null&&!/^[a-f0-9]{64}$/.test(approvedHash))||
+ (rightsFile!==null&&(!rightsFile.endsWith('.json')||rightsFile.length>1024))){
+ console.error('Usage: node scripts/import-hms-medicines.mjs /private/export.ndjson (--dry-run | --apply --expect-source-rows=N --approved-export-sha256=HEX64 --signed-rights-manifest=/private/review.json)');
  process.exit(2);
 }
 if(apply&&(!process.env.DATABASE_OWNER_URL||
  process.env.OZZYL_HMS_MEDICINE_IMPORT_APPROVED!=='yes'||
- expected===null||!approvedHash)){
- console.error('APPLY_BLOCKED: owner DB URL, explicit approval, independently checked source count and approved exact export SHA-256 are required');
+ expected===null||!approvedHash||!rightsFile||
+ !process.env.OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64)){
+ console.error('APPLY_BLOCKED: owner DB URL, source count/hash, signed commercial-use source review and trusted reviewer public key are required');
  process.exit(2);
 }
 const rows=new Map();
@@ -77,9 +84,15 @@ try{
  // Optional attestations are mandatory checks in both dry-run and apply.
  if(approvedHash!==null&&approvedHash!==exportSha256)throw Error('EXPORT_SHA256_MISMATCH');
  if(expected!==null&&expected!==sourceRows)throw Error('SOURCE_COUNT_MISMATCH');
+ // Source rights review MUST be verified before importing pg or connecting to DB.
+ // Neither owner approval nor a matching hash on its own is a commercial-use grant.
+ const rightsReview=rightsFile?verifyHmsRightsReview(
+   await readSignedHmsRightsFile(rightsFile),exportSha256,sourceRows,
+   process.env.OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64):null;
  const audit={mode:apply?'APPLY':'DRY_RUN',exportRows:sourceRows,
   uniqueApprovedRows:rows.size,rejectedRows:invalid,duplicateSourceKeys:duplicates,
-  conflictingSourceKeys:conflicting,importedRows:0,source:'HMS',exportSha256,dgdaVerified:false};
+  conflictingSourceKeys:conflicting,importedRows:0,source:'HMS',exportSha256,dgdaVerified:false,
+  rightsReviewDigest:rightsReview?.reviewDigest??null,sourceRightsIndependentlyConfirmedBySoftware:false};
  if(dryRun){
   console.log(JSON.stringify(audit));
   // Identical duplicate source keys are still ambiguous export evidence.

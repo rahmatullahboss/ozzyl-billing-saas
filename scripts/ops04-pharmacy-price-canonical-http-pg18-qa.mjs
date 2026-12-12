@@ -7,6 +7,7 @@ import {mkdtemp,readFile,writeFile,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import pg from 'pg';
+import {makeSyntheticHmsRightsReview} from '../tests/helpers/hms-rights-fixture.mjs';
 if(process.env.NODE_ENV!=='test')throw Error('ISOLATED_LOCAL_QA_ONLY');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','DEALER_DATABASE_URL'])if(process.env[k])throw Error('EXTERNAL_DB_TARGET_FORBIDDEN_'+k);
 const name='ozzyl-price-canonical-'+randomUUID().slice(0,12);
@@ -56,14 +57,24 @@ try{
   const row=(id,price)=>({id,brand_name:'Example',generic_name:'Generic',strength:'500 mg',form:'Tablet',company_name:'Company',pack_size:'10 tablets',price});
   const feed=Buffer.from([row('101','12.00'),row('102','8.00'),row('103','9.00')].map(x=>JSON.stringify(x)).join('\n')+'\n');
   await writeFile(source,feed,{mode:0o600});
-  const flags=[source,out,'--expect-source-rows=3','--approved-export-sha256='+createHash('sha256').update(feed).digest('hex')];
-  const env={...process.env,OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'yes'};
+  const feedHash=createHash('sha256').update(feed).digest('hex');
+   const signedRefresh=makeSyntheticHmsRightsReview(feedHash,3);
+   const reviewFile=join(stageDir,'refresh-rights.json');
+   await writeFile(reviewFile,JSON.stringify(signedRefresh.manifest),{mode:0o600});
+   const flags=[source,out,'--expect-source-rows=3',
+    '--approved-export-sha256='+feedHash,'--signed-rights-manifest='+reviewFile];
+  const env={...process.env,OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'yes',
+    OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signedRefresh.publicKeySpkiBase64};
   const invoke=(extra={})=>spawnSync(process.execPath,['scripts/stage-hms-medicine-refresh.mjs',...flags],{env:{...env,...extra},encoding:'utf8',timeout:30000});
   assert.notEqual(invoke({DATABASE_URL:url('postgres',rootPass)}).status,0);
   assert.notEqual(invoke({OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'no'}).status,0);
+   assert.notEqual(invoke({OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:''}).status,0);
+   assert.notEqual(invoke({OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:makeSyntheticHmsRightsReview(feedHash,3).publicKeySpkiBase64}).status,0);
   const staged=invoke();assert.equal(staged.status,0,staged.stderr);
   const manifest=JSON.parse(await readFile(join(out,'manifest.json'),'utf8'));
   assert.equal(manifest.counts.changedPrice,2);assert.equal(manifest.counts.newIdentity,1);assert.equal(manifest.applied,false);
+   assert.equal(manifest.commercialRightsIndependentlyConfirmedBySoftware,false);
+   assert.match(manifest.sourceRightsReviewDigest,/^[a-f0-9]{64}$/);
   const prices=await db.query("SELECT source_key,mrp_minor::text p FROM medicine_reference_catalog ORDER BY source_key");
   assert.deepEqual(prices.rows,[{source_key:'101',p:'1000'},{source_key:'102',p:null}]);
   assert.equal((await db.query('SELECT count(*)::int n FROM medicine_reference_price_publications')).rows[0].n,0);
@@ -82,8 +93,13 @@ try{
   const feed=Buffer.from(sample.map(r=>JSON.stringify(r)).join('\n')+'\n');
   await writeFile(input,feed,{mode:0o600});
   const hash=createHash('sha256').update(feed).digest('hex');
-  const flags=['--expect-source-rows=2','--approved-export-sha256='+hash];
-  const env={...process.env,OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'};
+  const signed=makeSyntheticHmsRightsReview(hash,2);
+  const signedFile=join(importDir,'signed-rights.json');
+  await writeFile(signedFile,JSON.stringify(signed.manifest),{mode:0o600});
+  const flags=['--expect-source-rows=2','--approved-export-sha256='+hash,
+    '--signed-rights-manifest='+signedFile];
+  const env={...process.env,OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
+    OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signed.publicKeySpkiBase64};
   const invoke=(args,environment=env)=>spawnSync(process.execPath,['scripts/import-hms-medicines.mjs',input,...args],
    {env:environment,encoding:'utf8',timeout:30000});
   const preview=invoke(['--dry-run',...flags]);assert.equal(preview.status,0,preview.stderr);
@@ -100,8 +116,13 @@ try{
   sample[0].price='99.99';
   const drift=Buffer.from(sample.map(r=>JSON.stringify(r)).join('\n')+'\n');
   await writeFile(input,drift,{mode:0o600});
+  const driftHash=createHash('sha256').update(drift).digest('hex');
+  const signedDrift=makeSyntheticHmsRightsReview(driftHash,2);
+  const driftSignedFile=join(importDir,'signed-drift.json');
+  await writeFile(driftSignedFile,JSON.stringify(signedDrift.manifest),{mode:0o600});
   const altered=invoke(['--apply','--expect-source-rows=2',
-   '--approved-export-sha256='+createHash('sha256').update(drift).digest('hex')]);
+   '--approved-export-sha256='+driftHash,'--signed-rights-manifest='+driftSignedFile],
+   {...env,OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signedDrift.publicKeySpkiBase64});
   assert.notEqual(altered.status,0);assert.match(altered.stderr,/HMS_REFERENCE_DRIFT_REQUIRES_REVIEW/);
   assert.deepEqual((await db.query(query)).rows,before);
   pass('real PG18 HMS import: strict source hash, apply, replay, drift rollback');

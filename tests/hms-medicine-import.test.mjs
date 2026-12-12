@@ -2,6 +2,7 @@ import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {mkdtempSync,writeFileSync,rmSync,symlinkSync,truncateSync} from 'node:fs';
 import {createHash} from 'node:crypto';
+import {makeSyntheticHmsRightsReview} from './helpers/hms-rights-fixture.mjs';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -13,13 +14,20 @@ const approved=(id,price='15.25')=>({
  strength:'500 mg',form:'Tablet',company_name:'Example Ltd',
  pack_size:'10',price
 });
-function run(rows,mode='--dry-run',other=[],envOverride={}){
+function run(rows,mode='--dry-run',other=[],envOverride={},signedRights=false){
  const dir=mkdtempSync(join(tmpdir(),'hms-nonphi-'));
  const input=join(dir,'approved.ndjson');
  try{
-  writeFileSync(input,rows.map(x=>JSON.stringify(x)).join('\n')+'\n',{mode:0o600});
-  return spawnSync(process.execPath,[importer,input,mode,...other],{
-   env:{...process.env,DATABASE_OWNER_URL:'',OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'',...envOverride},
+  const content=rows.map(x=>JSON.stringify(x)).join('\n')+'\n';
+   writeFileSync(input,content,{mode:0o600});
+   const signed=signedRights?makeSyntheticHmsRightsReview(
+     createHash('sha256').update(content).digest('hex'),rows.length):null;
+   const manifest=join(dir,'signed-rights.json');
+   if(signed)writeFileSync(manifest,JSON.stringify(signed.manifest),{mode:0o600});
+  return spawnSync(process.execPath,[importer,input,mode,...other,...(signed?['--signed-rights-manifest='+manifest]:[])],{
+   env:{...process.env,DATABASE_OWNER_URL:'',OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'',
+     ...(signed?{OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signed.publicKeySpkiBase64}:{}),
+     ...envOverride},
    encoding:'utf8'
   });
  }finally{rmSync(dir,{recursive:true,force:true})}
@@ -98,7 +106,7 @@ test('apply rejects identical duplicated IDs before attempting a database connec
  const sha=createHash('sha256').update(source).digest('hex');
  const result=run(rows,'--apply',['--expect-source-rows=2','--approved-export-sha256='+sha],
   {DATABASE_OWNER_URL:'postgres://invalid:invalid@127.0.0.1:1/no_db',
-   OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+   OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'},true);
  assert.equal(result.status,1);
  assert.match(result.stderr,/EXPORT_VALIDATION_FAILED/);
  assert.doesNotMatch(result.stderr,/ECONNREFUSED/);
@@ -113,8 +121,19 @@ test('apply requires SHA-256 exact export attestation before DB connection',()=>
  const p=run([approved(1)],'--apply',[
   '--expect-source-rows=1','--approved-export-sha256='+'0'.repeat(64)],
   {DATABASE_OWNER_URL:'postgres://invalid:invalid@127.0.0.1:1/no_db',
-   OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+   OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'},true);
  assert.equal(p.status,1,p.stderr);
  assert.match(p.stderr,/EXPORT_SHA256_MISMATCH/);
+ assert.doesNotMatch(p.stderr,/ECONNREFUSED/);
+});
+test('owner approval and matching hash alone cannot bypass missing independent signed rights review',()=>{
+ const rows=[approved(1)];
+ const content=rows.map(r=>JSON.stringify(r)).join('\n')+'\n';
+ const sha=createHash('sha256').update(content).digest('hex');
+ const p=run(rows,'--apply',['--expect-source-rows=1','--approved-export-sha256='+sha],
+  {DATABASE_OWNER_URL:'postgres://invalid:invalid@127.0.0.1:1/no_db',
+   OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'},false);
+ assert.equal(p.status,2);
+ assert.match(p.stderr,/APPLY_BLOCKED/);
  assert.doesNotMatch(p.stderr,/ECONNREFUSED/);
 });
