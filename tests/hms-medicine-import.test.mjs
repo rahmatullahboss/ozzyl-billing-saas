@@ -1,6 +1,7 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {mkdtempSync,writeFileSync,rmSync} from 'node:fs';
+import {mkdtempSync,writeFileSync,rmSync,symlinkSync,truncateSync} from 'node:fs';
+import {createHash} from 'node:crypto';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
@@ -23,9 +24,9 @@ function run(rows,mode='--dry-run',other=[],envOverride={}){
   });
  }finally{rmSync(dir,{recursive:true,force:true})}
 }
-test('strict dry-run counts unique approved HMS rows without touching DB',()=>{
+test('strict dry-run reports but rejects repeated identical HMS IDs',()=>{
  const p=run([approved(1),approved(2),approved(1)]);
- assert.equal(p.status,0,p.stderr);
+ assert.equal(p.status,1,p.stderr);
  const v=JSON.parse(p.stdout);
  assert.deepEqual([v.exportRows,v.uniqueApprovedRows,v.duplicateSourceKeys,v.importedRows],
  [3,2,1,0]);
@@ -49,6 +50,58 @@ test('invalid money precision and missing identity are rejected',()=>{
  const p=run([approved(1,'1.234'),{...approved(2),generic_name:''},approved(3)]);
  assert.equal(p.status,1);
  assert.equal(JSON.parse(p.stdout).rejectedRows,2);
+});
+test('dry-run enforces provided approved SHA and expected source row count',()=>{
+ const wrongHash=run([approved(1)],'--dry-run',['--approved-export-sha256='+'0'.repeat(64)]);
+ assert.equal(wrongHash.status,1);
+ assert.match(wrongHash.stderr,/EXPORT_SHA256_MISMATCH/);
+ const wrongCount=run([approved(1)],'--dry-run',['--expect-source-rows=2']);
+ assert.equal(wrongCount.status,1);
+ assert.match(wrongCount.stderr,/SOURCE_COUNT_MISMATCH/);
+ const missingApproval=run([approved(1)],'--dry-run',['--expect-source-rows=1']);
+ assert.equal(missingApproval.status,0,missingApproval.stderr);
+});
+test('duplicate CLI attestations and modes are rejected before input or database access',()=>{
+ const p=run([approved(1)],'--dry-run',['--dry-run']);
+ assert.equal(p.status,2);
+ assert.match(p.stderr,/Usage:/);
+ const dupe=run([approved(1)],'--dry-run',['--expect-source-rows=1','--expect-source-rows=1']);
+ assert.equal(dupe.status,2);
+});
+test('refuses symlinked source exports, including on dry-run',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'hms-nonphi-link-'));
+ try{
+  const actual=join(dir,'actual.ndjson'),linked=join(dir,'link.ndjson');
+  writeFileSync(actual,JSON.stringify(approved(1))+'\n',{mode:0o600});
+  symlinkSync(actual,linked);
+  const p=spawnSync(process.execPath,[importer,linked,'--dry-run'],{encoding:'utf8',
+   env:{...process.env,DATABASE_OWNER_URL:'',OZZYL_HMS_MEDICINE_IMPORT_APPROVED:''}});
+  assert.equal(p.status,1);
+  assert.match(p.stderr,/INVALID_HMS_EXPORT_FILE/);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});
+test('oversized source is rejected before reading its data',()=>{
+ const dir=mkdtempSync(join(tmpdir(),'hms-oversized-'));
+ try{
+  const file=join(dir,'oversized.ndjson');
+  writeFileSync(file,'',{mode:0o600});
+  truncateSync(file,32*1024*1024+1);
+  const result=spawnSync(process.execPath,[importer,file,'--dry-run'],{encoding:'utf8',
+    env:{...process.env,DATABASE_OWNER_URL:'',OZZYL_HMS_MEDICINE_IMPORT_APPROVED:''}});
+  assert.equal(result.status,1);
+  assert.match(result.stderr,/INVALID_HMS_EXPORT_FILE/);
+ }finally{rmSync(dir,{recursive:true,force:true})}
+});
+test('apply rejects identical duplicated IDs before attempting a database connection',()=>{
+ const rows=[approved(11),approved(11)];
+ const source=rows.map(x=>JSON.stringify(x)).join('\n')+'\n';
+ const sha=createHash('sha256').update(source).digest('hex');
+ const result=run(rows,'--apply',['--expect-source-rows=2','--approved-export-sha256='+sha],
+  {DATABASE_OWNER_URL:'postgres://invalid:invalid@127.0.0.1:1/no_db',
+   OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+ assert.equal(result.status,1);
+ assert.match(result.stderr,/EXPORT_VALIDATION_FAILED/);
+ assert.doesNotMatch(result.stderr,/ECONNREFUSED/);
 });
 test('apply fails before database connection without explicit owner approval and source count',()=>{
  const p=run([approved(1)],'--apply');

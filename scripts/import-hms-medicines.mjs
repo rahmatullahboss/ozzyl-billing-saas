@@ -4,7 +4,8 @@
  * No patient, prescription, encounter, diagnosis, or clinical tenant fields.
  * Import is an OWNER-operated offline data transfer, never an API endpoint.
  */
-import {createReadStream} from 'node:fs';
+import {constants} from 'node:fs';
+import {open,lstat} from 'node:fs/promises';
 import {createHash} from 'node:crypto';
 import {createInterface} from 'node:readline';
 import {assertHmsReferenceSnapshot} from '../src/pharmacy/hms-import-reconcile.mjs';
@@ -14,11 +15,14 @@ const args=process.argv.slice(2);
 const file=args[0],apply=args.includes('--apply'),dryRun=args.includes('--dry-run');
 const expectedFlag=args.find(x=>x.startsWith('--expect-source-rows='));
 const hashFlag=args.find(x=>x.startsWith('--approved-export-sha256='));
+const repeatedFlags=args.filter(x=>x==='--apply'||x==='--dry-run').length!==1||
+ args.filter(x=>x.startsWith('--expect-source-rows=')).length>1||
+ args.filter(x=>x.startsWith('--approved-export-sha256=')).length>1;
 const approvedHash=hashFlag?hashFlag.slice('--approved-export-sha256='.length):null;
 const expected=expectedFlag?Number(expectedFlag.slice('--expect-source-rows='.length)):null;
 const flagError=args.slice(1).some(x=>!['--apply','--dry-run'].includes(x)&&
  !x.startsWith('--expect-source-rows=')&&!x.startsWith('--approved-export-sha256='));
-if(!file||!file.endsWith('.ndjson')||apply===dryRun||flagError||
+if(!file||!file.endsWith('.ndjson')||apply===dryRun||flagError||repeatedFlags||
  (expectedFlag!==undefined&&(!Number.isSafeInteger(expected)||expected<1))||
  (approvedHash!==null&&!/^[a-f0-9]{64}$/.test(approvedHash))){
  console.error('Usage: node scripts/import-hms-medicines.mjs /private/export.ndjson (--dry-run | --apply --expect-source-rows=N --approved-export-sha256=HEX64)');
@@ -32,9 +36,20 @@ if(apply&&(!process.env.DATABASE_OWNER_URL||
 }
 const rows=new Map();
 let sourceRows=0,invalid=0,duplicates=0,conflicting=0;
+let handle;
 try{
+ // Enforce a regular, stable file and the same 32 MiB cap as HMS refresh staging.
+ // O_NOFOLLOW avoids swapping a checked path for a symlink before it is opened.
+ const sourceStat=await lstat(file,{bigint:true});
+ if(!sourceStat.isFile()||sourceStat.isSymbolicLink()||sourceStat.size===0n||
+    sourceStat.size>32n*1024n*1024n)throw Error('INVALID_HMS_EXPORT_FILE');
+ handle=await open(file,constants.O_RDONLY|constants.O_NOFOLLOW);
+ const initial=await handle.stat({bigint:true});
+ if(!initial.isFile()||initial.ino!==sourceStat.ino||initial.dev!==sourceStat.dev||
+    initial.size!==sourceStat.size||initial.mtimeNs!==sourceStat.mtimeNs)
+   throw Error('HMS_EXPORT_CHANGED_DURING_OPEN');
  const digest=createHash('sha256');
- const input=createReadStream(file);
+ const input=handle.createReadStream({autoClose:false});
  input.on('data',bytes=>digest.update(bytes));
  const stream=createInterface({input,crlfDelay:Infinity});
  for await(const text of stream){
@@ -50,18 +65,27 @@ try{
    else duplicates++;
   }else rows.set(row[0],row);
  }
+ const finished=await handle.stat({bigint:true});
+ const afterPath=await lstat(file,{bigint:true});
+ if(finished.ino!==initial.ino||finished.dev!==initial.dev||
+    finished.size!==initial.size||finished.mtimeNs!==initial.mtimeNs||
+    afterPath.ino!==initial.ino||afterPath.dev!==initial.dev||
+    afterPath.size!==initial.size||afterPath.mtimeNs!==initial.mtimeNs)
+   throw Error('HMS_EXPORT_CHANGED_DURING_READ');
  const exportSha256=digest.digest('hex');
  if(!rows.size)throw Error('NO_VALID_MEDICINE_ROWS');
- if(apply&&approvedHash!==exportSha256)throw Error('EXPORT_SHA256_MISMATCH');
+ // Optional attestations are mandatory checks in both dry-run and apply.
+ if(approvedHash!==null&&approvedHash!==exportSha256)throw Error('EXPORT_SHA256_MISMATCH');
+ if(expected!==null&&expected!==sourceRows)throw Error('SOURCE_COUNT_MISMATCH');
  const audit={mode:apply?'APPLY':'DRY_RUN',exportRows:sourceRows,
   uniqueApprovedRows:rows.size,rejectedRows:invalid,duplicateSourceKeys:duplicates,
   conflictingSourceKeys:conflicting,importedRows:0,source:'HMS',exportSha256,dgdaVerified:false};
  if(dryRun){
   console.log(JSON.stringify(audit));
-  if(invalid||conflicting)process.exitCode=1;
+  // Identical duplicate source keys are still ambiguous export evidence.
+  if(invalid||duplicates||conflicting)process.exitCode=1;
  }else{
-  if(invalid||conflicting)throw Error('EXPORT_VALIDATION_FAILED');
-  if(expected!==sourceRows)throw Error('SOURCE_COUNT_MISMATCH');
+  if(invalid||duplicates||conflicting)throw Error('EXPORT_VALIDATION_FAILED');
   // Import pg only after all validation: dry-run needs no database or credentials.
   const {default:pg}=await import('pg');
   const client=new pg.Client({connectionString:process.env.DATABASE_OWNER_URL});
@@ -95,4 +119,4 @@ try{
 }catch(e){
  console.error('HMS_MEDICINE_IMPORT_BLOCKED',e instanceof Error?e.message:'UNKNOWN');
  process.exitCode=1;
-}
+}finally{await handle?.close().catch(()=>undefined);}

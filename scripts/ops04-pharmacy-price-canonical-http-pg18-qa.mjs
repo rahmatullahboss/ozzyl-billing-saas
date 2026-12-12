@@ -71,6 +71,41 @@ try{
   assert.equal(JSON.parse(await readFile(join(out,'manifest.json'),'utf8')).approvedSourceSha256,manifest.approvedSourceSha256);
   pass('approved HMS staged feed uses restricted app login, no writes, no overwrite');
  }finally{await rm(stageDir,{recursive:true,force:true});}
+ // Verify real OWNER import against disposable PG18 with exact-hash replay.
+ const importDir=await mkdtemp(join(tmpdir(),'ops04-hms-import-'));
+ try{
+  const input=join(importDir,'approved.ndjson');
+  const sample=[{id:'QAIMP01',brand_name:'Import QA one',generic_name:'Generic QA',strength:'500 mg',
+   form:'Tablet',company_name:'Synthetic Ltd',pack_size:'10 tablets',price:'5.25'},
+   {id:'QAIMP02',brand_name:'Import QA two',generic_name:'Generic QA',strength:'250 mg',
+   form:'Capsule',company_name:'Synthetic Ltd',pack_size:'8 capsules',price:'7.75'}];
+  const feed=Buffer.from(sample.map(r=>JSON.stringify(r)).join('\n')+'\n');
+  await writeFile(input,feed,{mode:0o600});
+  const hash=createHash('sha256').update(feed).digest('hex');
+  const flags=['--expect-source-rows=2','--approved-export-sha256='+hash];
+  const env={...process.env,OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'};
+  const invoke=(args,environment=env)=>spawnSync(process.execPath,['scripts/import-hms-medicines.mjs',input,...args],
+   {env:environment,encoding:'utf8',timeout:30000});
+  const preview=invoke(['--dry-run',...flags]);assert.equal(preview.status,0,preview.stderr);
+  assert.equal(JSON.parse(preview.stdout).uniqueApprovedRows,2);
+  assert.notEqual(invoke(['--apply',...flags],{...env,OZZYL_HMS_MEDICINE_IMPORT_APPROVED:''}).status,0);
+  const applied=invoke(['--apply',...flags]);assert.equal(applied.status,0,applied.stderr);
+  assert.equal(JSON.parse(applied.stdout).importedRows,2);
+  const replay=invoke(['--apply',...flags]);assert.equal(replay.status,0,replay.stderr);
+  const query="SELECT source_key,mrp_minor::text,source_verified,brand_name FROM medicine_reference_catalog WHERE source='HMS' AND source_key IN ('QAIMP01','QAIMP02') ORDER BY source_key";
+  const before=(await db.query(query)).rows;
+  assert.deepEqual(before,[
+   {source_key:'QAIMP01',mrp_minor:'525',source_verified:false,brand_name:'Import QA one'},
+   {source_key:'QAIMP02',mrp_minor:'775',source_verified:false,brand_name:'Import QA two'}]);
+  sample[0].price='99.99';
+  const drift=Buffer.from(sample.map(r=>JSON.stringify(r)).join('\n')+'\n');
+  await writeFile(input,drift,{mode:0o600});
+  const altered=invoke(['--apply','--expect-source-rows=2',
+   '--approved-export-sha256='+createHash('sha256').update(drift).digest('hex')]);
+  assert.notEqual(altered.status,0);assert.match(altered.stderr,/HMS_REFERENCE_DRIFT_REQUIRES_REVIEW/);
+  assert.deepEqual((await db.query(query)).rows,before);
+  pass('real PG18 HMS import: strict source hash, apply, replay, drift rollback');
+ }finally{await rm(importDir,{recursive:true,force:true});}
  const {buildApp}=await import('../src/app.ts');database=await import('../src/db.ts');controlDb=await import('../src/auth-control-db.ts');
  server=await buildApp();await server.ready();
  let seq=0;
@@ -101,7 +136,7 @@ try{
  const receipt=ok(await send('publish',approval));assert.equal(receipt.changedCount,2);assert.equal(receipt.replayed,false);
  assert.equal(ok(await send('publish',approval)).replayed,true);
  assert.equal((await send('publish',{...approval,evidenceReference:'Different approved company list'})).statusCode,409);
- const prices=(await db.query('SELECT source_key,mrp_minor::text price,source_verified FROM medicine_reference_catalog ORDER BY source_key')).rows;
+ const prices=(await db.query("SELECT source_key,mrp_minor::text price,source_verified FROM medicine_reference_catalog WHERE source_key IN ('101','102') ORDER BY source_key")).rows;
  assert.deepEqual(prices,[{source_key:'101',price:'1200',source_verified:true},{source_key:'102',price:'800',source_verified:false}]);
  assert.equal((await db.query('SELECT count(*)::int n FROM medicine_reference_price_revisions')).rows[0].n,2);
  pass('approved exact CSV, history, replay and source verification preserved');
@@ -141,7 +176,8 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/10 PASS');
+ assert.equal(passed,11,'OPS04_EXPECTED_HTTP_TEST_COUNT');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/11 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
