@@ -6,7 +6,15 @@ import {DB_TRANSACTION_LIMITS,isBrokenDatabaseConnection,
 
 type DecisionActor={id:string;shopId:string;role:string;sessionTokenHash:string};
 const rawWriterUrl=process.env.HR_LEAVE_DECISION_DATABASE_URL??null;
-const writerPool=rawWriterUrl?new pg.Pool({connectionString:rawWriterUrl,max:2,
+// Never even construct a pool for an untrusted/mispointed capability DSN;
+// this keeps unrelated POS routes independent from a bad HR-only setting.
+const writerConfigSafe=!!rawWriterUrl&&isIsolatedHrLeaveWriter(
+  config.databaseUrl,config.ownerUrl,rawWriterUrl,[
+    config.authSessionDatabaseUrl,config.authControlDatabaseUrl,
+    config.consentWriterDatabaseUrl,config.domainControlDatabaseUrl,
+    config.cashRefundDatabaseUrl,config.commerceCapabilityDatabaseUrl,
+    config.dealerDatabaseUrl,config.dealerPublicIntakeDatabaseUrl]);
+const writerPool=writerConfigSafe?new pg.Pool({connectionString:rawWriterUrl!,max:2,
   idleTimeoutMillis:15000,connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs}):null;
 writerPool?.on('error',()=>{/* idle broken connections are removed by pg; no credential logs */});
 
@@ -127,13 +135,7 @@ async function checkOwnerSession(client:PoolClient,actor:DecisionActor):Promise<
  */
 export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
   callback:(client:PoolClient)=>Promise<T>):Promise<T>{
-  if(!rawWriterUrl||!writerPool||
-     !isIsolatedHrLeaveWriter(config.databaseUrl,config.ownerUrl,rawWriterUrl,[
-       config.authSessionDatabaseUrl,config.authControlDatabaseUrl,
-       config.consentWriterDatabaseUrl,config.domainControlDatabaseUrl,
-       config.cashRefundDatabaseUrl,config.commerceCapabilityDatabaseUrl,
-       config.dealerDatabaseUrl,config.dealerPublicIntakeDatabaseUrl]))
-    throw unavailable();
+  if(!writerConfigSafe||!writerPool)throw unavailable();
   let client:PoolClient|undefined;
   let begun=false,committing=false,discard=false;
   try{
