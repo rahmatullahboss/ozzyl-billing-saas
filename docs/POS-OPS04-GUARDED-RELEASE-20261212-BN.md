@@ -11,4 +11,4 @@
 
 **This is not permission to turn `ENABLE_MUS04_PHARMACY=true` or `pharmacy_global_authority.approved=true`.** Real Pharmacy dispensing/OTC registration, operator verification and source-data licensing remain independent decisions. Generic retail Global Price Center was already released separately and is not modified by Pharmacy reference prices.
 
-Verification and actual final Main/deployed image SHAs must be appended only after the commands have succeeded. An unrun release script is not a live receipt.
+**Subsequent release result:** The exact source `26d378108a09baedcbb0b59344ea21cd627d7120` was built and admitted using this guarded script. Preflight `OPS04_CODE_ONLY_PREFLIGHT_PASS`; apply `OPS04_DORMANT_CODE_SCHEMA_LIVE_VERIFIED`; independently verified 299/299 receipts, healthy App/PG, unchanged flags, and Pharmacy checkout 404. See [complete Production receipt](POS-OPS04-CODE-SCHEMA-LIVE-20261212-BN.md). Main documentation commits after the release are not part of the deployed image and require no redeployment.
