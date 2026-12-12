@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {isIsolatedHrLeaveWriter} from '../src/hr/leave-decision-writer.ts';
+import {isIsolatedHrLeaveWriter,isHrLeaveCapabilityError} from '../src/hr/leave-decision-writer.ts';
 
 const db='127.0.0.1:55492/ozzyl_billing';
 const app='postgres://ozzyl_app:app_secret@'+db;
@@ -75,4 +75,18 @@ test('allows only supported TLS and connection options without identity override
     '?sslrootcert=%2Fetc%2Fssl%2Froot.pem',
     '?application_name=hr_leave&connect_timeout=5'
   ]) assert.equal(isIsolatedHrLeaveWriter(app,owner,writer+query),true,query);
+});
+
+test('maps only known SQL login, authorization and database-readiness errors',()=>{
+  for(const code of ['28P01','28000','3D000','53300','42501','42704','42P01','42703']){
+    assert.equal(isHrLeaveCapabilityError({code}),true,code);
+  }
+});
+test('does not misclassify conflict, transport or unrelated SQL as role setup',()=>{
+  for(const code of ['23P01','23514','23505','40001','40P01','08006','57014','ENOTFOUND']){
+    assert.equal(isHrLeaveCapabilityError({code}),false,code);
+  }
+  for(const input of [null,undefined,{},'28P01',{code:23},{code:''}]){
+    assert.equal(isHrLeaveCapabilityError(input),false);
+  }
 });
