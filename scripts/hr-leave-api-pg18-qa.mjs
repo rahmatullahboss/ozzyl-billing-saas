@@ -56,7 +56,7 @@ try{
  await client.query(readFileSync(new URL('../sql/candidates/hr_leave_restricted_decision_writer_UNNUMBERED.sql',import.meta.url),'utf8'));
  // Disposable QA-only LOGIN. Production credentials remain owner-provisioned.
  await client.query("CREATE ROLE hr_leave_qa_writer LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '"+writerPassword+"'");
- await client.query('GRANT ozzyl_hr_leave_decision_writer TO hr_leave_qa_writer');
+ await client.query('GRANT ozzyl_hr_leave_decision_writer TO hr_leave_qa_writer WITH INHERIT TRUE');
  process.env.HR_LEAVE_DECISION_DATABASE_URL=
    'postgres://hr_leave_qa_writer:'+writerPassword+'@127.0.0.1:'+port+'/'+db;
  process.env.HR_LEAVE_LOCAL_QA='YES';
