@@ -1,0 +1,43 @@
+import {test} from 'node:test';
+import assert from 'node:assert/strict';
+import {isIsolatedHrLeaveWriter} from '../src/hr/leave-decision-writer.ts';
+
+const db='127.0.0.1:55492/ozzyl_billing';
+const app='postgres://ozzyl_app:app_secret@'+db;
+const owner='postgres://ozzyl_owner:owner_secret@'+db;
+const writer='postgres://dedicated_hr_leave:dedicated_secret@'+db;
+
+test('accepts an independent login on precisely the same database',()=>{
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,writer),true);
+});
+test('rejects generic application and schema owner credentials',()=>{
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,app),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,owner),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,'postgres://ozzyl_app:other_secret@'+db),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,'postgres://ozzyl_owner:other_secret@'+db),false);
+});
+test('rejects password reuse even with a distinct SQL username',()=>{
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,'postgres://dedicated_hr_leave:app_secret@'+db),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,'postgres://dedicated_hr_leave:owner_secret@'+db),false);
+});
+test('refuses different host, port, database and scheme',()=>{
+  for(const other of [
+    'postgres://dedicated_hr_leave:dedicated_secret@127.0.0.2:55492/ozzyl_billing',
+    'postgres://dedicated_hr_leave:dedicated_secret@127.0.0.1:55493/ozzyl_billing',
+    'postgres://dedicated_hr_leave:dedicated_secret@127.0.0.1:55492/other_db',
+    'postgresql://dedicated_hr_leave:dedicated_secret@'+db
+  ])assert.equal(isIsolatedHrLeaveWriter(app,owner,other),false);
+});
+test('does not reuse any other elevated writer login or password',()=>{
+  const other='postgres://auth_control:auth_password@'+db;
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,writer,[other]),true);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,
+    'postgres://auth_control:dedicated_secret@'+db,[other]),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,
+    'postgres://dedicated_hr_leave:auth_password@'+db,[other]),false);
+});
+test('malformed and blank URLs fail closed without throwing',()=>{
+  for(const invalid of ['', 'not-a-postgres-url', 'postgres://no-password@'+db]){
+    assert.equal(isIsolatedHrLeaveWriter(app,owner,invalid),false);
+  }
+});
