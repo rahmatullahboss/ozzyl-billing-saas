@@ -4,7 +4,17 @@
 -- Existing approved overlaps MUST be investigated and fixed through an approved
 -- audited correction; never silently delete, cancel, or alter existing rows.
 DO $guard$
+DECLARE
+  prior_row_security text := current_setting('row_security');
+  prior_lock_timeout text := current_setting('lock_timeout');
 BEGIN
+  -- Hold the eventual DDL lock before the census, until the enclosing
+  -- canonical migration transaction commits. Otherwise a concurrent
+  -- legacy writer could introduce malformed evidence after the scan.
+  -- Bound lock acquisition; a busy table must abort admission, not wait forever.
+  PERFORM set_config('lock_timeout','5s',true);
+  LOCK TABLE public.hr_leave_requests IN ACCESS EXCLUSIVE MODE;
+  PERFORM set_config('lock_timeout',prior_lock_timeout,true);
   -- A cross-tenant migration preflight must never see a silently RLS-filtered
   -- subset of historical leave requests. This setting does NOT bypass RLS:
   -- PostgreSQL errors for a caller subject to row policies. Use a separately
@@ -34,6 +44,8 @@ BEGIN
     RAISE EXCEPTION USING ERRCODE='P0001',
       MESSAGE='HR_LEAVE_EXISTING_APPROVED_OVERLAP_HOLD';
   END IF;
+  -- Restore the enclosing migrator's GUC; do not change later migrations.
+  PERFORM set_config('row_security',prior_row_security,true);
 END
 $guard$;
 
