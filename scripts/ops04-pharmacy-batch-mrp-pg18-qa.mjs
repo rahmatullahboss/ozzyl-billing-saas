@@ -111,7 +111,7 @@ try{
  const increased=ok(await send(quotePath(locA,6)+'&requestedUnitPriceMinor=140'));
  assert.deepEqual(increased.lines.map(x=>[x.quantity,x.unitPriceMinor]),[['5','100'],['1','120']]);
  assert.equal(increased.totalMinor,'620');
- assert.equal((await send(quotePath(locA,6)+'&requestedUnitPriceMinor=-10')).statusCode,400);
+ assert.equal((await send(quotePath(locA,6)+'&requestedUnitPriceMinor=-10')).statusCode,422);
  pass('entered unit price is capped exactly at actual FEFO batch MRP, never increased');
  const cashier=randomUUID(),cashierToken=randomBytes(32).toString('base64url');
  await read(async tx=>{
