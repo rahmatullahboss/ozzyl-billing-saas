@@ -1,5 +1,5 @@
 import assert from 'node:assert/strict';
-import {randomBytes,randomUUID} from 'node:crypto';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
@@ -35,7 +35,9 @@ try{
  await client.query(`INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,'o@example.com','O','x',now())`,[owner]);
  await client.query(`INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,'s1','S1',$2,now()+interval '30 days'),($3,'s2','S2',$2,now()+interval '30 days')`,[shop,owner,other]);
  await client.query(`INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)`,[shop,owner]);
- const actor={shopId:shop,id:owner,role:'OWNER',active:true};
+ const token='r'.repeat(64),hash=createHash('sha256').update(token).digest('hex');
+ await client.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 hour')",[hash,owner]);
+ const actor={shopId:shop,id:owner,role:'OWNER',active:true,sessionTokenHash:hash};
  const emp=await createHrEmployee(actor,{shopId:shop,name:'Rahim',phone:'+8801711000000',roleTitle:'Cashier',department:'Sales',joinDate:'2026-12-01',status:'active'});
  const shift=(startMinute,endMinute,endDayOffset=0)=>({kind:'SHIFT',startMinute,endMinute,endDayOffset});
  const off={kind:'OFF',startMinute:null,endMinute:null,endDayOffset:0};
@@ -65,9 +67,19 @@ try{
  assert.equal(concurrent.filter(r=>r.status==='rejected'&&String(r.reason).includes('ROSTER_OVERLAP')).length,1);
  const cross={...actor,shopId:other};
  assert.equal((await listRoster(cross,{from:'2026-12-12',to:'2026-12-31'})).items.length,0);
- await assert.rejects(assignRoster(cross,input('2026-12-15',off)),/ROSTER_EMPLOYEE_NOT_FOUND/);
+ await assert.rejects(assignRoster(cross,input('2026-12-15',off)),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
  await assert.rejects(assignRoster({...actor,role:'CASHIER'},input('2026-12-15',off)),/ROSTER_OWNER_REQUIRED/);
  await assert.rejects(assignRoster(actor,input('2026-11-30',off)),/ROSTER_EMPLOYEE_INELIGIBLE/);
+ await assert.rejects(assignRoster({...actor,sessionTokenHash:''},input('2026-12-15',off)),/ROSTER_SESSION_REQUIRED/);
+ await client.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,owner]);
+ await assert.rejects(assignRoster(actor,input('2026-12-15',off)),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
+ await client.query("UPDATE memberships SET active=true WHERE shop_id=$1 AND user_id=$2",[shop,owner]);
+ await client.query("UPDATE sessions SET expires_at=now()-interval '1 minute' WHERE token_hash=$1",[hash]);
+ await assert.rejects(assignRoster(actor,input('2026-12-15',off)),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
+ await client.query("UPDATE sessions SET expires_at=now()+interval '1 hour' WHERE token_hash=$1",[hash]);
+ await client.query("UPDATE shops SET subscription_disabled_at=now() WHERE id=$1",[shop]);
+ await assert.rejects(assignRoster(actor,input('2026-12-15',off)),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
+ await client.query("UPDATE shops SET subscription_disabled_at=NULL WHERE id=$1",[shop]);
  console.log('HR_ROSTER_CANDIDATE_PG18_PASS',JSON.stringify({revision:changed.revision,concurrentOverlapRejected:true,otherShopEmpty:true}));
  await pool.end();
 } finally {
