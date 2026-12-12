@@ -618,6 +618,60 @@ test('GL05BT mobile Owner receipt and payable integrity checks shop-local counts
  await expect(next.getByLabel('Supplier AP source integrity result')).toContainText('Journal Posting: OFF');
  expect(reads).toEqual([a,b]);
 });
+test('GL05BZ 390px Owner payment method evidence never certifies external payout or leaks shop',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const reads:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url()),shop=url.pathname.split('/')[3];
+  if(req.method()!=='GET')throw Error('GL05BZ must never write');
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-12',...flags}});
+  if(url.pathname.endsWith('/accounting/supplier-ap-payment-evidence')){
+   reads.push(shop);
+   return route.fulfill({json:{
+    mode:'SUPPLIER_AP_PAYMENT_METHOD_EVIDENCE_READONLY',
+    status:shop===a?'RECORDED_METHODS_NOT_DISBURSEMENT_VERIFIED':
+     'NO_RECORDED_SUPPLIER_PAYMENTS',
+    scanLimit:10000,scanComplete:true,paymentCount:shop===a?'2':'0',
+    cashCount:shop===a?'1':'0',bankCount:shop===a?'1':'0',mobileCount:'0',
+    invalidSourceCount:'0',cashMinor:shop===a?'150':'0',
+    bankMinor:shop===a?'200':'0',mobileMinor:'0',
+    canPostJournal:false,bankDisbursementVerified:false,
+    cashHandoverVerified:false,mobileDisbursementVerified:false,
+    supplierSettlementCertified:false,approvedMappingVerified:false
+   }});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ await mount(page);
+ const panel=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await panel.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const audit=panel.getByRole('group',{name:'Supplier AP payment evidence'});
+ await audit.getByRole('button',{name:'Review Recorded Payment Evidence'}).click();
+ await expect(audit.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('External disbursement NOT VERIFIED');
+ await expect(audit.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('Bank 1 (৳2.00)');
+ await expect(audit.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('Financial Posting: OFF');
+ expect(reads).toEqual([a]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ const other=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await other.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const next=other.getByRole('group',{name:'Supplier AP payment evidence'});
+ await expect(next.getByLabel('Supplier AP payment evidence result')).toHaveCount(0);
+ await next.getByRole('button',{name:'Review Recorded Payment Evidence'}).click();
+ await expect(next.getByLabel('Supplier AP payment evidence result'))
+  .toContainText('NO RECORDED PAYMENT');
+ expect(reads).toEqual([a,b]);
+});
 test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result reuse',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const inv='33333333-3333-4333-8333-333333333333',writes:string[]=[];
