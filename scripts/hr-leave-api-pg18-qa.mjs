@@ -164,6 +164,10 @@ try{
  assert.equal(roleAcl.app_member,false);
  assert.equal(roleAcl.session_insert,false);
  assert.equal(roleAcl.membership_update,false);
+ const writerScope=(await client.query("SELECT has_column_privilege('hr_leave_qa_writer','public.hr_leave_requests','reason','UPDATE') AS can_change_reason,has_column_privilege('ozzyl_app','public.hr_leave_requests','reason','UPDATE') AS app_can_change_reason")).rows[0];
+ assert.equal(writerScope.can_change_reason,false);
+ assert.equal(writerScope.app_can_change_reason,true);
+ // Repo itself requires current Owner proof, not only the independent SQL LOGIN.
  await assert.rejects(scopedHrLeaveDecisionTx({...proof,role:'CASHIER'},
    async()=>undefined),error=>error?.statusCode===403);
  await assert.rejects(scopedHrLeaveDecisionTx({...proof,sessionTokenHash:''},
