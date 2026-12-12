@@ -39,11 +39,33 @@ export async function listHrLeaveRequests(shopId:string):Promise<HrLeaveRecord[]
 export async function decideHrLeaveRequest(actor:Actor,leaveId:string,status:'APPROVED'|'REJECTED'|'CANCELLED'):Promise<HrLeaveRecord>{
   if(actor.role!=='OWNER') forbidden();
   return scopedTx(actor.shopId, async (tx:PoolClient)=>{
-    const cur=await tx.query(`SELECT id,shop_id,employee_id,from_date::text,to_date::text,leave_type,status,reason FROM hr_leave_requests WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,leaveId]);
+    // Lock the employee before the request row so concurrent approvals for
+    // different requests belonging to one employee serialize consistently.
+    const target=await tx.query(`SELECT employee_id FROM hr_leave_requests WHERE shop_id=$1 AND id=$2`,[actor.shopId,leaveId]);
+    if(!target.rows[0]) notFound();
+    const lockedEmployee=await tx.query(
+      `SELECT id FROM hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE`,
+      [actor.shopId,target.rows[0].employee_id]
+    );
+    if(!lockedEmployee.rows[0]) notFound();
+    const cur=await tx.query(
+      `SELECT id,shop_id,employee_id,from_date::text,to_date::text,leave_type,status,reason
+         FROM hr_leave_requests WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,leaveId]
+    );
     if(!cur.rows[0]) notFound();
     const decision=planLeaveDecision(cur.rows[0].status,status);
     if(decision==='CONFLICT') conflict('LEAVE_DECISION_FINAL');
     if(decision==='REPLAY') return mapRow(cur.rows[0]);
+    if(status==='APPROVED'){
+      const overlap=await tx.query(
+        `SELECT id FROM hr_leave_requests
+         WHERE shop_id=$1 AND employee_id=$2 AND id<>$3
+           AND status='APPROVED' AND from_date <= $4::date
+           AND to_date >= $5::date LIMIT 1`,
+        [actor.shopId,cur.rows[0].employee_id,leaveId,cur.rows[0].to_date,cur.rows[0].from_date]
+      );
+      if(overlap.rows[0]) conflict('LEAVE_APPROVAL_OVERLAP');
+    }
     const q=await tx.query(
       `UPDATE hr_leave_requests SET status=$3, decided_by=$4, decided_at=now(), updated_at=now() WHERE shop_id=$1 AND id=$2
        RETURNING id,shop_id,employee_id,from_date::text,to_date::text,leave_type,status,reason`,
