@@ -293,9 +293,16 @@ export const MIGRATION_FILES=[
   '301_restaurant_feature_setting.sql',
   '302_restaurant_floor_table.sql',
   '303_restaurant_ticket_scaffold.sql',
-  '304_pharmacy_reference_price_publication.sql',
-  '305_pharmacy_batch_printed_mrp.sql',
-  '306_pharmacy_reference_binding_suggestions.sql',
+  '304_hr_employee_master.sql',
+  '305_hr_attendance.sql',
+  '306_hr_leave_requests.sql',
+  '307_asset_register.sql',
+  '308_crm_leads.sql',
+  '309_crm_lead_activities.sql',
+  '310_budget_plans.sql',
+  '311_pharmacy_reference_price_publication.sql',
+  '312_pharmacy_batch_printed_mrp.sql',
+  '313_pharmacy_reference_binding_suggestions.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

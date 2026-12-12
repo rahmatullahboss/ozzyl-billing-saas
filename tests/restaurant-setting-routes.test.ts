@@ -1,10 +1,11 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import Fastify from 'fastify';
+import type {ShopActor} from '../src/auth.js';
 import {registerRestaurantSettingRoutes} from '../src/restaurant-setting-routes.ts';
 
 const shopId = '44444444-4444-4444-8444-444444444444';
-const actor = {id: '11111111-1111-4111-8111-111111111111', shopId, role: 'OWNER', active: true};
+const actor:ShopActor = {id:'11111111-1111-4111-8111-111111111111',name:'QA Owner',email:'owner@example.invalid',shopId,shopName:'QA Restaurant',role:'OWNER',active:true,activeUntil:new Date('2099-01-01T00:00:00Z'),subscriptionMode:'ONGOING',subscriptionDisabledAt:null};
 
 function build() {
   const app = Fastify();

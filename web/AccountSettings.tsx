@@ -7,6 +7,11 @@ import {MerchantPlanSelection} from './MerchantPlanSelection.js';
 import {SubscriptionLifecycleCard} from './SubscriptionLifecycleCard.js';
 import {G15OfflineOwnerSettings} from './G15OfflineOwnerSettings.js';
 import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
+import {RestaurantTicketPanel} from './RestaurantTicketPanel.js';
+import {HrEmployeePanel} from './HrEmployeePanel.js';
+import {AssetRegisterPanel} from './AssetRegisterPanel.js';
+import {CrmLeadPanel} from './CrmLeadPanel.js';
+import {BudgetPlanPanel} from './BudgetPlanPanel.js';
 import {useLanguage} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 import {CommerceCapabilitiesSettings} from './CommerceCapabilitiesSettings.js';
@@ -73,6 +78,11 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       {owner&&<InventoryOwnerModuleSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<G15OfflineOwnerSettings key={shop.id} shopId={shop.id}/> }
       {owner&&<RestaurantOwnerSettings key={'rest-'+shop.id} shopId={shop.id}/> }
+      {owner&&<RestaurantTicketPanel key={'rest-tickets-'+shop.id} shopId={shop.id}/> }
+      {owner&&<HrEmployeePanel key={'hr-'+shop.id} shopId={shop.id}/> }
+      {owner&&<AssetRegisterPanel key={'asset-'+shop.id} shopId={shop.id}/> }
+      {owner&&<CrmLeadPanel key={'crm-'+shop.id} shopId={shop.id}/> }
+      {owner&&<BudgetPlanPanel key={'budget-'+shop.id} shopId={shop.id}/> }
       {owner&&<section id="settings-capabilities" className="panel account-settings-section account-settings-permissions" aria-label={t('settings.permissions')}>
         <details className="account-permission-details">
           <summary><ShieldCheck size={18}/> {t('settings.permissions')} <span>{t('settings.permissionsDetail')}</span></summary>

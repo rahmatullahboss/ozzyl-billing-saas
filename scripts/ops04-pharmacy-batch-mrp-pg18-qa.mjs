@@ -29,7 +29,7 @@ try{
  Object.assign(process.env,{DATABASE_OWNER_URL:url('postgres',rootPass),DATABASE_URL:url('ozzyl_app',appPass),DATABASE_APP_PASSWORD:appPass,AUTH_CONTROL_DATABASE_URL:url('price_control_qa',controlPass),AUTH062_LOCAL_ONLY:'YES',OZZYL_G16_RUNTIME_ENABLED:'true'});
  const {migrate}=await import('../src/migrate.ts');
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- assert.ok(MIGRATION_FILES.includes('305_pharmacy_batch_printed_mrp.sql'));
+ assert.ok(MIGRATION_FILES.includes('312_pharmacy_batch_printed_mrp.sql'));
  await migrate();
  const history=(await db.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  await migrate();

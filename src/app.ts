@@ -34,6 +34,13 @@ import {readG15Setting,writeG15Setting,g15DeploymentReady} from './g15-shop-sett
 import {registerRestaurantSettingRoutes} from './restaurant-setting-routes.js';
 import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
 import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
+import {registerHrEmployeeRoutes} from './hr/employee-routes.js';
+import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
+import {registerHrLeaveRoutes} from './hr/leave-routes.js';
+import {registerAssetRoutes} from './assets/asset-routes.js';
+import {registerCrmLeadRoutes} from './crm/lead-routes.js';
+import {registerCrmLeadActivityRoutes} from './crm/lead-activity-routes.js';
+import {registerBudgetRoutes} from './budget/budget-routes.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
@@ -98,6 +105,7 @@ import {registerCustomerInvoiceRoutes} from './customer-invoice-routes.js';
 import {checkoutCustomer} from './customer-schema.js';
 import {resolveCheckoutCustomer,CustomerError} from './customer-repository.js';
 import {registerRetailCatalogRoutes} from './retail/catalog-routes.js';
+import {registerGlobalPriceCenterRoutes} from './retail/global-price-center-routes.js';
 import {registerRetailCatalogImportRoutes} from './retail/catalog-import-routes.js';
 import {registerShopOnboardingRoutes} from './retail/onboarding-routes.js';
 import {registerDealerRoutes} from './dealer/dealer-routes.js';
@@ -569,8 +577,16 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   });
   await registerGoogleAuthRoutes(app,options?.googleVerifier??verifyGoogleIdToken);
   await registerRetailCatalogRoutes(app);
+  registerGlobalPriceCenterRoutes(app); // PRC-01: default catalog retail prices only; no Pharmacy writer.
   await registerRestaurantFloorRoutes(app);
   await registerRestaurantTicketRoutes(app);
+  await registerHrEmployeeRoutes(app);
+  await registerHrAttendanceRoutes(app);
+  await registerHrLeaveRoutes(app);
+  await registerAssetRoutes(app);
+  await registerCrmLeadRoutes(app);
+  await registerCrmLeadActivityRoutes(app);
+  await registerBudgetRoutes(app);
   await registerPhysicalPackRoutes(app);
   await registerMixedBundleRoutes(app);
   await registerScaleRoutes(app);

@@ -509,6 +509,65 @@ test('GL05BN 390px Owner recent AP receipt picker paginates and selects without 
  await expect(secondPicker).not.toContainText(older.receiptId.slice(-8));
  expect(readMethods).toEqual(['GET','GET','GET','GET']);
 });
+test('GL05BP mobile Owner AP readiness is source-only, no posting or other-shop data reuse',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const calls:string[]=[];
+ const receipt='33333333-3333-4333-8333-333333333333';
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()!=='GET')throw Error('Readiness check must never write');
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-11',...flags}});
+  const shop=url.pathname.split('/')[3];
+  if(url.pathname.endsWith('/accounting/all-account-mapping')){
+   calls.push(shop+' mapping');
+   return route.fulfill({json:{mode:'PAYMENT_MAPPING_CONFIG_ONLY',
+    mapping:shop===a?{revision:'2',slots:{
+     INVENTORY_ASSET:{accountId:receipt,accountRevision:'1'},
+     SUPPLIER_AP_PAYABLE:{accountId:'33333333-3333-4333-8333-333333333334',accountRevision:'1'},
+     CASH_RECORDED_CLEARING:{accountId:'33333333-3333-4333-8333-333333333335',accountRevision:'1'}
+    }}:null,staleSlots:shop===a?['SUPPLIER_AP_PAYABLE']:[],
+    canPostJournal:false,settlementVerified:false,
+    supplierAdjustmentMappingSupported:false}});
+  }
+  if(url.pathname.endsWith('/accounting/supplier-ap-receipts')){
+   calls.push(shop+' receipt');
+   return route.fulfill({json:{mode:'SUPPLIER_AP_RECEIPT_CHOICES_READONLY',
+    items:shop===a?[{receiptId:receipt,receivedAt:'2026-12-11T05:00:00.000Z',
+     originalMinor:'500'}]:[],nextCursor:null,
+    bankSettlementVerified:false,journalPostingEnabled:false,canPostJournal:false}});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ const panel=outer.getByRole('region',{name:'Supplier AP admission readiness'});
+ await panel.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ await panel.getByRole('button',{name:'Review Supplier AP Readiness'}).click();
+ const checklist=panel.getByLabel('Supplier AP evidence checklist');
+ await expect(checklist).toContainText('Financial Journal Posting: OFF');
+ await expect(checklist).toContainText('GO-LIVE: NO-GO');
+ await expect(checklist).toContainText('Saved Account Mapping: 2/3');
+ await expect(checklist).toContainText('SUPPLIER_AP_PAYABLE');
+ await expect(checklist).toContainText('অন্তত একটি recorded receipt');
+ await expect(checklist).toContainText('NOT VERIFIED');
+ expect(calls.sort()).toEqual([a+' mapping',a+' receipt'].sort());
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ const second=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await second.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ await expect(second.getByLabel('Supplier AP evidence checklist')).toHaveCount(0);
+ await second.getByRole('button',{name:'Review Supplier AP Readiness'}).click();
+ await expect(second.getByLabel('Supplier AP evidence checklist')).toContainText('কোনো linked Supplier Purchase Receipt–Payable source পাওয়া যায়নি');
+ await expect(second.getByLabel('Supplier AP evidence checklist')).toContainText('Saved Account Mapping: 0/3');
+ await expect(second.getByLabel('Supplier AP evidence checklist')).not.toContainText('Revision 2');
+ expect(calls.sort()).toEqual([a+' mapping',a+' receipt',b+' mapping',b+' receipt'].sort());
+});
 test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result reuse',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const inv='33333333-3333-4333-8333-333333333333',writes:string[]=[];

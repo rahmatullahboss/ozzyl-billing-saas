@@ -32,7 +32,7 @@ try{
  Object.assign(process.env,{DATABASE_OWNER_URL:url('postgres',rootPass),DATABASE_URL:url('ozzyl_app',appPass),DATABASE_APP_PASSWORD:appPass,AUTH_CONTROL_DATABASE_URL:url('price_control_qa',controlPass),AUTH062_LOCAL_ONLY:'YES'});
  const {migrate}=await import('../src/migrate.ts');
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- assert.ok(MIGRATION_FILES.includes('304_pharmacy_reference_price_publication.sql'));
+ assert.ok(MIGRATION_FILES.includes('311_pharmacy_reference_price_publication.sql'));
  await migrate();
  const history=(await db.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  await migrate();
