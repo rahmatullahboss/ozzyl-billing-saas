@@ -3,6 +3,9 @@ import {requireShopCommerceCapability} from '../commerce-shop-capability-authori
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {createHash} from 'node:crypto';
+import {z} from 'zod';
+import {manufacturerBarcode,validatedManufacturerBarcodes} from '../../shared/barcode-standards.js';
+import {replaceManufacturerBarcodes} from '../barcode-alias-repository.js';
 import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash,type ShopActor} from '../auth.js';
 import {resolveG16ReceivingTx,postG16CanonicalReceiptLineTx} from '../branch/g16-receiving.js';
 import {resolveG16SupplierReturnTx,postG16CanonicalSupplierReturnTx} from '../branch/g16-supplier-return.js';
@@ -127,6 +130,38 @@ async function getOrder(tx:PoolClient,shopId:string,orderId:string){
 }
 
 export function registerSupplierPurchaseRoutes(app:FastifyInstance):void{
+  // Explicit Owner-confirmed base-unit identity only. Never infer a box/strip identity
+  // or write catalog prices, stock, purchase receipts or medicine reference data here.
+  app.post('/api/shops/:shopId/purchases/barcode-link',async request=>{
+    const shopId=params(request.params),actor=await ownerRequest(request,shopId,true);
+    const body=z.object({productId:purchaseShopId,code:z.string().trim().min(8).max(17),confirmedBaseUnit:z.literal(true)}).strict().parse(request.body);
+    const parsed=manufacturerBarcode(body.code);
+    if(!parsed)return fail(422,'INVALID_MANUFACTURER_BARCODE','বারকোডের সংখ্যা বা চেক ডিজিট সঠিক নয়');
+    try{
+      return await scopedTx(shopId,async tx=>{
+        await lockOwner(tx,shopId,actor.id);
+        const p=await tx.query('SELECT id,name,sku,active,track_stock,unit_code FROM catalog_products WHERE shop_id=$1 AND id=$2 FOR UPDATE',[shopId,body.productId]);
+        const product=p.rows[0];
+        if(!product||!product.active||!product.track_stock)return fail(404,'PURCHASE_PRODUCT_UNAVAILABLE','সক্রিয় স্টক পণ্য পাওয়া যায়নি');
+        const existing=await tx.query('SELECT code,gtin14 FROM product_barcode_aliases WHERE shop_id=$1 AND product_id=$2 ORDER BY gtin14',[shopId,body.productId]);
+        if(!existing.rows.some(x=>x.gtin14===parsed.gtin14)){
+          if(existing.rows.length>=5)return fail(422,'MANUFACTURER_BARCODE_LIMIT','সর্বোচ্চ ৫টি প্রস্তুতকারকের বারকোড রাখা যাবে');
+          // Do not claim a configured scale label even if its numeric checksum is valid.
+          const tables=await tx.query<{ready:boolean}>("SELECT to_regclass('public.shop_scale_barcode_formats') IS NOT NULL AS ready");
+          if(tables.rows[0]?.ready&&parsed.gtin14.startsWith('0')){
+            const reserved=await tx.query("SELECT 1 FROM shop_scale_barcode_formats WHERE shop_id=$1 AND left($2,length(prefix))=prefix LIMIT 1",[shopId,parsed.gtin14.slice(1)]);
+            if(reserved.rowCount)return fail(409,'BARCODE_RESERVED','এই বারকোড Scale-এর জন্য সংরক্ষিত');
+          }
+          const aliases=validatedManufacturerBarcodes([...existing.rows.map(x=>String(x.code)),parsed.code]);
+          await replaceManufacturerBarcodes(tx,shopId,body.productId,aliases,actor.id);
+        }
+        return {product:{id:product.id,name:product.name,sku:product.sku??'',active:product.active,trackStock:product.track_stock,unitCode:product.unit_code}};
+      });
+    }catch(error){
+      if((error as {code?:string}).code==='23505')return fail(409,'BARCODE_EXISTS','বারকোডটি অন্য পণ্য বা বিক্রয় ইউনিটে ব্যবহৃত হচ্ছে');
+      throw error;
+    }
+  });
   app.get('/api/shops/:shopId/suppliers',async request=>{
     const shopId=params(request.params);
     await ownerRequest(request,shopId);
