@@ -41,4 +41,4 @@ node scripts/import-hms-medicines.mjs /private/hms-master.ndjson --dry-run \
 - `npm run typecheck` PASS, `git diff --check` PASS after final cleanup.
 - **No production source rights, trusted root key or reviewer registry exists yet. No real HMS data imported; Pharmacy dispensing remains OFF.**
 
-Status at source creation: **LOCAL QA VERIFIED**, Main merge SHA to be recorded after integration.
+**MERGED / OFFLINE REVIEWER REVOCATION VERIFIED_LOCAL.** Implementation SHA `8f4968c4`, non-force Main integration merge SHA `74d40ec5`; latest Main may advance with unrelated work. Cross-Main typecheck 39/39 source tests, isolated PG18 299/299 and price/import 11/11 all PASS. Live service not redeployed; do not mistake this code integration for a Production source authorization.
