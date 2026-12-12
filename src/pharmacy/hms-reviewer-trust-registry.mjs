@@ -26,7 +26,8 @@ function parseEd25519Spki(s){
  if(!b64(s))throw Error('HMS_REVIEWER_REGISTRY_KEY_INVALID');
  let key;try{key=createPublicKey({key:Buffer.from(s,'base64'),format:'der',type:'spki'});}
  catch{throw Error('HMS_REVIEWER_REGISTRY_KEY_INVALID');}
- if(key.asymmetricKeyType!=='ed25519')throw Error('HMS_REVIEWER_REGISTRY_KEY_INVALID');
+ if(key.asymmetricKeyType!=='ed25519'||key.export({format:'der',type:'spki'}).toString('base64')!==s)
+  throw Error('HMS_REVIEWER_REGISTRY_KEY_INVALID');
  return key;
 }
 export function makeHmsReviewerRegistryPayload(value){
@@ -66,6 +67,8 @@ export function verifyHmsReviewerRegistry(bytes,expectedSha,rootSpki,reviewer,re
  const {signature,...rest}=manifest;
  const payload=makeHmsReviewerRegistryPayload(rest);
  const root=parseEd25519Spki(rootSpki);
+ if(manifest.reviewers.some(item=>item.keySpkiBase64===rootSpki))
+  throw Error('HMS_REVIEWER_REGISTRY_ROOT_KEY_REUSED');
  const sig=Buffer.from(signature,'base64');
  if(sig.length!==64||!verify(null,payload,root,sig))
   throw Error('HMS_REVIEWER_REGISTRY_SIGNATURE_INVALID');
