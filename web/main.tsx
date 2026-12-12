@@ -58,6 +58,7 @@ import type {ReportVisualData} from './ReportInsights.js';
 const ReportInsights=React.lazy(async()=>({default:(await import('./ReportInsights.js')).ReportInsights}));
 const OwnerDashboard=React.lazy(async()=>({default:(await import('./SaaSDashboard.js')).OwnerDashboard}));
 import {BillingWorkspace} from './BillingWorkspace.js';
+import {buildBatchPriceDraftSplit} from './pharmacy-batch-draft-split.js';
 import {stepSellingQuantity,type SellingUnitView} from './commerce/selling-unit-presentation.js';
 import {createHeldCartClient,HeldCartClientError,type DurableCartDto} from './commerce/durable-held-cart-client.js';
 import {HeldCartSessionCoordinator} from './commerce/durable-held-cart-session.js';
@@ -1487,6 +1488,42 @@ function App(){
                 itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))
               :[])}
           onHold={holdCurrentSale} onResumeHeld={resumeHeldSale} onDiscardHeld={discardHeldSale} subscriptionBlocked={!subscriptionCanBill(shop)}
+          onApplyPharmacyBatchQuote={(rowId,quote)=>{
+            if(!shop||activeScanShopId.current!==shop.id||!g16OrderSource||
+               quote.locationId!==g16OrderSource.sourceLocationId||!g16CheckoutReady||
+               busy||inFlight.current||committedBill||advancedOpen||
+               discountMode!=='NONE'||Boolean(discountValue.trim())||taxEnabled||
+               Boolean(couponCode)||loyaltyMode!=='STANDARD'||Boolean(loyaltyReferralCode)||
+               Boolean(loyaltyPoints)){
+              setError('Batch MRP split-এর জন্য discount, coupon, loyalty ও pending checkout বন্ধ রেখে বর্তমান লোকেশন যাচাই করুন।');
+              return;
+            }
+            const target=rows.find(r=>r.id===rowId);
+            if(!target||rows.some(r=>r.id!==rowId&&r.productId===target.productId)){
+              setError('একই Medicine একাধিক লাইনে রয়েছে। আগে লাইন এক করুন, তারপর নতুন FEFO quote নিন।');
+              return;
+            }
+            try{
+              const split=buildBatchPriceDraftSplit({
+                row:target,quote,locationId:g16OrderSource.sourceLocationId,
+                cartLineCount:rows.length,newId:()=>crypto.randomUUID()
+              });
+              setRows(previous=>{
+                const present=previous.find(r=>r.id===rowId);
+                if(!present||present.productId!==target.productId||
+                   present.quantity!==target.quantity||present.price!==target.price||
+                   previous.length!==rows.length||previous.some(r=>r.id!==rowId&&r.productId===target.productId)){
+                  setError('কার্ট পরিবর্তিত হয়েছে; নতুন FEFO quote নিন।');
+                  return previous;
+                }
+                return previous.flatMap(r=>r.id===rowId?split:[r]);
+              });
+              setError('');
+              setNotice('FEFO ব্যাচ অনুযায়ী মূল্য ও লাইনের সংখ্যা ড্রাফটে বসেছে। চূড়ান্ত বিলের আগে মোট টাকা যাচাই করুন।');
+            }catch{
+              setError('ব্যাচের মূল্য/পরিমাণ পরিবর্তিত হয়েছে বা যাচাই অসম্পূর্ণ। নতুন FEFO quote নিন।');
+            }
+          }}
           onChangeRow={update} onChooseProduct={chooseProduct}
           onChooseSellingUnit={musEnabled?chooseSellingUnit:undefined}
           onChooseUnitTier={musEnabled?chooseSellingUnitTier:undefined}
