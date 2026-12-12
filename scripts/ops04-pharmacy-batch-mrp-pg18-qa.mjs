@@ -104,6 +104,34 @@ try{
  assert.equal((await send(quotePath(locA,1,randomUUID()))).statusCode,409);
  assert.deepEqual((await read(tx=>tx.query("SELECT saleable_pieces::int qty FROM pharmacy_batches WHERE shop_id=$1 ORDER BY expires_on",[shop]))).rows.map(x=>x.qty),[5,10,3]);
  pass('real location-bound mixed price quote, unknown and shortage without stock writes');
+
+ const discounted=ok(await send(quotePath(locA,6)+'&requestedUnitPriceMinor=90'));
+ assert.deepEqual(discounted.lines.map(x=>[x.quantity,x.unitPriceMinor]),[['6','90']]);
+ assert.equal(discounted.totalMinor,'540');
+ const increased=ok(await send(quotePath(locA,6)+'&requestedUnitPriceMinor=140'));
+ assert.deepEqual(increased.lines.map(x=>[x.quantity,x.unitPriceMinor]),[['5','100'],['1','120']]);
+ assert.equal(increased.totalMinor,'620');
+ assert.equal((await send(quotePath(locA,6)+'&requestedUnitPriceMinor=-10')).statusCode,400);
+ pass('entered unit price is capped exactly at actual FEFO batch MRP, never increased');
+ const cashier=randomUUID(),cashierToken=randomBytes(32).toString('base64url');
+ await read(async tx=>{
+  await tx.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Synthetic Cashier','!QA!',now())",[cashier,cashier+'@example.invalid']);
+  await tx.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,cashier]);
+  await tx.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '40 minutes')",[createHash('sha256').update(cashierToken).digest('hex'),cashier]);
+ });
+ const cashierQuote=()=>server.inject({method:'GET',url:'/api/shops/'+shop+quotePath(locA,6)+'&requestedUnitPriceMinor=120',
+  remoteAddress:'10.18.4.'+(++seq),headers:{cookie:'ozzyl_session='+cashierToken,'x-ozzyl-client':'1'}});
+ assert.equal((await cashierQuote()).statusCode,409);
+ await read(async tx=>{
+  await tx.query("INSERT INTO pharmacy_operator_verification_requests(shop_id,operator_user_id,requested_by,credential_reference) VALUES($1,$2,$2,'SYNTHETIC-CASHIER-QA')",[shop,cashier]);
+  await tx.query("UPDATE pharmacy_operator_verification_requests SET status='VERIFIED',verified_by=$3,verified_at=now(),authority_reference='SYNTHETIC-QA' WHERE shop_id=$1 AND operator_user_id=$2",[shop,cashier,reviewer]);
+  await tx.query("INSERT INTO pharmacy_operator_approvals(shop_id,user_id,verified_by,active) VALUES($1,$2,$3,true)",[shop,cashier,reviewer]);
+ });
+ assert.deepEqual(ok(await cashierQuote()).lines.map(x=>[x.quantity,x.unitPriceMinor]),[['5','100'],['1','120']]);
+ await read(tx=>tx.query("UPDATE pharmacy_operator_approvals SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,cashier]));
+ assert.equal((await cashierQuote()).statusCode,409);
+ pass('unverified cashier denied, independently verified cashier quoted, revoked operator denied');
+
  
  // Exactly owner-confirmed master mapping. Purchase price observations are
  // suggestions only and do not mutate master, selling price or lot evidence.
