@@ -38,7 +38,7 @@ GRANT SELECT(user_id,shop_id,role,active,invite_revoked_at)
   ON public.memberships TO ozzyl_hr_leave_decision_writer;
 GRANT SELECT(id)
   ON public.shops TO ozzyl_hr_leave_decision_writer;
-GRANT SELECT(id,shop_id)
+GRANT SELECT(id,shop_id,status,join_date)
   ON public.hr_employees TO ozzyl_hr_leave_decision_writer;
 GRANT SELECT(id,shop_id,employee_id,from_date,to_date,leave_type,status,reason)
   ON public.hr_leave_requests TO ozzyl_hr_leave_decision_writer;

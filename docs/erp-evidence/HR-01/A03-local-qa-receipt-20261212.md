@@ -12,3 +12,10 @@ Host diagnostic: Linux, hostname pcare; inherited generic CI=true, no local CI s
 | node --import tsx scripts/hr-leave-pg18-qa.mjs | exit 0, HR_LEAVE_PG18_PASS, 296 migration receipts |
 
 The PG tests were run after the local type-only fix on new disposable loopback PG18 fixtures; both scripts applied the unnumbered HR candidate SQL after the canonical 296 baseline. No Production DB/credential change. This does NOT certify current Main's newer migrations, browser integration, the terminal approver deletion FK behavior, actual restricted production login provisioning or a live release. A00 coordinates current Main and migration namespace before merge. This worktree and evidence are retained for local integration. No remote push or deployment on this turn.
+
+## Local continuation — employee eligibility at decision time
+- Actual candidate AccountSettings mounts HrLeavePanel for Owner, keyed by shop. Browser execution still pending.
+- Existing employee update and leave approval now share the same transaction advisory lock, canonicalizing UUID text before hashing. New APPROVED decisions revalidate active status and joining date after acquiring that lock. Existing terminal replay is preserved. Restricted writer reads only two additional eligibility columns; no employee mutation grant. This shared lock coordinates application writers, not arbitrary direct SQL changing employee status.
+- The disposable API fixture verifies inactive employee and changed join-date rejection (409), PENDING audit evidence unchanged, terminal replay, and successful approval after restoring eligibility.
+- Local PG18 API: initial fixture startup timed out (exit 1 at assert.ok(client)); fresh rerun exit 0, MIGRATION_PASS 296/296, HR_LEAVE_EMPLOYEE_ELIGIBILITY_PASS and HR_LEAVE_API_PG18_PASS.
+- Local typecheck after the change: exit 0. No production writes. Current Main integration and canonical migration assignment remain outstanding.

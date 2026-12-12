@@ -293,6 +293,29 @@ try{
  assert.equal(peerDecision.statusCode,200);
  assert.equal(peerDecision.json().status,'APPROVED');
 
+ // Current employee eligibility must be checked again on new approval.
+ const eligibility=await createLeave('2026-12-27','2026-12-28');
+ const updateEmp=payload=>app.inject({method:'PATCH',
+   url:`/api/shops/${shop}/hr/employees/${emp.id}`,headers:ownerHeaders,payload});
+ assert.equal((await updateEmp({status:'inactive'})).statusCode,200);
+ const inactive=await decideLeave(eligibility.id);
+ assert.equal(inactive.statusCode,409);
+ assert.equal(inactive.json().code,'LEAVE_EMPLOYEE_INELIGIBLE');
+ assert.equal((await updateEmp({status:'active',joinDate:'2026-12-28'})).statusCode,200);
+ const prejoin=await decideLeave(eligibility.id);
+ assert.equal(prejoin.statusCode,409);
+ assert.equal(prejoin.json().code,'LEAVE_EMPLOYEE_INELIGIBLE');
+ const stillPending=(await client.query(
+   'SELECT status,decided_by,decided_at FROM hr_leave_requests WHERE id=$1',[eligibility.id])).rows[0];
+ assert.equal(stillPending.status,'PENDING');
+ assert.equal(stillPending.decided_by,null);
+ assert.equal(stillPending.decided_at,null);
+ // Existing terminal approval remains idempotent even if eligibility changed.
+ assert.equal((await decideLeave(leave.id)).statusCode,200);
+ assert.equal((await updateEmp({joinDate:'2026-12-01'})).statusCode,200);
+ assert.equal((await decideLeave(eligibility.id)).statusCode,200);
+ console.log('HR_LEAVE_EMPLOYEE_ELIGIBILITY_PASS');
+
  const cross=await app.inject({method:'GET',url:`/api/shops/${shop}/hr/leaves`,headers:{cookie:`ozzyl_session=${otherTok}`,'x-ozzyl-client':'1'}});
  assert.equal(cross.statusCode,403);
 

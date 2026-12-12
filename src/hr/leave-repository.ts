@@ -45,10 +45,10 @@ export async function decideHrLeaveRequest(actor:DecisionActor,leaveId:string,st
     // granting the decision-only writer mutation privileges over HR employees.
     const target=await tx.query(`SELECT employee_id FROM hr_leave_requests WHERE shop_id=$1 AND id=$2`,[actor.shopId,leaveId]);
     if(!target.rows[0]) notFound();
-    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::text),hashtext($2::text))',
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text),hashtext($2::uuid::text))',
       [actor.shopId,target.rows[0].employee_id]);
     const exists=await tx.query(
-      'SELECT id FROM hr_employees WHERE shop_id=$1 AND id=$2',
+      'SELECT id,status,join_date::text AS join_date FROM hr_employees WHERE shop_id=$1 AND id=$2',
       [actor.shopId,target.rows[0].employee_id]
     );
     if(!exists.rows[0]) notFound();
@@ -61,6 +61,10 @@ export async function decideHrLeaveRequest(actor:DecisionActor,leaveId:string,st
     if(decision==='CONFLICT') conflict('LEAVE_DECISION_FINAL');
     if(decision==='REPLAY') return mapRow(cur.rows[0]);
     if(status==='APPROVED'){
+      // A pending request may outlive the employee's active status or a corrected
+      // join date. Do not apply a new approval against stale eligibility.
+      if(exists.rows[0].status!=='active'||String(cur.rows[0].from_date)<String(exists.rows[0].join_date))
+        conflict('LEAVE_EMPLOYEE_INELIGIBLE');
       const overlap=await tx.query(
         `SELECT id FROM hr_leave_requests
          WHERE shop_id=$1 AND employee_id=$2 AND id<>$3
