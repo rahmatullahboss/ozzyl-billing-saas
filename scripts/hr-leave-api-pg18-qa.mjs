@@ -25,8 +25,13 @@ try{
  const {migrate}=await import('../src/migrate.ts');
  await migrate();
  // Isolated loopback PostgreSQL fixture only; never apply to live schema.
- await client.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
  const sql=readFileSync(new URL('../sql/candidates/hr_leave_approved_exclusion_UNNUMBERED.sql',import.meta.url),'utf8');
+ const installed=(await client.query("SELECT 1 FROM pg_extension WHERE extname='btree_gist'")).rowCount>0;
+ if(!installed){
+   await assert.rejects(client.query(sql),
+     error=>error?.code==='P0001'&&error?.message==='HR_LEAVE_BTREE_GIST_EXTENSION_REQUIRED');
+ }
+ await client.query('CREATE EXTENSION IF NOT EXISTS btree_gist');
  // Simulate historical duplicate approved dates in disposable PG18. Admission
  // MUST stop; never auto-fix historical leave decisions.
  const legacyShop='66666666-6666-4666-8666-666666666666';
