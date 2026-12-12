@@ -5,9 +5,22 @@
 -- audited correction; never silently delete, cancel, or alter existing rows.
 DO $guard$
 BEGIN
+  -- A cross-tenant migration preflight must never see a silently RLS-filtered
+  -- subset of historical leave requests. This setting does NOT bypass RLS:
+  -- PostgreSQL errors for a caller subject to row policies. Use a separately
+  -- authorized migration/audit role, never application credentials.
+  PERFORM set_config('row_security','off',true);
   IF NOT EXISTS(SELECT 1 FROM pg_extension WHERE extname='btree_gist') THEN
     RAISE EXCEPTION USING ERRCODE='P0001',
       MESSAGE='HR_LEAVE_BTREE_GIST_EXTENSION_REQUIRED';
+  END IF;
+  IF EXISTS(
+    SELECT 1 FROM public.hr_leave_requests
+    WHERE (status='PENDING' AND (decided_by IS NOT NULL OR decided_at IS NOT NULL))
+       OR (status<>'PENDING' AND (decided_by IS NULL OR decided_at IS NULL))
+  ) THEN
+    RAISE EXCEPTION USING ERRCODE='P0001',
+      MESSAGE='HR_LEAVE_HISTORICAL_DECISION_EVIDENCE_HOLD';
   END IF;
   IF EXISTS(
     SELECT 1
