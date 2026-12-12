@@ -1,5 +1,6 @@
 import React,{useEffect,useRef,useState} from 'react';
 import './gl-fiscal-calendar.css';
+import {GLSupplierApSourceIntegrity} from './GLSupplierApSourceIntegrity.js';
 type Account={accountId:string;accountRevision:string};
 type MappingReply={mode:'PAYMENT_MAPPING_CONFIG_ONLY';mapping:{
  revision:string;slots:Record<string,Account|null>}|null;
@@ -103,6 +104,7 @@ export function GLSupplierApReadiness({shopId}:{shopId:string}){
     <p><strong>Financial Posting Admission:</strong> OFF —
      স্বাধীন review ও প্রমাণ ছাড়া কোনো Journal তৈরি হবে না।</p>
    </div>}
+   <GLSupplierApSourceIntegrity key={shopId} shopId={shopId}/>
   </details>
  </section>;
 }

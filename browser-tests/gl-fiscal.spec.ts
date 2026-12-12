@@ -568,6 +568,56 @@ test('GL05BP mobile Owner AP readiness is source-only, no posting or other-shop 
  await expect(second.getByLabel('Supplier AP evidence checklist')).not.toContainText('Revision 2');
  expect(calls.sort()).toEqual([a+' mapping',a+' receipt',b+' mapping',b+' receipt'].sort());
 });
+test('GL05BT mobile Owner receipt and payable integrity checks shop-local counts, fail-closed and no writes',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const reads:string[]=[];
+ await page.route('**/api/**',route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()!=='GET')throw Error('GL05BT source scan must never write');
+  if(url.pathname.endsWith('/accounting/fiscal-calendar'))
+   return route.fulfill({json:{mode:'FISCAL_CONFIG_ONLY',configured:false,
+    policy:null,todayDhaka:'2026-12-12',...flags}});
+  if(url.pathname.endsWith('/accounting/supplier-ap-source-integrity')){
+   const shop=url.pathname.split('/')[3];reads.push(shop);
+   return route.fulfill({json:{
+    mode:'SUPPLIER_AP_SOURCE_INTEGRITY_READONLY',
+    status:shop===a?'RECORDED_SOURCE_CONFLICT':'NO_RECORDED_AP_SOURCE',
+    scanLimit:100,scanComplete:true,
+    receiptCount:shop===a?'2':'0',payableCount:shop===a?'1':'0',
+    missingPayableCount:shop===a?'1':'0',
+    amountMismatchCount:'0',unlinkedPayableCount:'0',
+    financialPostingStatus:'NO_GO',canPostJournal:false,
+    bankSettlementVerified:false,mappingApprovalVerified:false,
+    journalAuditVerified:false
+   }});
+  }
+  return route.fulfill({status:404,json:{code:'NOT_MOCKED'}});
+ });
+ const outer=await mount(page);
+ const group=outer.getByRole('region',{name:'Supplier AP admission readiness'});
+ await group.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const integrity=group.getByRole('group',{name:'Supplier AP source integrity'});
+ await integrity.getByRole('button',{name:'Check Receipt–Payable Integrity'}).click();
+ await expect(integrity.getByLabel('Supplier AP source integrity result')).toContainText('SOURCE CONFLICT');
+ await expect(integrity.getByLabel('Supplier AP source integrity result')).toContainText('Missing payable 1');
+ await expect(integrity.getByLabel('Supplier AP source integrity result')).toContainText('Journal Posting: OFF');
+ expect(reads).toEqual([a]);
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth))
+  .toBeLessThanOrEqual(1);
+ await page.evaluate(async id=>{
+  const {mountFiscal}=await import(/* @vite-ignore */ '/browser-tests/gl-fiscal-harness.tsx');
+  mountFiscal(id);
+ },b);
+ await page.getByText('Accounting Period Settings — শুধু Calendar Setup (Owner)').click();
+ const other=page.getByRole('region',{name:'Supplier AP admission readiness'});
+ await other.getByText('Supplier AP — Go-Live প্রমাণ ও বাকি কাজ (Read-only)').click();
+ const next=other.getByRole('group',{name:'Supplier AP source integrity'});
+ await expect(next.getByLabel('Supplier AP source integrity result')).toHaveCount(0);
+ await next.getByRole('button',{name:'Check Receipt–Payable Integrity'}).click();
+ await expect(next.getByLabel('Supplier AP source integrity result')).toContainText('NO SOURCE');
+ await expect(next.getByLabel('Supplier AP source integrity result')).toContainText('Journal Posting: OFF');
+ expect(reads).toEqual([a,b]);
+});
 test('GL05Q 390px Owner return COGS candidate never posts, no cross-shop result reuse',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const inv='33333333-3333-4333-8333-333333333333',writes:string[]=[];
