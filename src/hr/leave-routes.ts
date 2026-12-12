@@ -18,6 +18,12 @@ async function requireOwner(request:FastifyRequest, shopId:string):Promise<ShopA
 async function guarded(reply:FastifyReply, run:()=>Promise<unknown>){
   try { return await run(); }
   catch (e) {
+    // The PG18 partial GiST exclusion guard, when admitted, returns 23P01.
+    // Map only our specific constraint to avoid concealing unrelated DB errors.
+    if((e as {code?:string;constraint?:string})?.code==='23P01' &&
+       (e as {constraint?:string})?.constraint==='hr_leave_approved_no_overlap')
+      return reply.code(409).send({code:'LEAVE_APPROVAL_OVERLAP',
+        message:'এই কর্মীর একই তারিখে আরেকটি অনুমোদিত ছুটি রয়েছে'});
     if (isHrErr(e)) return reply.code(e.statusCode).send({code:e.code,message:e.message});
     if (e instanceof ZodError) return reply.code(422).send({code:'VALIDATION_ERROR',message:'ফর্মের তথ্য সঠিক নয়'});
     throw e;
