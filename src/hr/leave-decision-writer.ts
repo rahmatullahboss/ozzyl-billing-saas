@@ -49,7 +49,15 @@ async function checkRole(client:PoolClient):Promise<void>{
        AND pg_has_role(session_user,'ozzyl_hr_leave_decision_writer','USAGE')
        AND NOT pg_has_role('ozzyl_app','ozzyl_hr_leave_decision_writer','MEMBER')
        AND NOT has_column_privilege('ozzyl_app',
-           'public.hr_leave_requests','status','UPDATE') AS allowed
+           'public.hr_leave_requests','status','UPDATE')
+       AND NOT EXISTS(
+         SELECT 1 FROM pg_roles other
+         WHERE other.rolname IN (
+           'ozzyl_auth_session_writer','ozzyl_auth_control_writer',
+           'ozzyl_consent_writer','ozzyl_dealer_platform',
+           'ozzyl_cash_refund_executor','ozzyl_commerce_capability_writer')
+         AND pg_has_role(session_user,other.oid,'MEMBER')
+       ) AS allowed
     FROM pg_roles r WHERE r.rolname=session_user`);
   if(r.rows[0]?.allowed!==true)throw unavailable();
 }
@@ -103,6 +111,10 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
     await client.query("SELECT set_config('app.shop_id',$1,true)",[actor.shopId]);
     await checkOwnerSession(client,actor);
     const result=await callback(client);
+    // Recheck current session and membership after any employee advisory-lock
+    // wait, immediately before commit. This reduces (but cannot eliminate)
+    // a simultaneous revocation/commit race without a shared lock protocol.
+    await checkOwnerSession(client,actor);
     // No automatic replay on an uncertain COMMIT.
     committing=true;
     await client.query('COMMIT');
