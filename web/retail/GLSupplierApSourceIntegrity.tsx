@@ -3,15 +3,15 @@ type ScanStatus='SOURCE_SCAN_OVERFLOW'|'NO_RECORDED_AP_SOURCE'|
  'RECORDED_SOURCE_LINKS_MATCH'|'RECORDED_SOURCE_CONFLICT';
 type Result={
  mode:'SUPPLIER_AP_SOURCE_INTEGRITY_READONLY';status:ScanStatus;
- scanLimit:100;scanComplete:boolean;receiptCount:string|null;payableCount:string|null;
+ scanLimit:10000;scanComplete:boolean;receiptCount:string|null;payableCount:string|null;
  missingPayableCount:string|null;amountMismatchCount:string|null;
  unlinkedPayableCount:string|null;
  financialPostingStatus:'NO_GO';canPostJournal:false;
  bankSettlementVerified:false;mappingApprovalVerified:false;journalAuditVerified:false
 };
-const validNum=(x:string|null)=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x)&&BigInt(x)<=100n;
+const validNum=(x:string|null)=>typeof x==='string'&&/^(0|[1-9][0-9]*)$/.test(x)&&BigInt(x)<=10000n;
 function proof(v:Result):Result{
- if(v.mode!=='SUPPLIER_AP_SOURCE_INTEGRITY_READONLY'||v.scanLimit!==100||
+ if(v.mode!=='SUPPLIER_AP_SOURCE_INTEGRITY_READONLY'||v.scanLimit!==10000||
   v.financialPostingStatus!=='NO_GO'||v.canPostJournal!==false||
   v.bankSettlementVerified!==false||v.mappingApprovalVerified!==false||
   v.journalAuditVerified!==false||typeof v.scanComplete!=='boolean')
@@ -59,7 +59,7 @@ export function GLSupplierApSourceIntegrity({shopId}:{shopId:string}){
   finally{if(!ac.signal.aborted)setBusy(false);}
  }
  return <div role="group" aria-label="Supplier AP source integrity">
-  <p className="g17-fiscal-note">Receipt ও Payable-এর সম্পূর্ণ shop-local cohort (সর্বোচ্চ ১০০টি) মিলিয়ে
+  <p className="g17-fiscal-note">Receipt ও Payable-এর সম্পূর্ণ shop-local cohort (সর্বোচ্চ ১০,০০০টি) মিলিয়ে
    দেখুন। বেশি হলে incomplete scan দেখাবে; কোনো ব্যাংক বা Journal অনুমোদন দেয় না।</p>
   <button type="button" disabled={busy} onClick={()=>void scan()}>
    {busy?'Source scan চলছে…':'Check Receipt–Payable Integrity'}
@@ -67,7 +67,7 @@ export function GLSupplierApSourceIntegrity({shopId}:{shopId:string}){
   {error&&<p role="alert">{error}</p>}
   {data&&<div role="status" aria-label="Supplier AP source integrity result">
    <p><strong>Source Integrity:</strong> {data.status==='SOURCE_SCAN_OVERFLOW'?
-    'INCOMPLETE — ১০০টির বেশি Record; পূর্ণ যাচাই নয়':
+    'INCOMPLETE — ১০,০০০টির বেশি Record; পূর্ণ যাচাই নয়':
     data.status==='NO_RECORDED_AP_SOURCE'?'NO SOURCE — রেকর্ডকৃত receipt/payable নেই':
     data.status==='RECORDED_SOURCE_CONFLICT'?'SOURCE CONFLICT — ভুল বা অনুপস্থিত লিংক':
     'SOURCE LINK MATCH — Recorded only; financial reconciliation নয়'}</p>

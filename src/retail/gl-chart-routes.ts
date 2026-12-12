@@ -16,7 +16,7 @@ import {loadCogsJournalReconciliationTx} from './gl-cogs-journal-reconciliation.
 import {loadInventoryAssetParityTx} from './gl-inventory-asset-parity.js';
 import {loadGrnApJournalReadbackTx} from './gl-grn-ap-journal-readback.js';
 import {loadSupplierApGlReconciliationTx} from './gl-supplier-ap-reconciliation.js';
-import {loadSupplierApSourceCensusTx} from './gl-supplier-ap-source-census.js';
+import {loadSupplierApSourceAggregateTx} from './gl-supplier-ap-source-aggregate.js';
 import {loadReturnCogsSourceTx} from './gl-return-cogs-source.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
@@ -253,7 +253,7 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
      await assertOwner(request,shopId);
      try{return await authTransaction(request,shopId,async tx=>{
       await tx.query("SELECT set_config('statement_timeout','7000',true)");
-      return loadSupplierApSourceCensusTx(tx,shopId);
+      return loadSupplierApSourceAggregateTx(tx,shopId);
      },true);}catch(error){return errorMapping(error);}
     });
    // GL05BN: Owner receipt picker for read-only AP↔GL reconciliation.
