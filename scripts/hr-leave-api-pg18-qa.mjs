@@ -100,9 +100,21 @@ try{
  assert.equal(savedConflict.decided_at,null);
  // A raw app-role UPDATE skips the HTTP approval checks; SQL must still enforce overlap.
  await assert.rejects(scopedTx(shop, tx=>tx.query(
-   "UPDATE public.hr_leave_requests SET status='APPROVED' WHERE shop_id=$1 AND id=$2",
-   [shop,conflicting.id]
+   "UPDATE public.hr_leave_requests SET status='APPROVED',decided_by=$3,decided_at=now() WHERE shop_id=$1 AND id=$2",
+   [shop,conflicting.id,owner]
  )),error=>error?.code==='23P01'&&error?.constraint==='hr_leave_approved_no_overlap');
+ await assert.rejects(scopedTx(shop, tx=>tx.query(
+   "UPDATE public.hr_leave_requests SET status='REJECTED' WHERE shop_id=$1 AND id=$2",
+   [shop,conflicting.id]
+ )),error=>error?.code==='23514'&&error?.constraint==='hr_leave_decision_evidence_guard');
+ await assert.rejects(scopedTx(shop,tx=>tx.query(
+   "INSERT INTO public.hr_leave_requests(shop_id,employee_id,from_date,to_date,leave_type,status) VALUES($1,$2,'2026-12-16','2026-12-16','CASUAL','APPROVED')",
+   [shop,emp.id]
+ )),error=>error?.code==='23514'&&error?.constraint==='hr_leave_pending_insert_guard');
+ await assert.rejects(scopedTx(shop,tx=>tx.query(
+   "UPDATE public.hr_leave_requests SET status='CANCELLED' WHERE shop_id=$1 AND id=$2",
+   [shop,leave.id]
+ )),error=>error?.code==='23514'&&error?.constraint==='hr_leave_terminal_decision_guard');
  const afterRaw=(await client.query('SELECT status,decided_at FROM hr_leave_requests WHERE id=$1',[conflicting.id])).rows[0];
  assert.equal(afterRaw.status,'PENDING');
  assert.equal(afterRaw.decided_at,null);
