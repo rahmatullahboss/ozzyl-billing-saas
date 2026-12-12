@@ -15,7 +15,7 @@ import {verifyHmsReviewerRegistry,readSignedHmsReviewerRegistryFile,hmsUnsignedR
 
 import {mapHmsMedicineRow} from '../src/pharmacy/hms-reference-input.mjs';
 const args=process.argv.slice(2);
-const file=args[0],apply=args.includes('--apply'),dryRun=args.includes('--dry-run');
+const file=args[0],apply=args.includes('--apply'),dryRun=args.includes('--dry-run'),missingOnly=args.includes('--missing-only');
 const expectedFlag=args.find(x=>x.startsWith('--expect-source-rows='));
 const hashFlag=args.find(x=>x.startsWith('--approved-export-sha256='));
 const rightsFlag=args.find(x=>x.startsWith('--signed-rights-manifest='));
@@ -24,7 +24,7 @@ const rowsFlag=args.find(x=>x.startsWith('--signed-row-provenance='));
 const rowsFile=rowsFlag?rowsFlag.slice('--signed-row-provenance='.length):null;
 const trustFlag=args.find(x=>x.startsWith('--signed-reviewer-registry='));
 const trustFile=trustFlag?trustFlag.slice('--signed-reviewer-registry='.length):null;
-const repeatedFlags=args.filter(x=>x==='--apply'||x==='--dry-run').length!==1||
+const repeatedFlags=args.filter(x=>x==='--missing-only').length>1||args.filter(x=>x==='--apply'||x==='--dry-run').length!==1||
  args.filter(x=>x.startsWith('--expect-source-rows=')).length>1||
  args.filter(x=>x.startsWith('--approved-export-sha256=')).length>1||
  args.filter(x=>x.startsWith('--signed-rights-manifest=')).length>1||
@@ -32,17 +32,17 @@ const repeatedFlags=args.filter(x=>x==='--apply'||x==='--dry-run').length!==1||
  args.filter(x=>x.startsWith('--signed-reviewer-registry=')).length>1;
 const approvedHash=hashFlag?hashFlag.slice('--approved-export-sha256='.length):null;
 const expected=expectedFlag?Number(expectedFlag.slice('--expect-source-rows='.length)):null;
-const flagError=args.slice(1).some(x=>!['--apply','--dry-run'].includes(x)&&
+const flagError=args.slice(1).some(x=>!['--apply','--dry-run','--missing-only'].includes(x)&&
  !x.startsWith('--expect-source-rows=')&&!x.startsWith('--approved-export-sha256=')&&
  !x.startsWith('--signed-rights-manifest=')&&!x.startsWith('--signed-row-provenance=')&&
  !x.startsWith('--signed-reviewer-registry='));
-if(!file||!file.endsWith('.ndjson')||apply===dryRun||flagError||repeatedFlags||
+if(!file||!file.endsWith('.ndjson')||apply===dryRun||(missingOnly&&!apply)||flagError||repeatedFlags||
  (expectedFlag!==undefined&&(!Number.isSafeInteger(expected)||expected<1))||
  (approvedHash!==null&&!/^[a-f0-9]{64}$/.test(approvedHash))||
  (rightsFile!==null&&(!rightsFile.endsWith('.json')||rightsFile.length>1024))||
  (rowsFile!==null&&(!rowsFile.endsWith('.json')||rowsFile.length>1024))||
  (trustFile!==null&&(!trustFile.endsWith('.json')||trustFile.length>1024))){
- console.error('Usage: node scripts/import-hms-medicines.mjs /private/export.ndjson (--dry-run | --apply --expect-source-rows=N --approved-export-sha256=HEX64 --signed-rights-manifest=/private/review.json --signed-row-provenance=/private/provenance.json --signed-reviewer-registry=/private/reviewers.json)');
+ console.error('Usage: node scripts/import-hms-medicines.mjs /private/export.ndjson (--dry-run | --apply --expect-source-rows=N --approved-export-sha256=HEX64 --signed-rights-manifest=/private/review.json --signed-row-provenance=/private/provenance.json --signed-reviewer-registry=/private/reviewers.json [--missing-only])');
  process.exit(2);
 }
 if(apply&&(!process.env.DATABASE_OWNER_URL||
@@ -114,7 +114,7 @@ try{
  const provenance=rowsFile?verifyHmsRowProvenance(
    await readSignedHmsRowProvenanceFile(rowsFile),rows,rightsReview,exportSha256,
    trust?.keySpkiBase64):null;
- const audit={mode:apply?'APPLY':'DRY_RUN',exportRows:sourceRows,
+ const audit={mode:apply?'APPLY':'DRY_RUN',missingOnly,exportRows:sourceRows,
   uniqueApprovedRows:rows.size,rejectedRows:invalid,duplicateSourceKeys:duplicates,
   conflictingSourceKeys:conflicting,importedRows:0,source:'HMS',exportSha256,dgdaVerified:false,
   rightsReviewDigest:rightsReview?.reviewDigest??null,
@@ -136,23 +136,50 @@ try{
    await client.query('BEGIN');
    const relation=await client.query("SELECT to_regclass('medicine_reference_catalog') AS relation");
    if(!relation.rows[0]?.relation)throw Error('PHARMACY_SCHEMA_NOT_INSTALLED');
-   for(const row of rows.values())await client.query(
-    `INSERT INTO medicine_reference_catalog
-      (source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,mrp_minor,source_verified)
-      VALUES('HMS',$1,$2,$3,$4,$5,$6,$7,$8,false)
-      ON CONFLICT(source,source_key) DO NOTHING`,row);
-   const keys=[...rows.keys()];
-   // Cross-check every field, not only count. Existing independently verified
-   // metadata MUST be preserved; changed HMS entries require a separately
-   // reviewed versioned refresh rather than overwrite on re-import.
+   // Serialize global catalog writes during the explicit owner-operated missing-only import.
+   // No changes to existing rows, including identities with newer published prices.
+   if(missingOnly)await client.query('LOCK TABLE public.medicine_reference_catalog IN SHARE ROW EXCLUSIVE MODE');
+   const inserted=new Map();
+   let alreadyPresent=0,existingKeyDrift=0,existingIdentity=0,unresolvedPack=0;
+   for(const row of rows.values()){
+    if(missingOnly){
+     const prior=await client.query(`SELECT source_key,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,mrp_minor::text
+       FROM public.medicine_reference_catalog WHERE source='HMS' AND source_key=$1`,[row[0]]);
+     if(prior.rows.length){
+      try{assertHmsReferenceSnapshot(new Map([[row[0],row]]),prior.rows);alreadyPresent++;}
+      catch(e){if(e.message!=='HMS_REFERENCE_DRIFT_REQUIRES_REVIEW')throw e;existingKeyDrift++;}
+      continue;
+     }
+     // A missing pack cannot establish a complete commercial identity.
+     if(row[6]===null){unresolvedPack++;continue;}
+     const matched=await client.query(`SELECT EXISTS(SELECT 1 FROM public.medicine_reference_catalog
+       WHERE lower(btrim(brand_name))=lower(btrim($1)) AND lower(btrim(generic_name))=lower(btrim($2))
+         AND lower(btrim(strength))=lower(btrim($3)) AND lower(btrim(dosage_form))=lower(btrim($4))
+         AND lower(btrim(manufacturer))=lower(btrim($5)) AND
+         (pack_size IS NULL OR lower(btrim(pack_size))=lower(btrim($6)))) AS present`,row.slice(1,7));
+     if(matched.rows[0]?.present){existingIdentity++;continue;}
+    }
+    const result=await client.query(
+     `INSERT INTO medicine_reference_catalog
+       (source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,mrp_minor,source_verified)
+       VALUES('HMS',$1,$2,$3,$4,$5,$6,$7,$8,false)
+       ON CONFLICT(source,source_key) DO NOTHING RETURNING source_key`,row);
+    if(result.rowCount===1)inserted.set(row[0],row);
+    else if(missingOnly)throw Error('HMS_MISSING_ONLY_CONCURRENT_CHANGE');
+   }
+   const expectedSnapshot=missingOnly?inserted:rows;
+   const keys=[...expectedSnapshot.keys()];
    const counted=await client.query(
     `SELECT source_key,brand_name,generic_name,strength,dosage_form,
             manufacturer,pack_size,mrp_minor::text AS mrp_minor
        FROM medicine_reference_catalog
       WHERE source='HMS' AND source_key=ANY($1::text[])`,[keys]);
-   assertHmsReferenceSnapshot(rows,counted.rows);
+   assertHmsReferenceSnapshot(expectedSnapshot,counted.rows);
+   if(!missingOnly)alreadyPresent=rows.size-inserted.size;
+   if(inserted.size+alreadyPresent+existingKeyDrift+existingIdentity+unresolvedPack!==rows.size)
+    throw Error('HMS_IMPORT_ACCOUNTING_MISMATCH');
    await client.query('COMMIT');
-   console.log(JSON.stringify({...audit,importedRows:rows.size}));
+   console.log(JSON.stringify({...audit,importedRows:inserted.size,alreadyPresent,existingKeyDrift,existingIdentity,unresolvedPack}));
   }catch(e){
    await client.query('ROLLBACK').catch(()=>undefined);
    throw e;
