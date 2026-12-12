@@ -196,6 +196,12 @@ try{
  await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
    error=>error?.statusCode===503&&error?.code==='HR_LEAVE_DECISION_WRITER_NOT_READY');
  await client.query('REVOKE UPDATE(reason) ON public.hr_leave_requests FROM hr_leave_qa_writer');
+ // Missing read privilege must not leak a raw SQL error or produce an
+ // APPROVED decision; the server reports a controlled 503 readiness failure.
+ await client.query('REVOKE SELECT(id,email_verified_at) ON public.users FROM ozzyl_hr_leave_decision_writer');
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
+   error=>error?.statusCode===503&&error?.code==='HR_LEAVE_DECISION_WRITER_NOT_READY');
+ await client.query('GRANT SELECT(id,email_verified_at) ON public.users TO ozzyl_hr_leave_decision_writer');
  // Repo itself requires current Owner proof, not only the independent SQL LOGIN.
  await assert.rejects(scopedHrLeaveDecisionTx({...proof,role:'CASHIER'},
    async()=>undefined),error=>error?.statusCode===403);
