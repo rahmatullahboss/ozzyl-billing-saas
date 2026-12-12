@@ -41,3 +41,17 @@ test('malformed and blank URLs fail closed without throwing',()=>{
     assert.equal(isIsolatedHrLeaveWriter(app,owner,invalid),false);
   }
 });
+
+test('rejects percent-encoded equivalent login names or reused secrets',()=>{
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,
+    'postgres://ozzyl_%61pp:independent@'+db),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,
+    'postgres://dedicated_hr_leave:app_%73ecret@'+db),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,
+    'postgres://dedicated_hr_leave:owner_%73ecret@'+db),false);
+  const elevated='postgres://auth_control:auth_password@'+db;
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,
+    'postgres://auth_%63ontrol:dedicated_secret@'+db,[elevated]),false);
+  assert.equal(isIsolatedHrLeaveWriter(app,owner,
+    'postgres://dedicated_hr_leave:auth_%70assword@'+db,[elevated]),false);
+});
