@@ -1,6 +1,6 @@
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {z,ZodError} from 'zod';
-import {actorFromRequest,shopActor,activeSubscription} from '../auth.js';
+import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash} from '../auth.js';
 import {assignRoster,listRoster} from './roster-repository.js';
 import {hrEmployeeUuid} from './employee-schema.js';
 
@@ -35,6 +35,6 @@ export function registerHrRosterRoutes(app:FastifyInstance){
   app.put('/api/shops/:shopId/hr/roster',{config:{rateLimit:{max:60,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{
     const {shopId}=params.parse(request.params);
     const actor=await owner(request,shopId,true);
-    return assignRoster(actor,request.body);
+    return assignRoster({...actor,sessionTokenHash:sessionTokenHash(request.cookies[cookieName]??'')},request.body);
   }));
 }
