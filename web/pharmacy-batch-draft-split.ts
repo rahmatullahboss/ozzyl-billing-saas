@@ -46,7 +46,7 @@ export function buildBatchPriceDraftSplit<T extends BatchSplitRow>(input:{
  const flattened:string[]=[];
  for(const l of quote.lines){
    if(!positive(l.quantity)||!money(l.unitPriceMinor)||!Array.isArray(l.batchIds)||
-      !l.batchIds.length||l.batchIds.some(id=>typeof id!=='string'||!id))fail();
+      !l.batchIds.length||l.batchIds.some((id:string)=>typeof id!=='string'||!id))fail();
    const q=BigInt(l.quantity),price=BigInt(l.unitPriceMinor);
    if(price===0n||price>original)fail();
    quantity+=q;total+=price*q;
