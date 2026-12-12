@@ -52,7 +52,20 @@ try{
  await client.query('DELETE FROM shops WHERE id=$1',[legacyShop]);
  await client.query('DELETE FROM users WHERE id=$1',[legacyUser]);
  // Same candidate must be admissible only on the now-clean isolated fixture.
- await client.query(sql);
+ // Check the caller's settings INSIDE the surrounding transaction, so a
+ // transaction-local setting leak cannot hide behind an implicit COMMIT.
+ await client.query('BEGIN');
+ try{
+   await client.query("SET LOCAL row_security=on");
+   await client.query("SET LOCAL lock_timeout='2s'");
+   await client.query(sql);
+   assert.equal((await client.query('SHOW row_security')).rows[0].row_security,'on');
+   assert.equal((await client.query('SHOW lock_timeout')).rows[0].lock_timeout,'2s');
+   await client.query('COMMIT');
+ }catch(error){
+   await client.query('ROLLBACK');
+   throw error;
+ }
  await client.query(readFileSync(new URL('../sql/candidates/hr_leave_restricted_decision_writer_UNNUMBERED.sql',import.meta.url),'utf8'));
  // Disposable QA-only LOGIN. Production credentials remain owner-provisioned.
  await client.query("CREATE ROLE hr_leave_qa_writer LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOBYPASSRLS PASSWORD '"+writerPassword+"'");
