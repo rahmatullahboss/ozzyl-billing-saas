@@ -14,7 +14,7 @@
 - `node --test tests/hms-medicine-import.test.mjs tests/hms-import-reconcile.test.mjs tests/hms-reference-refresh-stage.test.mjs` — **21/21 PASS**. New negatives cover identical duplicate IDs, SHA mismatch and row-count mismatch in dry-run, repeated flags, symlinked file, oversized source, and apply refusal *before* attempting a DB connection.
 - `env -u CI NODE_ENV=test node --import tsx scripts/ops04-pharmacy-price-canonical-http-pg18-qa.mjs` — isolated PostgreSQL **18**, canonical migration apply+replay **299/299**, **11/11 PASS**. Added actual offline importer dry-run, explicit approval denial, approved apply, identical replay and changed price refusal with unchanged database rows and unverified metadata. Existing platform price history, RLS, tenant isolation and privilege tests also passed.
 - `npm run typecheck` — **PASS**.
-- Source location: task branch `ops04-hms-import-hardening-20261212`, based on reviewed Main `853b688f954f43b4d98e565549e0bf2c2014d4e7`. Record final Main merge SHA after integrating.
+- Source location: task branch `ops04-hms-import-hardening-20261212`, based on reviewed Main `853b688f954f43b4d98e565549e0bf2c2014d4e7`. Non-force Main integration **`75366e19`** complete; this is source/CLI-only, not a Production app image change.
 
 ## Owner-operated path (only with independently authorized master export)
 1. Obtain an export restricted to the approved `master_drugs` / generic / company non-clinical fields. Independently verify source rights, provenance, row count and exact file SHA-256; no patient, invoice, encounter, prescription or diagnosis data.
