@@ -35,7 +35,51 @@ ALTER TABLE public.hr_leave_requests
     daterange(from_date,to_date,'[]') WITH &&
   ) WHERE (status='APPROVED');
 
--- Approval status remains controlled by the owner-only API in the candidate.
--- This constraint alone DOES NOT authorize the caller or prevent non-owner
--- approval via raw SQL under a broad update privilege. That separate restricted
--- writer boundary remains an integration requirement.
+-- Fail-closed insert/decision evidence guard. Ordinary requests must start
+-- PENDING; a terminal decision must contain an actor and decision timestamp.
+-- Terminal status and the original decision evidence are immutable by app SQL.
+CREATE FUNCTION public.hr_leave_decision_evidence_guard()
+RETURNS trigger LANGUAGE plpgsql AS $body$
+BEGIN
+  IF TG_OP='INSERT' THEN
+    IF NEW.status <> 'PENDING' OR NEW.decided_by IS NOT NULL OR
+       NEW.decided_at IS NOT NULL THEN
+      RAISE EXCEPTION USING ERRCODE='23514',
+        CONSTRAINT='hr_leave_pending_insert_guard',
+        MESSAGE='HR_LEAVE_INITIAL_STATUS_MUST_BE_PENDING';
+    END IF;
+    RETURN NEW;
+  END IF;
+  IF OLD.status <> 'PENDING' THEN
+    IF NEW.status IS DISTINCT FROM OLD.status OR
+       NEW.decided_by IS DISTINCT FROM OLD.decided_by OR
+       NEW.decided_at IS DISTINCT FROM OLD.decided_at THEN
+      RAISE EXCEPTION USING ERRCODE='23514',
+        CONSTRAINT='hr_leave_terminal_decision_guard',
+        MESSAGE='HR_LEAVE_TERMINAL_DECISION_IMMUTABLE';
+    END IF;
+  ELSIF NEW.status <> 'PENDING' THEN
+    IF NEW.decided_by IS NULL OR NEW.decided_at IS NULL THEN
+      RAISE EXCEPTION USING ERRCODE='23514',
+        CONSTRAINT='hr_leave_decision_evidence_guard',
+        MESSAGE='HR_LEAVE_DECISION_EVIDENCE_REQUIRED';
+    END IF;
+  ELSIF NEW.decided_by IS NOT NULL OR NEW.decided_at IS NOT NULL THEN
+    RAISE EXCEPTION USING ERRCODE='23514',
+      CONSTRAINT='hr_leave_pending_decision_guard',
+      MESSAGE='HR_LEAVE_PENDING_HAS_DECISION_EVIDENCE';
+  END IF;
+  RETURN NEW;
+END
+$body$;
+CREATE TRIGGER hr_leave_decision_guard_insert
+BEFORE INSERT ON public.hr_leave_requests
+FOR EACH ROW EXECUTE FUNCTION public.hr_leave_decision_evidence_guard();
+CREATE TRIGGER hr_leave_decision_guard_update
+BEFORE UPDATE OF status,decided_by,decided_at ON public.hr_leave_requests
+FOR EACH ROW EXECUTE FUNCTION public.hr_leave_decision_evidence_guard();
+
+-- These structural checks are NOT proof of which HTTP user authorized a
+-- pending -> approved decision, because the legacy generic app role still
+-- holds UPDATE(status,decided_by,decided_at). Restricted authorization
+-- of that writer remains an explicit integration requirement.
