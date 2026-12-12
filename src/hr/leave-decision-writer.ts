@@ -25,13 +25,31 @@ function dbLogin(uri:URL):{user:string;password:string}{
   return {user:decodeURIComponent(uri.username),
     password:decodeURIComponent(uri.password)};
 }
+function safeWriterDsnOptions(uri:URL):boolean{
+  // Reject connection-string query overrides of user/password/host/port/db,
+  // client-side SET options, duplicate parameters and unsafe TLS downgrades.
+  // Owner may use supported TLS/connectivity options where required.
+  const allowed=new Set(['sslmode','sslrootcert','sslcert','sslkey',
+    'application_name','connect_timeout','channel_binding']);
+  const seen=new Set<string>();
+  if(uri.hash)return false;
+  for(const [key,value] of uri.searchParams){
+    if(!allowed.has(key)||seen.has(key)||!value)return false;
+    if(key==='sslmode'&&!['require','verify-ca','verify-full'].includes(value))
+      return false;
+    if(key==='channel_binding'&&!['require','prefer'].includes(value))
+      return false;
+    seen.add(key);
+  }
+  return true;
+}
 /** Pure configuration guard: no network, credential changes or fallback. */
 export function isIsolatedHrLeaveWriter(appUrl:string,ownerUrl:string,writerUrl:string,
   otherPrivilegedUrls:readonly (string|null|undefined)[]=[]):boolean{
   try{
     const app=new URL(appUrl),owner=new URL(ownerUrl),writer=new URL(writerUrl);
     const a=dbLogin(app),o=dbLogin(owner),w=dbLogin(writer);
-    if(!sameDb(app,writer)||!a.user||!o.user||
+    if(!safeWriterDsnOptions(writer)||!sameDb(app,writer)||!a.user||!o.user||
        !w.user||!w.password||!a.password||
        w.user==='ozzyl_app'||w.user==='ozzyl_owner'||
        w.user===a.user||w.user===o.user||
