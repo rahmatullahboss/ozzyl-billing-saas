@@ -8,9 +8,10 @@ import {z} from 'zod';
 import {shopActor,activeSubscription} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {fetchMedexCandidates,medexFallbackEnabled} from './medex-adapter.js';
+import {resolveMedicineFallback} from './medicine-fallback-policy.mjs';
 
 const params=z.object({shopId:z.string().uuid()});
-const query=z.object({q:z.string().trim().min(2).max(80)});
+const query=z.object({q:z.string().trim().min(2).max(80),external:z.enum(['0','1']).optional()});
 type MedicineRow={
  id:string;source:'HMS'|'DGDA'|'MEDEX';source_key:string;
  brand_name:string;generic_name:string|null;strength:string|null;
@@ -25,7 +26,7 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
       if(!member||member.role!=='OWNER')return reply.code(403).send({code:'FORBIDDEN',message:'শুধু দোকান মালিক Medicine reference lookup দেখতে পারবেন'});
       if(!activeSubscription(member))
         return reply.code(403).send({code:'SUBSCRIPTION_EXPIRED',message:'দোকানের সাবস্ক্রিপশন শেষ হয়েছে'});
-      const {q}=query.parse(request.query);
+      const {q,external}=query.parse(request.query);
       // Literal prefix: '%' and '_' in the query are NOT SQL wildcards.
       const prefix=q.toLocaleLowerCase('en').replace(/[\\%_]/g,char=>'\\'+char);
       const lookup=await scopedTx(shopId,async tx=>{
@@ -48,15 +49,10 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
         message:'HMS Medicine Master-এর অনুমোদিত import এখনো সম্পন্ন হয়নি',
         medicines:[],externalCandidates:[],saleAllowed:false
       });
-      let externalCandidates:Awaited<ReturnType<typeof fetchMedexCandidates>>=[];
-      let fallbackStatus='not_needed';
-      if(!lookup.medicines.length){
-        if(!medexFallbackEnabled())fallbackStatus='disabled';
-        else try{
-          externalCandidates=await fetchMedexCandidates(q);
-          fallbackStatus='searched';
-        }catch{fallbackStatus='unavailable';}
-      }
+      const {externalCandidates,fallbackStatus}=await resolveMedicineFallback({
+        localCount:lookup.medicines.length,requested:external==='1',
+        allowed:medexFallbackEnabled(),query:q,fetchCandidates:fetchMedexCandidates
+      });
       return {
         medicines:lookup.medicines.map(m=>({
           id:m.id,source:m.source,sourceKey:m.source_key,
