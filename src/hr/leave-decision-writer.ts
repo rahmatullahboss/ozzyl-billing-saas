@@ -72,9 +72,17 @@ async function checkRole(client:PoolClient):Promise<void>{
        AND session_user=current_user
        AND session_user NOT IN ('ozzyl_app','ozzyl_owner')
        AND pg_has_role(session_user,'ozzyl_hr_leave_decision_writer','USAGE')
+       AND NOT pg_has_role(session_user,'ozzyl_app','MEMBER')
+       AND NOT pg_has_role(session_user,'ozzyl_owner','MEMBER')
        AND NOT pg_has_role('ozzyl_app','ozzyl_hr_leave_decision_writer','MEMBER')
        AND NOT has_column_privilege('ozzyl_app',
            'public.hr_leave_requests','status','UPDATE')
+       AND NOT has_any_column_privilege(session_user,
+           'public.hr_leave_requests','INSERT')
+       AND NOT has_table_privilege(session_user,
+           'public.hr_leave_requests','DELETE')
+       AND NOT has_column_privilege(session_user,
+           'public.hr_leave_requests','reason','UPDATE')
        AND NOT has_any_column_privilege(session_user,
            'public.sessions','INSERT')
        AND NOT has_column_privilege(session_user,
