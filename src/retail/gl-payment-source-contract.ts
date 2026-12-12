@@ -92,8 +92,8 @@ export function assessPaymentSourceContract(candidate: PaymentGlSourceCandidate)
 
   const debitIsMinor = isMinor(candidate.debitMinor);
   const creditIsMinor = isMinor(candidate.creditMinor);
-  const debitMinor = debitIsMinor ? candidate.debitMinor : null;
-  const creditMinor = creditIsMinor ? candidate.creditMinor : null;
+  const debitMinor = debitIsMinor ? candidate.debitMinor as string : null;
+  const creditMinor = creditIsMinor ? candidate.creditMinor as string : null;
 
   if (!debitIsMinor || !creditIsMinor) {
     reasonCodes.push('AMOUNT_INVALID');
