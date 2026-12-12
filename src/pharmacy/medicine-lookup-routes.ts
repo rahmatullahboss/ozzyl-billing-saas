@@ -9,6 +9,7 @@ import {shopActor,activeSubscription} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {fetchMedexCandidates,medexFallbackEnabled} from './medex-adapter.js';
 import {resolveMedicineFallback} from './medicine-fallback-policy.mjs';
+import {registerShopMedicinePrimaryEvidence,searchShopMedicineEvidence,shopMedicineEvidenceAvailable} from './shop-medicine-primary-evidence.js';
 
 const params=z.object({shopId:z.string().uuid()});
 const query=z.object({q:z.string().trim().min(2).max(80),external:z.enum(['0','1']).optional()});
@@ -19,6 +20,7 @@ type MedicineRow={
  mrp_minor:string|null;source_verified:boolean;updated_at:Date;
 };
 export function registerMedicineLookupRoutes(app:FastifyInstance):void{
+  registerShopMedicinePrimaryEvidence(app);
   app.get('/api/shops/:shopId/pharmacy/medicines',
     {config:{rateLimit:{max:25,timeWindow:'1 minute'}}},async(request,reply)=>{
       const {shopId}=params.parse(request.params);
@@ -42,7 +44,9 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
           "ORDER BY brand_name,id LIMIT 25",
           [prefix]);
         const catalogHasData=matches.rows.length>0||(await tx.query<{present:boolean}>("SELECT EXISTS(SELECT 1 FROM public.medicine_reference_catalog) AS present")).rows[0]?.present===true;
-        return {ready:true as const,medicines:matches.rows,catalogHasData};
+        const evidenceCaptureAvailable=await shopMedicineEvidenceAvailable(tx);
+        const shopEvidence=evidenceCaptureAvailable?await searchShopMedicineEvidence(tx,shopId,prefix):[];
+        return {ready:true as const,medicines:matches.rows,catalogHasData,evidenceCaptureAvailable,shopEvidence};
       },{readOnly:true,isolation:'REPEATABLE READ'});
       if(!lookup.ready)return reply.code(503).send({
         code:'HMS_MEDICINE_CATALOG_NOT_READY',
@@ -50,7 +54,7 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
         medicines:[],externalCandidates:[],saleAllowed:false
       });
       const {externalCandidates,fallbackStatus}=await resolveMedicineFallback({
-        localCount:lookup.medicines.length,requested:external==='1',
+        localCount:lookup.medicines.length+lookup.shopEvidence.length,requested:external==='1',
         allowed:medexFallbackEnabled(),query:q,fetchCandidates:fetchMedexCandidates
       });
       return {
@@ -62,6 +66,8 @@ export function registerMedicineLookupRoutes(app:FastifyInstance):void{
           mrpMinor:m.mrp_minor,sourceVerified:m.source_verified,referenceUpdatedAt:m.updated_at.toISOString()
         })),
         externalCandidates,
+        shopEvidence:lookup.shopEvidence,
+        evidenceCaptureAvailable:lookup.evidenceCaptureAvailable,
         catalogHasData:lookup.catalogHasData,
         fallbackStatus,
         // Reference data is not a license to dispense or sell.
