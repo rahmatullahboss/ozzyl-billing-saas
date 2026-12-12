@@ -56,7 +56,7 @@ async function checkRole(client:PoolClient):Promise<void>{
            'ozzyl_auth_session_writer','ozzyl_auth_control_writer',
            'ozzyl_consent_writer','ozzyl_dealer_platform',
            'ozzyl_cash_refund_executor','ozzyl_commerce_capability_writer')
-         AND pg_has_role(session_user,other.oid,'MEMBER')
+         AND pg_has_role(session_user,other.rolname,'MEMBER')
        ) AS allowed
     FROM pg_roles r WHERE r.rolname=session_user`);
   if(r.rows[0]?.allowed!==true)throw unavailable();
