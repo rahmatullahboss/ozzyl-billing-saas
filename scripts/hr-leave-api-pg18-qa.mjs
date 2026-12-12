@@ -186,6 +186,16 @@ try{
  await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
    error=>error?.statusCode===503&&error?.code==='HR_LEAVE_DECISION_WRITER_NOT_READY');
  await client.query('REVOKE ozzyl_auth_session_writer FROM hr_leave_qa_writer');
+ // A general POS SQL role (or unexpected write grants) must never be combined
+ // with the restricted approval login, even in a privileged DB setup.
+ await client.query('GRANT ozzyl_app TO hr_leave_qa_writer WITH INHERIT TRUE');
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
+   error=>error?.statusCode===503&&error?.code==='HR_LEAVE_DECISION_WRITER_NOT_READY');
+ await client.query('REVOKE ozzyl_app FROM hr_leave_qa_writer');
+ await client.query('GRANT UPDATE(reason) ON public.hr_leave_requests TO hr_leave_qa_writer');
+ await assert.rejects(scopedHrLeaveDecisionTx(proof,async()=>undefined),
+   error=>error?.statusCode===503&&error?.code==='HR_LEAVE_DECISION_WRITER_NOT_READY');
+ await client.query('REVOKE UPDATE(reason) ON public.hr_leave_requests FROM hr_leave_qa_writer');
  // Repo itself requires current Owner proof, not only the independent SQL LOGIN.
  await assert.rejects(scopedHrLeaveDecisionTx({...proof,role:'CASHIER'},
    async()=>undefined),error=>error?.statusCode===403);
