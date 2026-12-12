@@ -25,3 +25,6 @@
 - Synthetic short-lived Ed25519 reviewer key exists only **in test processes**, never Production configuration.
 - **25/25 PASS** source signed-review, importer, reconciliation and price-stage tests: `node --test tests/hms-source-rights-review.test.mjs tests/hms-medicine-import.test.mjs tests/hms-import-reconcile.test.mjs tests/hms-reference-refresh-stage.test.mjs`. Isolated PostgreSQL 18 canonical apply+replay **299/299**, real import and refresh staging, key/approval denials, replay/drift rollback and price HTTP/RLS **11/11 PASS**: `env -u CI NODE_ENV=test node --import tsx scripts/ops04-pharmacy-price-canonical-http-pg18-qa.mjs`. `npm run typecheck` **PASS**, `git diff --check` **PASS**. Tests use synthetic data and ephemeral keys; all disposable database containers removed.
 - No new SQL, no production restart, no live data import, no cryptographic private key in Git.
+
+## Source control receipt
+- Non-force Main merge: **`cfe9cc28`**; release classification **MERGED / OFFLINE_SOURCE_RIGHTS_GATE_VERIFIED_LOCAL**, not a live Pharmacy activation or automatic HMS sync. Production app and 299 migration ledger are not modified by this source-only work.
