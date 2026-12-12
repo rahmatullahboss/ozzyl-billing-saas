@@ -7,22 +7,27 @@ import {join} from 'node:path';
 import {stageHmsReferenceRefresh} from '../src/pharmacy/hms-reference-refresh-stage.mjs';
 import {createHash} from 'node:crypto';
 import {verifyHmsRightsReview,readSignedHmsRightsFile} from '../src/pharmacy/hms-source-rights-review.mjs';
+import {verifyHmsRowProvenance,readSignedHmsRowProvenanceFile,projectHmsProvenanceRows} from '../src/pharmacy/hms-row-provenance.mjs';
 const [sourcePath,outputPath,...flags]=process.argv.slice(2);
 const hashFlag=flags.find(f=>f.startsWith('--approved-export-sha256='));
 const countFlag=flags.find(f=>f.startsWith('--expect-source-rows='));
 const rightsFlag=flags.find(f=>f.startsWith('--signed-rights-manifest='));
 const rightsFile=rightsFlag?.slice('--signed-rights-manifest='.length);
+const rowsFlag=flags.find(f=>f.startsWith('--signed-row-provenance='));
+const rowsFile=rowsFlag?.slice('--signed-row-provenance='.length);
 const approvedSha256=hashFlag?.slice('--approved-export-sha256='.length);
 const expectedRows=Number(countFlag?.slice('--expect-source-rows='.length));
 let client;
 try{
- if(!sourcePath?.endsWith('.ndjson')||!outputPath||flags.length!==3||
+ if(!sourcePath?.endsWith('.ndjson')||!outputPath||flags.length!==4||
  flags.filter(x=>x.startsWith('--expect-source-rows=')).length!==1||
  flags.filter(x=>x.startsWith('--approved-export-sha256=')).length!==1||
  flags.filter(x=>x.startsWith('--signed-rights-manifest=')).length!==1||
- !rightsFile?.endsWith('.json')||
+ flags.filter(x=>x.startsWith('--signed-row-provenance=')).length!==1||
+ !rightsFile?.endsWith('.json')||!rowsFile?.endsWith('.json')||
  flags.some(x=>!x.startsWith('--expect-source-rows=')&&
-  !x.startsWith('--approved-export-sha256=')&&!x.startsWith('--signed-rights-manifest='))||
+  !x.startsWith('--approved-export-sha256=')&&!x.startsWith('--signed-rights-manifest=')&&
+  !x.startsWith('--signed-row-provenance='))||
  !/^[a-f0-9]{64}$/.test(approvedSha256??'')||
  !Number.isSafeInteger(expectedRows)||expectedRows<1||expectedRows>100000||
  process.env.OZZYL_HMS_MEDICINE_REFRESH_APPROVED!=='yes'||!process.env.DATABASE_URL||
@@ -51,6 +56,9 @@ try{
  // This is not a licence discovery system; only a signed external review receipt.
  const review=verifyHmsRightsReview(await readSignedHmsRightsFile(rightsFile),
   approvedSha256,expectedRows,process.env.OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64);
+ const lineage=verifyHmsRowProvenance(await readSignedHmsRowProvenanceFile(rowsFile),
+  projectHmsProvenanceRows(bytes),review,approvedSha256,
+  process.env.OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64);
  const {default:pg}=await import('pg');
  client=new pg.Client({connectionString:process.env.DATABASE_URL,connectionTimeoutMillis:5000,statement_timeout:30000});
  await client.connect();
@@ -65,6 +73,8 @@ try{
   FROM public.medicine_reference_catalog WHERE source='HMS' ORDER BY source_key LIMIT 100001`);
  const result=stageHmsReferenceRefresh(bytes,current.rows,{expectedRows,approvedSha256});
  result.manifest.sourceRightsReviewDigest=review.reviewDigest;
+ result.manifest.perRowProvenanceDigest=lineage.provenanceDigest;
+ result.manifest.perRowProvenanceCount=lineage.recordedRows;
  result.manifest.commercialRightsIndependentlyConfirmedBySoftware=false;
  await client.query('COMMIT');
  // Fail on existing directory. Manifest is the final completion marker.

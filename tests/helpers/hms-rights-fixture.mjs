@@ -1,5 +1,7 @@
 /** Test-only synthetic review key. Never load this into a real application config. */
-import {generateKeyPairSync,sign} from 'node:crypto';
+import {generateKeyPairSync,sign,createHash} from 'node:crypto';
+import {makeHmsRowProvenancePayload,digestHmsProjectedRow} from '../../src/pharmacy/hms-row-provenance.mjs';
+import {mapHmsMedicineRow} from '../../src/pharmacy/hms-reference-input.mjs';
 import {makeHmsRightsReviewPayload} from '../../src/pharmacy/hms-source-rights-review.mjs';
 
 export function makeSyntheticHmsRightsReview(sha256,rows,changes={}){
@@ -17,5 +19,21 @@ export function makeSyntheticHmsRightsReview(sha256,rows,changes={}){
  const {publicKey,privateKey}=generateKeyPairSync('ed25519');
  const signature=sign(null,makeHmsRightsReviewPayload(record),privateKey).toString('base64');
  const publicKeySpkiBase64=publicKey.export({format:'der',type:'spki'}).toString('base64');
- return {manifest:{...record,signature},publicKeySpkiBase64};
+ const manifest={...record,signature};
+ const reviewDigest=createHash('sha256').update(JSON.stringify(manifest)).digest('hex');
+ const signRowProvenance=(rawRows,overrides={})=>{
+  const records=rawRows.map(raw=>{
+   const mapped=mapHmsMedicineRow(raw);
+   if(!mapped)throw Error('SYNTHETIC_PROVENANCE_INVALID_SOURCE_ROW');
+   return {sourceKey:mapped[0],recordSha256:digestHmsProjectedRow(mapped),
+    originType:'INDEPENDENT_PRIMARY_RECORD',originName:'Synthetic manually curated QA',
+    originRecordId:'SYNTHETIC_RECORD_'+mapped[0],
+    rightsEvidenceRef:'SYNTHETIC_QA_SOURCE_NOT_LICENCED'};
+  }).sort((a,b)=>a.sourceKey<b.sourceKey?-1:a.sourceKey>b.sourceKey?1:0);
+  const payload={schemaVersion:1,dataset:'HMS_MASTER_DRUGS',exportSha256:sha256,
+   sourceRightsReviewDigest:reviewDigest,expectedSourceRows:rows,records,...overrides};
+  const signature=sign(null,makeHmsRowProvenancePayload(payload),privateKey).toString('base64');
+  return {...payload,signature};
+ };
+ return {manifest,publicKeySpkiBase64,signRowProvenance};
 }

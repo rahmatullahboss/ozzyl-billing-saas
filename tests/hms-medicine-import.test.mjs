@@ -24,7 +24,14 @@ function run(rows,mode='--dry-run',other=[],envOverride={},signedRights=false){
      createHash('sha256').update(content).digest('hex'),rows.length):null;
    const manifest=join(dir,'signed-rights.json');
    if(signed)writeFileSync(manifest,JSON.stringify(signed.manifest),{mode:0o600});
-  return spawnSync(process.execPath,[importer,input,mode,...other,...(signed?['--signed-rights-manifest='+manifest]:[])],{
+   const rowsManifest=join(dir,'signed-row-provenance.json');
+   if(signed){
+    let proof;
+    try{proof=signed.signRowProvenance(rows);}
+    catch{proof=signed.signRowProvenance(rows.map((_,i)=>approved(i+1)));}
+    writeFileSync(rowsManifest,JSON.stringify(proof),{mode:0o600});
+   }
+  return spawnSync(process.execPath,[importer,input,mode,...other,...(signed?['--signed-rights-manifest='+manifest,'--signed-row-provenance='+rowsManifest]:[])],{
    env:{...process.env,DATABASE_OWNER_URL:'',OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'',
      ...(signed?{OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:signed.publicKeySpkiBase64}:{}),
      ...envOverride},

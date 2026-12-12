@@ -88,8 +88,10 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     const rights=makeSyntheticHmsRightsReview(dry.exportSha256,2);
     const reviewFile=join(temporary,'signed-review.json');
     await writeFile(reviewFile,JSON.stringify(rights.manifest),{mode:0o600});
+    const rowFile=join(temporary,'row-provenance.json');
+    await writeFile(rowFile,JSON.stringify(rights.signRowProvenance(original)),{mode:0o600});
     const applyFlags=['--apply','--expect-source-rows=2','--approved-export-sha256='+dry.exportSha256,
-      '--signed-rights-manifest='+reviewFile];
+      '--signed-rights-manifest='+reviewFile,'--signed-row-provenance='+rowFile];
     const signedEnv={OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
       OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:rights.publicKeySpkiBase64};
     const apply=importer(exportFile,applyFlags,signedEnv);
@@ -128,9 +130,11 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     const changedRights=makeSyntheticHmsRightsReview(digest,2);
     const changedReviewFile=join(temporary,'changed-signed-review.json');
     await writeFile(changedReviewFile,JSON.stringify(changedRights.manifest),{mode:0o600});
+    const changedRowFile=join(temporary,'changed-row-provenance.json');
+    await writeFile(changedRowFile,JSON.stringify(changedRights.signRowProvenance(changed)),{mode:0o600});
     const blocked=importer(drift,[
       '--apply','--expect-source-rows=2','--approved-export-sha256='+digest,
-      '--signed-rights-manifest='+changedReviewFile
+      '--signed-rights-manifest='+changedReviewFile,'--signed-row-provenance='+changedRowFile
     ],{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
       OZZYL_HMS_RIGHTS_REVIEW_PUBLIC_KEY_SPKI_B64:changedRights.publicKeySpkiBase64});
     assert.notEqual(blocked.status,0,'Changed HMS master may not overwrite verified catalog rows');
