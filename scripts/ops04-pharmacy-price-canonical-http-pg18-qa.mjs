@@ -216,6 +216,62 @@ try{
  assert.equal((await lookup('Example',randomUUID())).statusCode,403);
  assert.equal(ok(await lookup('Unmatched')).catalogHasData,true);
  pass('shop reference lookup price, timestamp, catalog status and tenant denial');
+ const evidencePayload={brandName:'PrimaryQA',genericName:'Independent QA generic',strength:'500 mg',dosageForm:'Tablet',
+  manufacturer:'Synthetic Primary QA Ltd',packSize:'10 tablets',registrationNo:'QA-DAR-123',mrpMinor:'1250',priceBasis:'PACK',
+  evidenceKind:'PACKAGE_LABEL',evidenceReference:'SYNTHETIC-PACK-01',independentPrimaryEvidence:true};
+ const shop2=randomUUID(),cashier=randomUUID(),cashierToken=randomUUID()+randomUUID();
+ await db.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,'Synthetic cashier','qa-only',now())",[cashier,cashier+'@example.invalid']);
+ await db.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",[createHash('sha256').update(cashierToken).digest('hex'),cashier]);
+ await db.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'Synthetic second shop',$3,now()+interval '7 days')",[shop2,'price-qa-'+shop2.slice(0,13),admin]);
+ await db.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($3,$4,'CASHIER',true)",[shop2,admin,shop,cashier]);
+ const evidence=(body=evidencePayload,shopId=shop,token=merchantToken)=>server.inject({method:'POST',url:'/api/shops/'+shopId+'/pharmacy/medicine-evidence',
+  remoteAddress:'10.17.5.'+(++seq),headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'},payload:body});
+ const lookupEvidence=(q,shopId=shop,token=merchantToken,external=false)=>server.inject({method:'GET',url:'/api/shops/'+shopId+'/pharmacy/medicines?q='+encodeURIComponent(q)+(external?'&external=1':''),
+  remoteAddress:'10.17.6.'+(++seq),headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'}});
+ const globalsBefore=(await db.query('SELECT count(*)::int n FROM medicine_reference_catalog')).rows[0].n;
+ const miss=ok(await lookupEvidence('PrimaryQA'));assert.equal(miss.evidenceCaptureAvailable,true);assert.deepEqual(miss.shopEvidence,[]);
+ const denied=await evidence(evidencePayload,shop,cashierToken);assert.equal(denied.statusCode,403);
+ assert.equal((await evidence(evidencePayload,shop,null)).statusCode,403);
+ assert.equal((await evidence(evidencePayload,shop2,merchantToken)).statusCode,403);
+ assert.equal((await evidence({...evidencePayload,independentPrimaryEvidence:false})).statusCode,422);
+ assert.equal((await evidence({...evidencePayload,priceBasis:null})).statusCode,422);
+ assert.equal((await evidence({...evidencePayload,mrpMinor:'10000000001'})).statusCode,422);
+ assert.equal((await evidence({...evidencePayload,source:'MEDEX'})).statusCode,422);
+ pass('single medicine primary evidence rejects unconfirmed, invalid and foreign inputs');
+ const attempts=await Promise.all([evidence(),evidence()]);
+ assert.deepEqual(attempts.map(r=>r.statusCode).sort(),[200,201],attempts.map(r=>r.body).join(' '));
+ const a=attempts[0].json(),b=attempts[1].json();assert.equal(a.id,b.id);assert.equal(a.globalPublished,false);assert.equal(a.saleAllowed,false);assert.equal(a.sourceVerified,false);
+ assert.equal((await evidence({...evidencePayload,mrpMinor:'1300'})).statusCode,409);
+ const retained=ok(await lookupEvidence('PrimaryQA'));assert.equal(retained.medicines.length,0);assert.equal(retained.shopEvidence.length,1);
+ assert.equal(retained.shopEvidence[0].mrpMinor,'1250');assert.equal(retained.shopEvidence[0].priceBasis,'PACK');assert.equal(retained.shopEvidence[0].source,'SHOP_EVIDENCE');
+ assert.equal(retained.shopEvidence[0].sourceVerified,false);assert.equal(retained.fallbackStatus,'not_needed');
+ assert.equal(ok(await lookupEvidence('Independent QA generic')).shopEvidence[0].id,a.id);
+ assert.deepEqual(ok(await lookupEvidence('PrimaryQA',shop2,adminToken)).shopEvidence,[]);
+ assert.equal((await db.query('SELECT count(*)::int n FROM medicine_reference_catalog')).rows[0].n,globalsBefore);
+ const role=new pg.Client({connectionString:url('ozzyl_app',appPass)});await role.connect();
+ try{
+  await role.query('BEGIN');await role.query("SELECT set_config('app.shop_id',$1,true)",[shop2]);
+  assert.equal((await role.query('SELECT count(*)::int n FROM shop_medicine_primary_evidence')).rows[0].n,0);
+  await role.query('ROLLBACK');await role.query('BEGIN');await role.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+  assert.equal((await role.query('SELECT count(*)::int n FROM shop_medicine_primary_evidence')).rows[0].n,1);
+  await assert.rejects(role.query("UPDATE shop_medicine_primary_evidence SET mrp_minor=1"),e=>e.code==='42501');
+  await role.query('ROLLBACK');
+ }finally{await role.end();}
+ pass('single-row concurrent replay, drift rejection, private lookup, no global publication and RLS');
+ const beforeFlag=process.env.OZZYL_MEDEX_FALLBACK_ALLOWED,realFetch=globalThis.fetch;let externalCalls=0;
+ try{
+  delete process.env.OZZYL_MEDEX_FALLBACK_ALLOWED;
+  assert.equal(ok(await lookupEvidence('MissingPrimaryQA',shop,merchantToken,true)).fallbackStatus,'disabled');
+  globalThis.fetch=async(input,init)=>{assert.equal(new URL(String(input)).hostname,'medex.com.bd');assert.equal(init?.redirect,'error');externalCalls++;
+   return new Response('<html></html>',{status:200,headers:{'content-type':'text/html'}});};
+  process.env.OZZYL_MEDEX_FALLBACK_ALLOWED='true';
+  assert.equal(ok(await lookupEvidence('PrimaryQA',shop,merchantToken,true)).fallbackStatus,'not_needed');
+  assert.equal(ok(await lookupEvidence('Example',shop,merchantToken,true)).fallbackStatus,'not_needed');
+  assert.equal(ok(await lookupEvidence('MissingPrimaryQA')).fallbackStatus,'available');assert.equal(externalCalls,0);
+  assert.equal(ok(await lookupEvidence('MissingPrimaryQA',shop,merchantToken,true)).fallbackStatus,'searched');assert.equal(externalCalls,1);
+ }finally{globalThis.fetch=realFetch;if(beforeFlag===undefined)delete process.env.OZZYL_MEDEX_FALLBACK_ALLOWED;else process.env.OZZYL_MEDEX_FALLBACK_ALLOWED=beforeFlag;}
+ pass('local and private evidence always precede explicitly authorized external lookup');
+
  const file=csv(row('101','1200'),row('102','800'));
  assert.equal((await send('preview',{csv:file},null)).statusCode,401);
  assert.equal((await send('preview',{csv:file},merchantToken)).statusCode,403);
@@ -268,8 +324,8 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- assert.equal(passed,11,'OPS04_EXPECTED_HTTP_TEST_COUNT');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/11 PASS');
+ assert.equal(passed,14,'OPS04_EXPECTED_HTTP_TEST_COUNT');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/14 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
