@@ -76,6 +76,18 @@ async function assertOwnerTx(tx:PoolClient,shopId:string,userId:string,lockForWr
     member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now())
     fail(403,'SUBSCRIPTION_EXPIRED');
 }
+/** A read-only MRP quote is available to verified dispensing operators, never
+ * a general cashier or a user whose membership has been revoked. */
+async function assertPriceQuoteActorTx(tx:PoolClient,shopId:string,userId:string){
+  const current=await tx.query<{role:string;active:boolean;invite_revoked_at:Date|null;active_until:Date;subscription_mode:string;subscription_disabled_at:Date|null}>(
+    `SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at
+       FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2`,[shopId,userId]);
+  const member=current.rows[0];
+  if(!member||!member.active||member.invite_revoked_at||!['OWNER','CASHIER'].includes(member.role))
+    fail(403,'PHARMACY_OPERATOR_NOT_ACTIVE');
+  if(member.subscription_disabled_at||member.subscription_mode!=='ONGOING'&&new Date(member.active_until).getTime()<=Date.now())
+    fail(403,'SUBSCRIPTION_EXPIRED');
+}
 async function requireCustodyTable(tx:PoolClient,table:string){
   const exists=await tx.query<{ready:boolean}>('SELECT to_regclass($1) IS NOT NULL AS ready',
     ['public.'+table]);
@@ -116,15 +128,15 @@ async function finishMutation(tx:PoolClient,shopId:string,action:string,key:stri
  * the existing supplier GRN writer, never the legacy standalone stock-in.
  */
 export async function registerPharmacyBatchRoutes(app:FastifyInstance){
-  // Owner preview only: current source location, exact selling unit and free
-  // original lots. Never a reservation, a posted price or dispensing approval.
+  // Verified pharmacy operator preview: current source location, exact selling
+  // unit and free original lots. Never a reservation or dispensing approval.
   app.get('/api/shops/:shopId/pharmacy/price-quote',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},async request=>{
     const {shopId}=params.parse(request.params);
-    const actor=await authorize(request,shopId);
+    const actor=await authorize(request,shopId,false);
     const q=z.strictObject({productId:uuid,locationId:uuid,sellingUnitId:uuid.optional(),
-      quantity:z.string().regex(/^[1-9][0-9]{0,8}$/)}).parse(request.query);
+      quantity:z.string().regex(/^[1-9][0-9]{0,8}$/),requestedUnitPriceMinor:z.string().regex(/^(0|[1-9][0-9]{0,10})$/).refine(v=>BigInt(v)<=10000000000n).optional()}).parse(request.query);
     return scopedTx(shopId,async tx=>{
-      await assertOwnerTx(tx,shopId,actor.id,false);
+      await assertPriceQuoteActorTx(tx,shopId,actor.id);
       const ready=(await tx.query<{ready:boolean}>(`SELECT EXISTS(SELECT 1 FROM pg_attribute WHERE attrelid='public.pharmacy_batches'::regclass
         AND attname='printed_mrp_minor' AND NOT attisdropped) AND to_regclass('public.pharmacy_g16_batch_claims') IS NOT NULL AS ready`)).rows[0]?.ready;
       if(!ready)fail(503,'PHARMACY_BATCH_MRP_MIGRATION_REQUIRED');
@@ -154,8 +166,8 @@ export async function registerPharmacyBatchRoutes(app:FastifyInstance){
         WHERE b.shop_id=$1 AND b.product_id=$2 AND v.location_proven AND v.transit_line_id IS NULL AND v.source_location_id=$3
           AND b.purchase_receipt_line_id IS NOT NULL AND b.saleable_pieces>0 AND b.quarantined_pieces=0 AND NOT b.recalled
         ORDER BY b.expires_on,b.id LIMIT 5001`,[shopId,q.productId,q.locationId]);
-      try{return {productId:q.productId,locationId:q.locationId,sellingUnitId:q.sellingUnitId??null,factor:source!.factor,configuredPriceMinor:source!.price,
-        ...planBatchPriceQuote({lots:lots.rows,today:source!.today,quantity:q.quantity,factor:source!.factor,configuredPriceMinor:source!.price})};}
+      try{return {productId:q.productId,locationId:q.locationId,sellingUnitId:q.sellingUnitId??null,factor:source!.factor,configuredPriceMinor:q.requestedUnitPriceMinor??source!.price,
+        ...planBatchPriceQuote({lots:lots.rows,today:source!.today,quantity:q.quantity,factor:source!.factor,configuredPriceMinor:q.requestedUnitPriceMinor??source!.price})};}
       catch(e){if(e instanceof PharmacyAllocationError)fail(409,e.code);throw e;}
     },{readOnly:true,isolation:'REPEATABLE READ'});
   });
