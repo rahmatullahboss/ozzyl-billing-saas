@@ -20,10 +20,10 @@ function sameShift(a:RosterShift,b:RosterShift){
   return a.kind===b.kind&&a.startMinute===b.startMinute&&a.endMinute===b.endMinute&&a.endDayOffset===b.endDayOffset;
 }
 function checkOwner(actor:Actor){if(actor.role!=='OWNER'||actor.active!==true)fail(403,'ROSTER_OWNER_REQUIRED');}
-/** Transaction-local authenticated owner and subscription verification.
+/** Transaction-local authenticated owner verification, with active subscription required for writes.
  * This still does not substitute for a separately restricted DB INSERT authority.
  */
-async function requireLiveRosterWrite(tx:PoolClient,actor:Actor):Promise<void>{
+async function requireLiveRosterOwner(tx:PoolClient,actor:Actor,write:boolean):Promise<void>{
   if(typeof actor.sessionTokenHash!=='string'||!/^[0-9a-f]{64}$/.test(actor.sessionTokenHash))
     fail(401,'ROSTER_SESSION_REQUIRED');
   const proof=await tx.query(`
@@ -35,10 +35,10 @@ async function requireLiveRosterWrite(tx:PoolClient,actor:Actor):Promise<void>{
       AND se.expires_at > now() AND u.email_verified_at IS NOT NULL
       AND m.shop_id=$3 AND m.role='OWNER' AND m.active=true
       AND m.invite_revoked_at IS NULL
-      AND sh.subscription_disabled_at IS NULL
-      AND (sh.subscription_mode='ONGOING' OR sh.active_until > now())
+      AND (NOT $4::boolean OR (sh.subscription_disabled_at IS NULL
+        AND (sh.subscription_mode='ONGOING' OR sh.active_until > now())))
     LIMIT 1
-  `,[actor.sessionTokenHash,actor.id,actor.shopId]);
+  `,[actor.sessionTokenHash,actor.id,actor.shopId,write]);
   if(!proof.rows[0])fail(403,'ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED');
 }
 /** Candidate only: route admission requires separate live session/entitlement and DB writer-boundary review. */
@@ -46,7 +46,7 @@ export async function assignRoster(actor:Actor,input:unknown):Promise<RosterReco
   checkOwner(actor);
   const v=rosterAssignmentSchema.parse(input);
   return scopedTx(actor.shopId,async(tx:PoolClient)=>{
-    await requireLiveRosterWrite(tx,actor);
+    await requireLiveRosterOwner(tx,actor,true);
     // Employee lock serializes all dates of one employee, including adjacent overnight shifts.
     const e=await tx.query('SELECT status,join_date::text AS join_date FROM public.hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE',[actor.shopId,v.employeeId]);
     if(!e.rows[0])fail(404,'ROSTER_EMPLOYEE_NOT_FOUND');
@@ -78,6 +78,7 @@ export async function listRoster(actor:Actor,input:unknown):Promise<{items:Roste
   checkOwner(actor);
   const v=rosterReadSchema.parse(input);
   return scopedTx(actor.shopId,async(tx:PoolClient)=>{
+    await requireLiveRosterOwner(tx,actor,false);
     const q=await tx.query<RosterRow>('SELECT DISTINCT ON (roster_date,employee_id) '+columns+
       ' FROM public.hr_roster_revisions WHERE shop_id=$1 AND roster_date BETWEEN $2::date AND $3::date ORDER BY roster_date,employee_id,revision DESC LIMIT 1001',
       [actor.shopId,v.from,v.to]);
