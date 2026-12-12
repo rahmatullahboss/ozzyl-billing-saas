@@ -5,7 +5,7 @@ import {readFileSync} from 'node:fs';
 import {setTimeout as sleep} from 'node:timers/promises';
 import pg from 'pg';
 if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIONS||process.env.CODESPACES)throw Error('LOCAL_TEST_ONLY');
-for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
+for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','HR_LEAVE_DECISION_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  if(process.env[k])throw Error('EXTERNAL_DATABASE_FORBIDDEN_'+k);
 const tag='hr-leave-api-'+randomBytes(4).toString('hex'),db='hrleaveapi';
 const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex'),
