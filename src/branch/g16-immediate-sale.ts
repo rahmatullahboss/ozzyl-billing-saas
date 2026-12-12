@@ -97,9 +97,12 @@ export async function maybePostG16ImmediateSaleTx(
   // App already created invoice and immutable server-priced snapshots in the
   // same Tx. Stored DB function independently validates physical PCS quantity,
   // branch grant, idempotency, global stock, opening provenance and epoch.
-  for(const line of [...lines].sort((x,y)=>
-    String(x.productId).localeCompare(String(y.productId))||
-      x.invoiceLineId.localeCompare(y.invoiceLineId))){
+  // Lock products in canonical product-id order. Within a product, posting
+  // MUST follow immutable invoice line_no/order, not random invoice-line UUID:
+  // FEFO price-split lines are intentionally priced oldest lot first. Product
+  // row locking serializes concurrent same-product checkout transactions.
+  for(const line of lines.map((line,order)=>({...line,order})).sort((x,y)=>
+    String(x.productId).localeCompare(String(y.productId))||x.order-y.order)){
     try{
       await tx.query(
         'SELECT public.g16_post_canonical_immediate_sale($1,$2,$3,$4,$5,$6,$7::bigint)',
