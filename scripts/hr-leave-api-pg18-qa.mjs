@@ -164,6 +164,19 @@ try{
  assert.equal(roleAcl.app_member,false);
  assert.equal(roleAcl.session_insert,false);
  assert.equal(roleAcl.membership_update,false);
+ const restrictedReads=(await client.query(`
+   SELECT
+    has_column_privilege('hr_leave_qa_writer','public.users','password_hash','SELECT') AS password_hash,
+    has_column_privilege('hr_leave_qa_writer','public.hr_employees','base_salary_minor','SELECT') AS base_salary,
+    has_column_privilege('hr_leave_qa_writer','public.shops','subscription_mode','SELECT') AS subscription,
+    has_column_privilege('hr_leave_qa_writer','public.users','email_verified_at','SELECT') AS verification,
+    has_column_privilege('hr_leave_qa_writer','public.sessions','expires_at','SELECT') AS expiry
+ `)).rows[0];
+ assert.equal(restrictedReads.password_hash,false);
+ assert.equal(restrictedReads.base_salary,false);
+ assert.equal(restrictedReads.subscription,false);
+ assert.equal(restrictedReads.verification,true);
+ assert.equal(restrictedReads.expiry,true);
  const writerScope=(await client.query("SELECT has_column_privilege('hr_leave_qa_writer','public.hr_leave_requests','reason','UPDATE') AS can_change_reason,has_column_privilege('ozzyl_app','public.hr_leave_requests','reason','UPDATE') AS app_can_change_reason")).rows[0];
  assert.equal(writerScope.can_change_reason,false);
  assert.equal(writerScope.app_can_change_reason,true);
