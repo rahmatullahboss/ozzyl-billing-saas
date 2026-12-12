@@ -214,8 +214,37 @@ try{
  }
  assert.deepEqual(await balance(),[0,0,2]);
  pass('exact four-piece selling-unit price and two partial handovers preserve existing original invoice');
+
+ // Real authenticated owner POST /bills: proposed FEFO split uses the ORIGINAL
+ // invoice, payment, stock and idempotency transaction, not a shadow writer.
+ ok(await send(path,receipt('SPLIT-OLD',3,101,{amountMinor:'1000',baseUnits:'10'})));
+ ok(await send(path,receipt('SPLIT-NEW',4,102,{amountMinor:'1200',baseUnits:'10'})));
+ const splitPath=quotePath(locA,7)+'&requestedUnitPriceMinor=120';
+ const advised=ok(await send(splitPath));
+ assert.deepEqual(advised.lines.map(x=>[x.quantity,x.unitPriceMinor]),[['3','100'],['4','120']]);
+ const beforeHttp=await balance();
+ const billBody=rowsFor=>({sourceLocationId:locA,customer:{name:'Synthetic Pharmacy QA',phone:'01712345678'},
+  lines:rowsFor,payments:[{method:'MANUAL_BANK',amountMinor:rowsFor.reduce((sum,x)=>sum+Number(x.quantity)*x.unitPriceMinor,0)}]});
+ const unsafe=billBody([{description:label,productId:product,quantity:'7',unitPriceMinor:120}]);
+ const unsafeReply=await send('/bills',unsafe);
+ assert.equal(unsafeReply.statusCode,409,unsafeReply.body);
+ assert.deepEqual(await balance(),beforeHttp);
+ const safe=billBody(advised.lines.map(x=>({description:label,productId:product,quantity:x.quantity,unitPriceMinor:Number(x.unitPriceMinor)})));
+ const billKey=randomUUID(),created=await send('/bills',safe,billKey);
+ assert.equal(created.statusCode,201,created.body);
+ const issued=created.json();assert.equal(issued.totalMinor,780);
+ const allocations=ok(await send('/pharmacy/invoices/'+issued.id+'/batch-allocations'));
+ assert.deepEqual(allocations.allocations.map(x=>[x.batchNumber,x.soldBase]).sort(),
+  [['SPLIT-NEW','4'],['SPLIT-OLD','3']]);
+ const afterHttp=await balance();
+ const replay=await send('/bills',safe,billKey);
+ assert.equal(replay.statusCode,200,replay.body);
+ assert.equal(replay.json().replayed,true);
+ assert.deepEqual(await balance(),afterHttp);
+ pass('real HTTP bill: unsplit MRP denied, exact FEFO split posted atomically and same-key replay unchanged');
+
  await realDb.pool.end();
- console.log('BATCH_MRP_QA '+passed+'/11 PASS');
+ console.log('BATCH_MRP_QA '+passed+'/'+passed+' PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
