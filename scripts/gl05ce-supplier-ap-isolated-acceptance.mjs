@@ -7,30 +7,38 @@ import {spawnSync,execFileSync} from 'node:child_process';
 import {hostname} from 'node:os';
 import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
+import {AP_SOURCE_READONLY_MIGRATION,canonicalMigrationFiles}
+ from './gl05bs-canonical-migration-proof.mjs';
 
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..');
+const migrationFiles=canonicalMigrationFiles(
+ readFileSync(resolve(root,'src/migration-manifest.ts'),'utf8'));
+export const expectedCanonicalMigrationCount=migrationFiles.length;
+const minimumApMigrationCount=migrationFiles.indexOf(AP_SOURCE_READONLY_MIGRATION)+1;
+const migrationProof='GL05BE_CANONICAL_MIGRATE_REPLAY_PASS '+expectedCanonicalMigrationCount;
 const stages=[
  {id:'CASH_POSTING_ISOLATED',
   filename:'gl05bf-supplier-cash-journal-pg18-qa.mjs',gain:null,
-  required:['GL05BE_CANONICAL_MIGRATE_REPLAY_PASS 299',
+  required:[migrationProof,
    'GL05BF_ORIGINAL_GRN_JOURNAL_POSTED_ISOLATED_PASS',
    'GL05BF_CASH_PAYMENT_JOURNAL_CONCURRENT_REPLAY_BANK_DENIED_PRIVATE_GRANTS_PASS',
    'GL05BF_CANDIDATE_ONLY_RETURN_REFUND_GL_AND_BANK_NOT_CERTIFIED']},
  {id:'SUPPLIER_RETURN_ISOLATED',
   filename:'gl05bg-supplier-return-journal-pg18-qa.mjs',gain:null,
-  required:['GL05BE_CANONICAL_MIGRATE_REPLAY_PASS 299',
+  required:[migrationProof,
    'GL05BG_RETURN_AP_OFFSET_CLAIM_WAC_VARIANCE_CONCURRENT_REPLAY_PASS',
    'GL05BG_CANDIDATE_ONLY_REFUND_CASH_JOURNAL_AND_BANK_NOT_CERTIFIED']},
  {id:'REFUND_LOSS_ISOLATED',
   filename:'gl05bh-supplier-refund-reconciliation-pg18-qa.mjs',gain:'0',
-  required:['GL05BE_CANONICAL_MIGRATE_REPLAY_PASS 299',
+  required:[migrationProof,
    'GL05BH_VARIANCE_LOSS_POSITIVE_PASS',
    'GL05BH_AP_GL_RECONCILIATION_BANK_RECORDED_ONLY_GAP_100_REFUND_CLAIM_40_PASS',
    'GL05BM_ISOLATED_RECEIPT_AND_AUDIT_TAMPER_5_NEGATIVE_CASES_PASS',
    'GL05BH_CANDIDATE_ONLY_BANK_UNVERIFIED_POSTING_NOT_LIVE']},
  {id:'REFUND_GAIN_ISOLATED',
   filename:'gl05bh-supplier-refund-reconciliation-pg18-qa.mjs',gain:'1',
-  required:['GL05BE_CANONICAL_MIGRATE_REPLAY_PASS 299',
+  required:[migrationProof,
    'GL05BH_VARIANCE_GAIN_POSITIVE_PASS',
    'GL05BH_AP_GL_RECONCILIATION_BANK_RECORDED_ONLY_GAP_100_REFUND_CLAIM_40_PASS',
    'GL05BM_ISOLATED_RECEIPT_AND_AUDIT_TAMPER_5_NEGATIVE_CASES_PASS',
@@ -48,15 +56,22 @@ function ensureHost(env=process.env){
  assert.equal(hostname(),'pcare','GL05CE_WRONG_HOST');
  for(const k of blockedEnv)assert.ok(!env[k],'GL05CE_EXTERNAL_DB_TARGET_FORBIDDEN_'+k);
 }
+export function isolatedStageConfig(id){
+ const s=stages.find(x=>x.id===id);
+ if(!s)throw Error('GL05CE_UNKNOWN_STAGE');
+ return {...s,required:[...s.required]};
+}
 export function validateIsolatedStageOutput(stage,exitCode,stdout){
- assert.ok(stage&&stages.some(x=>x.id===stage.id),'GL05CE_UNKNOWN_STAGE');
+ const original=stages.find(x=>x.id===stage?.id);
+ assert.ok(original,'GL05CE_UNKNOWN_STAGE');
+ assert.deepEqual(stage,original,'GL05CE_STAGE_DEFINITION_MISMATCH');
  assert.equal(exitCode,0,'GL05CE_ISOLATED_STAGE_FAILED_'+stage.id);
  assert.equal(typeof stdout,'string');
  for(const proof of stage.required)
   assert.ok(stdout.split(/\r?\n/).includes(proof),
    'GL05CE_MISSING_TEST_PROOF_'+stage.id+'_'+proof);
  return {id:stage.id,status:'ISOLATED_PG18_PASS',
-  canonicalMigrations:'299',sourceProof:stage.required.map(x=>x)};
+  canonicalMigrations:String(expectedCanonicalMigrationCount),sourceProof:stage.required.map(x=>x)};
 }
 export function validateLiveHandoff(h){
  assert.ok(h&&typeof h==='object','GL05CE_MISSING_LIVE_HANDOFF');
@@ -69,7 +84,11 @@ export function validateLiveHandoff(h){
  assert.equal(h.independentBankSettlementVerified,false);
  assert.ok(h.evidenceBasis&&h.evidenceBasis.checksumVerified===true,
   'GL05CE_CANONICAL_CHECKSUM_PROOF_REQUIRED');
- assert.equal(h.evidenceBasis.schemaMigrations,'299');
+ assert.match(h.evidenceBasis.schemaMigrations,/^[1-9][0-9]*$/,
+  'GL05CE_BAD_SCHEMA_COUNT');
+ assert.ok(Number(h.evidenceBasis.schemaMigrations)>=minimumApMigrationCount&&
+  Number(h.evidenceBasis.schemaMigrations)<=expectedCanonicalMigrationCount,
+  'GL05CE_INSTALLED_SCHEMA_OUT_OF_SOURCE_RANGE');
  assert.ok(Array.isArray(h.requiredEvidence)&&h.requiredEvidence.length===6,
   'GL05CE_INCOMPLETE_HANDOFF');
  assert.ok(h.requiredEvidence.every(x=>x.alreadyApproved===false),

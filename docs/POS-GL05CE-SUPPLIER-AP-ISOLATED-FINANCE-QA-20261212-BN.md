@@ -44,3 +44,7 @@ The exact running Production image at acceptance was `ozzyl-billing:gl05cb-payme
 5. Separate security + release review of fiscal periods, FORCE RLS, tenant isolation, signer/actor rights, no generic app journal grants, paired encrypted DB + private media restore and rollback before a specifically approved source-locked posting release.
 
 **Nothing in the isolated QA or handoff changes those approvals to true.** Do not synthesize merchant evidence, enable a generic financial writer, or reclassify a merely recorded bank payment as settled. Once real evidence is present, an independent accounting reviewer must evaluate it before any Production financial admission.
+
+## Subsequent canonical schema update (2026-12-12)
+
+The 299 migration counts and GL05CB live image above are **historical results from this original acceptance run**, not today's latest live state. After the independently deployed OPS04 migration, Production reached **300/300 verified** canonical migration receipts with the source-pinned `ozzyl-billing:ops04-primary-medicine-20261212` runtime; subsequently it advanced again to **301/301 verified** and healthy `ozzyl-billing:ops04-medicine-revisions-20261212`. See [GL05CF schema-evolution gate regression fix](POS-GL05CF-SUPPLIER-AP-SCHEMA-EVOLUTION-GATE-20261212-BN.md) for the latest 301-migration isolated QA, 27/27 tests and unchanged AP financial posting NO-GO. GL05CE gates no longer hard-code 299; the original historical evidence above remains reproducible as recorded.
