@@ -30,7 +30,9 @@ export function ShopMedicineEvidenceForm({shopId,query,bn,onSaved}:{shopId:strin
    const result=await response.json();
    if(!response.ok)throw Error(result.code==='MEDICINE_EVIDENCE_CONFLICT'?(bn?'একই ওষুধের আলাদা প্রমাণ আগে সংরক্ষিত আছে। পুরোনো তথ্য পরিবর্তন হয়নি।':'Different evidence already exists for this identity. Nothing was overwritten.'):(result.message||(bn?'সংরক্ষণ ব্যর্থ।':'Unable to save.')));
    if(result.ownerAttested!==true||result.globalPublished!==false||result.saleAllowed!==false||typeof result.id!=='string')throw Error(bn?'সংরক্ষণের নিশ্চয়তা পাওয়া যায়নি।':'Save was not confirmed.');
-   if(active.current)onSaved(draft.brandName.trim(),result.replayed===true);
+   const canonicalName=typeof result.brandName==='string'&&result.brandName.length>=2?result.brandName:result.genericName;
+   if(typeof canonicalName!=='string'||canonicalName.length<2)throw Error(bn?'সংরক্ষিত পরিচয় নিশ্চিত হয়নি।':'Saved identity was not confirmed.');
+   if(active.current)onSaved(canonicalName,result.replayed===true);
   }catch(e){if(active.current)setError((e as Error).message);}
   finally{inFlight.current=false;if(active.current)setBusy(false);}
  }
