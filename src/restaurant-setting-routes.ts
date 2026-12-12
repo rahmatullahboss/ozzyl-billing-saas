@@ -17,7 +17,7 @@ export function registerRestaurantSettingRoutes<T extends Actor>(app: FastifyIns
   app.get('/api/shops/:shopId/restaurant-setting', async (request, reply) => {
     const {shopId} = restaurantShopParams.parse((request as any).params);
     const actor = await deps.requireShop(request, shopId, false);
-    const tokenHash = deps.sessionTokenHash(request.cookies[deps.cookieName]??'');
+    const tokenHash = deps.sessionTokenHash(request.cookies?.[deps.cookieName]??'');
     const client = await deps.authControlClient();
     try {
       return reply.header('cache-control', 'no-store').send(
@@ -41,7 +41,7 @@ export function registerRestaurantSettingRoutes<T extends Actor>(app: FastifyIns
     if (!restaurantDeploymentReady())
       throw new HttpError(503, 'RESTAURANT_NOT_AVAILABLE', 'Restaurant মডিউল এখন চালু নেই');
     const input = restaurantSettingPublish.parse((request as any).body);
-    const tokenHash = deps.sessionTokenHash(request.cookies[deps.cookieName]??'');
+    const tokenHash = deps.sessionTokenHash(request.cookies?.[deps.cookieName]??'');
     const client = await deps.authControlClient();
     try {
       return reply.header('cache-control', 'no-store').send(
