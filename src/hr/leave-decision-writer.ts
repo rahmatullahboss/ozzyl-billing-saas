@@ -22,7 +22,8 @@ const unavailable=()=>new HttpError(503,'HR_LEAVE_DECISION_WRITER_NOT_READY',
   'নিরাপদ Leave Approval সাময়িকভাবে প্রস্তুত নয়');
 const rejected=()=>new HttpError(403,'HR_LEAVE_OWNER_SESSION_REVOKED',
   'বর্তমান অনুমোদন পুনরায় যাচাই করা যায়নি');
-function isCapabilitySchemaFailure(error:unknown):boolean{
+/** Pure, bounded mapping of known SQL capability/authentication failures. */
+export function isHrLeaveCapabilityError(error:unknown):boolean{
   const code=(error as {code?:unknown}|null)?.code;
   // Missing SQL role/schema/privilege or a refused standalone writer login
   // is an operator readiness issue, not a user-facing database exception.
@@ -150,7 +151,7 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
     catch(error){
       // Authentication failures and exhausted/paused executor slots must not
       // expose connection diagnostics, secrets, or cause an approval fallback.
-      if(isCapabilitySchemaFailure(error)||isBrokenDatabaseConnection(error))
+      if(isHrLeaveCapabilityError(error)||isBrokenDatabaseConnection(error))
         throw unavailable();
       throw error;
     }
@@ -169,7 +170,7 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
       await client.query("SELECT set_config('app.shop_id',$1,true)",[actor.shopId]);
       await checkOwnerSession(client,actor);
     }catch(error){
-      if(isCapabilitySchemaFailure(error))throw unavailable();
+      if(isHrLeaveCapabilityError(error))throw unavailable();
       throw error;
     }
     const result=await callback(client);
@@ -178,7 +179,7 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
     // a simultaneous revocation/commit race without a shared lock protocol.
     try{await checkOwnerSession(client,actor);}
     catch(error){
-      if(isCapabilitySchemaFailure(error))throw unavailable();
+      if(isHrLeaveCapabilityError(error))throw unavailable();
       throw error;
     }
     // No automatic replay on an uncertain COMMIT.
@@ -195,7 +196,7 @@ export async function scopedHrLeaveDecisionTx<T>(actor:DecisionActor,
       discard=true;
       throw unavailable();
     }
-    if(isCapabilitySchemaFailure(error)){
+    if(isHrLeaveCapabilityError(error)){
       // A permission change during the transaction invalidates the writer
       // boundary. Roll back (if possible) and report a stable readiness code.
       if(begun&&client){
