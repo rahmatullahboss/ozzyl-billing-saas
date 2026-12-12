@@ -55,7 +55,7 @@ export function HrRosterPanel({shopId}:{shopId:string}){
       getJson<Employee[]>(base+'/employees'),
       getJson<{items:Assignment[];truncated:boolean}>(base+'/roster?from='+encodeURIComponent(date)+'&to='+encodeURIComponent(last))
     ]);
-    if(!Array.isArray(staff)||!result||!Array.isArray(result.items)||result.truncated||
+    if(!Array.isArray(staff)||staff.length>=500||!result||!Array.isArray(result.items)||result.truncated||
        staff.some(e=>e.shopId!==shopId)||
        result.items.some(a=>a.shopId!==shopId||!dates.includes(a.date)||!staff.some(e=>e.id===a.employeeId)))
       throw new Error('ROSTER_SNAPSHOT_UNTRUSTED');
