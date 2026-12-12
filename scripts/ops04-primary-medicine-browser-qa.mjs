@@ -20,12 +20,18 @@ try{
  browser=await chromium.launch({headless:true,executablePath:chromium.executablePath()});
  const page=await browser.newPage({viewport:{width:390,height:844},deviceScaleFactor:1,isMobile:true,hasTouch:true});
  await page.addInitScript(()=>localStorage.setItem('ozzyl.billing.ui.language','en'));
- let stored=null,original=null,posted=0,externalCalls=0,lookupRequests=0,revised=0;
+ let stored=null,other=null,original=null,posted=0,externalCalls=0,lookupRequests=0,revised=0;
  await page.route('**/api/shops/**/pharmacy/**',async route=>{
   const req=route.request(),url=new URL(req.url());
   const reply=(json,status=200)=>route.fulfill({status,json});
   if(url.pathname.endsWith('/medicine-evidence')&&req.method()==='POST'){
    posted++;const v=req.postDataJSON();
+   if(v.brandName==='OtherQA'){
+    assert.equal(v.genericName,'Generic QA');assert.equal(v.strength,'250 mg');assert.equal(v.packSize,'20 tablets');assert.equal(v.independentPrimaryEvidence,true);
+    other={...stored,id:'private-other-qa',sourceKey:'private-other-qa',brandName:v.brandName,genericName:v.genericName,strength:v.strength,packSize:v.packSize,mrpMinor:v.mrpMinor,evidenceReference:v.evidenceReference,revisionNo:0};
+    return reply({id:other.id,brandName:other.brandName,genericName:other.genericName,ownerAttested:true,sourceVerified:false,globalPublished:false,saleAllowed:false,replayed:false},201);
+   }
+
    assert.equal(v.brandName,'PrimaryQA');assert.equal(v.mrpMinor,'1250');assert.equal(v.priceBasis,'PACK');assert.equal(v.independentPrimaryEvidence,true);
    stored={id:'private-qa',source:'SHOP_EVIDENCE',sourceKey:'private-qa',brandName:v.brandName,genericName:v.genericName,strength:v.strength,dosageForm:v.dosageForm,manufacturer:v.manufacturer,packSize:v.packSize,mrpMinor:v.mrpMinor,priceBasis:v.priceBasis,sourceVerified:false,evidenceReference:v.evidenceReference,referenceUpdatedAt:new Date().toISOString(),revisionNo:0,evidenceKind:v.evidenceKind,registrationNo:v.registrationNo};
    original={revision_no:0,registration_no:v.registrationNo,mrp_minor:v.mrpMinor,price_basis:v.priceBasis,evidence_kind:v.evidenceKind,evidence_reference:v.evidenceReference,recorded_at:stored.referenceUpdatedAt,reason:null};
@@ -41,7 +47,7 @@ try{
   if(!url.pathname.endsWith('/medicines'))return reply({},404);
   lookupRequests++;const q=url.searchParams.get('q'),external=url.searchParams.get('external')==='1';
   if(external)externalCalls++;
-  const hit=stored&&q.toLowerCase()===stored.brandName.toLowerCase()?[stored]:[];
+  const hit=[stored,other].filter(m=>m&&(m.brandName.toLowerCase().startsWith(q.toLowerCase())||m.genericName.toLowerCase().startsWith(q.toLowerCase())));
   return reply({medicines:[],shopEvidence:hit,externalCandidates:[],catalogHasData:false,evidenceCaptureAvailable:true,saleAllowed:false,
    fallbackStatus:hit.length?'not_needed':q==='ExternalQA'?(external?'searched':'available'):'disabled'});
  });
@@ -86,5 +92,17 @@ try{
  assert.equal(revised,1);assert.equal(posted,1);assert.equal(externalCalls,1);
  assert.equal(await page.evaluate(()=>document.documentElement.scrollWidth<=window.innerWidth),true);
  console.log('PASS mobile price revision and original history');
- console.log('OPS04_PRIMARY_MEDICINE_BROWSER_QA 3/3 PASS');
+ await page.getByRole('searchbox',{name:'Medicine name'}).fill('Generic QA');
+ await page.getByText('PrimaryQA 500 mg Tablet',{exact:true}).waitFor();
+ await page.getByText('Missing the desired brand, strength or pack? Add a reference',{exact:true}).click();
+ const form=page.locator('details[open]').filter({has:page.getByRole('button',{name:'Save shop reference'})});
+ assert.equal(await form.getByLabel('Brand name',{exact:true}).inputValue(),'');
+ for(const [label,value] of [['Brand name','OtherQA'],['Generic name','Generic QA'],['Strength','250 mg'],['Dosage form','Tablet'],['Manufacturer','Synthetic Ltd'],['Pack size','20 tablets'],['Evidence reference (barcode/package/document)','SYNTHETIC-PACK-04']])await form.getByLabel(label,{exact:true}).fill(value);
+ await form.getByRole('checkbox').check();await form.getByRole('button',{name:'Save shop reference'}).click();
+ await page.getByText('OtherQA 250 mg Tablet',{exact:true}).waitFor();assert.equal(posted,2);assert.equal(externalCalls,1);
+ await page.getByRole('searchbox',{name:'Medicine name'}).fill('Generic QA');
+ await page.getByText('PrimaryQA 500 mg Tablet',{exact:true}).waitFor();await page.getByText('OtherQA 250 mg Tablet',{exact:true}).waitFor();
+ assert.equal(externalCalls,1);
+ console.log('PASS related generic results do not block adding a distinct brand/strength/pack');
+ console.log('OPS04_PRIMARY_MEDICINE_BROWSER_QA 4/4 PASS');
 }finally{await browser?.close();await new Promise(r=>server?server.close(r):r());await rm(dir,{recursive:true,force:true});}
