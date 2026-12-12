@@ -40,13 +40,25 @@ try{
  await client.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,'legacy@example.com','Legacy','x',now())",[legacyUser]);
  await client.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,'legacy-hr','Legacy HR',$2,now()+interval '30 days')",[legacyShop,legacyUser]);
  await client.query("INSERT INTO hr_employees(id,shop_id,name,phone,role_title,department,join_date,status) VALUES($1,$2,'Legacy worker','1711000000','Cashier','Sales','2026-01-01','active')",[legacyEmp,legacyShop]);
- await client.query("INSERT INTO hr_leave_requests(shop_id,employee_id,from_date,to_date,leave_type,status) VALUES($1,$2,'2026-12-01','2026-12-03','CASUAL','APPROVED'),($1,$2,'2026-12-03','2026-12-04','SICK','APPROVED')",[legacyShop,legacyEmp]);
+ // This intentionally inconsistent historical PENDING row must hold admission.
+ await client.query("INSERT INTO hr_leave_requests(shop_id,employee_id,from_date,to_date,leave_type,status,decided_by,decided_at) VALUES($1,$2,'2026-12-01','2026-12-02','CASUAL','PENDING',$3,now())",[legacyShop,legacyEmp,legacyUser]);
+ await assert.rejects(client.query(sql),e=>e?.code==='P0001'&&e?.message==='HR_LEAVE_HISTORICAL_DECISION_EVIDENCE_HOLD');
+ await client.query("DELETE FROM hr_leave_requests WHERE shop_id=$1",[legacyShop]);
+ // Both APPROVED legacy rows have valid audit evidence; overlap itself must
+ // still hold migration admission without silently rewriting historical facts.
+ await client.query("INSERT INTO hr_leave_requests(shop_id,employee_id,from_date,to_date,leave_type,status,decided_by,decided_at) VALUES($1,$2,'2026-12-01','2026-12-03','CASUAL','APPROVED',$3,now()),($1,$2,'2026-12-03','2026-12-04','SICK','APPROVED',$3,now())",[legacyShop,legacyEmp,legacyUser]);
  await assert.rejects(client.query(sql),e=>e?.code==='P0001'&&e?.message==='HR_LEAVE_EXISTING_APPROVED_OVERLAP_HOLD');
  await client.query('DELETE FROM shops WHERE id=$1',[legacyShop]);
  await client.query('DELETE FROM users WHERE id=$1',[legacyUser]);
  // Same candidate must be admissible only on the now-clean isolated fixture.
  await client.query(sql);
  const {pool,scopedTx}=await import('../src/db.ts');
+ // row_security=off deliberately errors under a tenant-bound RLS role. A
+ // cross-tenant historical audit must not silently see only that role's shop.
+ await assert.rejects(scopedTx('44444444-4444-4444-8444-444444444444',async tx=>{
+   await tx.query("SELECT set_config('row_security','off',true)");
+   return tx.query("SELECT count(*) FROM public.hr_leave_requests");
+ }),error=>error?.code==='42501');
  const {buildApp}=await import('../src/app.ts');
  const app=await buildApp();
  const shop='44444444-4444-4444-8444-444444444444', otherShop='55555555-5555-4555-8555-555555555555';
