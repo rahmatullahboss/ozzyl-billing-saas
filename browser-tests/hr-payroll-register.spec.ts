@@ -62,3 +62,25 @@ test('staff commission reviewed source and verified payroll readback',async({pag
  const apply=page.getByRole('button',{name:'Apply reviewed commission to draft'});await expect(apply).toBeDisabled();await page.getByLabel('Commission review reason').fill('Owner checked sales');await page.getByRole('checkbox',{name:/Cashier attribution/}).check();await apply.click();
  await expect(page.getByText('Status: DRAFT · Revision 2')).toBeVisible();await expect(page.getByLabel('Monthly earnings (৳)')).toHaveValue('450.00');expect(applied).toBe(1);
 });
+test('effective salary schedule save and explicit payroll suggestion',async({page})=>{
+ let plan:any=null,writes=0;
+ await page.route('**/api/shops/**/hr/payroll**',async route=>{
+ const req=route.request(),url=new URL(req.url());
+ if(url.pathname.endsWith('/salary-plan')){
+  if(req.method()==='GET')return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',effective:plan,expectedRevision:plan?.revision??0,canChange:true,nextEffectiveMonth:null,history:plan?[plan]:[],historyTruncated:false}});
+  const v=req.postDataJSON();expect(v.expectedRevision).toBe(0);expect(v.period).toBe('2026-12');expect(v.baseSalaryMinor).toBe(1250000);writes++;
+  plan={...v,id:'salary-a',shopId:'shop-a',effectiveMonth:v.period,revision:1,actorId:'owner-a',createdAt:'2026-12-13T00:00:00Z'};
+  return route.fulfill({json:plan});
+ }
+ return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',record:null,canReopen:false}});
+ });
+ await page.goto('/browser-tests/hr-payroll-register-fixture.html');
+ await page.getByRole('button',{name:'Monthly payroll register',exact:true}).click();
+ await page.getByLabel('Payroll employee').selectOption('emp-a');await page.getByLabel('Payroll register month').fill('2026-12');await page.getByRole('button',{name:'Load payroll'}).click();
+ await page.getByRole('button',{name:'Salary schedule',exact:true}).click();await page.getByRole('button',{name:'Load effective salary'}).click();
+ await expect(page.getByText('No reviewed salary schedule for this month')).toBeVisible();
+ await page.getByLabel('Effective base salary (৳)').fill('12500');await page.getByLabel('Salary change reason').fill('Owner approved salary change');
+ const save=page.getByRole('button',{name:'Save salary schedule'});await expect(save).toBeDisabled();await page.getByRole('checkbox',{name:/এই মাস থেকে/}).check();await save.click();
+ await expect(page.getByText('Effective base ৳12500.00 since 2026-12 · Revision 1')).toBeVisible();
+ await page.getByRole('button',{name:'Use effective salary in payroll'}).click();await expect(page.getByLabel('Reviewed base salary (৳)')).toHaveValue('12500.00');expect(writes).toBe(1);
+});
