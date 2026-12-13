@@ -320,7 +320,8 @@ export const MIGRATION_FILES=[
   '328_hr_effective_salary.sql',
   '329_restaurant_canonical_invoice_link.sql',
   '330_hr_classified_deductions.sql',
-  '331_hr_classified_finance.sql'
+  '331_hr_classified_finance.sql',
+  '332_hr_legacy_payroll_reversal_private.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

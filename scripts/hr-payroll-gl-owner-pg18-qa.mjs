@@ -191,9 +191,28 @@ try{
  assert.equal(rows.length,3);assert.equal(rows.filter(r=>r.source_kind==='EXPENSE_PAYMENT_RECORDED').reduce((n,r)=>n+Number(r.debit_minor),0),2649999);
  assert.equal(rows.find(r=>r.source_kind==='EXPENSE_RECORDED').debit_minor,'2649999');
  assert.equal((await client.query('SELECT count(*)::int n FROM public.hr_payroll_gl_reviews')).rows[0].n,3);
+ // Internal legacy reversal requires complete external return receipts and posted journals.
+ const returns=paid.json().link.payments.map(x=>({paymentId:x.id,method:x.method,amountMinor:String(x.amountMinor),reference:'RETURN-'+x.id}));
+ const rparams=[shop,approvedId,'2026-12-13',JSON.stringify(returns)];
+ const reviewLegacy=async(params=rparams)=>(await accountant.query('SELECT public.g17_hr_legacy_reversal_review($1,$2,$3::date,$4::jsonb) v',params)).rows[0].v;
+ await assert.rejects(reviewLegacy([shop,approvedId,'2026-12-13',JSON.stringify(returns.slice(0,1))]),e=>e.code==='23514');
+ await assert.rejects(reviewLegacy([shop,approvedId,'2026-12-13',JSON.stringify(returns.map((x,i)=>i?x:{...x,amountMinor:'1'}))]),e=>e.code==='23514');
+ const lr=await reviewLegacy();assert.equal(lr.amountMinor,'2649999');assert.equal(lr.sources.length,3);
+ const requestLegacy=randomUUID(),largs=[...rparams,requestLegacy,lr.reviewDigest,'Owner reviewed actual full salary return',true];
+ const confirmLegacy=async(args=largs)=>(await accountant.query('SELECT public.g17_hr_legacy_reversal_confirm($1,$2,$3::date,$4::jsonb,$5,$6,$7,$8) v',args)).rows[0].v;
+ await assert.rejects(confirmLegacy([...largs.slice(0,-1),false]),e=>e.code==='23514');
+ const reversed=await confirmLegacy();assert.equal(reversed.journals.length,3);assert.equal(reversed.exactReplay,false);
+ assert.deepEqual((await confirmLegacy()).journals,reversed.journals);
+ await assert.rejects(confirmLegacy([...largs.slice(0,4),randomUUID(),...largs.slice(5)]),e=>e.code==='23514');
+ const oldExpense=(await client.query('SELECT paid_minor::text,amount_minor::text,status FROM public.expenses WHERE shop_id=$1 AND id=$2',[shop,expenseId])).rows[0];
+ assert.deepEqual(oldExpense,{paid_minor:'2649999',amount_minor:'2649999',status:'ACTIVE'});
+ const reverseJournals=(await client.query("SELECT j.debit_minor::text,j.credit_minor::text FROM public.gl_journal_entries j WHERE shop_id=$1 AND reverses_id IS NOT NULL",[shop])).rows;
+ assert.equal(reverseJournals.length,3);assert.ok(reverseJournals.every(x=>x.debit_minor===x.credit_minor));
+ assert.equal((await client.query("SELECT has_function_privilege('ozzyl_hr_payroll_writer','public.g17_hr_legacy_reversal_confirm(uuid,uuid,date,jsonb,uuid,text,text,boolean)','EXECUTE') allowed")).rows[0].allowed,false);
+ console.log('HR_LEGACY_FULL_PAID_REVERSAL_PRIVATE_PG18_PASS',{journals:3,exactReplay:true,originalExpensePreserved:true,restricted:true});
  await accountant.query("SELECT * FROM public.g17_period_set($1,'2026-12-01',1,'CLOSED',$2,'QA period closed')",[shop,randomUUID()]);
  assert.ok((await review(a2.json().id)).json().blockers.includes('ACCOUNTING_PERIOD_NOT_OPEN'));
- assert.equal((await confirm(acc)).json().exactReplay,true);
+ assert.equal((await confirm(acc)).statusCode,409);
  console.log('HR_PAYROLL_GL_OWNER_HTTP_PG18_PASS',{journals:3,reviewReceipts:3,openingCutoff:true,staleReviewRejected:true,exactReplay:true,concurrentPost:true,privateEngineDenied:true});
  }finally{await accountant.end();}
  // Corrections supersede only the currently approved unlinked statement.
