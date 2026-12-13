@@ -24,7 +24,7 @@ try{
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
  const {migrate}=await import('../src/migrate.ts');
  await migrate();
- const migration='331_hr_classified_finance.sql';
+ const migration='332_hr_classified_finance.sql';
  const source=readFileSync(new URL('../sql/'+migration,import.meta.url),'utf8');
  assert.equal((await client.query('SELECT checksum FROM schema_migrations WHERE filename=$1',[migration])).rows[0]?.checksum,createHash('sha256').update(source).digest('hex'));
  await migrate();
