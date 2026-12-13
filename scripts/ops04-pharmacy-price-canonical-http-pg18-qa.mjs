@@ -218,6 +218,27 @@ try{
   const missingReplay=invoke(missingFlags,missingEnv);assert.equal(missingReplay.status,0,missingReplay.stderr);
   assert.equal(JSON.parse(missingReplay.stdout).importedRows,0);
   pass('signed missing-only import preserves old price and skips alias and unresolved pack');
+   const {mkdir}=await import('node:fs/promises');
+   const bundle=join(importDir,'bundle'),syncOut=join(importDir,'sync-output');
+   await mkdir(bundle,{mode:0o700});await mkdir(syncOut,{mode:0o700});
+   const syncFeed=[{...sample[0],id:'QA_SYNC_NEW',brand_name:'Sync QA distinct',price:'6.25'}];
+   const syncBytes=Buffer.from(syncFeed.map(r=>JSON.stringify(r)).join('\n')+'\n');
+   const syncHash=createHash('sha256').update(syncBytes).digest('hex');
+   const syncSigned=makeSyntheticHmsRightsReview(syncHash,syncFeed.length);
+   for(const [name,body]of Object.entries({'bundle.json':JSON.stringify({schemaVersion:1,exportSha256:syncHash,expectedSourceRows:syncFeed.length}),'export.ndjson':syncBytes,'rights.json':JSON.stringify(syncSigned.manifest),'provenance.json':JSON.stringify(syncSigned.signRowProvenance(syncFeed)),'reviewers.json':JSON.stringify(syncSigned.trustRegistry.manifest)}))
+    await writeFile(join(bundle,name),body,{mode:0o600});
+   const syncEnv={...env,OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'yes',OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:syncSigned.trustRegistry.rootSpkiBase64,OZZYL_HMS_REVIEWER_TRUST_SHA256:syncSigned.trustRegistry.sha256};
+   const sync=(mode,override={})=>spawnSync(process.execPath,['scripts/sync-approved-hms-medicine-bundle.mjs',bundle,syncOut,mode],{env:{...syncEnv,...override},encoding:'utf8',timeout:40000});
+   const syncCount=async()=>Number((await db.query("SELECT count(*) AS n FROM medicine_reference_catalog WHERE source='HMS' AND source_key='QA_SYNC_NEW'")).rows[0].n);
+   const stageOnly=sync('--stage');assert.equal(stageOnly.status,0,stageOnly.stderr);assert.equal(JSON.parse(stageOnly.stdout).applied,false);assert.equal(await syncCount(),0);
+   assert.notEqual(sync('--apply-missing-only',{OZZYL_HMS_REVIEWER_TRUST_SHA256:'0'.repeat(64)}).status,0);assert.equal(await syncCount(),0);
+   const synced=sync('--apply-missing-only');assert.equal(synced.status,0,synced.stderr);const syncReceipt=JSON.parse(synced.stdout);
+   assert.equal(syncReceipt.importedRows,1);assert.equal(await syncCount(),1);assert.equal(syncReceipt.automaticPricePublication,false);
+   assert.equal(JSON.parse(await readFile(join(syncReceipt.stageDirectory,'sync-receipt.json'),'utf8')).importedRows,1);
+   const syncReplay=sync('--apply-missing-only');assert.equal(syncReplay.status,0,syncReplay.stderr);assert.equal(JSON.parse(syncReplay.stdout).importedRows,0);assert.equal(await syncCount(),1);
+   assert.deepEqual((await db.query(query)).rows,before);
+   assert.equal((await db.query('SELECT count(*)::int n FROM medicine_reference_price_publications')).rows[0].n,0);
+   pass('actual signed HMS bundle runner: stage only, denied pin, missing-only apply, receipt, replay');
 
  }finally{await rm(importDir,{recursive:true,force:true});}
  const {buildApp}=await import('../src/app.ts');database=await import('../src/db.ts');controlDb=await import('../src/auth-control-db.ts');
@@ -376,8 +397,8 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- assert.equal(passed,16,'OPS04_EXPECTED_HTTP_TEST_COUNT');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/16 PASS');
+ assert.equal(passed,17,'OPS04_EXPECTED_HTTP_TEST_COUNT');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/17 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);
