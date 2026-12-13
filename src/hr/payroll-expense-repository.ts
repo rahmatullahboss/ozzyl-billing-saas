@@ -12,6 +12,8 @@ async function session(tx:PoolClient,a:Actor){
 async function payroll(tx:PoolClient,a:Actor,id:string){
  const r=await tx.query("SELECT id,employee_id,employee_name,to_char(period,'YYYY-MM') AS period,status,base_minor+earnings_minor AS gross_minor,deductions_minor,base_minor+earnings_minor-deductions_minor AS net_minor FROM public.hr_payroll_revisions WHERE shop_id=$1 AND id=$2",[a.shopId,id]);
  if(!r.rows[0])expenseFail('PAYROLL_NOT_FOUND','Payroll not found',404);
+ const latest=await tx.query('SELECT id FROM public.hr_payroll_revisions WHERE shop_id=$1 AND employee_id=$2 AND period=$3::date ORDER BY revision DESC LIMIT 1',[a.shopId,r.rows[0].employee_id,r.rows[0].period+'-01']);
+ if(latest.rows[0]?.id!==id)expenseFail('PAYROLL_SUPERSEDED','Payroll approval superseded by correction',409);
  if(r.rows[0].status!=='APPROVED')expenseFail('PAYROLL_NOT_APPROVED','Approve payroll before accounting',409);
  return r.rows[0];
 }
@@ -35,7 +37,7 @@ async function snapshot(tx:PoolClient,a:Actor,id:string){
  }
  return {shopId:a.shopId,payrollId:id,employeeId:p.employee_id,period:p.period,netMinor:net,grossMinor:Number(p.gross_minor),deductionsMinor:Number(p.deductions_minor),glSources,
   candidates:candidates.slice(0,50).map(e=>({id:e.id,title:e.title,spentOn:e.spent_on,paidMinor:Number(e.paid_minor),categoryId:e.category_id})),candidatesTruncated:candidates.length>50,
-  link,canLink:net>0&&net<=MAX_EXPENSE_MINOR&&!link,glCertified:false as const,glBlocker:'EXPENSE_GL_ACCOUNT_MAPPING_NOT_READY' as const,
+  link,canLink:net>0&&net<=MAX_EXPENSE_MINOR&&!link,glCertified:false as const,glBlocker:'PAYROLL_GL_EXPLICIT_REVIEW_REQUIRED' as const,
   categories:(await listCategories(tx,a.shopId)).categories.filter(c=>c.active)};
 }
 async function lock(tx:PoolClient,a:Actor,id:string){
