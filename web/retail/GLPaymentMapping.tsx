@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {OpeningAccount} from '../../shared/gl-opening-draft.js';
 import type {PaymentSlot} from '../../src/retail/gl-payment-source.js';
 
-type MappingSlot=PaymentSlot|'SALES_REVENUE'|'SALES_TAX_PAYABLE'|'INVENTORY_ASSET'|'COGS_EXPENSE'|'SUPPLIER_AP_PAYABLE'|'SUPPLIER_REFUND_RECEIVABLE'|'SUPPLIER_RETURN_LOSS'|'SUPPLIER_RETURN_GAIN'|'SALARY_EXPENSE'|'SALARY_PAYABLE';
+type MappingSlot=PaymentSlot|'SALES_REVENUE'|'SALES_TAX_PAYABLE'|'INVENTORY_ASSET'|'COGS_EXPENSE'|'SUPPLIER_AP_PAYABLE'|'SUPPLIER_REFUND_RECEIVABLE'|'SUPPLIER_RETURN_LOSS'|'SUPPLIER_RETURN_GAIN'|'SALARY_EXPENSE'|'SALARY_PAYABLE'|'SALARY_TAX_PAYABLE'|'SALARY_STATUTORY_PAYABLE'|'SALARY_ADVANCE_RECEIVABLE';
 const labels:Record<MappingSlot,string>={
  RECEIVABLE:'গ্রাহক বকেয়া (Receivable)',CASH_RECORDED_CLEARING:'রেকর্ডকৃত নগদ Clearing',
  MANUAL_BANK_CLEARING:'ম্যানুয়াল ব্যাংক Clearing',MANUAL_MOBILE_CLEARING:'মোবাইল ব্যাংকিং Clearing',
@@ -12,16 +12,17 @@ const labels:Record<MappingSlot,string>={
  SUPPLIER_REFUND_RECEIVABLE:'সরবরাহকারীর কাছ থেকে ফেরত পাওনা (Refund Receivable)',
  SUPPLIER_RETURN_LOSS:'সরবরাহকারী ফেরত — মূল্য পার্থক্যের ক্ষতি (Return Loss)',
  SUPPLIER_RETURN_GAIN:'সরবরাহকারী ফেরত — মূল্য পার্থক্যের লাভ (Return Gain)',
- SALARY_EXPENSE:'বেতন ব্যয় (Salary Expense)',SALARY_PAYABLE:'বেতন প্রদেয় (Salary Payable)'
+ SALARY_EXPENSE:'বেতন ব্যয় (Salary Expense)',SALARY_PAYABLE:'বেতন প্রদেয় (Salary Payable)',SALARY_TAX_PAYABLE:'বেতন থেকে কর্তিত কর প্রদেয়',SALARY_STATUTORY_PAYABLE:'কর্তিত statutory contribution প্রদেয়',SALARY_ADVANCE_RECEIVABLE:'কর্মচারীর অগ্রিম পাওনা (Asset)'
 };
 const keys=Object.keys(labels) as MappingSlot[];
 const extraKeys:MappingSlot[]=['SUPPLIER_REFUND_RECEIVABLE','SUPPLIER_RETURN_LOSS','SUPPLIER_RETURN_GAIN'];
 const salaryKeys:MappingSlot[]=['SALARY_EXPENSE','SALARY_PAYABLE'];
-const category=(k:MappingSlot)=>(k==='SALES_REVENUE'||k==='SUPPLIER_RETURN_GAIN')?'REVENUE':(k==='SALES_TAX_PAYABLE'||k==='SUPPLIER_AP_PAYABLE'||k==='SALARY_PAYABLE')?'LIABILITY':(k==='COGS_EXPENSE'||k==='SUPPLIER_RETURN_LOSS'||k==='SALARY_EXPENSE')?'EXPENSE':'ASSET';
+const classifiedKeys:MappingSlot[]=['SALARY_TAX_PAYABLE','SALARY_STATUTORY_PAYABLE','SALARY_ADVANCE_RECEIVABLE'];
+const category=(k:MappingSlot)=>(k==='SALES_REVENUE'||k==='SUPPLIER_RETURN_GAIN')?'REVENUE':(k==='SALES_TAX_PAYABLE'||k==='SUPPLIER_AP_PAYABLE'||k==='SALARY_PAYABLE'||k==='SALARY_TAX_PAYABLE'||k==='SALARY_STATUTORY_PAYABLE')?'LIABILITY':(k==='COGS_EXPENSE'||k==='SUPPLIER_RETURN_LOSS'||k==='SALARY_EXPENSE')?'EXPENSE':'ASSET';
 type Slots=Partial<Record<MappingSlot,{accountId:string;accountRevision:string}>>;
 type Mapping={requestId:string;revision:string;slots:Slots};
 type Reply={mode:'PAYMENT_MAPPING_CONFIG_ONLY';mapping:Mapping|null;staleSlots:MappingSlot[];
- canPostJournal:false;settlementVerified:false;supplierAdjustmentMappingSupported?:boolean;payrollMappingSupported?:boolean};
+ canPostJournal:false;settlementVerified:false;supplierAdjustmentMappingSupported?:boolean;payrollMappingSupported?:boolean;classifiedPayrollMappingSupported?:boolean};
 const stable=(slots:Slots)=>JSON.stringify(keys.map(k=>[k,slots[k]?.accountId??null,slots[k]?.accountRevision??null]));
 function proof(r:Reply){
  if(r.mode!=='PAYMENT_MAPPING_CONFIG_ONLY'||r.canPostJournal!==false||r.settlementVerified!==false||
@@ -34,9 +35,10 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  const [revision,setRevision]=useState('0'),[slots,setSlots]=useState<Slots>({}),[saved,setSaved]=useState<Slots>({});
  const [supplierAdjustmentMappingSupported,setSupplierAdjustmentMappingSupported]=useState(false);
   const [payrollMappingSupported,setPayrollMappingSupported]=useState(false);
+ const [classifiedPayrollMappingSupported,setClassifiedPayrollMappingSupported]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0);
  const retry=useRef<{requestId:string;key:string}|null>(null);
- const visibleKeys=keys.filter(k=>(supplierAdjustmentMappingSupported||!extraKeys.includes(k))&&(payrollMappingSupported||!salaryKeys.includes(k)));
+ const visibleKeys=keys.filter(k=>(supplierAdjustmentMappingSupported||!extraKeys.includes(k))&&(payrollMappingSupported||!salaryKeys.includes(k))&&(classifiedPayrollMappingSupported||!classifiedKeys.includes(k)));
  const candidates=(k:MappingSlot)=>accounts.filter(a=>a.kind===category(k)&&a.active);
  const stale=visibleKeys.filter(k=>slots[k]&&!candidates(k).some(a=>a.id===slots[k]!.accountId&&a.revision===slots[k]!.accountRevision));
  const ids=Object.values(slots).map(s=>s!.accountId);
@@ -61,11 +63,11 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  useEffect(()=>{
   if(!opened)return;
   const ac=new AbortController();
-  setLoaded(false);setError('');setNotice('');retry.current=null;setSupplierAdjustmentMappingSupported(false);setPayrollMappingSupported(false);
+  setLoaded(false);setError('');setNotice('');retry.current=null;setSupplierAdjustmentMappingSupported(false);setPayrollMappingSupported(false);setClassifiedPayrollMappingSupported(false);
   void call('GET',undefined,ac.signal).then(r=>{
    if(ac.signal.aborted)return;
    setRevision(r.mapping?.revision??'0');setSlots(r.mapping?.slots??{});setSaved(r.mapping?.slots??{});
-   setSupplierAdjustmentMappingSupported(r.supplierAdjustmentMappingSupported===true);setPayrollMappingSupported(r.payrollMappingSupported===true);setLoaded(true);
+   setSupplierAdjustmentMappingSupported(r.supplierAdjustmentMappingSupported===true);setPayrollMappingSupported(r.payrollMappingSupported===true);setClassifiedPayrollMappingSupported(r.classifiedPayrollMappingSupported===true);setLoaded(true);
   }).catch(e=>{if(!ac.signal.aborted)setError(String(e.message??e));});
   return()=>ac.abort();
  },[opened,refresh,shopId]);
@@ -82,7 +84,7 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
     SUPPLIER_RETURN_GAIN:slots.SUPPLIER_RETURN_GAIN??null
    }:{};
    const r=await call('PUT',{requestId,expectedRevision:Number(revision),slots:{...slots,
-    SUPPLIER_AP_PAYABLE:slots.SUPPLIER_AP_PAYABLE??null,...adjustments,...(payrollMappingSupported?{SALARY_EXPENSE:slots.SALARY_EXPENSE??null,SALARY_PAYABLE:slots.SALARY_PAYABLE??null}:{})}});
+    SUPPLIER_AP_PAYABLE:slots.SUPPLIER_AP_PAYABLE??null,...adjustments,...(payrollMappingSupported?{SALARY_EXPENSE:slots.SALARY_EXPENSE??null,SALARY_PAYABLE:slots.SALARY_PAYABLE??null}:{}),...(classifiedPayrollMappingSupported?{SALARY_TAX_PAYABLE:slots.SALARY_TAX_PAYABLE??null,SALARY_STATUTORY_PAYABLE:slots.SALARY_STATUTORY_PAYABLE??null,SALARY_ADVANCE_RECEIVABLE:slots.SALARY_ADVANCE_RECEIVABLE??null}:{})}});
    if(!r.mapping||r.mapping.requestId!==requestId||r.mapping.revision!==String(BigInt(revision)+1n)||stable(r.mapping.slots)!==stable(slots))
      throw Error('সেভের নির্ভরযোগ্য প্রমাণ পাওয়া যায়নি। একই অনুরোধ পুনরায় চেষ্টা করুন বা লোড করুন।');
    setRevision(r.mapping.revision);setSaved(r.mapping.slots);setSlots(r.mapping.slots);retry.current=null;
