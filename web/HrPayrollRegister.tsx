@@ -3,6 +3,7 @@ import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka} from '../shared/
 import {HrPayrollExpensePanel} from './HrPayrollExpensePanel.js';
 import {HrPayrollBatchPanel} from './HrPayrollBatchPanel.js';
 import {HrPayrollHistory} from './HrPayrollHistory.js';
+import {HrSalaryPlanPanel} from './HrSalaryPlanPanel.js';
 import {HrStaffCommissionPanel,validCommissionReview,type StaffCommissionReview} from './HrStaffCommissionPanel.js';
 type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';baseSalaryMinor?:number;joinDate:string};
 type PayrollRecord={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';employeeName:string;baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;actorId:string;createdAt:string;postingAllowed:false;paid:false;correctsId?:string|null;commissionReview?:StaffCommissionReview|null};
@@ -83,7 +84,7 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  <label>Payroll register month <input type="month" disabled={busy} value={period} onChange={e=>{reset();setPeriod(e.target.value);}}/></label>
  <button type="button" disabled={busy||!employee||!period} onClick={()=>void load()}>Load payroll</button>
  {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
- {loaded&&<><HrPayrollHistory key={employeeId+':'+period+':'+(record?.revision??0)} shopId={shopId} employeeId={employeeId} period={period}/><p>Status: {record?.status??'NOT CREATED'} · Revision {record?.revision??0}</p>
+ {loaded&&<><HrSalaryPlanPanel key={employeeId+':'+period} shopId={shopId} employeeId={employeeId} period={period} allowUse={record?.status!=='APPROVED'&&!busy&&!confirm} onUse={amount=>{setConfirm(false);setValues(v=>({...v,base:formatPayrollTaka(amount)}));}}/><HrPayrollHistory key={employeeId+':'+period+':'+(record?.revision??0)} shopId={shopId} employeeId={employeeId} period={period}/><p>Status: {record?.status??'NOT CREATED'} · Revision {record?.revision??0}</p>
  <fieldset disabled={busy||record?.status==='APPROVED'||confirm}>
  <legend>Reviewed monthly amounts (BDT)</legend>
  {record?.status!=='APPROVED'&&employee?.baseSalaryMinor!==undefined&&<button type="button" onClick={()=>setValues(v=>({...v,base:formatPayrollTaka(employee.baseSalaryMinor!)}))}>Use current base as suggestion</button>}

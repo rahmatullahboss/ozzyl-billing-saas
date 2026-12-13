@@ -4,6 +4,7 @@ import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHas
 import {readPayroll,savePayroll,readPayrollMonth,savePayrollBatch,reopenPayroll,readPayrollHistory,previewStaffCommission,applyStaffCommission} from './payroll-repository.js';
 import {readPayrollExpense,linkPayrollExpense,payPayrollExpense} from './payroll-expense-repository.js';
 import {reviewPayrollGl,confirmPayrollGl} from './payroll-gl-repository.js';
+import {readSalaryPlan,saveSalaryPlan} from './salary-plan-repository.js';
 const params=z.strictObject({shopId:z.string().uuid()});
 async function actor(request:FastifyRequest,shopId:string,write:boolean){
  if(!await actorFromRequest(request))throw Object.assign(Error('NOT_AUTHENTICATED'),{statusCode:401,code:'NOT_AUTHENTICATED'});
@@ -19,6 +20,8 @@ async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
 }
 export function registerHrPayrollRoutes(app:FastifyInstance){
  const path='/api/shops/:shopId/hr/payroll';
+ app.get(path+'/salary-plan',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readSalaryPlan(await actor(request,shopId,false),request.query);}));
+ app.put(path+'/salary-plan',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return saveSalaryPlan(await actor(request,shopId,true),request.cookies[cookieName]??'',request.body);}));
  app.post(path+'/commission/preview',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return previewStaffCommission(await actor(request,shopId,true),request.cookies[cookieName]??'',request.body);}));
  app.put(path+'/commission',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return applyStaffCommission(await actor(request,shopId,true),request.cookies[cookieName]??'',request.body);}));
  app.get(path+'/gl',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return reviewPayrollGl(await actor(request,shopId,true),request.cookies[cookieName]??'',request.query);}));

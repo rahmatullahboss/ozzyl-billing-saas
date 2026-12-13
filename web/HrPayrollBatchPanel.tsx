@@ -2,7 +2,7 @@ import React,{useRef,useState} from 'react';
 import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka} from '../shared/hr-payroll-preview.ts';
 import {validCommissionReview,type StaffCommissionReview} from './HrStaffCommissionPanel.js';
 type RecordRow={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;commissionReview?:StaffCommissionReview|null};
-type MonthRow={employeeId:string;employeeName:string;employeeStatus:string;joinDate:string;currentBaseMinor:number|null;record:RecordRow|null};
+type MonthRow={employeeId:string;employeeName:string;employeeStatus:string;joinDate:string;currentBaseMinor:number|null;effectiveBaseMinor?:number|null;salaryEffectiveMonth?:string|null;record:RecordRow|null};
 type Page={shopId:string;period:string;rows:MonthRow[];nextEmployeeId:string|null};
 type Edit={selected:boolean;base:string;earnings:string;deductions:string};
 const money=(v:number)=>formatPayrollTaka(v);
@@ -25,7 +25,7 @@ export function HrPayrollBatchPanel({shopId}:{shopId:string}){
  async function read(after:string|null){
   const data=await req<Page>(base+'/month?period='+encodeURIComponent(period)+(after?'&afterEmployeeId='+encodeURIComponent(after):''));
   if(!data||data.shopId!==shopId||data.period!==period||!Array.isArray(data.rows)||data.rows.length>50||new Set(data.rows.map(r=>r.employeeId)).size!==data.rows.length||data.nextEmployeeId!==null&&data.nextEmployeeId!==data.rows.at(-1)?.employeeId)throw Error('BAD_PAGE');
-  for(const row of data.rows)if(row.record)validate(row.record,shopId,period,row.employeeId);
+  for(const row of data.rows){if(row.record)validate(row.record,shopId,period,row.employeeId);if(row.effectiveBaseMinor!=null&&(!Number.isSafeInteger(row.effectiveBaseMinor)||row.effectiveBaseMinor<0||row.effectiveBaseMinor>1000000000000||!row.salaryEffectiveMonth||!/^\d{4}-(0[1-9]|1[0-2])$/.test(row.salaryEffectiveMonth)||row.salaryEffectiveMonth>period))throw Error('BAD_EFFECTIVE_SALARY');}
   return data;
  }
  function accept(data:Page){
@@ -58,7 +58,7 @@ export function HrPayrollBatchPanel({shopId}:{shopId:string}){
   finally{running.current=false;setBusy(false);}
  }
  return <section aria-label="Bulk monthly payroll"><h3>Bulk Payroll / একসঙ্গে মাসিক বেতন</h3>
- <p>একবারে সর্বোচ্চ ৫০ জন। প্রতিটি অঙ্ক যাচাই করুন। Batch-এর যেকোনো revision ভুল হলে পুরো transaction বাতিল হবে। বর্তমান salary কেবল suggestion; historical salary নয়।</p>
+ <p>একবারে সর্বোচ্চ ৫০ জন। প্রতিটি অঙ্ক যাচাই করুন। Batch-এর যেকোনো revision ভুল হলে পুরো transaction বাতিল হবে। নির্বাচিত মাসের effective salary থাকলে তা ব্যবহার করুন। বর্তমান salary কেবল suggestion; historical salary নয়।</p>
  <button type="button" disabled={busy} aria-expanded={open} onClick={()=>{reset();setOpen(v=>!v);}}>Bulk payroll</button>
  {open&&<><label>Bulk payroll month <input type="month" disabled={busy} value={period} onChange={e=>{reset();setPeriod(e.target.value);setCursor(null);}}/></label>
  <button type="button" disabled={busy||!period} onClick={()=>void load(null)}>Load payroll month</button>
@@ -69,7 +69,7 @@ export function HrPayrollBatchPanel({shopId}:{shopId:string}){
  {mode==='APPROVE'&&<button type="button" onClick={()=>setEdits(v=>Object.fromEntries(Object.entries(v).map(([id,e])=>[id,{...e,selected:page.rows.find(r=>r.employeeId===id)?.record?.status==='DRAFT'}])))}>Select all drafts on this page</button>}
  <div style={{overflowX:'auto'}}><table><thead><tr><th>Select</th><th>Employee</th><th>Status</th><th>Base (BDT)</th><th>Earnings</th><th>Deductions</th><th>Net</th></tr></thead><tbody>
  {page.rows.map(r=>{const e=edits[r.employeeId];const p=preview(r);const disabled=r.record?.status==='APPROVED'||(mode==='APPROVE'&&r.record?.status!=='DRAFT');return <tr key={r.employeeId}><td><input aria-label={'Select '+r.employeeName} type="checkbox" checked={e?.selected??false} disabled={disabled} onChange={x=>update(r.employeeId,{selected:x.target.checked})}/></td><td>{r.employeeName} ({r.employeeStatus})</td><td>{r.record?.status??'NOT CREATED'} · {r.record?.revision??0}{r.record?.commissionReview&&<p>Commission ৳{money(Number(r.record.commissionReview.commissionMinor))} included</p>}</td>
- {(['base','earnings','deductions'] as const).map(k=><td key={k}><input aria-label={r.employeeName+' '+k} style={{width:105}} inputMode="decimal" value={e?.[k]??''} disabled={disabled||mode==='APPROVE'} onChange={x=>update(r.employeeId,{[k]:x.target.value})}/>{k==='base'&&mode==='DRAFT'&&!disabled&&r.currentBaseMinor!==null&&<button type="button" onClick={()=>update(r.employeeId,{base:money(r.currentBaseMinor!)})}>Use current</button>}</td>)}
+ {(['base','earnings','deductions'] as const).map(k=><td key={k}><input aria-label={r.employeeName+' '+k} style={{width:105}} inputMode="decimal" value={e?.[k]??''} disabled={disabled||mode==='APPROVE'} onChange={x=>update(r.employeeId,{[k]:x.target.value})}/>{k==='base'&&mode==='DRAFT'&&!disabled&&r.effectiveBaseMinor!=null&&<button type="button" onClick={()=>update(r.employeeId,{base:money(r.effectiveBaseMinor!)})}>Use effective ({r.salaryEffectiveMonth})</button>}{k==='base'&&mode==='DRAFT'&&!disabled&&r.currentBaseMinor!==null&&<button type="button" onClick={()=>update(r.employeeId,{base:money(r.currentBaseMinor!)})}>Use current</button>}</td>)}
  <td>{p?money(p.estimatedNetMinor):'Review required'}</td></tr>;})}
  </tbody></table></div>
  <label>Batch review reason <input value={reason} maxLength={300} onChange={e=>{setReason(e.target.value);setConfirm(false);}}/></label></fieldset>
