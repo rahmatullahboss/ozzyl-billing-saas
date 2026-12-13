@@ -1,6 +1,7 @@
 import React,{useRef,useState} from 'react';
 import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka} from '../shared/hr-payroll-preview.ts';
-type RecordRow={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string};
+import {validCommissionReview,type StaffCommissionReview} from './HrStaffCommissionPanel.js';
+type RecordRow={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;commissionReview?:StaffCommissionReview|null};
 type MonthRow={employeeId:string;employeeName:string;employeeStatus:string;joinDate:string;currentBaseMinor:number|null;record:RecordRow|null};
 type Page={shopId:string;period:string;rows:MonthRow[];nextEmployeeId:string|null};
 type Edit={selected:boolean;base:string;earnings:string;deductions:string};
@@ -8,6 +9,7 @@ const money=(v:number)=>formatPayrollTaka(v);
 function validate(r:RecordRow,shopId:string,period:string,employeeId:string){
  if(!r||r.shopId!==shopId||r.period!==period||r.employeeId!==employeeId||!Number.isSafeInteger(r.revision)||r.revision<1||!['DRAFT','APPROVED'].includes(r.status)||!r.id||!r.requestId)throw Error('BAD_PAYROLL_ROW');
  const p=buildPayrollPreview({period,baseSalaryMinor:r.baseSalaryMinor,additionalEarningsMinor:r.additionalEarningsMinor,deductionsMinor:r.deductionsMinor});
+ if(r.commissionReview&&(!validCommissionReview(r.commissionReview,shopId,employeeId,period)||Number(r.commissionReview.commissionMinor)>r.additionalEarningsMinor))throw Error('BAD_COMMISSION');
  if(p.grossMinor!==r.grossMinor||p.estimatedNetMinor!==r.netMinor)throw Error('BAD_PAYROLL_TOTAL');
  return r;
 }
@@ -36,7 +38,7 @@ export function HrPayrollBatchPanel({shopId}:{shopId:string}){
  }
  const selected=(page?.rows??[]).filter(r=>edits[r.employeeId]?.selected);
  function preview(r:MonthRow){try{const e=edits[r.employeeId];if(!e)return null;return mode==='APPROVE'&&r.record?buildPayrollPreview({period,baseSalaryMinor:r.record.baseSalaryMinor,additionalEarningsMinor:r.record.additionalEarningsMinor,deductionsMinor:r.record.deductionsMinor}):buildPayrollPreview({period,baseSalaryMinor:parsePayrollTaka(e.base),additionalEarningsMinor:parsePayrollTaka(e.earnings),deductionsMinor:parsePayrollTaka(e.deductions)});}catch{return null;}}
- const valid=selected.length>0&&selected.every(r=>r.record?.status!=='APPROVED'&&(mode==='DRAFT'||r.record?.status==='DRAFT')&&preview(r)!==null)&&!!reason.trim();
+ const valid=selected.length>0&&selected.every(r=>r.record?.status!=='APPROVED'&&(mode==='DRAFT'||r.record?.status==='DRAFT')&&preview(r)!==null&&preview(r)!.additionalEarningsMinor>=Number(r.record?.commissionReview?.commissionMinor??0))&&!!reason.trim();
  const total=selected.reduce((n,r)=>n+(preview(r)?.estimatedNetMinor??0),0);
  function update(id:string,patch:Partial<Edit>){setEdits(v=>({...v,[id]:{...v[id],...patch}}));setConfirm(false);}
  function changeMode(next:'DRAFT'|'APPROVE'){setMode(next);setConfirm(false);if(page)accept(page);}
@@ -48,7 +50,7 @@ export function HrPayrollBatchPanel({shopId}:{shopId:string}){
   try{
    const ack=await req<{shopId:string;period:string;mode:string;records:RecordRow[]}>(base+'/batch',{mode,period,items});
    if(ack.shopId!==shopId||ack.period!==period||ack.mode!==mode||!Array.isArray(ack.records)||ack.records.length!==items.length)throw Error('BAD_ACK');
-   const matches=(r:RecordRow|undefined,i:typeof items[number])=>{if(!r)return false;validate(r,shopId,period,i.employeeId);const p=expected.get(i.employeeId)!;return r.requestId===i.requestId&&r.revision===i.expectedRevision+1&&r.status===(mode==='DRAFT'?'DRAFT':'APPROVED')&&r.reason===i.reason&&r.baseSalaryMinor===p.baseSalaryMinor&&r.additionalEarningsMinor===p.additionalEarningsMinor&&r.deductionsMinor===p.deductionsMinor;};
+   const matches=(r:RecordRow|undefined,i:typeof items[number])=>{if(!r)return false;validate(r,shopId,period,i.employeeId);const p=expected.get(i.employeeId)!;return r.requestId===i.requestId&&r.revision===i.expectedRevision+1&&r.status===(mode==='DRAFT'?'DRAFT':'APPROVED')&&r.reason===i.reason&&r.baseSalaryMinor===p.baseSalaryMinor&&r.additionalEarningsMinor===p.additionalEarningsMinor&&r.deductionsMinor===p.deductionsMinor&&(r.commissionReview?.previewDigest??null)===(selected.find(x=>x.employeeId===i.employeeId)?.record?.commissionReview?.previewDigest??null);};
    const fresh=await read(cursor);
    for(const i of items){const a=ack.records.find(r=>r.employeeId===i.employeeId),b=fresh.rows.find(r=>r.employeeId===i.employeeId)?.record??undefined;if(!matches(a,i)||!matches(b,i)||a!.id!==b!.id)throw Error('UNCONFIRMED');}
    accept(fresh);setReason('');setMessage(items.length+' জন কর্মীর Payroll '+(mode==='DRAFT'?'Draft সংরক্ষিত হয়েছে।':'অনুমোদিত ও লক হয়েছে। Payment করা হয়নি।'));
@@ -66,7 +68,7 @@ export function HrPayrollBatchPanel({shopId}:{shopId:string}){
  <label><input type="radio" name="bulk-payroll-mode" checked={mode==='APPROVE'} onChange={()=>changeMode('APPROVE')}/>Approve saved drafts</label>
  {mode==='APPROVE'&&<button type="button" onClick={()=>setEdits(v=>Object.fromEntries(Object.entries(v).map(([id,e])=>[id,{...e,selected:page.rows.find(r=>r.employeeId===id)?.record?.status==='DRAFT'}])))}>Select all drafts on this page</button>}
  <div style={{overflowX:'auto'}}><table><thead><tr><th>Select</th><th>Employee</th><th>Status</th><th>Base (BDT)</th><th>Earnings</th><th>Deductions</th><th>Net</th></tr></thead><tbody>
- {page.rows.map(r=>{const e=edits[r.employeeId];const p=preview(r);const disabled=r.record?.status==='APPROVED'||(mode==='APPROVE'&&r.record?.status!=='DRAFT');return <tr key={r.employeeId}><td><input aria-label={'Select '+r.employeeName} type="checkbox" checked={e?.selected??false} disabled={disabled} onChange={x=>update(r.employeeId,{selected:x.target.checked})}/></td><td>{r.employeeName} ({r.employeeStatus})</td><td>{r.record?.status??'NOT CREATED'} · {r.record?.revision??0}</td>
+ {page.rows.map(r=>{const e=edits[r.employeeId];const p=preview(r);const disabled=r.record?.status==='APPROVED'||(mode==='APPROVE'&&r.record?.status!=='DRAFT');return <tr key={r.employeeId}><td><input aria-label={'Select '+r.employeeName} type="checkbox" checked={e?.selected??false} disabled={disabled} onChange={x=>update(r.employeeId,{selected:x.target.checked})}/></td><td>{r.employeeName} ({r.employeeStatus})</td><td>{r.record?.status??'NOT CREATED'} · {r.record?.revision??0}{r.record?.commissionReview&&<p>Commission ৳{money(Number(r.record.commissionReview.commissionMinor))} included</p>}</td>
  {(['base','earnings','deductions'] as const).map(k=><td key={k}><input aria-label={r.employeeName+' '+k} style={{width:105}} inputMode="decimal" value={e?.[k]??''} disabled={disabled||mode==='APPROVE'} onChange={x=>update(r.employeeId,{[k]:x.target.value})}/>{k==='base'&&mode==='DRAFT'&&!disabled&&r.currentBaseMinor!==null&&<button type="button" onClick={()=>update(r.employeeId,{base:money(r.currentBaseMinor!)})}>Use current</button>}</td>)}
  <td>{p?money(p.estimatedNetMinor):'Review required'}</td></tr>;})}
  </tbody></table></div>

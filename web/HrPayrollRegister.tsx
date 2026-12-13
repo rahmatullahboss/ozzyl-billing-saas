@@ -3,8 +3,9 @@ import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka} from '../shared/
 import {HrPayrollExpensePanel} from './HrPayrollExpensePanel.js';
 import {HrPayrollBatchPanel} from './HrPayrollBatchPanel.js';
 import {HrPayrollHistory} from './HrPayrollHistory.js';
+import {HrStaffCommissionPanel,validCommissionReview,type StaffCommissionReview} from './HrStaffCommissionPanel.js';
 type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';baseSalaryMinor?:number;joinDate:string};
-type PayrollRecord={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';employeeName:string;baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;actorId:string;createdAt:string;postingAllowed:false;paid:false;correctsId?:string|null};
+type PayrollRecord={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';employeeName:string;baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;actorId:string;createdAt:string;postingAllowed:false;paid:false;correctsId?:string|null;commissionReview?:StaffCommissionReview|null};
 type Snapshot={shopId:string;employeeId:string;period:string;record:PayrollRecord|null;canReopen?:boolean};
 type Amounts={base:string;earnings:string;deductions:string};
 const empty=():Amounts=>({base:'',earnings:'0',deductions:'0'});
@@ -12,6 +13,7 @@ function amounts(r:PayrollRecord):Amounts{return {base:formatPayrollTaka(r.baseS
 function verify(r:PayrollRecord,shopId:string,employeeId:string,period:string){
  if(!r||r.shopId!==shopId||r.employeeId!==employeeId||r.period!==period||!['DRAFT','APPROVED'].includes(r.status)||!Number.isSafeInteger(r.revision)||r.revision<1||r.postingAllowed!==false||r.paid!==false||!r.id||!r.requestId||!r.employeeName)throw Error('INVALID_PAYROLL_RECORD');
  const p=buildPayrollPreview({period,baseSalaryMinor:r.baseSalaryMinor,additionalEarningsMinor:r.additionalEarningsMinor,deductionsMinor:r.deductionsMinor});
+ if(r.commissionReview&&(!validCommissionReview(r.commissionReview,shopId,employeeId,period)||Number(r.commissionReview.commissionMinor)>r.additionalEarningsMinor))throw Error('INVALID_COMMISSION');
  if(p.grossMinor!==r.grossMinor||p.estimatedNetMinor!==r.netMinor)throw Error('INVALID_PAYROLL_TOTAL');
  return r;
 }
@@ -31,7 +33,7 @@ function printStatement(r:PayrollRecord,shopName:string){
  add('h1','Approved Payroll Statement');add('p',shopName);add('p',r.employeeName+' — '+r.period);add('p','Statement ID: '+r.id);add('p','Approved revision '+r.revision+' · '+r.createdAt);
  const table=doc.createElement('table');
  for(const [name,amount] of [['Base salary',r.baseSalaryMinor],['Additional earnings',r.additionalEarningsMinor],['Gross',r.grossMinor],['Deductions',r.deductionsMinor],['Approved net',r.netMinor]] as const){const row=table.insertRow();row.insertCell().textContent=name;row.insertCell().textContent='BDT '+formatPayrollTaka(amount);}
- doc.body.append(table);add('p','Approved calculation only. This statement does not certify payment; see linked expense records. This is not a payment receipt or statutory tax certificate.');add('p','Approval note: '+r.reason);
+ doc.body.append(table);if(r.commissionReview)add('p','Additional earnings include reviewed staff commission: BDT '+formatPayrollTaka(Number(r.commissionReview.commissionMinor)));add('p','Approved calculation only. This statement does not certify payment; see linked expense records. This is not a payment receipt or statutory tax certificate.');add('p','Approval note: '+r.reason);
  const b=doc.createElement('button');b.textContent='Print / Save as PDF';b.onclick=()=>win.print();doc.body.append(b);return true;
 }
 export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;shopName:string;employees:readonly Employee[]}){
@@ -47,9 +49,10 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  async function load(){if(pending.current||!employee||!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))return;pending.current=true;setBusy(true);reset();try{accept(await read(employee.id,period));}catch{setError('Payroll লোড করা যায়নি।');}finally{pending.current=false;setBusy(false);}}
  let preview:ReturnType<typeof buildPayrollPreview>|null=null;
  try{if(loaded)preview=buildPayrollPreview({period,baseSalaryMinor:parsePayrollTaka(values.base),additionalEarningsMinor:parsePayrollTaka(values.earnings),deductionsMinor:parsePayrollTaka(values.deductions)});}catch{}
+ const commissionMinor=Number(record?.commissionReview?.commissionMinor??0);
  const unchanged=!!record&&!!preview&&record.baseSalaryMinor===preview.baseSalaryMinor&&record.additionalEarningsMinor===preview.additionalEarningsMinor&&record.deductionsMinor===preview.deductionsMinor;
  async function save(approve:boolean){
- if(pending.current||!loaded||!employee||!reason.trim()||record?.status==='APPROVED'||!preview||(approve&&(!confirm||record?.status!=='DRAFT'||!unchanged)))return;
+ if(pending.current||!loaded||!employee||!reason.trim()||record?.status==='APPROVED'||!preview||preview.additionalEarningsMinor<commissionMinor||(approve&&(!confirm||record?.status!=='DRAFT'||!unchanged)))return;
  if(!globalThis.crypto?.randomUUID){setError('নিরাপদ request ID তৈরি করা যায়নি।');return;}
  const submitted={employeeId:employee.id,period,requestId:crypto.randomUUID(),expectedRevision:record?.revision??0,reason:reason.trim()};
  const expected={baseSalaryMinor:preview.baseSalaryMinor,additionalEarningsMinor:preview.additionalEarningsMinor,deductionsMinor:preview.deductionsMinor};
@@ -57,7 +60,7 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  try{
  const r=verify(await req<PayrollRecord>(base+(approve?'/approve':''),approve?submitted:{...submitted,...expected}),shopId,employee.id,period);
  const latest=await read(employee.id,period);
- const matches=(x:PayrollRecord|null)=>!!x&&x.requestId===submitted.requestId&&x.revision===submitted.expectedRevision+1&&x.status===(approve?'APPROVED':'DRAFT')&&x.reason===submitted.reason&&x.baseSalaryMinor===expected.baseSalaryMinor&&x.additionalEarningsMinor===expected.additionalEarningsMinor&&x.deductionsMinor===expected.deductionsMinor;
+ const matches=(x:PayrollRecord|null)=>!!x&&x.requestId===submitted.requestId&&x.revision===submitted.expectedRevision+1&&x.status===(approve?'APPROVED':'DRAFT')&&x.reason===submitted.reason&&x.baseSalaryMinor===expected.baseSalaryMinor&&x.additionalEarningsMinor===expected.additionalEarningsMinor&&x.deductionsMinor===expected.deductionsMinor&&(x.commissionReview?.previewDigest??null)===(record?.commissionReview?.previewDigest??null);
  if(!matches(r)||!matches(latest)||r.id!==latest?.id)throw Error('UNCONFIRMED');
  accept(latest);setMessage(approve?'Payroll অনুমোদিত ও লক হয়েছে। Payment রেকর্ড করা হয়নি।':'Payroll draft সংরক্ষিত হয়েছে।');
  }catch{setError('ফল নিশ্চিত নয় অথবা revision বদলেছে। Load payroll করে যাচাই করুন; স্বয়ংক্রিয়ভাবে আবার Save করা হয়নি।');}
@@ -68,7 +71,7 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  const old=record,submitted={employeeId:employee.id,period,approvedId:old.id,expectedRevision:old.revision,requestId:crypto.randomUUID(),reason:correctionReason.trim(),confirmedUnlinked:true};
  pending.current=true;setBusy(true);setLoaded(false);setCorrection(false);setError('');setMessage('');
  try{const ack=verify(await req<PayrollRecord>(base+'/correction',submitted),shopId,employee.id,period),latest=await read(employee.id,period);
- const valid=(r:PayrollRecord|null)=>!!r&&r.status==='DRAFT'&&r.correctsId===old.id&&r.revision===old.revision+1&&r.requestId===submitted.requestId&&r.reason===submitted.reason&&r.baseSalaryMinor===old.baseSalaryMinor&&r.additionalEarningsMinor===old.additionalEarningsMinor&&r.deductionsMinor===old.deductionsMinor;
+ const valid=(r:PayrollRecord|null)=>!!r&&r.status==='DRAFT'&&r.correctsId===old.id&&r.revision===old.revision+1&&r.requestId===submitted.requestId&&r.reason===submitted.reason&&r.baseSalaryMinor===old.baseSalaryMinor&&r.additionalEarningsMinor===old.additionalEarningsMinor&&r.deductionsMinor===old.deductionsMinor&&(r.commissionReview?.previewDigest??null)===(old.commissionReview?.previewDigest??null);
  if(!valid(ack)||!valid(latest)||ack.id!==latest?.id)throw Error('UNCONFIRMED');
  accept(latest);setCorrectionReason('');setMessage('Correction draft তৈরি হয়েছে। আগের অনুমোদন ইতিহাসে অক্ষত আছে।');
  }catch{setError('Correction নিশ্চিত হয়নি বা Payroll ইতিমধ্যে Expense-এর সঙ্গে যুক্ত। Reload করে যাচাই করুন।');}finally{pending.current=false;setBusy(false);}
@@ -86,10 +89,12 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  {record?.status!=='APPROVED'&&employee?.baseSalaryMinor!==undefined&&<button type="button" onClick={()=>setValues(v=>({...v,base:formatPayrollTaka(employee.baseSalaryMinor!)}))}>Use current base as suggestion</button>}
  {(['base','earnings','deductions'] as const).map(k=><label key={k}>{({base:'Reviewed base salary (৳)',earnings:'Monthly earnings (৳)',deductions:'Monthly deductions (৳)'})[k]} <input inputMode="decimal" value={values[k]} onChange={e=>{setConfirm(false);setValues(v=>({...v,[k]:e.target.value}));}}/></label>)}
  </fieldset>
+ {record?.commissionReview&&<p>Reviewed commission included in monthly earnings: ৳{formatPayrollTaka(commissionMinor)} · Eligible sales ৳{formatPayrollTaka(Number(record.commissionReview.eligibleMinor))}</p>}
+ {record?.status==='DRAFT'&&unchanged&&!busy&&!confirm&&<HrStaffCommissionPanel key={record.id} shopId={shopId} draft={record} onApplied={()=>void load()}/>}
  {preview&&<p>Gross ৳{formatPayrollTaka(preview.grossMinor)} · Net ৳{formatPayrollTaka(preview.estimatedNetMinor)}</p>}
  {record?.status==='APPROVED'?<><p>Approved statement · See linked expense for payment status</p><button type="button" onClick={()=>{if(!printStatement(record,shopName))setError('Print window খুলতে অনুমতি দিন।');}}>Print approved statement</button>{canReopen?<><button type="button" onClick={()=>{setCorrection(v=>!v);setCorrectionReason('');}}>Correct unlinked payroll</button>{correction&&<fieldset disabled={busy}><legend>Reopen as correction draft</legend><p>আগের approval মুছে যাবে না। নতুন draft আবার অনুমোদন করতে হবে। পুরোনো approval থেকে Expense করা যাবে না।</p><label>Correction reason <input value={correctionReason} maxLength={300} onChange={e=>setCorrectionReason(e.target.value)}/></label><button type="button" disabled={correctionReason.trim().length<8} onClick={()=>void reopen()}>Confirm payroll correction</button><button type="button" onClick={()=>setCorrection(false)}>Back</button></fieldset>}</>:<p>Expense-linked Payroll সরাসরি সংশোধন করা যায় না; আর্থিক reversal প্রয়োজন।</p>}<HrPayrollExpensePanel key={record.id} shopId={shopId} record={record} onLinked={()=>{setCanReopen(false);setCorrection(false);}}/></>:<>
  <label>Payroll review reason <input disabled={busy||confirm} maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
- <button type="button" disabled={busy||confirm||!preview||!reason.trim()} onClick={()=>void save(false)}>Save payroll draft</button>
+ <button type="button" disabled={busy||confirm||!preview||preview.additionalEarningsMinor<commissionMinor||!reason.trim()} onClick={()=>void save(false)}>Save payroll draft</button>
  <button type="button" disabled={busy||confirm||!unchanged||record?.status!=='DRAFT'||!reason.trim()} onClick={()=>setConfirm(true)}>Approve and lock</button>
  {confirm&&<div role="group" aria-label="Confirm payroll approval"><p>এই কর্মীর {period} মাসের সংরক্ষিত বেতন লক হবে; পুনরায় পরিবর্তন করা যাবে না।</p><button type="button" disabled={busy} onClick={()=>void save(true)}>Confirm approval</button><button type="button" onClick={()=>setConfirm(false)}>Back</button></div>}
  </>}

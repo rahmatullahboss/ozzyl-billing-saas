@@ -6,6 +6,8 @@ const command={...identity,requestId:hrEmployeeUuid,expectedRevision:z.number().
 export const payrollReadSchema=z.strictObject(identity);
 export const payrollDraftSchema=z.strictObject({...command,baseSalaryMinor:hrBaseSalaryMinor,additionalEarningsMinor:hrBaseSalaryMinor,deductionsMinor:hrBaseSalaryMinor}).refine(x=>x.deductionsMinor<=x.baseSalaryMinor+x.additionalEarningsMinor,'Deductions exceed gross');
 export const payrollApproveSchema=z.strictObject(command).refine(x=>x.expectedRevision>0,'Draft required');
+export const payrollCommissionPreviewSchema=z.strictObject({...identity,targetMinor:hrBaseSalaryMinor,rateBps:z.number().int().min(0).max(10000),basis:z.enum(['ABOVE_TARGET','ALL_ON_TARGET'])});
+export const payrollCommissionApplySchema=payrollCommissionPreviewSchema.extend({draftId:hrEmployeeUuid,expectedRevision:z.number().int().min(1).max(2147483646),requestId:hrEmployeeUuid,previewDigest:z.string().regex(/^[0-9a-f]{64}$/),otherEarningsMinor:hrBaseSalaryMinor,reason:z.string().trim().min(8).max(300),confirmedAttribution:z.literal(true)});
 export const payrollCorrectionSchema=z.strictObject({...command,approvedId:hrEmployeeUuid,confirmedUnlinked:z.literal(true),reason:z.string().trim().min(8).max(300)}).refine(x=>x.expectedRevision>0,'Approval required');
 export const payrollHistorySchema=payrollReadSchema.extend({beforeRevision:z.coerce.number().int().min(1).max(2147483647).optional()});
 export const payrollMonthSchema=z.strictObject({period:payrollPeriod,afterEmployeeId:hrEmployeeUuid.optional()});
