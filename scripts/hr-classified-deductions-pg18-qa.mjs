@@ -123,6 +123,16 @@ try{
  const carried=await save({...legacy,requestId:randomUUID(),expectedRevision:1});assert.equal(carried.statusCode,200,carried.body);assert.deepEqual(carried.json().deductionBreakdown,cd.deductionBreakdown);
  const ca=await save({...approve,period:cd.period,expectedRevision:2,requestId:randomUUID()},true);assert.equal(ca.statusCode,200,ca.body);assert.deepEqual(ca.json().deductionBreakdown,cd.deductionBreakdown);
  const expense=await app.inject({method:'GET',url:url+'/expense?payrollId='+ca.json().id,headers});assert.equal(expense.statusCode,200,expense.body);assert.equal(expense.json().canLink,false);
+ const rejectLink=await app.inject({method:'PUT',url:url+'/expense',headers,payload:{payrollId:ca.json().id,requestId:randomUUID(),reviewReason:'Invalid net only treatment',deductionTreatment:'NON_PAYABLE_REDUCTION',mode:'LINK_EXISTING',expenseId:randomUUID(),confirmedExistingExpense:true}});assert.equal(rejectLink.statusCode,409,rejectLink.body);assert.match(rejectLink.body,/PAYROLL_CLASSIFIED_ACCOUNTING_REQUIRED/);
+ const directWriter=new pg.Client({connectionString:process.env.HR_PAYROLL_DATABASE_URL});await directWriter.connect();
+ try{
+  for(const invalid of [null,{...cd.deductionBreakdown,taxWithholdingMinor:0},{...cd.deductionBreakdown,otherDeductionsMinor:1.5},{...cd.deductionBreakdown,unexpected:0}]){
+   await directWriter.query('BEGIN');await directWriter.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+   await assert.rejects(directWriter.query("INSERT INTO public.hr_payroll_revisions(shop_id,employee_id,period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,corrects_id,deduction_breakdown) VALUES($1,$2,'2027-01-01',4,$3,'DRAFT','Rahim',2500000,150001,50001,'Attempt corrupt correction',$4,$5,$6)",[shop,emp.id,randomUUID(),owner,ca.json().id,invalid]),e=>e.code==='23514');
+   await directWriter.query('ROLLBACK');
+  }
+ }finally{await directWriter.end();}
+
  const correction=await app.inject({method:'PUT',url:url+'/correction',headers,payload:{employeeId:emp.id,period:cd.period,approvedId:ca.json().id,expectedRevision:3,requestId:randomUUID(),reason:'Reviewed correction',confirmedUnlinked:true}});assert.equal(correction.statusCode,200,correction.body);assert.deepEqual(correction.json().deductionBreakdown,cd.deductionBreakdown);
  console.log('HR_CLASSIFIED_DEDUCTION_HTTP_PG18_PASS');
  await client.query('GRANT ozzyl_hr_entitlement_writer TO hr_payroll_qa_login');

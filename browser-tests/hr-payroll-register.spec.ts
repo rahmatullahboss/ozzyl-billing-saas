@@ -84,3 +84,43 @@ test('effective salary schedule save and explicit payroll suggestion',async({pag
  await expect(page.getByText('Effective base ৳12500.00 since 2026-12 · Revision 1')).toBeVisible();
  await page.getByRole('button',{name:'Use effective salary in payroll'}).click();await expect(page.getByLabel('Reviewed base salary (৳)')).toHaveValue('12500.00');expect(writes).toBe(1);
 });
+
+test('classified deductions saved, read back, immutable on approval and not net-only payable',async({page})=>{
+ let row:any=null,writes=0;
+ const breakdown={otherDeductionsMinor:1000,taxWithholdingMinor:20000,statutoryDeductionMinor:3000,advanceRecoveryMinor:10000};
+ await page.route('**/api/shops/**/hr/payroll**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()==='GET')return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',record:row,canReopen:row?.status==='APPROVED'}});
+  const v=req.postDataJSON(),approve=url.pathname.endsWith('/approve');
+  expect(v.expectedRevision).toBe(row?.revision??0);
+  if(!approve){expect(v.deductionBreakdown).toEqual(breakdown);expect(v.deductionsMinor).toBe(34000);}
+  else expect(v.deductionBreakdown).toBeUndefined();
+  const a=approve?row:v;
+  row={...v,id:'row-'+(++writes),shopId:'shop-a',revision:v.expectedRevision+1,status:approve?'APPROVED':'DRAFT',employeeName:'Synthetic employee',baseSalaryMinor:a.baseSalaryMinor,additionalEarningsMinor:a.additionalEarningsMinor,deductionsMinor:a.deductionsMinor,deductionBreakdown:a.deductionBreakdown,grossMinor:a.baseSalaryMinor+a.additionalEarningsMinor,netMinor:a.baseSalaryMinor+a.additionalEarningsMinor-a.deductionsMinor,createdAt:'2026-12-13T00:00:00Z',actorId:'owner-a',paid:false,postingAllowed:false};
+  return route.fulfill({json:row});
+ });
+ await page.goto('/browser-tests/hr-payroll-register-fixture.html');
+ await page.getByRole('button',{name:'Monthly payroll register',exact:true}).click();
+ await page.getByLabel('Payroll employee').selectOption('emp-a');
+ await page.getByLabel('Payroll register month').fill('2026-12');
+ await page.getByRole('button',{name:'Load payroll'}).click();
+ await page.getByRole('button',{name:'Use current base as suggestion'}).click();
+ await page.getByRole('checkbox',{name:'Classify reviewed deductions'}).check();
+ await page.getByLabel('Other deductions (৳)').fill('10');
+ await page.getByLabel('Tax withholding (৳)').fill('200');
+ await page.getByLabel('Statutory contribution (৳)').fill('30');
+ await page.getByLabel('Advance recovery (৳)').fill('100');
+ await page.getByLabel('Payroll review reason').fill('Reviewed classified amounts');
+ await expect(page.getByText('Gross ৳10000.00 · Net ৳9660.00')).toBeVisible();
+ await page.getByRole('button',{name:'Save payroll draft'}).click();
+ await expect(page.getByText('Status: DRAFT · Revision 1')).toBeVisible();
+ await expect(page.getByRole('checkbox',{name:'Classify reviewed deductions'})).toBeDisabled();
+ await expect(page.getByLabel('Tax withholding (৳)')).toHaveValue('200.00');
+ await page.getByLabel('Payroll review reason').fill('Final reviewed classification');
+ await page.getByRole('button',{name:'Approve and lock'}).click();
+ await page.getByRole('button',{name:'Confirm approval'}).click();
+ await expect(page.getByText('Status: APPROVED · Revision 2')).toBeVisible();
+ await expect(page.getByLabel('Advance recovery (৳)')).toBeDisabled();
+ await expect(page.getByText('Classified liability accounting required — Expense posting unavailable.')).toBeVisible();
+ expect(writes).toBe(2);
+});
