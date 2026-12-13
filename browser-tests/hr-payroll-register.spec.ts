@@ -162,3 +162,36 @@ test('HR advance ledger posts reviewed journal and verifies readback',async({pag
  await expect(page.getByText(/Reviewed financial journal সংরক্ষিত/)).toBeVisible();
  await expect(page.getByText('ADV-RECEIPT')).toBeVisible();expect(confirmations).toBe(1);
 });
+
+test('partial linked payroll reversal verifies return evidence and unlocks correction',async({page})=>{
+ const row={id:'row-a',shopId:'shop-a',employeeId:'emp-a',period:'2026-12',revision:2,requestId:'original',status:'APPROVED',employeeName:'Synthetic employee',baseSalaryMinor:100000,additionalEarningsMinor:0,deductionsMinor:0,grossMinor:100000,netMinor:100000,reason:'Approved',actorId:'owner-a',createdAt:'2026-12-13T00:00:00Z',paid:false,postingAllowed:false};
+ const payments=[{id:'pay-a',expenseId:'expense-a',amountMinor:20000,method:'CASH',paidOn:'2026-12-03',reference:null}];
+ const sources=[{journalId:'journal-payment',receiptDigest:'a'.repeat(64),amountMinor:'20000'},{journalId:'journal-expense',receiptDigest:'b'.repeat(64),amountMinor:'100000'}];
+ const journals=sources.map((s,i)=>({journalId:'reversal-'+i,originalJournalId:s.journalId,receiptDigest:'c'.repeat(64)}));
+ let reversed=false,requestId='',writes=0;
+ await page.route('**/api/shops/**/hr/payroll**',async route=>{
+ const req=route.request(),url=new URL(req.url());
+ if(url.pathname.endsWith('/expense'))return route.fulfill({json:{shopId:'shop-a',payrollId:row.id,employeeId:row.employeeId,period:row.period,netMinor:100000,grossMinor:100000,deductionsMinor:0,link:{expense:{id:'expense-a',title:'Salary',spentOn:'2026-12-01',status:'ACTIVE',paymentStatus:'PARTIAL',amountMinor:100000,paidMinor:20000,dueMinor:80000},payments,audit:[],deductionTreatment:'NONE',reviewReason:'Reviewed',reversed},canLink:false,categories:[],candidates:[],candidatesTruncated:false,glCertified:false,glBlocker:'PAYROLL_GL_EXPLICIT_REVIEW_REQUIRED'}});
+ if(url.pathname.endsWith('/legacy-reversal/review')){
+  const v=req.postDataJSON();expect(v.returns).toEqual([{paymentId:'pay-a',method:'CASH',amountMinor:'20000',reference:'RETURN-A'}]);
+  return route.fulfill({json:{shopId:'shop-a',payrollId:row.id,expenseId:'expense-a',effectiveDay:v.effectiveDay,amountMinor:'100000',returnedMinor:'20000',returns:v.returns,sources,reviewDigest:'d'.repeat(64),moneyMovement:false}});
+ }
+ if(url.pathname.endsWith('/legacy-reversal')){
+  if(req.method()!=='GET'){const v=req.postDataJSON();expect(v.confirmedActualReturn).toBe(true);expect(v.reviewDigest).toBe('d'.repeat(64));requestId=v.requestId;reversed=true;writes++;}
+  return route.fulfill({json:{shopId:'shop-a',payrollId:row.id,requestId,journals,reversed,moneyMovement:false}});
+ }
+ return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',record:row,canReopen:reversed}});
+ });
+ await page.goto('/browser-tests/hr-payroll-register-fixture.html');
+ await page.getByRole('button',{name:'Monthly payroll register',exact:true}).click();await page.getByLabel('Payroll employee').selectOption('emp-a');await page.getByLabel('Payroll register month').fill('2026-12');await page.getByRole('button',{name:'Load payroll'}).click();
+ await page.getByRole('button',{name:'Salary expense & payment',exact:true}).click();
+ await page.getByRole('button',{name:'Review linked payroll reversal'}).click();
+ await page.getByLabel('Reversal date').fill('2026-12-13');
+ const prepare=page.getByRole('button',{name:'Review original journals'});await expect(prepare).toBeDisabled();
+ await page.getByLabel('Return receipt pay-a').fill('RETURN-A');await prepare.click();
+ await expect(page.getByText('2 original journals verified. Expense reversal ৳1000.00, returned cash ৳200.00.')).toBeVisible();
+ const post=page.getByRole('button',{name:'Confirm linked payroll reversal'});await expect(post).toBeDisabled();
+ await page.getByLabel('Reversal reason').fill('Cash return verified');await page.getByRole('checkbox',{name:/সব মূল payment/}).check();await post.click();
+ await expect(page.getByText(/Financial reversal recorded/)).toBeVisible();await expect(page.getByRole('button',{name:'Correct unlinked payroll'})).toBeVisible();
+ await expect(page.getByRole('button',{name:'Record salary payment'})).toHaveCount(0);expect(writes).toBe(1);
+});

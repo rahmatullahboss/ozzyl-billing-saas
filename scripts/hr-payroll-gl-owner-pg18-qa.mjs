@@ -247,6 +247,13 @@ try{
  const budgetResult=await app.inject({method:'GET',url:'/api/shops/'+shop+'/budgets/'+budget.json().id+'/vs-actual',headers});assert.equal(budgetResult.statusCode,200,budgetResult.body);assert.equal(budgetResult.json().actualExpenseMinor,-2749999);assert.equal(budgetResult.json().varianceMinor,2849999);assert.equal(budgetResult.json().actualSource,'expenses_and_reviewed_payroll');
  const exported=await app.inject({method:'GET',url:'/api/shops/'+shop+'/reports/events.csv?from=2026-12-13&to=2026-12-13',headers});assert.equal(exported.statusCode,200,exported.body);
  assert.match(exported.body,/Payroll Recorded Outflow Adjustment/);assert.match(exported.body,/HR_LEGACY_PAYMENT_RETURN/);assert.match(exported.body,/HR_LEGACY_EXPENSE_REVERSAL/);assert.match(exported.body,/-20000/);assert.match(exported.body,/-100000/);
+ const {scopedTx}=await import('../src/db.ts');
+ const {g16RecordedOperatingResultTx}=await import('../src/branch/g16-recorded-operating-result.ts');
+ const operating=await scopedTx(shop,async tx=>{await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[token]);
+ const zero={total:'0',unknown:'0',verifiedWriteOffMinor:'0',exactWriteOffMinor:'0'};
+ const supplierZero={total:'0',unknown:'0',exactVarianceMinor:'0',verifiedVarianceMinor:'0'};
+ return g16RecordedOperatingResultTx(tx,shop,'2026-12-13','2026-12-13',['INVOICE_ISSUED','INVOICE_VOIDED','RETURN_CREDIT'].map(kind=>({kind,shop:{count:'0',minor:'0'}})),zero,zero,supplierZero);},{isolation:'REPEATABLE READ',readOnly:true});
+ assert.equal(operating.expenseIncurredMinor,'-2749999');assert.equal(operating.expensePaidMinor,'-2669999');assert.equal(operating.recordedOperatingResultMinor,'2749999');
  const dueAfter=await app.inject({method:'GET',url:'/api/shops/'+shop+'/expense-reports?from=2026-12-01&to=2026-12-13',headers});assert.equal(dueAfter.json().outstandingAllTimeMinor,0);
  assert.equal((await post(exp+'/'+eid2+'/payments',{amountMinor:1,method:'CASH',paidOn:'2026-12-13'})).statusCode,422);
  const oldPartial=(await readLink(partialPayroll)).json().link;assert.equal(oldPartial.reversed,true);assert.equal(oldPartial.expense.paidMinor,20000);
