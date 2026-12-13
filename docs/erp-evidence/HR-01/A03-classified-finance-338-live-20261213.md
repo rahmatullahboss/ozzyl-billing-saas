@@ -1,0 +1,9 @@
+# HR-01 — SQL331–338 live release receipt (2026-12-13)
+
+- Source `e6428df6be2870fc101232869a2b35df60dcf9ea`; image `ozzyl-billing:hr-finance-338-20261213`.
+- Local regression: PG18 324/324, replay zero-apply, 10 balanced journals, employer-only, linked paid/partial reversal, budget, operating result and CSV parity. Unit 24/24, browser 7/7, production build and Restaurant regression PASS. Build reused across docs/test/ops-only changes with unchanged runtime source.
+- Preflight: source ancestry, reviewed runtime allowlist, inherited image configuration, artifact hashes, 316 live migration checksums, storage, exact Compose and fresh paired recovery PASS.
+- Apply: HR338_SCHEMA_VERIFIED; HR338_LIVE_VERIFIED; 324 schema entries, healthy app, same PG container/environment, anonymous read/finance/report 401, no financial row count changes, no rollback.
+- Recovery: scheduled legacy restore runner initially failed with PG_RESTORE_ACL_ROLE_MISSING. Eight new HR ACL roles were added as disposable NOLOGIN placeholders to the restore source. Existing production roles and credentials unchanged. Backup policy/diagnostic/freshness tests 10/10 PASS. Pre-cutover paired backup marker 2026-12-13T16:53:06.842Z; post-cutover paired R2 DB+media restore marker 2026-12-13T16:57:00.689Z.
+- Scheduled source moved only the canonical 03:25 UTC line from prior runner to pinned e6428df6 checkout. Existing env/log/archive paths and other cron entries preserved; prior runner retained. Read-only audit SCHEDULED_SOURCE_MATCH, no drift, joined backup fresh.
+- Limits: reviewed statutory reference, not automatic statutory eligibility/certification, remittance or bank settlement. No authenticated live merchant financial mutation; owner UAT not performed. No Android package rebuilt or published. No unrelated worktree cleanup.
