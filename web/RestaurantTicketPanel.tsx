@@ -1,10 +1,11 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import type {KitchenDispatch} from './kitchen-kot-canvas.js';
 import {KitchenKotPrinter} from './KitchenKotPrinter.js';
+import {baseUnitsToQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import './restaurant-owner-settings.css';
 import './restaurant-operations.css';
 
-type Summary={kitchenAvailable?:boolean;ticketsByStatus:{status:string;count:number}[];openTicketsByTable:{tableId:string;tableName:string;openTickets:number}[]};
+type Summary={kitchenAvailable?:boolean;recipeAvailable?:boolean;ticketsByStatus:{status:string;count:number}[];openTicketsByTable:{tableId:string;tableName:string;openTickets:number}[]};
 type Ticket={id:string;ticketNo:number;status:string;tableId:string;version:number;note:string|null};
 type TicketItem={id:string;nameSnapshot:string;qty:number;note:string|null;status:string};
 type TicketDetails={ticket:Ticket&{tableName:string;floorName:string};items:TicketItem[]};
@@ -36,6 +37,7 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
  const [details,setDetails]=useState<TicketDetails|null>(null),[handoff,setHandoff]=useState<RestaurantBillHandoff|null>(null),[kot,setKot]=useState<Kot|null>(null);
  const [msg,setMsg]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [kitchenQueue,setKitchenQueue]=useState<KitchenDispatch[]>([]),[kitchenPreview,setKitchenPreview]=useState<KitchenDispatch|null>(null);
+ const [ingredientPreview,setIngredientPreview]=useState<{ticketId:string;missingMenuRecipes:string[];ingredients:Array<{productId:string;name:string;unitCode:UnitCode;requiredBaseUnits:string;availableBaseUnits:string;sufficient:boolean}>;advisoryOnly:boolean;stockPostingEnabled:boolean}|null>(null);
  const pendingKitchen=useRef<{id:string;version:number;requestKey:string}|null>(null);
  const load=useCallback(async(signal?:AbortSignal)=>{
   const [s,t,f]=await Promise.all([
@@ -65,10 +67,10 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
   ]);
   if(h.kind!=='RESTAURANT_BILL_HANDOFF_DRAFT'||h.postingAllowed!==false||!Array.isArray(h.cartLines)||
    detail.ticket.id!==id||h.ticket.id!==id||detail.ticket.version!==h.ticket.version)throw Error('UNSAFE_RESTAURANT_HANDOFF');
-  setDetails(detail);setHandoff(h);setSelected(id);setKot(null);
+  setDetails(detail);setHandoff(h);setSelected(id);setKot(null);setIngredientPreview(null);
  },[base]);
  useEffect(()=>{
-  const ctrl=new AbortController();setLoading(true);setTickets([]);setSelected('');setDetails(null);setKot(null);setKitchenPreview(null);setKitchenQueue([]);setHandoff(null);setErr('');setMsg('');
+  const ctrl=new AbortController();setLoading(true);setTickets([]);setSelected('');setDetails(null);setKot(null);setKitchenPreview(null);setKitchenQueue([]);setIngredientPreview(null);setHandoff(null);setErr('');setMsg('');
   void load(ctrl.signal).catch(()=>{if(!ctrl.signal.aborted)setErr('টিকিট/টেবিলের তথ্য লোড করা যায়নি।')})
    .finally(()=>{if(!ctrl.signal.aborted)setLoading(false)});
   return()=>ctrl.abort();
@@ -127,7 +129,20 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
   if(!handoff||handoff.postingAllowed)throw Error('INVALID_HANDOFF');
   await navigator.clipboard.writeText(JSON.stringify({ticket:handoff.ticket,cartLines:handoff.cartLines,postingAllowed:false},null,2));
  },'Draft handoff কপি হয়েছে। মূল্য নির্ধারণ ও বিক্রির জন্য Canonical Billing আলাদাভাবে ব্যবহার করুন।');
- const tableTitle=(id:string)=>{const t=tables.find(x=>x.id===id),f=floors.find(x=>x.id===t?.floorId);return t?(f?.name??'')+' · '+t.name:'অজানা টেবিল'};
+ const previewIngredients=()=>perform(async()=>{
+   if(!selected)throw Error('TICKET_NOT_SELECTED');
+   const quote=await api<NonNullable<typeof ingredientPreview>>(
+     base+'/tickets/'+encodeURIComponent(selected)+'/ingredient-preview');
+   if(!quote.advisoryOnly||quote.stockPostingEnabled!==false||quote.ticketId!==selected||
+      !Array.isArray(quote.ingredients)||!Array.isArray(quote.missingMenuRecipes))
+     throw Error('INVALID_INGREDIENT_PREVIEW');
+   setIngredientPreview(quote);
+  },'Ingredient Stock Preview দেখানো হয়েছে; কোনো Stock কমেনি।');
+  function formatRecipeBase(value:string,unit:UnitCode):string{
+   const n=Number(value);
+   return Number.isSafeInteger(n)&&n>=0?baseUnitsToQuantity(n,unit)+' '+UNIT_LABEL[unit]:value+' (base)';
+  }
+  const tableTitle=(id:string)=>{const t=tables.find(x=>x.id===id),f=floors.find(x=>x.id===t?.floorId);return t?(f?.name??'')+' · '+t.name:'অজানা টেবিল'};
  const ticketClosed=details&&(['BILLED','VOIDED','CANCELLED'].includes(details.ticket.status)||
     (summary?.kitchenAvailable&&details.ticket.status!=='OPEN'));
  return <section className="panel restaurant-tickets-panel" aria-label="Restaurant Tickets Read Model">
@@ -173,12 +188,24 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
     {next&&!['BILLED','CANCELLED'].includes(details.ticket.status)&&<button type="button" disabled={busy} onClick={advance}>
       {next.to==='SENT_TO_KITCHEN'&&summary?.kitchenAvailable?'রান্নাঘরের Queue-তে পাঠান':next.bn}</button>}
     {(!summary?.kitchenAvailable||details.ticket.status==='OPEN')&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void loadKot()}>KOT Preview</button>}
-    {handoff&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void copy()}>Bill Draft কপি</button>}
+    {summary?.recipeAvailable&&!['BILLED','VOIDED','CANCELLED'].includes(details.ticket.status)&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void previewIngredients()}>Ingredient Stock Preview</button>}
+     {handoff&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void copy()}>Bill Draft কপি</button>}
     {handoff?.linkAvailable&&handoff.ticket.status==='BILL_REQUESTED'&&onPrepareBill&&
       <button type="button" disabled={busy||handoff.cartLines.length===0||handoff.cartLines.length>50}
        onClick={()=>onPrepareBill(handoff)}>Canonical Bill-এ পাঠান (মূল্য যাচাই)</button>}
    </div>
-   {handoff&&<div className="restaurant-ticket-handoff">
+   {ingredientPreview&&<section className="restaurant-ingredient-preview" aria-label="Restaurant Ingredient Stock Preview">
+     <h4>Ingredient Stock — সম্ভাব্য ব্যবহার</h4>
+     <p>শুধু হিসাব। Location/Batch, Cooking Waste, Cost ও Actual Stock posting এখনো যাচাই হয়নি। কোনো stock কমানো হয়নি।</p>
+     {ingredientPreview.missingMenuRecipes.length>0&&<p role="alert">Recipe নেই: {ingredientPreview.missingMenuRecipes.join(', ')}</p>}
+     <table><thead><tr><th>উপকরণ</th><th>লাগবে</th><th>সম্ভাব্য Available</th><th>অবস্থা</th></tr></thead>
+      <tbody>{ingredientPreview.ingredients.map(x=><tr key={x.productId}>
+       <td>{x.name}</td><td>{formatRecipeBase(x.requiredBaseUnits,x.unitCode)}</td>
+       <td>{formatRecipeBase(x.availableBaseUnits,x.unitCode)}</td>
+       <td>{x.sufficient?'সম্ভাব্য পর্যাপ্ত':'ঘাটতি / অপরীক্ষিত'}</td>
+      </tr>)}</tbody></table>
+    </section>}
+    {handoff&&<div className="restaurant-ticket-handoff">
     <strong>Bill Draft — {handoff.cartLines.length} লাইন</strong>
     <p>এটি শুধুই handoff। পণ্যের দাম, কর, স্টক ও গ্রাহকের তথ্য Canonical Billing-এ যাচাই না করে বিক্রি নয়।</p>
     <ul>{handoff.cartLines.map((x,i)=><li key={i}>{x.description} × {x.qty}{x.productId?' (Catalog ID linked)':' (Unlinked item)'}</li>)}</ul>

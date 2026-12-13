@@ -536,6 +536,109 @@ try{
   const immutable=(await client.query('SELECT snapshot_json,snapshot_sha256 FROM restaurant_kitchen_dispatches WHERE shop_id=$1 AND ticket_id=$2',[shopA,kitchenTicket.id])).rows[0];
   assert.deepEqual(immutable.snapshot_json,snapshot);
   assert.equal(immutable.snapshot_sha256,committed.snapshotSha256);
+  // REST07: exact ingredient recipe mapping is Owner-versioned, RLS-scoped,
+  // read-only stock preview. No stock movement/COGS authority is granted.
+  const restRecipe=restBase+'/recipes';
+  const ingredientRice='dddddddd-dddd-4ddd-8ddd-dddddddddddd';
+  const ingredientSauce='eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee';
+  await client.query(`INSERT INTO catalog_products(id,shop_id,name,unit_price_minor,active,track_stock,unit_code,stock_on_hand,reserved_pieces)
+    VALUES ($1,$3,'Rice',100,true,true,'KG',5000,1000),
+           ($2,$3,'Sauce',100,true,true,'L',2000,200)`,[ingredientRice,ingredientSauce,shopA]);
+  const recipeTicket=(await app.inject({method:'POST',url:restBase+'/tickets',
+   headers:h(cashierTok),payload:{tableId:table}})).json();
+  assert.ok(recipeTicket.id);
+  const recipeItem=await app.inject({method:'POST',url:restBase+'/tickets/'+recipeTicket.id+'/items',
+   headers:h(cashierTok),payload:{productId:product,nameSnapshot:'Tea',qty:2}});
+  assert.equal(recipeItem.statusCode,200,recipeItem.body);
+  const existingStockMovements=(await client.query('SELECT count(*)::int n FROM stock_movements WHERE shop_id=$1',[shopA])).rows[0].n;
+  const stockBefore=(await client.query('SELECT stock_on_hand::text,unit_code FROM catalog_products WHERE shop_id=$1 AND id=$2',
+   [shopA,ingredientRice])).rows[0];
+  process.env.OZZYL_RESTAURANT_RECIPE_ENABLED='false';
+  const featureOff=await app.inject({method:'GET',url:restRecipe,headers:h(ownerTok)});
+  assert.equal(featureOff.statusCode,503,featureOff.body);
+  process.env.OZZYL_RESTAURANT_RECIPE_ENABLED='true';
+  const noAuthRecipe=await app.inject({method:'GET',url:restRecipe});
+  assert.equal(noAuthRecipe.statusCode,401,noAuthRecipe.body);
+  const foreignRecipe=await app.inject({method:'GET',url:restRecipe,headers:h(outTok)});
+  assert.equal(foreignRecipe.statusCode,403,foreignRecipe.body);
+  const emptyPreview=await app.inject({method:'GET',url:restBase+'/tickets/'+recipeTicket.id+'/ingredient-preview',headers:h(cashierTok)});
+  assert.equal(emptyPreview.statusCode,200,emptyPreview.body);
+  assert.deepEqual(emptyPreview.json().missingMenuRecipes,['Tea']);
+  const recipeInput={menuProductId:product,expectedRevision:0,components:[
+   {ingredientProductId:ingredientRice,quantity:'0.250'},
+   {ingredientProductId:ingredientSauce,quantity:'0.020'}]};
+  const cashierReject=await app.inject({method:'POST',url:restRecipe,headers:h(cashierTok),payload:recipeInput});
+  assert.equal(cashierReject.statusCode,403,cashierReject.body);
+  const badSelf=await app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),
+   payload:{...recipeInput,components:[{ingredientProductId:product,quantity:'1'}]}});
+  assert.equal(badSelf.statusCode,422,badSelf.body);
+  const untracked=await app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),
+   payload:{...recipeInput,components:[{ingredientProductId:ingredientRice,quantity:'0.0005'}]}});
+  assert.equal(untracked.statusCode,422,untracked.body);
+  const r1=await app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),payload:recipeInput});
+  assert.equal(r1.statusCode,200,r1.body);
+  assert.equal(r1.json().version,1);
+  assert.equal(r1.json().revision,1);
+  assert.equal(r1.json().components[0].baseUnitsPerPortion,'250');
+  assert.equal(r1.json().components[1].baseUnitsPerPortion,'20');
+  const r1sha=r1.json().snapshotSha256;
+  const stale=await app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),payload:recipeInput});
+  assert.equal(stale.statusCode,409,stale.body);
+  assert.equal(stale.json().code,'RECIPE_STALE_REVISION');
+  const listRecipe=await app.inject({method:'GET',url:restRecipe,headers:h(cashierTok)});
+  assert.equal(listRecipe.statusCode,200,listRecipe.body);
+  assert.equal(listRecipe.json().recipes.length,1);
+  assert.equal(listRecipe.json().recipes[0].snapshotSha256,r1sha);
+  const recipeRead=await app.inject({method:'GET',url:restRecipe+'/'+product,headers:h(ownerTok)});
+  assert.equal(recipeRead.statusCode,200,recipeRead.body);
+  assert.equal(recipeRead.json().snapshotSha256,r1sha);
+  const recipePreview=await app.inject({method:'GET',url:restBase+'/tickets/'+recipeTicket.id+'/ingredient-preview',headers:h(cashierTok)});
+  assert.equal(recipePreview.statusCode,200,recipePreview.body);
+  const preview=recipePreview.json();
+  assert.equal(preview.advisoryOnly,true);
+  assert.equal(preview.stockPostingEnabled,false);
+  assert.deepEqual(preview.missingMenuRecipes,[]);
+  assert.equal(preview.menuRecipeVersion[product],1);
+  assert.equal(preview.ingredients.find(x=>x.productId===ingredientRice).requiredBaseUnits,'500');
+  assert.equal(preview.ingredients.find(x=>x.productId===ingredientRice).availableBaseUnits,'4000');
+  assert.equal(preview.ingredients.find(x=>x.productId===ingredientSauce).requiredBaseUnits,'40');
+  const r2=await app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),
+   payload:{...recipeInput,expectedRevision:1,components:[
+     {ingredientProductId:ingredientRice,quantity:'0.500'},
+     {ingredientProductId:ingredientSauce,quantity:'0.020'}]}});
+  assert.equal(r2.statusCode,200,r2.body);
+  assert.equal(r2.json().version,2);
+  assert.equal(r2.json().revision,2);
+  const raceRecipes=await Promise.all([
+    app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),
+     payload:{...recipeInput,expectedRevision:2,components:[{ingredientProductId:ingredientRice,quantity:'0.750'}]}}),
+    app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),
+     payload:{...recipeInput,expectedRevision:2,components:[{ingredientProductId:ingredientRice,quantity:'0.800'}]}})
+  ]);
+  assert.deepEqual(raceRecipes.map(x=>x.statusCode).sort((a,b)=>a-b),[200,409],raceRecipes.map(x=>x.body).join('|'));
+  const raceSuccess=raceRecipes.find(x=>x.statusCode===200).json();
+  assert.equal(raceSuccess.version,3);
+  assert.equal(raceSuccess.revision,3);
+  assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_recipe_versions WHERE shop_id=$1 AND menu_product_id=$2',
+   [shopA,product])).rows[0].n,3,'CONCURRENT_RECIPE_VERSION_DUPLICATE');
+  const immutableOld=(await client.query('SELECT snapshot_sha256 FROM restaurant_recipe_versions WHERE shop_id=$1 AND menu_product_id=$2 AND version=1',
+   [shopA,product])).rows[0].snapshot_sha256;
+  assert.equal(immutableOld,r1sha);
+  const newPreview=await app.inject({method:'GET',url:restBase+'/tickets/'+recipeTicket.id+'/ingredient-preview',headers:h(cashierTok)});
+  assert.equal(newPreview.statusCode,200,newPreview.body);
+  assert.equal(newPreview.json().ingredients.find(x=>x.productId===ingredientRice).requiredBaseUnits,
+   String(Number(raceSuccess.components[0].baseUnitsPerPortion)*2));
+  assert.equal(newPreview.json().menuRecipeVersion[product],3);
+  assert.deepEqual((await client.query('SELECT stock_on_hand::text,unit_code FROM catalog_products WHERE shop_id=$1 AND id=$2',
+   [shopA,ingredientRice])).rows[0],stockBefore);
+  assert.equal((await client.query('SELECT count(*)::int n FROM stock_movements WHERE shop_id=$1',
+   [shopA])).rows[0].n,existingStockMovements,'RECIPE_PREVIEW_CREATED_STOCK_MOVEMENT');
+  const scopeAcl=(await client.query(`SELECT
+     has_table_privilege('ozzyl_app','restaurant_recipe_versions','UPDATE,DELETE') AS version_rewrite,
+     has_table_privilege('ozzyl_app','restaurant_recipe_components','UPDATE,DELETE') AS component_rewrite,
+     has_column_privilege('ozzyl_app','restaurant_recipe_current','recipe_version','UPDATE') AS can_publish`)).rows[0];
+  assert.deepEqual(scopeAcl,{version_rewrite:false,component_rewrite:false,can_publish:true});
+  console.log('REST07_OWNER_VERSIONED_RECIPE_EXACT_BASE_UNITS_TENANT_REPLAY_PREVIEW_NO_STOCK_PASS');
   console.log('REST06_KITCHEN_QUEUE_SINGLE_SNAPSHOT_CONCURRENT_REPLAY_TENANT_STATUS_FREEZE_PASS');
   console.log('REST05_CANONICAL_BILL_SINGLE_WRITER_REPLAY_DUPLICATE_TENANT_PRICE_VERSION_PASS');
   console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');

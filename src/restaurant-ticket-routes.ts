@@ -5,6 +5,8 @@ import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketIte
 import {requireRestaurantScaffoldEnabled,restaurantMutationActor} from './restaurant-scaffold-access.js';
 import {restaurantBillLinkDeploymentEnabled} from './restaurant-bill-link.js';
 import {restaurantKitchenEnabled} from './restaurant-kitchen-feature.js';
+import {restaurantRecipeEnabled,listRestaurantRecipes,getRestaurantRecipe,publishRestaurantRecipe,previewRestaurantIngredientStock} from './restaurant-recipe-repository.js';
+import {restaurantRecipePublishInput,restaurantRecipeMenuParams} from './restaurant-recipe-schema.js';
 import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
@@ -32,7 +34,7 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
   app.get('/api/shops/:shopId/restaurant/summary', (request,reply)=>guarded(reply, async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
     await requireMember(request, shopId);
-    return {...await restaurantSummary(shopId),kitchenAvailable:restaurantKitchenEnabled()};
+    return {...await restaurantSummary(shopId),kitchenAvailable:restaurantKitchenEnabled(),recipeAvailable:restaurantRecipeEnabled()};
   }));
   app.get('/api/shops/:shopId/restaurant/tables/:tableId/open-tickets', (request,reply)=>guarded(reply, async()=>{
     const p=(request as any).params as {shopId:string;tableId:string};
@@ -90,6 +92,28 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     await requireMember(request, shopId);
     return {...await getRestaurantTicketKot(shopId,ticketId),kitchenAvailable:restaurantKitchenEnabled()};
+  }));
+  app.get('/api/shops/:shopId/restaurant/recipes',(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    await requireMember(request,shopId);
+    return listRestaurantRecipes(shopId);
+  }));
+  app.get('/api/shops/:shopId/restaurant/recipes/:menuProductId',(request,reply)=>guarded(reply,async()=>{
+    const {shopId,menuProductId}=restaurantRecipeMenuParams.parse((request as any).params);
+    await requireMember(request,shopId);
+    return getRestaurantRecipe(shopId,menuProductId);
+  }));
+  app.post('/api/shops/:shopId/restaurant/recipes',mutation,(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    const member=await requireMember(request,shopId);
+    if(member.role!=='OWNER')throw new RestaurantTicketError(403,'RECIPE_OWNER_ONLY','শুধু দোকানের মালিক Recipe প্রকাশ করতে পারবেন');
+    const input=restaurantRecipePublishInput.parse((request as any).body);
+    return publishRestaurantRecipe(restaurantMutationActor(request,member),input);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/ingredient-preview',(request,reply)=>guarded(reply,async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    await requireMember(request,shopId);
+    return previewRestaurantIngredientStock(shopId,ticketId);
   }));
   app.get('/api/shops/:shopId/restaurant/kitchen-queue',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);

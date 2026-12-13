@@ -9,7 +9,7 @@ export class RestaurantFloorError extends Error {
 const fail = (status:number, code:string, message:string): never => { throw new RestaurantFloorError(status, code, message); };
 export interface RestaurantActor extends RestaurantTxActor { role:string; active?:boolean }
 
-async function authorizeOwnerWrite(tx:PoolClient, actor:RestaurantActor){
+export async function authorizeOwnerWrite(tx:PoolClient, actor:RestaurantActor){
   const r = await tx.query(
     'SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE',
     [actor.shopId, actor.id]

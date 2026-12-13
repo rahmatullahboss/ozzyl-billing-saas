@@ -3,6 +3,7 @@ import {restaurantSetting} from '../src/restaurant-setting-schema.js';
 import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
 import {RestaurantTicketPanel,type RestaurantBillHandoff} from './RestaurantTicketPanel.js';
 import {RestaurantFloorTablePanel} from './RestaurantFloorTablePanel.js';
+import {RestaurantRecipePanel} from './RestaurantRecipePanel.js';
 import {useLanguage} from './i18n.js';
 import './retail/business-workspace.css';
 export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onPrepareBill}:{shopId:string;owner:boolean;onOpenCatalog:()=>void;onPrepareBill?:(draft:RestaurantBillHandoff)=>void}){
@@ -36,6 +37,7 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onPrepareBill}:{
     'Enable the module above only when server deployment permits. No ticket or financial workflow has been activated automatically.'}</p>
   </section>}
   {checked&&ready&&<RestaurantFloorTablePanel key={'floor-'+shopId} shopId={shopId} owner={owner} onChanged={()=>setTableRevision(x=>x+1)}/>}
-  {checked&&ready&&<RestaurantTicketPanel key={'tickets-'+shopId+'-'+tableRevision} shopId={shopId} onPrepareBill={onPrepareBill}/>}
+  {checked&&ready&&owner&&<RestaurantRecipePanel key={'recipe-'+shopId} shopId={shopId}/>}
+   {checked&&ready&&<RestaurantTicketPanel key={'tickets-'+shopId+'-'+tableRevision} shopId={shopId} onPrepareBill={onPrepareBill}/>}
  </div>;
 }

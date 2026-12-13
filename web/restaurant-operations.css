@@ -36,6 +36,16 @@
 .restaurant-kot-printer select{max-width:120px}
 .restaurant-kot-printer .restaurant-ticket-actions{min-width:0}
 @media print{.restaurant-kot-printer,.restaurant-kitchen-queue{display:none!important}}
+.restaurant-recipe-panel,.restaurant-ingredient-preview{display:grid;gap:8px;min-width:0}
+.restaurant-recipe-panel p,.restaurant-ingredient-preview p{font-size:12px;line-height:1.5;margin:0}
+.restaurant-recipe-edit{display:grid;gap:10px}
+.restaurant-recipe-edit label{display:grid;gap:5px;font-size:12px;min-width:0}
+.restaurant-recipe-edit select,.restaurant-recipe-edit input{width:100%;box-sizing:border-box;min-width:0}
+.restaurant-recipe-row{display:grid;grid-template-columns:minmax(0,2fr) minmax(0,1fr) auto;gap:7px;align-items:end}
+.restaurant-ingredient-preview{border-top:1px solid var(--border,#cbd5e1);padding-top:9px;overflow-x:auto}
+.restaurant-ingredient-preview table{width:100%;border-collapse:collapse;font-size:12px}
+.restaurant-ingredient-preview th,.restaurant-ingredient-preview td{padding:6px;text-align:left;border-bottom:1px solid var(--border,#cbd5e1)}
+@media(max-width:640px){.restaurant-recipe-row{grid-template-columns:1fr 1fr}.restaurant-recipe-row>button{grid-column:1/-1}}
 @media(max-width:640px){.restaurant-setup-controls{grid-template-columns:1fr}.restaurant-ticket-items>div{align-items:start;flex-wrap:wrap}}
 @media print{
  body:has(.restaurant-kot-print) *{visibility:hidden!important}
