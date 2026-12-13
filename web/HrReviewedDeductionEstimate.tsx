@@ -1,3 +1,4 @@
+import {HrBdStatutoryReference} from './HrBdStatutoryReference.js';
 import React,{useState} from 'react';
 import {estimateReviewedDeductions,type ReviewedDeductionEstimateInput} from '../shared/hr-reviewed-deduction-estimate.js';
 import {parsePayrollTaka,formatPayrollTaka} from '../shared/hr-payroll-preview.js';
@@ -13,7 +14,7 @@ const fields=[
 ] as const;
 type Key=typeof fields[number][0];
 const empty=()=>Object.fromEntries(fields.map(([k])=>[k,''])) as Record<Key,string>;
-export function HrReviewedDeductionEstimate({onApply}:{onApply:(tax:number,statutory:number,employer:number)=>void}){
+export function HrReviewedDeductionEstimate({period,onApply,onScheme}:{period:string;onApply:(tax:number,statutory:number,employer:number)=>void;onScheme:(employee:number,employer:number)=>void}){
  const [open,setOpen]=useState(false),[values,setValues]=useState(empty),[reviewed,setReviewed]=useState(false);
  let result:ReturnType<typeof estimateReviewedDeductions>|null=null;
  try{
@@ -22,7 +23,7 @@ export function HrReviewedDeductionEstimate({onApply}:{onApply:(tax:number,statu
  }catch{}
  return <div>
  <button type="button" onClick={()=>{setOpen(v=>!v);setReviewed(false);}}>Reviewed deduction estimate</button>
- {open&&<div role="group" aria-label="Reviewed deduction estimate">
+ {open&&<div role="group" aria-label="Reviewed deduction estimate"><HrBdStatutoryReference period={period} onTax={n=>{setReviewed(false);setValues(v=>({...v,annualReviewedTaxMinor:formatPayrollTaka(n)}));}} onScheme={(employee,employer)=>{setReviewed(false);onScheme(employee,employer);}}/>
  <p>Use independently reviewed annual employment income, annual tax and applicable scheme rates. Enter zero explicitly where not applicable. Estimates do not establish legal liability or remittance. Employer contribution is separate employer cost; never deducted from staff pay. It is saved only when you save and approve the draft.</p>
  {fields.map(([k,label])=><label key={k}>{label}<input inputMode="decimal" value={values[k]} onChange={e=>{setReviewed(false);setValues(v=>({...v,[k]:e.target.value}));}}/></label>)}
  {result?<><p>Estimated employee tax: ৳{formatPayrollTaka(result.taxWithholdingMinor)} · Employee contribution: ৳{formatPayrollTaka(result.statutoryDeductionMinor)} · Employer contribution (not posted): ৳{formatPayrollTaka(result.employerContributionMinor)} · Excess withholding (not refunded): ৳{formatPayrollTaka(result.excessWithholdingMinor)}</p>
