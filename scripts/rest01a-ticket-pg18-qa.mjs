@@ -356,6 +356,22 @@ try{
   assert.equal((await invoices()).rows[0].n,beforeLinked,'FAILED_PAYMENT_POSTED_INVOICE');
   assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_ticket_bill_links WHERE shop_id=$1',[shopA])).rows[0].n,0);
   assert.equal((await client.query('SELECT status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2',[shopA,linkedTicket.id])).rows[0].status,'BILL_REQUESTED');
+  // Fault at the FINAL link step, after canonical invoice/payment writes:
+  // PostgreSQL must roll back every financial event and the BILLED marker.
+  await client.query("CREATE FUNCTION rest05_test_fail_link() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''REST05_FAULT_INJECTED''; END;'");
+  await client.query("CREATE TRIGGER rest05_test_reject_link BEFORE INSERT ON restaurant_ticket_bill_links FOR EACH ROW EXECUTE FUNCTION rest05_test_fail_link()");
+  try{
+    const failedLink=await checkout(body);
+    assert.notEqual(failedLink.statusCode,201,failedLink.body);
+    assert.notEqual(failedLink.statusCode,200,failedLink.body);
+    assert.equal((await invoices()).rows[0].n,beforeLinked,'LATE_LINK_FAILURE_POSTED_INVOICE');
+    assert.equal((await client.query('SELECT count(*)::int n FROM invoice_payments WHERE shop_id=$1',[shopA])).rows[0].n,0);
+    assert.equal((await client.query('SELECT status,version FROM restaurant_tickets WHERE shop_id=$1 AND id=$2',[shopA,linkedTicket.id])).rows[0].status,'BILL_REQUESTED');
+    assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_ticket_bill_links WHERE shop_id=$1',[shopA])).rows[0].n,0);
+  }finally{
+    await client.query('DROP TRIGGER rest05_test_reject_link ON restaurant_ticket_bill_links');
+    await client.query('DROP FUNCTION rest05_test_fail_link()');
+  }
   const key='rest05-canonical-positive-'+randomBytes(11).toString('hex');
   const success=await checkout(body,key);
   assert.equal(success.statusCode,201,success.body);
