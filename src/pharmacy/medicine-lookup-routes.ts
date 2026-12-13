@@ -14,7 +14,7 @@ import {registerShopMedicinePrimaryEvidence,searchShopMedicineEvidence,shopMedic
 const params=z.object({shopId:z.string().uuid()});
 const query=z.object({q:z.string().trim().min(2).max(80),external:z.enum(['0','1']).optional()});
 type MedicineRow={
- id:string;source:'HMS'|'DGDA'|'MEDEX';source_key:string;
+ id:string;source:'HMS'|'DGDA'|'MEDEX'|'BDMEDDATA';source_key:string;
  brand_name:string;generic_name:string|null;strength:string|null;
  dosage_form:string|null;manufacturer:string|null;pack_size:string|null;
  mrp_minor:string|null;source_verified:boolean;updated_at:Date;

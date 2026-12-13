@@ -1,4 +1,4 @@
--- 316 HR-01: atomic decision integrity and restricted writer boundary.
+-- 317 HR-01: atomic decision integrity and restricted writer boundary.
 -- PostgreSQL 18: requires btree_gist installed by the privileged migration owner.
 -- Existing approved overlaps MUST be investigated and fixed through an approved
 -- audited correction; never silently delete, cancel, or alter existing rows.

@@ -25,7 +25,7 @@ try{
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
  const {migrate}=await import('../src/migrate.ts');
  await migrate();
- const migration='316_hr_leave_decision_integrity.sql';
+ const migration='317_hr_leave_decision_integrity.sql';
  const sql=readFileSync(new URL('../sql/'+migration,import.meta.url),'utf8');
  assert.equal((await client.query('SELECT checksum FROM schema_migrations WHERE filename=$1',[migration])).rows[0]?.checksum,createHash('sha256').update(sql).digest('hex'));
  await migrate();

@@ -24,7 +24,7 @@ try{
   DATABASE_URL:'postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/'+db,
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
- const migration='316_hr_leave_decision_integrity.sql';
+ const migration='317_hr_leave_decision_integrity.sql';
  assert.equal(MIGRATION_FILES.at(-1),migration);
  // Only this disposable fixture temporarily selects the canonical historical prefix.
  // Restore the real manifest before the upgrade; never change the production migrator.

@@ -6,7 +6,7 @@ import {ShopMedicineEvidenceForm,type RevisionSeed} from './ShopMedicineEvidence
 import {ShopMedicineEvidenceHistory} from './ShopMedicineEvidenceHistory.js';
 
 type MedicineIdentity={
-  id?:string;source:'HMS'|'DGDA'|'MEDEX'|'SHOP_EVIDENCE';sourceKey:string;
+  id?:string;source:'HMS'|'DGDA'|'MEDEX'|'BDMEDDATA'|'SHOP_EVIDENCE';sourceKey:string;
   brandName:string;genericName:string|null;strength:string|null;
   dosageForm:string|null;manufacturer:string|null;packSize?:string|null;
   mrpMinor?:string|null;sourceVerified?:boolean;referenceUpdatedAt?:string;
@@ -67,7 +67,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
   };
   return <section className="panel ozzyl-medicine-preview" aria-label={bn?'ওষুধের রেফারেন্স':'Medicine reference lookup'}>
     <header>
-      <h2>{bn?'HMS ওষুধের ডাটাবেজ':'HMS Medicine Master'}</h2>
+      <h2>{bn?'ওষুধের রেফারেন্স ডাটাবেজ':'Medicine Master'}</h2>
       <p>{bn?'প্রথমে নিজস্ব ডাটাবেজে Brand/Generic দিয়ে খুঁজুন। না পেলে বাইরের উৎস যাচাই করুন।':
         'Search the local medicine reference first. Check external sources only if no local match is found.'}</p>
     </header>
@@ -99,6 +99,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
             {recordDate(m.referenceUpdatedAt)&&<small>{bn?'রেকর্ড পরিবর্তন':'Record updated'}: {recordDate(m.referenceUpdatedAt)}</small>}
             <small>{bn?'ব্যাচের MRP বা বর্তমান বাজারমূল্যের নিশ্চয়তা নয়।':'Not a verified batch MRP or current market price.'}</small>
           </div>}
+          {m.source==='BDMEDDATA'&&<small>{bn?'BDMedData — নিবন্ধন, প্যাক ও বর্তমান MRP স্বাধীনভাবে যাচাই করুন।':'BDMedData — independently verify registration, pack and current MRP.'}</small>}
           {m.source==='SHOP_EVIDENCE'&&<><small>{bn?'মালিকের দেওয়া প্রাথমিক প্রমাণ — স্বাধীনভাবে যাচাইকৃত নয়।':'Owner-attested primary evidence — not independently verified.'}</small>{m.registrationNo&&<small>DAR: {m.registrationNo}</small>}{m.evidenceReference&&<small>{bn?'প্রমাণ নম্বর':'Evidence reference'}: {m.evidenceReference}</small>}</>}
           {m.source==='SHOP_EVIDENCE'&&m.id&&typeof m.revisionNo==='number'&&m.genericName&&m.strength&&m.dosageForm&&m.manufacturer&&m.packSize&&m.evidenceKind&&m.evidenceReference&&<>
             <details><summary>{bn?'মূল্য ও প্রমাণ সংশোধন':'Revise price and evidence'}</summary>

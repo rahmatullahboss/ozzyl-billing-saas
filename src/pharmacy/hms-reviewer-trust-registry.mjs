@@ -10,6 +10,7 @@ import {constants} from 'node:fs';
 import {lstat,open} from 'node:fs/promises';
 
 const domain='OZZYL_HMS_REVIEWER_TRUST_REGISTRY_V1\n';
+const bdDomain='OZZYL_BDMEDDATA_REVIEWER_TRUST_REGISTRY_V1\n';
 const registryFields=['schemaVersion','dataset','usageScope','revision','issuedOn','expiresOn','reviewers'];
 const reviewerFields=['reviewerId','keySpkiBase64','status','validFrom','validUntil'];
 const maxBytes=65536;
@@ -30,9 +31,11 @@ function parseEd25519Spki(s){
   throw Error('HMS_REVIEWER_REGISTRY_KEY_INVALID');
  return key;
 }
-export function makeHmsReviewerRegistryPayload(value){
+export function makeHmsReviewerRegistryPayload(value,source='HMS'){ 
+ if(!['HMS','BDMEDDATA'].includes(source))throw Error('INVALID_REVIEWER_REGISTRY_SOURCE');
+ const dataset=source==='HMS'?'HMS_MASTER_DRUGS':'BDMEDDATA_V5';
  if(!exact(value,registryFields)||value.schemaVersion!==1||
-  value.dataset!=='HMS_MASTER_DRUGS'||
+  value.dataset!==dataset||
   value.usageScope!=='OZZYL_POS_COMMERCIAL_MEDICINE_REFERENCE'||
   !Number.isSafeInteger(value.revision)||value.revision<1||
   !date(value.issuedOn)||!date(value.expiresOn)||
@@ -52,9 +55,9 @@ export function makeHmsReviewerRegistryPayload(value){
  }
  const canonical=Object.fromEntries(registryFields.map(k=>[k,k==='reviewers'
   ?value.reviewers.map(item=>Object.fromEntries(reviewerFields.map(f=>[f,item[f]]))):value[k]]));
- return Buffer.from(domain+JSON.stringify(canonical),'utf8');
+ return Buffer.from((source==='HMS'?domain:bdDomain)+JSON.stringify(canonical),'utf8');
 }
-export function verifyHmsReviewerRegistry(bytes,expectedSha,rootSpki,reviewer,reviewApprovedOn,now=new Date()){
+export function verifyHmsReviewerRegistry(bytes,expectedSha,rootSpki,reviewer,reviewApprovedOn,now=new Date(),source='HMS'){
  if(!Buffer.isBuffer(bytes)||bytes.length===0||bytes.length>maxBytes)
   throw Error('HMS_REVIEWER_REGISTRY_FILE_INVALID');
  if(!hash(expectedSha)||createHash('sha256').update(bytes).digest('hex')!==expectedSha)
@@ -65,7 +68,7 @@ export function verifyHmsReviewerRegistry(bytes,expectedSha,rootSpki,reviewer,re
  if(!exact(manifest,[...registryFields,'signature'])||!b64(manifest.signature))
   throw Error('HMS_REVIEWER_REGISTRY_INVALID');
  const {signature,...rest}=manifest;
- const payload=makeHmsReviewerRegistryPayload(rest);
+ const payload=makeHmsReviewerRegistryPayload(rest,source);
  const root=parseEd25519Spki(rootSpki);
  if(manifest.reviewers.some(item=>item.keySpkiBase64===rootSpki))
   throw Error('HMS_REVIEWER_REGISTRY_ROOT_KEY_REUSED');
