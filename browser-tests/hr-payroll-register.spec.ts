@@ -41,3 +41,24 @@ test('draft, exact approval readback and isolated print statement',async({page})
  await page.getByLabel('Correction reason').fill('Correct reviewed salary');await page.getByRole('button',{name:'Confirm payroll correction'}).click();
  await expect(page.getByText('Status: DRAFT · Revision 3')).toBeVisible();await expect(page.getByLabel('Reviewed base salary (৳)')).toBeEnabled();expect(writes).toBe(3);
 });
+
+test('staff commission reviewed source and verified payroll readback',async({page})=>{
+ let row:any={id:'draft-a',shopId:'shop-a',employeeId:'emp-a',period:'2026-12',revision:1,requestId:'first',status:'DRAFT',employeeName:'Synthetic employee',baseSalaryMinor:1000000,additionalEarningsMinor:20000,deductionsMinor:0,grossMinor:1020000,netMinor:1020000,reason:'Reviewed',actorId:'owner-a',createdAt:'2026-12-13T00:00:00Z',paid:false,postingAllowed:false};
+ const review={shopId:'shop-a',employeeId:'emp-a',period:'2026-12',cashierUserId:'cashier-a',targetMinor:'1000000',rateBps:500,basis:'ABOVE_TARGET',eligibleMinor:'1500000',eligibleCount:2,commissionMinor:'25000',sourceDigest:'1'.repeat(64),previewDigest:'2'.repeat(64),sourcePolicy:'FULLY_PAID_IMMEDIATE_NO_RETURNS_V1'};
+ let applied=0;
+ await page.route('**/api/shops/**/hr/payroll**',async route=>{
+  const req=route.request(),url=new URL(req.url());
+  if(req.method()==='GET')return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',record:row,canReopen:false}});
+  const v=req.postDataJSON();
+  if(url.pathname.endsWith('/commission/preview')){expect(v.targetMinor).toBe(1000000);expect(v.rateBps).toBe(500);return route.fulfill({json:review});}
+  expect(url.pathname.endsWith('/commission')).toBe(true);expect(v.previewDigest).toBe(review.previewDigest);expect(v.otherEarningsMinor).toBe(20000);expect(v.confirmedAttribution).toBe(true);expect(v.expectedRevision).toBe(1);applied++;
+  row={...row,id:'draft-b',revision:2,requestId:v.requestId,reason:v.reason,commissionApplied:true,commissionReview:review,additionalEarningsMinor:45000,grossMinor:1045000,netMinor:1045000};return route.fulfill({json:row});
+ });
+ await page.goto('/browser-tests/hr-payroll-register-fixture.html');
+ await page.getByRole('button',{name:'Monthly payroll register',exact:true}).click();
+ await page.getByLabel('Payroll employee').selectOption('emp-a');await page.getByLabel('Payroll register month').fill('2026-12');await page.getByRole('button',{name:'Load payroll'}).click();
+ await page.getByRole('button',{name:'Staff commission',exact:true}).click();await page.getByLabel('Sales target (৳)').fill('10000');await page.getByLabel('Commission rate (%)').fill('5');
+ await page.getByRole('button',{name:'Review eligible sales'}).click();await expect(page.getByText('Eligible invoices 2 · Sales ৳15000.00 · Commission ৳250.00')).toBeVisible();
+ const apply=page.getByRole('button',{name:'Apply reviewed commission to draft'});await expect(apply).toBeDisabled();await page.getByLabel('Commission review reason').fill('Owner checked sales');await page.getByRole('checkbox',{name:/Cashier attribution/}).check();await apply.click();
+ await expect(page.getByText('Status: DRAFT · Revision 2')).toBeVisible();await expect(page.getByLabel('Monthly earnings (৳)')).toHaveValue('450.00');expect(applied).toBe(1);
+});
