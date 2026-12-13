@@ -1,0 +1,14 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {planApprovedHmsBundle,executeHmsBundle} from '../scripts/sync-approved-hms-medicine-bundle.mjs';
+const h='a'.repeat(64), manifest={schemaVersion:1,exportSha256:h,expectedSourceRows:12};
+const env={OZZYL_HMS_MEDICINE_REFRESH_APPROVED:'yes',DATABASE_URL:'synthetic-test',OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:'synthetic-test',OZZYL_HMS_REVIEWER_TRUST_SHA256:h,OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',DATABASE_OWNER_URL:'synthetic-test'};
+const plan=(apply=false)=>planApprovedHmsBundle(manifest,'/private/feed','/private/out',{apply,env});
+const receipt={source:'HMS',approvedSourceSha256:h,sourceRightsReviewDigest:h,perRowProvenanceDigest:h,reviewerTrustDigest:h};
+const stage={status:0,stdout:JSON.stringify(receipt)};
+test('stage only by default; fixed signed file arguments',()=>{const p=plan();assert.equal(p.apply,null);assert.ok(p.stage.includes('--signed-row-provenance=/private/feed/provenance.json'));let calls=0;assert.equal(executeHmsBundle(p,()=>{calls++;return stage}).applied,false);assert.equal(calls,1)});
+test('reject extra manifest fields, missing owner config and invalid hash',()=>{assert.throws(()=>planApprovedHmsBundle({...manifest,url:'https://example.invalid'},'/a','/b',{env}),/INVALID_MANIFEST/);assert.throws(()=>planApprovedHmsBundle({...manifest,exportSha256:'x'},'/a','/b',{env}),/INVALID_MANIFEST/);assert.throws(()=>planApprovedHmsBundle(manifest,'/a','/b',{env:{}}),/SOURCE_CONFIG_REQUIRED/);assert.throws(()=>planApprovedHmsBundle(manifest,'/a','/b',{apply:true,env:{...env,DATABASE_OWNER_URL:''}}),/OWNER_APPLY_REQUIRED/)});
+test('stage failure prevents importer execution',()=>{let calls=0;assert.throws(()=>executeHmsBundle(plan(true),()=>{calls++;return {status:1}}),/STAGE_BLOCKED/);assert.equal(calls,1)});
+test('malformed stage receipt prevents import',()=>assert.throws(()=>executeHmsBundle(plan(true),()=>({status:0,stdout:'{}'})),/STAGE_RECEIPT_INVALID/));
+test('approved sync invokes only canonical missing-only apply after signed stage',()=>{const calls=[];const r=executeHmsBundle(plan(true),args=>{calls.push(args);return calls.length===1?stage:{status:0,stdout:JSON.stringify({importedRows:7})}});assert.equal(calls.length,2);assert.ok(calls[1].includes('--missing-only'));assert.ok(calls[1].includes('--apply'));assert.equal(r.import.importedRows,7)});
+test('import failure propagates',()=>{let calls=0;assert.throws(()=>executeHmsBundle(plan(true),()=>++calls===1?stage:{status:1}),/IMPORT_BLOCKED/)});
