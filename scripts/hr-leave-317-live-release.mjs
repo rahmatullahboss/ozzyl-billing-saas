@@ -71,6 +71,7 @@ try{
  assert.equal(hostname(),'pcare');
  assert.notEqual(process.env.NODE_ENV,'test');
  if(apply)assert.equal(process.env.HR317_OPERATOR_RELEASE,'YES');
+ step='preflight_source';
  const source=git(['rev-parse','HEAD']);
  assert.equal(git(['status','--porcelain']),'','DIRTY_SOURCE');
  if(apply)assert.equal(source,git(['rev-parse','origin/main']),'MAIN_REQUIRED');
@@ -79,19 +80,23 @@ try{
  const runtime=changed.filter(x=>/^(src\/|web\/|sql\/|shared\/|package|vite\.config|tsconfig|public\/|android\/)/.test(x));
  assert.deepEqual(runtime.sort(),['shared/hr-approved-leave-usage.ts','shared/hr-leave-acknowledgement.ts','shared/hr-leave-decision.ts','sql/'+migration,'sql/candidates/hr_leave_admission_readonly_audit.sql','src/hr/employee-repository.ts','src/hr/leave-decision-writer.ts','src/hr/leave-repository.ts','src/hr/leave-routes.ts','src/migration-manifest.ts','web/AccountSettings.tsx','web/HrApprovedLeaveUsagePanel.tsx','web/HrLeavePanel.tsx'].sort(),'UNRELATED_RUNTIME_CHANGE');
  assert.equal(MIGRATION_FILES.length,303);assert.equal(MIGRATION_FILES.at(-1),migration);
+ step='preflight_container';
  app=inspect('ozzyl-billing-app-1');pg=inspect('ozzyl-billing-postgres-1');
  assert.equal(app.Config.Image,oldImage);assert.equal(app.Config.Labels['org.opencontainers.image.revision'],parent);
  assert.equal(app.State.Health?.Status,'healthy');assert.equal(pg.State.Health?.Status,'healthy');
  assert.equal(app.Config.Labels['com.docker.compose.project'],'ozzyl-billing');
  assert.equal(pg.Config.Labels['com.docker.compose.project'],'ozzyl-billing');
+ step='preflight_image';
  const old=image(oldImage),next=image(newImage);
  for(const k of ['Cmd','Entrypoint','Env','User','WorkingDir','Volumes','ExposedPorts','Healthcheck'])assert.ok(isDeepStrictEqual(old.Config[k],next.Config[k]),'IMAGE_INHERITANCE_'+k);
  assert.equal(next.Config.Labels['org.opencontainers.image.revision'],source);
  for(const [k,v]of Object.entries(old.Config.Labels??{}))if(k.startsWith('org.ozzyl.'))assert.equal(next.Config.Labels[k],v,'IMAGE_LABEL_'+k);
+ step='preflight_artifact';
  for(const f of ['dist/server/server.js','dist/server/migrate.js','dist/web/index.html','dist/sql/'+migration]){
   const digest=docker(['run','--rm','--network','none','--entrypoint','sha256sum',newImage,'/app/'+f],45000).split(/\s+/)[0];
   assert.equal(digest,hash(f.startsWith('dist/sql/')?f.slice(5):f),'IMAGE_HASH_'+f);
  }
+ step='preflight_environment';
  const live=envMap(app.Config.Env);assert.ok(!live[key]);assert.ok(!live.DATABASE_OWNER_URL);
  const url=new URL(live.DATABASE_URL);assert.equal(url.username,'ozzyl_app');assert.equal(url.hostname,'postgres');assert.equal(url.pathname,'/ozzyl_billing');assert.equal(url.search,'');
  const envFile=prod+'/.env.production';process.loadEnvFile(envFile);env={...process.env};
@@ -100,11 +105,13 @@ try{
  assert.ok(files.length>=90&&files.every(existsSync),'COMPOSE_LINEAGE');
  base=['compose','--env-file',envFile,...files.flatMap(x=>['-f',x])];
  assert.equal(docker([...base,'--profile','setup','config','--hash','postgres'],65000).match(/[a-f0-9]{64}/)?.[0],pg.Config.Labels['com.docker.compose.config-hash'],'POSTGRES_COMPOSE_HASH');
+ step='preflight_ledger';
  verifyLedger(302);
  assert.equal(sql("BEGIN READ ONLY; SET LOCAL row_security=off; SELECT count(*) FROM public.hr_leave_requests; COMMIT;"),'0','HR_EXISTING_ROWS_REQUIRE_REVIEW');
  assert.equal(sql("SELECT count(*) FROM pg_roles WHERE rolname IN ('"+login+"','"+group+"');"),'0','HR_ROLE_ALREADY_EXISTS');
  assert.equal(sql("SELECT count(*) FROM pg_extension WHERE extname='btree_gist';"),'1');
  assert.ok(![secret,overlay,rollback].some(existsSync),'EXISTING_HR_RELEASE_FILES');
+ step='preflight_backup';
  const proof=JSON.parse(run(process.execPath,['scripts/a00-audit-backup-freshness-readonly.mjs','--require-paired-media'],25000));
  assert.equal(proof.status,'FRESH_DB_MEDIA_RESTORE_MARKER');assert.equal(proof.privateMediaJoinedRestoreEvidence,true);
  assert.ok(Date.now()-Date.parse(proof.latestUtc)<12*3600_000,'BACKUP_STALE');
@@ -145,7 +152,7 @@ try{
   const mut=await fetch('http://127.0.0.1:18788/api/shops/44444444-4444-4444-8444-444444444444/hr/leaves/55555555-5555-4555-8555-555555555555/decision',{method:'POST',headers:{'content-type':'application/json','x-ozzyl-client':'1'},body:JSON.stringify({status:'APPROVED'}),signal:AbortSignal.timeout(6500)});assert.ok([401,403].includes(mut.status));
   console.log(JSON.stringify({status:'HR317_LIVE_VERIFIED',source,image:newImage,ledger:303,writerProbe:'PASS',anonymousRead:r.status,anonymousDecision:mut.status,postgresContainerUnchanged:true,existingCredentialsUnchanged:true,rollbackRequired:false}));
  }
-}catch{
+}catch(error){
  if(appAttempted&&base)try{docker([...base,'up','-d','--no-deps','--no-build','app'],120000);rollbackHealthy=await ready(oldImage);}catch{}
- console.error(JSON.stringify({status:'HR317_RELEASE_HOLD',step,schemaApplied,appAttempted,rollbackHealthy,existingCredentialsUnchanged:true,manualRecoveryRequired:apply&&!step.startsWith('preflight')}));process.exitCode=2;
+ console.error(JSON.stringify({status:'HR317_RELEASE_HOLD',step,reason:typeof error?.message==='string'&&/^[A-Z0-9_]+$/.test(error.message)?error.message:'CHECK_FAILED',schemaApplied,appAttempted,rollbackHealthy,existingCredentialsUnchanged:true,manualRecoveryRequired:apply&&!step.startsWith('preflight')}));process.exitCode=2;
 }finally{if(scratch)rmSync(scratch,{recursive:true,force:true});}
