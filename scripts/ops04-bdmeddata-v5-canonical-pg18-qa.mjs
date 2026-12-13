@@ -2,7 +2,7 @@
 import './require-local-qa-host.mjs';
 import assert from 'node:assert/strict';
 import {randomUUID,randomBytes,createHash} from 'node:crypto';
-import {execFileSync} from 'node:child_process';
+import {execFileSync,spawnSync} from 'node:child_process';
 import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {importBdmeddataMissing} from '../src/pharmacy/bdmeddata-missing-import.mjs';
@@ -10,7 +10,8 @@ import {parseBdmeddataCandidates} from '../src/pharmacy/bdmeddata-admission.mjs'
 if(process.env.NODE_ENV!=='test')throw Error('ISOLATED_LOCAL_QA_ONLY');
 for(const k of ['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE','DEALER_DATABASE_URL'])if(process.env[k])throw Error('EXTERNAL_DB_TARGET_FORBIDDEN_'+k);
 const file=process.argv[2];
-if(!file||process.argv.length!==3)throw Error('Provide the verified v5-candidates.ndjson file');
+const metadata=process.argv[3];
+if(!file||process.argv.length>4)throw Error('Provide the verified v5-candidates.ndjson file and optional v5 metadata');
 const bytes=await readFile(file);
 assert.equal(createHash('sha256').update(bytes).digest('hex'),'9bc8ba4d13be34d880ac9627a10c3500510bbec8397d76d418f0a3dd0661f89f');
 const rows=parseBdmeddataCandidates(bytes);
@@ -54,7 +55,18 @@ try{
  const sample=rows[0];
  const old=(await db.query(`INSERT INTO public.medicine_reference_catalog(source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,pack_size,mrp_minor,source_verified)
  VALUES('HMS','bdmeddata-qa-existing',$1,$2,$3,$4,$5,'QA pack',12345,true) RETURNING id`,[sample.brand_name,sample.generic_name,sample.strength,sample.dosage_form,sample.manufacturer])).rows[0].id;
- const first=await importMissing(rows);
+ let first;
+ if(metadata){
+  const cli=(mode,hash,env={})=>spawnSync(process.execPath,['scripts/import-bdmeddata-v5-owner-cc0.mjs',file,metadata,mode,...(hash?[hash]:[])],{env:{...process.env,OZZYL_BDMEDDATA_CC0_OWNER_APPROVED:'yes',OZZYL_BDMEDDATA_CC0_OWNER_DECISION:'OPS04_OWNER_CC0_V5_REFERENCE_20261213',...env},encoding:'utf8',timeout:90000});
+  const blocked=cli('--apply','0'.repeat(64),{OZZYL_BDMEDDATA_CC0_OWNER_APPROVED:'no'});assert.notEqual(blocked.status,0);assert.match(blocked.stderr,/OWNER_DECISION_REQUIRED/);
+  const preview=cli('--preview');assert.equal(preview.status,0,preview.stderr);const proof=JSON.parse(preview.stdout);
+  assert.equal(proof.admission.basis,'PUBLISHED_CC0_OWNER_ADOPTION');assert.equal(proof.admission.independentReview,false);assert.equal(proof.applied,false);
+  const stale=cli('--apply','0'.repeat(64));assert.notEqual(stale.status,0);assert.match(stale.stderr,/PREVIEW_CHANGED/);
+  assert.equal((await db.query("SELECT count(*)::int n FROM medicine_reference_catalog WHERE source='BDMEDDATA'")).rows[0].n,0);
+  const applied=cli('--apply',proof.previewSha);assert.equal(applied.status,0,applied.stderr);const receipt=JSON.parse(applied.stdout);
+  assert.equal(receipt.applied,true);first=receipt.counts;
+  pass('owner-adopted exact CC0 v5 CLI validates metadata, preview and explicit decision');
+ }else first=await importMissing(rows);
  assert.ok(first.insert>0);assert.ok(first.cross_source_hold>=1);
  pass('actual official v5 missing-only import '+JSON.stringify(first));
  const replay=await importMissing(rows);assert.equal(replay.insert??0,0);assert.equal(replay.existing,first.insert);
