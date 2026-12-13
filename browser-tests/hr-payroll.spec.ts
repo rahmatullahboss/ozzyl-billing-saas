@@ -21,6 +21,13 @@ test('salary uses taka, exact expected base and nonposting preview',async({page}
  await page.getByLabel('Additional earnings (৳)').fill('500.25');
  await page.getByLabel('Deductions (৳)').fill('100.75');
  await expect(page.getByText(/Estimated net ৳12400.00/)).toBeVisible();
+ await page.getByLabel('Tax withholding (৳)').fill('200.00');
+ await page.getByLabel('Statutory contribution (৳)').fill('50.00');
+ await page.getByLabel('Advance recovery (৳)').fill('150.00');
+ await expect(page.getByText(/Estimated net ৳12000.00/)).toBeVisible();
+ await page.getByLabel('Advance recovery (৳)').fill('99999');
+ await expect(page.getByRole('alert')).toContainText('কর্তন মোট আয়ের বেশি');
+ await expect(page.getByText(/Estimated net/)).toHaveCount(0);
  expect(writes).toBe(1);
 });
 test('annual policy persists exact quota, unknown and negative balance',async({page})=>{

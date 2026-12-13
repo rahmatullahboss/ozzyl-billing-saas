@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPayrollPreview,parsePayrollMinor,parsePayrollTaka,formatPayrollTaka,MAX_PAYROLL_COMPONENT_MINOR} from '../shared/hr-payroll-preview.ts';
+import {buildClassifiedPayrollPreview,buildPayrollPreview,parsePayrollMinor,parsePayrollTaka,formatPayrollTaka,MAX_PAYROLL_COMPONENT_MINOR} from '../shared/hr-payroll-preview.ts';
 const base={period:'2026-12',baseSalaryMinor:1000000,additionalEarningsMinor:150000,deductionsMinor:50000};
 test('manual hypothetical payroll conserves gross and net, no posting',()=>{
   const p=buildPayrollPreview(base);
@@ -47,4 +47,27 @@ test('taka entry converts exactly to minor units without floating point rounding
  assert.equal(formatPayrollTaka(123456),'1234.56');
  assert.equal(formatPayrollTaka(1),'0.01');
  for(const v of ['','-1','1.001','1e3','10000000000.01','1,000'])assert.throws(()=>parsePayrollTaka(v));
+});
+
+const classified={period:'2026-12',baseSalaryMinor:1000000,additionalEarningsMinor:150000,
+ otherDeductionsMinor:10000,taxWithholdingMinor:20000,statutoryDeductionMinor:30000,advanceRecoveryMinor:40000};
+test('manual classifications reconcile to the existing gross/net calculation exactly once',()=>{
+ const p=buildClassifiedPayrollPreview(classified);
+ assert.equal(p.deductionsMinor,100000);assert.equal(p.estimatedNetMinor,1050000);
+ assert.equal(p.postingAllowed,false);assert.equal(p.glCertified,false);
+ assert.equal(p.statutoryCertified,false);assert.equal(p.advanceBalanceVerified,false);
+});
+test('classification rejects missing, unsafe, fractional and negative components',()=>{
+ for(const key of ['otherDeductionsMinor','taxWithholdingMinor','statutoryDeductionMinor','advanceRecoveryMinor'] as const)
+  for(const amount of [undefined,-1,0.1,NaN,Infinity,MAX_PAYROLL_COMPONENT_MINOR+1])
+   assert.throws(()=>buildClassifiedPayrollPreview({...classified,[key]:amount}),/INVALID_PAYROLL_AMOUNT/);
+});
+test('classified aggregate must fit existing deduction bound and gross',()=>{
+ assert.throws(()=>buildClassifiedPayrollPreview({...classified,taxWithholdingMinor:MAX_PAYROLL_COMPONENT_MINOR}),/INVALID_PAYROLL_AMOUNT/);
+ assert.throws(()=>buildClassifiedPayrollPreview({...classified,advanceRecoveryMinor:1150000}),/DEDUCTIONS_EXCEED_GROSS/);
+ assert.equal(buildClassifiedPayrollPreview({...classified,advanceRecoveryMinor:1090000}).estimatedNetMinor,0);
+});
+test('explicit zero classified amounts do not invent a legal obligation or balance',()=>{
+ const p=buildClassifiedPayrollPreview({...classified,otherDeductionsMinor:0,taxWithholdingMinor:0,statutoryDeductionMinor:0,advanceRecoveryMinor:0});
+ assert.equal(p.estimatedNetMinor,1150000);assert.equal(p.statutoryCertified,false);
 });

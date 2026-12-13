@@ -51,3 +51,26 @@ export function buildPayrollPreview(input: PayrollPreviewInput): PayrollPreview 
     grossMinor: Number(gross), deductionsMinor: deductions, estimatedNetMinor: Number(gross - BigInt(deductions)),
     postingAllowed: false, glCertified: false};
 }
+
+/** Manual estimates only. No rate inference, legal certification, advance balance validation,
+ * remittance, approval, persistence or ledger posting. All values are integer minor units. */
+export type ClassifiedPayrollInput = Omit<PayrollPreviewInput,'deductionsMinor'> & Readonly<{
+  otherDeductionsMinor:number;
+  taxWithholdingMinor:number;
+  statutoryDeductionMinor:number;
+  advanceRecoveryMinor:number;
+}>;
+export function buildClassifiedPayrollPreview(input:ClassifiedPayrollInput) {
+  const {otherDeductionsMinor,taxWithholdingMinor,statutoryDeductionMinor,advanceRecoveryMinor}=input;
+  const components=[otherDeductionsMinor,taxWithholdingMinor,statutoryDeductionMinor,advanceRecoveryMinor];
+  for(const amount of components){
+    if(!Number.isSafeInteger(amount)||amount<0||amount>MAX_PAYROLL_COMPONENT_MINOR)
+      throw new RangeError('INVALID_PAYROLL_AMOUNT');
+  }
+  const total=components.reduce((sum,amount)=>sum+BigInt(amount),0n);
+  if(total>BigInt(MAX_PAYROLL_COMPONENT_MINOR)) throw new RangeError('INVALID_PAYROLL_AMOUNT');
+  const preview=buildPayrollPreview({period:input.period,baseSalaryMinor:input.baseSalaryMinor,
+    additionalEarningsMinor:input.additionalEarningsMinor,deductionsMinor:Number(total)});
+  return {...preview,otherDeductionsMinor,taxWithholdingMinor,statutoryDeductionMinor,advanceRecoveryMinor,
+    statutoryCertified:false as const,advanceBalanceVerified:false as const};
+}
