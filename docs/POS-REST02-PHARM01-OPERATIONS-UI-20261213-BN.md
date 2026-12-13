@@ -23,6 +23,11 @@
 - TypeScript 0 error. No actual production merchant records used for tests. Physical thermal printer, Android APK and authorized live REST restaurant or pharmacy writes **not tested**.
 - No schema, auth model, price, stock, invoice, bank, payroll or HR source changes in this scoped UI release.
 
+## Production release receipt — 2026-12-13
+Exact source `580cbe6e66c6b72a65c97e398c570e0b7dddd7c8`; built `ozzyl-billing:rest02-pharma-custody-ui-20261213` from the prior live payroll-GL323 image `hr-payroll-gl-323-20261213` at `8e47657a`. Only Web bundle replaced; original API server and migrations inherited byte-for-byte from the live parent. Fresh build after Main merge, TypeScript PASS and browser 5/5 PASS. Guarded preflight `REST02_PHARM01_PREFLIGHT_PASS` (schema309, exact ledger checksums, backup/restore evidence, storage, Compose/env and image config). Guarded app-only apply `REST02_PHARM01_LIVE_VERIFIED`: same 309 migrations, 32,777 BDMedData references, PostgreSQL container unchanged, protected invoices, floor/table/tickets, pharmacy batches and HR expense linkage row counts unchanged, environment and host security unchanged, anonymous Restaurant and Pharmacy readiness HTTP401, no rollback needed.
+
+Independent post-release readback: current image label exact source; app healthy; `/api/ready` `{"ok":true}`; schema309, 32,777 BDMedData references, **zero** shop restaurant preferences set to enabled. REST01 module stays disabled in production; no actual live Restaurant create/ticket or Pharmacy dispensing performed. Authenticated browser scenario was isolated mocked API, not merchant production UAT. No claim of KOT printer certification or canonical bill posting.
+
 ## Remaining high-priority implementation
 1. Restaurant authenticated **shop-setting enabled** server-side for all Floor/Ticket writes, race-safe revisions and idempotency; then owner-controlled opt-in and observed Production acceptance.
 2. Canonical Restaurant ticket→bill posting without second money/stock writer; reconcile status/void/return and kitchen dispatch/thermal printer with immutable evidence.
