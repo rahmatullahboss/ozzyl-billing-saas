@@ -12,7 +12,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),phase=process.a
 const oldImage='ozzyl-billing:hr-finance-338-20261213',newImage='ozzyl-billing:rest07-recipe-preview-20261214';
 const parent='e6428df6be2870fc101232869a2b35df60dcf9ea';
 const envFile='/data/pos/ozzyl-billing-production/.env.production';
-const overlay='/data/pos/ozzyl-billing-production/compose.rest07-recipe-preview-20261214.yml';
+const overlay='/data/pos/ozzyl-billing-production/compose.rest07-recipe-preview-resume-20261214.yml';
 const tmp='/tmp/ozzyl-rest07-'+process.pid+'.yml';
 let env=process.env,base,attempted=false,step='source';
 const run=(cmd,args,timeout=60000)=>execFileSync(cmd,args,{cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:24e6}).trim();
@@ -57,10 +57,10 @@ try{
   assert.equal(docker('run','--rm','--network','none','--entrypoint','sha256sum',newImage,'/app/dist/web/index.html').split(/\s+/)[0],sha('dist/web/index.html'),'WEB_INDEX_HASH');
  step='ledger';
  const ledger=()=>sql('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename').split('\n').map(x=>x.split('|'));
- const beforeLedger=ledger();assert.equal(beforeLedger.length,324,'LIVE_SCHEMA_COUNT_DRIFT');
+ const beforeLedger=ledger();assert.equal(beforeLedger.length,325,'LIVE_SCHEMA_COUNT_DRIFT');
  assert.equal(MIGRATION_FILES.length,325,'CANDIDATE_SCHEMA_COUNT');
  assert.equal(MIGRATION_FILES.at(-1),migration,'LAST_MIGRATION_DRIFT');
- same(beforeLedger.map(x=>x[0]),MIGRATION_FILES.slice(0,324),'SCHEMA_MANIFEST_PREFIX');
+ same(beforeLedger.map(x=>x[0]),MIGRATION_FILES.slice(0,325),'SCHEMA_MANIFEST_PREFIX');
  for(const [f,digest] of beforeLedger)assert.equal(sha('sql/'+f),digest,'MIGRATION_HASH_'+f);
  const before=census();assert.equal(before.split('|')[1],'32777');
  assert.equal(sql('SELECT count(*) FROM public.shop_restaurant_preferences WHERE enabled=true'),'0','PREEXISTING_RESTAURANT_OPT_IN_REVIEW_REQUIRED');
@@ -91,7 +91,7 @@ try{
   same(ledger(),beforeLedger,'LEDGER_CHANGED_DURING_PREFLIGHT');
   const migrationOutput=docker(...base,'-f',target,'--profile','setup','run','--rm','--no-deps','--pull','never','migrate');
   assert.ok(migrationOutput.includes('MIGRATION_PASS'),'CANONICAL_MIGRATOR_FAILED');
-  const afterLedger=ledger();same(afterLedger,[...beforeLedger,[migration,sha('sql/'+migration)]],'MIGRATION_LEDGER_DRIFT');
+  const afterLedger=ledger();same(afterLedger,beforeLedger,'MIGRATION_LEDGER_DRIFT');
   assert.equal(sql("SELECT has_table_privilege('ozzyl_app','public.restaurant_recipe_versions','SELECT')"),'t','APP_RECIPE_READ_REQUIRED');
   assert.equal(sql("SELECT has_table_privilege('ozzyl_app','public.restaurant_recipe_components','INSERT')"),'t','APP_RECIPE_INSERT_REQUIRED');
   assert.equal(sql("SELECT has_table_privilege('ozzyl_app','public.restaurant_recipe_versions','UPDATE,DELETE')"),'f','APP_RECIPE_REWRITE_FORBIDDEN');
@@ -102,7 +102,7 @@ try{
   docker(...base,'-f',target,'up','-d','--no-deps','--no-build','--pull','never','app');
   assert.ok(await ready(newImage),'APP_NOT_READY');
   const deployed=inspect('ozzyl-billing-app-1');
-  same(envMap(deployed.Config.Env),{...live,OZZYL_RESTAURANT_KITCHEN_ENABLED:'true'},'LIVE_ENV_DRIFT');
+  same(envMap(deployed.Config.Env),{...live,OZZYL_RESTAURANT_RECIPE_ENABLED:'true'},'LIVE_ENV_DRIFT');
   for(const k of ['Privileged','ReadonlyRootfs','Init','CapDrop','SecurityOpt','RestartPolicy','PortBindings','NetworkMode','Tmpfs'])
    same(deployed.HostConfig[k],app.HostConfig[k],'LIVE_HOST_DRIFT_'+k);
   same(deployed.Mounts.map(x=>[x.Source,x.Destination,x.RW]),app.Mounts.map(x=>[x.Source,x.Destination,x.RW]),'LIVE_MOUNT_DRIFT');

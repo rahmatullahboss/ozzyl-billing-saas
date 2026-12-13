@@ -19,4 +19,4 @@ Date: 2026-12-14 (Asia/Dhaka). Owner A00. Branch: task/rest07-restaurant-recipe-
 - Current global stock-minus-reserved figures can differ by branch/batch and are intentionally labelled advisory, not available-to-sell guarantee. Recipe changes after a historical sale do not reconstruct historical consumption. No merchant Owner activation automatically changes.
 - Physical KOT printing, Android native APK distribution and real merchant UAT remain separately pending.
 
-Production status: pending guarded release.
+Production release in progress. First guarded attempt installed SQL339 (migration ledger 325) but verification used the legacy KITCHEN flag instead of RECIPE flag when comparing post-deploy environment. Guard correctly rolled the application image back to HR338; /api/ready remained healthy, no customer/stock/financial writes, zero published recipes. A guarded resume must replay the existing SQL339 checksum without reapplying, use a new Compose overlay, compare the correct RECIPE flag, and independently verify the live image and data. Do not mark live until resumed release PASS.
