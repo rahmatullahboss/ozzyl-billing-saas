@@ -1,9 +1,11 @@
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest, shopActor} from './auth.js';
-import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema} from './restaurant-ticket-schema.js';
+import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema,kitchenDispatchInput} from './restaurant-ticket-schema.js';
 import {requireRestaurantScaffoldEnabled,restaurantMutationActor} from './restaurant-scaffold-access.js';
 import {restaurantBillLinkDeploymentEnabled} from './restaurant-bill-link.js';
+import {restaurantKitchenEnabled} from './restaurant-kitchen-feature.js';
+import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -30,7 +32,7 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
   app.get('/api/shops/:shopId/restaurant/summary', (request,reply)=>guarded(reply, async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
     await requireMember(request, shopId);
-    return restaurantSummary(shopId);
+    return {...await restaurantSummary(shopId),kitchenAvailable:restaurantKitchenEnabled()};
   }));
   app.get('/api/shops/:shopId/restaurant/tables/:tableId/open-tickets', (request,reply)=>guarded(reply, async()=>{
     const p=(request as any).params as {shopId:string;tableId:string};
@@ -82,13 +84,31 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
   app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/bill-handoff', (request,reply)=>guarded(reply, async()=>{
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     await requireMember(request, shopId);
-    return {...await getRestaurantTicketBillHandoff(shopId,ticketId),linkAvailable:restaurantBillLinkDeploymentEnabled()};
+    return {...await getRestaurantTicketBillHandoff(shopId,ticketId),linkAvailable:restaurantBillLinkDeploymentEnabled(),kitchenAvailable:restaurantKitchenEnabled()};
   }));
   app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/kot', (request,reply)=>guarded(reply, async()=>{
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     await requireMember(request, shopId);
-    return getRestaurantTicketKot(shopId,ticketId);
+    return {...await getRestaurantTicketKot(shopId,ticketId),kitchenAvailable:restaurantKitchenEnabled()};
   }));
+  app.get('/api/shops/:shopId/restaurant/kitchen-queue',(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    await requireMember(request,shopId);
+    return listRestaurantKitchenQueue(shopId);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/kitchen-dispatch',(request,reply)=>guarded(reply,async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    await requireMember(request,shopId);
+    return getRestaurantKitchenDispatch(shopId,ticketId);
+  }));
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/kitchen-dispatch',mutation,
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+      const member=await requireMember(request,shopId);
+      const input=kitchenDispatchInput.parse((request as any).body);
+      return queueRestaurantKitchenTicket(restaurantMutationActor(request,member),ticketId,
+        input.expectedVersion,input.requestKey);
+    }));
   app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/status', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     const member=await requireMember(request, shopId);

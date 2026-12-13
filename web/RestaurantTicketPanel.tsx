@@ -1,14 +1,16 @@
-import React,{useCallback,useEffect,useState} from 'react';
+import React,{useCallback,useEffect,useRef,useState} from 'react';
+import type {KitchenDispatch} from './kitchen-kot-canvas.js';
+import {KitchenKotPrinter} from './KitchenKotPrinter.js';
 import './restaurant-owner-settings.css';
 import './restaurant-operations.css';
 
-type Summary={ticketsByStatus:{status:string;count:number}[];openTicketsByTable:{tableId:string;tableName:string;openTickets:number}[]};
+type Summary={kitchenAvailable?:boolean;ticketsByStatus:{status:string;count:number}[];openTicketsByTable:{tableId:string;tableName:string;openTickets:number}[]};
 type Ticket={id:string;ticketNo:number;status:string;tableId:string;version:number;note:string|null};
 type TicketItem={id:string;nameSnapshot:string;qty:number;note:string|null;status:string};
 type TicketDetails={ticket:Ticket&{tableName:string;floorName:string};items:TicketItem[]};
 type Table={id:string;name:string;floorId:string;active:boolean};
 type Floor={id:string;name:string;active:boolean};
-export type RestaurantBillHandoff={kind:string;postingAllowed:boolean;linkAvailable?:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;version:number;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
+export type RestaurantBillHandoff={kind:string;postingAllowed:boolean;linkAvailable?:boolean;kitchenAvailable?:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;version:number;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
 type Kot={kind:string;postingAllowed:boolean;ticket:{id:string;ticketNo:number;status:string;note:string|null;openedAt:string};table:{id:string;name:string;floorName:string};items:{id:string;name:string;qty:number;note:string|null;status:string}[]};
 async function api<T>(url:string,init:RequestInit={}):Promise<T>{
  const r=await fetch(url,{...init,cache:'no-store',credentials:'same-origin',redirect:'error',
@@ -33,6 +35,8 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
  const [itemName,setItemName]=useState(''),[itemQty,setItemQty]=useState('1');
  const [details,setDetails]=useState<TicketDetails|null>(null),[handoff,setHandoff]=useState<RestaurantBillHandoff|null>(null),[kot,setKot]=useState<Kot|null>(null);
  const [msg,setMsg]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
+ const [kitchenQueue,setKitchenQueue]=useState<KitchenDispatch[]>([]),[kitchenPreview,setKitchenPreview]=useState<KitchenDispatch|null>(null);
+ const pendingKitchen=useRef<{id:string;version:number;requestKey:string}|null>(null);
  const load=useCallback(async(signal?:AbortSignal)=>{
   const [s,t,f]=await Promise.all([
    api<Summary>(base+'/summary',{signal}),
@@ -42,7 +46,13 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
   if(signal?.aborted)return;
   if(!Array.isArray(t.tickets)||!Array.isArray(f.floors)||!Array.isArray(f.tables)||
    !Array.isArray(s.ticketsByStatus)||!Array.isArray(s.openTicketsByTable))throw Error('TICKET_INVALID_RESPONSE');
-  setSummary(s);setTickets(t.tickets);
+  if(s.kitchenAvailable){
+    const queued=await api<{dispatches:KitchenDispatch[]}>(base+'/kitchen-queue',{signal});
+    if(signal?.aborted)return;
+    if(!Array.isArray(queued.dispatches))throw Error('INVALID_KITCHEN_QUEUE');
+    setKitchenQueue(queued.dispatches);
+   }else setKitchenQueue([]);
+   setSummary(s);setTickets(t.tickets);
   const activeFloors=new Set(f.floors.filter(x=>x.active).map(x=>x.id));
   const available=f.tables.filter(x=>x.active&&activeFloors.has(x.floorId));
   setFloors(f.floors);setTables(available);
@@ -58,7 +68,7 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
   setDetails(detail);setHandoff(h);setSelected(id);setKot(null);
  },[base]);
  useEffect(()=>{
-  const ctrl=new AbortController();setLoading(true);setTickets([]);setSelected('');setDetails(null);setKot(null);setHandoff(null);setErr('');setMsg('');
+  const ctrl=new AbortController();setLoading(true);setTickets([]);setSelected('');setDetails(null);setKot(null);setKitchenPreview(null);setKitchenQueue([]);setHandoff(null);setErr('');setMsg('');
   void load(ctrl.signal).catch(()=>{if(!ctrl.signal.aborted)setErr('টিকিট/টেবিলের তথ্য লোড করা যায়নি।')})
    .finally(()=>{if(!ctrl.signal.aborted)setLoading(false)});
   return()=>ctrl.abort();
@@ -70,7 +80,7 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
   catch{setErr('অপারেশন নিশ্চিত হয়নি। Refresh করে বর্তমান অবস্থা যাচাই করুন।')}
   finally{setBusy(false)}
  }
- const choose=async(id:string)=>perform(()=>openTicket(id),'টিকিটের বিস্তারিত লোড হয়েছে।');
+ const choose=async(id:string)=>perform(async()=>{setKitchenPreview(null);await openTicket(id)},'টিকিটের বিস্তারিত লোড হয়েছে।');
  const create=()=>perform(async()=>{
   if(!tables.some(x=>x.id===tableId))throw Error('INVALID_TABLE');
   const result=await api<Ticket>(base+'/tickets',json({tableId}));
@@ -86,9 +96,22 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
  const next=steps.find(s=>s.from===details?.ticket.status);
  const advance=()=>perform(async()=>{
   if(!details||!next)throw Error('TICKET_NOT_READY');
-  await api(base+'/tickets/'+encodeURIComponent(details.ticket.id)+'/status',json({status:next.to}));
+  if(next.to==='SENT_TO_KITCHEN'&&summary?.kitchenAvailable){
+    const id=details.ticket.id,version=details.ticket.version;
+    const prior=pendingKitchen.current;
+    const key=prior?.id===id&&prior.version===version?prior.requestKey:crypto.randomUUID();
+    pendingKitchen.current={id,version,requestKey:key};
+    const published=await api<KitchenDispatch>(base+'/tickets/'+encodeURIComponent(id)+'/kitchen-dispatch',
+      json({expectedVersion:version,requestKey:key}));
+    if(published.snapshot.kind!=='RESTAURANT_KOT_QUEUED'||published.ticketId!==id||
+       published.ticketVersion!==version||published.snapshot.items.length===0)
+      throw Error('INVALID_KITCHEN_PUBLISH_ACK');
+    pendingKitchen.current=null;setKot(null);setKitchenPreview(published);
+   }else await api(base+'/tickets/'+encodeURIComponent(details.ticket.id)+'/status',json({status:next.to}));
   await load();await openTicket(details.ticket.id);
- },'টিকিটের ধাপ পরিবর্তন হয়েছে (কোনো বিল বা স্টক পোস্ট হয়নি)।');
+ },next?.to==='SENT_TO_KITCHEN'&&summary?.kitchenAvailable
+    ?'Kitchen Queue-তে KOT সংরক্ষিত। প্রিন্টারের কাগজ যাচাই করুন; কোনো Bill/Stock পোস্ট হয়নি।'
+    :'টিকিটের ধাপ পরিবর্তন হয়েছে (কোনো Bill/Stock পোস্ট হয়নি)।');
  const voidItem=(id:string)=>perform(async()=>{
   if(!selected)throw Error('TICKET_NOT_SELECTED');
   await api(base+'/tickets/'+encodeURIComponent(selected)+'/items/'+encodeURIComponent(id)+'/void',json({}));
@@ -98,14 +121,15 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
   if(!selected)throw Error('NO_TICKET');
   const r=await api<Kot>(base+'/tickets/'+encodeURIComponent(selected)+'/kot');
   if(r.kind!=='RESTAURANT_KOT_DRAFT'||r.postingAllowed!==false)throw Error('UNSAFE_KOT');
-  setKot(r);
+  setKitchenPreview(null);setKot(r);
  },'KOT Preview লোড হয়েছে; রান্নাঘরে স্বয়ংক্রিয়ভাবে পাঠানো হয়নি।');
  const copy=()=>perform(async()=>{
   if(!handoff||handoff.postingAllowed)throw Error('INVALID_HANDOFF');
   await navigator.clipboard.writeText(JSON.stringify({ticket:handoff.ticket,cartLines:handoff.cartLines,postingAllowed:false},null,2));
  },'Draft handoff কপি হয়েছে। মূল্য নির্ধারণ ও বিক্রির জন্য Canonical Billing আলাদাভাবে ব্যবহার করুন।');
  const tableTitle=(id:string)=>{const t=tables.find(x=>x.id===id),f=floors.find(x=>x.id===t?.floorId);return t?(f?.name??'')+' · '+t.name:'অজানা টেবিল'};
- const ticketClosed=details&&['BILLED','VOIDED','CANCELLED'].includes(details.ticket.status);
+ const ticketClosed=details&&(['BILLED','VOIDED','CANCELLED'].includes(details.ticket.status)||
+    (summary?.kitchenAvailable&&details.ticket.status!=='OPEN'));
  return <section className="panel restaurant-tickets-panel" aria-label="Restaurant Tickets Read Model">
   <div className="account-settings-section-head"><div>
    <h2>Restaurant Tickets / KOT</h2>
@@ -146,8 +170,9 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
     <button type="button" disabled={busy||!selected||!itemName.trim()||!Number.isInteger(Number(itemQty))||Number(itemQty)<1||Number(itemQty)>100000} onClick={add}>আইটেম যোগ করুন</button>
    </div>}
    <div className="restaurant-ticket-actions">
-    {next&&!ticketClosed&&<button type="button" disabled={busy} onClick={advance}>{next.bn}</button>}
-    <button type="button" className="btn-secondary" disabled={busy} onClick={()=>void loadKot()}>KOT Preview</button>
+    {next&&!['BILLED','CANCELLED'].includes(details.ticket.status)&&<button type="button" disabled={busy} onClick={advance}>
+      {next.to==='SENT_TO_KITCHEN'&&summary?.kitchenAvailable?'রান্নাঘরের Queue-তে পাঠান':next.bn}</button>}
+    {(!summary?.kitchenAvailable||details.ticket.status==='OPEN')&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void loadKot()}>KOT Preview</button>}
     {handoff&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void copy()}>Bill Draft কপি</button>}
     {handoff?.linkAvailable&&handoff.ticket.status==='BILL_REQUESTED'&&onPrepareBill&&
       <button type="button" disabled={busy||handoff.cartLines.length===0||handoff.cartLines.length>50}
@@ -159,7 +184,41 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
     <ul>{handoff.cartLines.map((x,i)=><li key={i}>{x.description} × {x.qty}{x.productId?' (Catalog ID linked)':' (Unlinked item)'}</li>)}</ul>
    </div>}
   </div>}
-  {kot&&<div className="restaurant-kot-wrap">
+  {summary?.kitchenAvailable&&<section className="restaurant-kitchen-queue" aria-label="Restaurant Kitchen Queue">
+    <h3>Kitchen Queue · {kitchenQueue.length}টি KOT</h3>
+    <p>Queue record সংরক্ষিত হয়েছে; বাস্তব প্রিন্টার বা রান্নাঘরে কাগজ পৌঁছানোর স্বয়ংক্রিয় নিশ্চয়তা নয়।</p>
+    <div className="restaurant-ticket-list">
+     {kitchenQueue.map(k=><button type="button" key={k.id} disabled={busy}
+       aria-pressed={kitchenPreview?.id===k.id} onClick={()=>{setKot(null);setKitchenPreview(k)}}>
+       KOT #{k.snapshot.ticket.no} · {k.snapshot.table.name} · {k.ticketStatus??'SENT'}
+      </button>)}
+    </div>
+    {!kitchenQueue.length&&<p>এখনো কোনো Kitchen KOT Queue হয়নি।</p>}
+   </section>}
+   {kitchenPreview&&<section className="restaurant-kot-wrap" aria-label="Persisted kitchen order ticket">
+    <div className="restaurant-ticket-actions">
+     <button type="button" className="btn-secondary" disabled={busy} onClick={()=>window.print()}>
+       Saved KOT প্রিন্ট / PDF
+     </button>
+     <span>SHA256: {kitchenPreview.snapshotSha256.slice(0,12)}…</span>
+    </div>
+    <article className="restaurant-kot-print" aria-label="Persisted kitchen KOT print">
+     <h2>KITCHEN ORDER TICKET — QUEUED</h2>
+     <p>Not a sale / print acknowledgment</p>
+     <strong>KOT #{kitchenPreview.snapshot.ticket.no}</strong>
+     <p>{kitchenPreview.snapshot.table.floor} / {kitchenPreview.snapshot.table.name}</p>
+     <p>{new Date(kitchenPreview.queuedAt).toLocaleString('en-BD',{timeZone:'Asia/Dhaka'})}</p>
+     {kitchenPreview.snapshot.ticket.note&&<p>Ticket note: {kitchenPreview.snapshot.ticket.note}</p>}
+     <table><thead><tr><th>Item</th><th>Qty</th><th>Note</th></tr></thead><tbody>
+      {kitchenPreview.snapshot.items.map(item=><tr key={item.id}>
+       <td>{item.name}</td><td>{item.quantity}</td><td>{item.note??'—'}</td>
+      </tr>)}
+     </tbody></table>
+     <p>Physical print must be checked. No payment/recipe stock posted.</p>
+    </article>
+    <KitchenKotPrinter key={kitchenPreview.id} dispatch={kitchenPreview}/>
+   </section>}
+   {kot&&<div className="restaurant-kot-wrap">
    <button type="button" className="btn-secondary" disabled={busy} onClick={()=>window.print()}>KOT খসড়া প্রিন্ট</button>
    <article className="restaurant-kot-print" aria-label="Restaurant KOT print preview">
     <h2>KITCHEN ORDER TICKET — DRAFT</h2>

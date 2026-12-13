@@ -430,6 +430,113 @@ try{
   assert.equal(manualBill.statusCode,201,manualBill.body);
   assert.equal((await client.query('SELECT product_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shopA,manualBill.json().id])).rows[0].product_id,null);
   assert.equal((await invoices()).rows[0].n,beforeLinked+3);
+  // REST06 Kitchen Queue, enabled only in this disposable PG18 fixture.
+  process.env.OZZYL_RESTAURANT_KITCHEN_ENABLED='true';
+  const aclKitchen=(await client.query(`SELECT
+    has_table_privilege('ozzyl_app','public.restaurant_kitchen_dispatches','SELECT') AS can_read,
+    has_table_privilege('ozzyl_app','public.restaurant_kitchen_dispatches','INSERT') AS can_insert,
+    has_table_privilege('ozzyl_app','public.restaurant_kitchen_dispatches','UPDATE,DELETE') AS can_rewrite`)).rows[0];
+  assert.deepEqual(aclKitchen,{can_read:true,can_insert:true,can_rewrite:false});
+  const kitchenTicketResp=await app.inject({method:'POST',url:restBase+'/tickets',headers:h(cashierTok),payload:{tableId:table,note:'No nuts'}});
+  assert.equal(kitchenTicketResp.statusCode,200,kitchenTicketResp.body);
+  const kitchenTicket=kitchenTicketResp.json();
+  const kitchenBase=restBase+'/tickets/'+kitchenTicket.id;
+  const keyKitchen='rest06-kot-'+randomBytes(12).toString('hex');
+  const noItems=await app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',headers:h(cashierTok),payload:{expectedVersion:kitchenTicket.version,requestKey:keyKitchen}});
+  assert.equal(noItems.statusCode,409,noItems.body);
+  assert.equal(noItems.json().code,'KITCHEN_ITEMS_INVALID');
+  const itemKitchen=await app.inject({method:'POST',url:kitchenBase+'/items',headers:h(cashierTok),payload:{nameSnapshot:'Noodles',qty:2,note:'Less salt'}});
+  assert.equal(itemKitchen.statusCode,200,itemKitchen.body);
+  const currentTicket=await app.inject({method:'GET',url:kitchenBase,headers:h(cashierTok)});
+  const queueVersion=currentTicket.json().ticket.version;
+  const directSent=await app.inject({method:'POST',url:kitchenBase+'/status',headers:h(cashierTok),payload:{status:'SENT_TO_KITCHEN'}});
+  assert.equal(directSent.statusCode,409,directSent.body);
+  assert.equal(directSent.json().code,'KITCHEN_DISPATCH_REQUIRED');
+  const directReady=await app.inject({method:'POST',url:kitchenBase+'/status',headers:h(cashierTok),payload:{status:'READY'}});
+  assert.equal(directReady.statusCode,409,directReady.body);
+  assert.equal(directReady.json().code,'KITCHEN_INVALID_TICKET_TRANSITION');
+  const staleQueue=await app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',headers:h(cashierTok),payload:{expectedVersion:queueVersion-1,requestKey:keyKitchen}});
+  assert.equal(staleQueue.statusCode,409,staleQueue.body);
+  assert.equal(staleQueue.json().code,'KITCHEN_TICKET_VERSION_STALE');
+  const accountSetting=(await app.inject({method:'GET',url:'/api/shops/'+shopA+'/restaurant-setting',headers:h(ownerTok)})).json();
+  const offKitchen=await app.inject({method:'POST',url:'/api/shops/'+shopA+'/restaurant-setting',headers:h(ownerTok),
+    payload:{enabled:false,expectedVersion:accountSetting.version,requestKey:'rest06-owner-off-'+randomBytes(9).toString('hex')}});
+  assert.equal(offKitchen.statusCode,200,offKitchen.body);
+  const disabledQueue=await app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',headers:h(cashierTok),payload:{expectedVersion:queueVersion,requestKey:keyKitchen}});
+  assert.equal(disabledQueue.statusCode,409,disabledQueue.body);
+  const onKitchen=await app.inject({method:'POST',url:'/api/shops/'+shopA+'/restaurant-setting',headers:h(ownerTok),
+    payload:{enabled:true,expectedVersion:offKitchen.json().version,requestKey:'rest06-owner-on-'+randomBytes(9).toString('hex')}});
+  assert.equal(onKitchen.statusCode,200,onKitchen.body);
+  const noAuthKitchen=await app.inject({method:'GET',url:restBase+'/kitchen-queue'});
+  assert.equal(noAuthKitchen.statusCode,401,noAuthKitchen.body);
+  const foreignKitchen=await app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',headers:h(outTok),payload:{expectedVersion:queueVersion,requestKey:keyKitchen}});
+  assert.equal(foreignKitchen.statusCode,403,foreignKitchen.body);
+  const priorBillTotal=(await invoices()).rows[0].n;
+  // Fault injected after the status/item changes but before Queue record insert;
+  // all state must roll back and allow the original request key to be reused.
+  await client.query("CREATE FUNCTION rest06_test_fail_queue() RETURNS trigger LANGUAGE plpgsql AS 'BEGIN RAISE EXCEPTION ''REST06_FAULT_INJECTED''; END;'");
+  await client.query("CREATE TRIGGER rest06_test_reject_kot BEFORE INSERT ON restaurant_kitchen_dispatches FOR EACH ROW EXECUTE FUNCTION rest06_test_fail_queue()");
+  try{
+    const failedQueue=await app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',headers:h(cashierTok),
+      payload:{expectedVersion:queueVersion,requestKey:keyKitchen}});
+    assert.ok(failedQueue.statusCode>=500,failedQueue.body);
+    const unchanged=(await client.query('SELECT status,version FROM restaurant_tickets WHERE shop_id=$1 AND id=$2',[shopA,kitchenTicket.id])).rows[0];
+    assert.equal(unchanged.status,'OPEN');
+    assert.equal(Number(unchanged.version),queueVersion);
+    assert.equal((await client.query('SELECT status FROM restaurant_ticket_items WHERE shop_id=$1 AND ticket_id=$2',[shopA,kitchenTicket.id])).rows[0].status,'OPEN');
+    assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_kitchen_dispatches WHERE shop_id=$1',[shopA])).rows[0].n,0);
+    assert.equal((await invoices()).rows[0].n,priorBillTotal);
+  }finally{
+    await client.query('DROP TRIGGER rest06_test_reject_kot ON restaurant_kitchen_dispatches');
+    await client.query('DROP FUNCTION rest06_test_fail_queue()');
+  }
+  const sends=await Promise.all([
+   app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',headers:h(cashierTok),
+     payload:{expectedVersion:queueVersion,requestKey:keyKitchen}}),
+   app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',headers:h(ownerTok),
+     payload:{expectedVersion:queueVersion,requestKey:'rest06-kot-second-'+randomBytes(12).toString('hex')}})
+  ]);
+  assert.deepEqual(sends.map(r=>r.statusCode).sort((a,b)=>a-b),[200,409],sends.map(r=>r.body).join('|'));
+  const committed=sends.find(r=>r.statusCode===200).json();
+  const snapshot=committed.snapshot;
+  assert.equal(snapshot.kind,'RESTAURANT_KOT_QUEUED');
+  assert.equal(snapshot.ticket.version,queueVersion);
+  assert.equal(snapshot.ticket.note,'No nuts');
+  assert.equal(snapshot.items.length,1);
+  assert.equal(snapshot.items[0].name,'Noodles');
+  assert.equal(snapshot.items[0].quantity,2);
+  assert.equal(snapshot.items[0].note,'Less salt');
+  assert.equal(committed.replayed,false);
+  const replayKitchen=await app.inject({method:'POST',url:kitchenBase+'/kitchen-dispatch',
+    headers:h(committed.requestKey===keyKitchen?cashierTok:ownerTok),
+    payload:{expectedVersion:queueVersion,requestKey:committed.requestKey}});
+  assert.equal(replayKitchen.statusCode,200,replayKitchen.body);
+  assert.equal(replayKitchen.json().id,committed.id);
+  assert.equal(replayKitchen.json().replayed,true);
+  const afterDispatch=await app.inject({method:'GET',url:kitchenBase+'/kitchen-dispatch',headers:h(ownerTok)});
+  assert.equal(afterDispatch.statusCode,200,afterDispatch.body);
+  assert.equal(afterDispatch.json().snapshotSha256,committed.snapshotSha256);
+  const queueView=await app.inject({method:'GET',url:restBase+'/kitchen-queue',headers:h(cashierTok)});
+  assert.equal(queueView.statusCode,200,queueView.body);
+  assert.equal(queueView.json().dispatches.length,1);
+  assert.equal(queueView.json().dispatches[0].id,committed.id);
+  const blockedKitchenItem=await app.inject({method:'POST',url:kitchenBase+'/items',headers:h(cashierTok),payload:{nameSnapshot:'Hidden Food',qty:1}});
+  assert.equal(blockedKitchenItem.statusCode,409,blockedKitchenItem.body);
+  const blockedKitchenEdit=await app.inject({method:'PATCH',url:kitchenBase+'/items/'+itemKitchen.json().id,headers:h(cashierTok),payload:{qty:9}});
+  assert.equal(blockedKitchenEdit.statusCode,409,blockedKitchenEdit.body);
+  const blockedKitchenVoid=await app.inject({method:'POST',url:kitchenBase+'/items/'+itemKitchen.json().id+'/void',headers:h(cashierTok),payload:{}});
+  assert.equal(blockedKitchenVoid.statusCode,409,blockedKitchenVoid.body);
+  const kitchenReady=await app.inject({method:'POST',url:kitchenBase+'/status',headers:h(cashierTok),payload:{status:'READY'}});
+  assert.equal(kitchenReady.statusCode,200,kitchenReady.body);
+  const servedKitchen=await app.inject({method:'POST',url:kitchenBase+'/status',headers:h(cashierTok),payload:{status:'SERVED'}});
+  assert.equal(servedKitchen.statusCode,200,servedKitchen.body);
+  const billedKitchen=await app.inject({method:'POST',url:kitchenBase+'/status',headers:h(cashierTok),payload:{status:'BILL_REQUESTED'}});
+  assert.equal(billedKitchen.statusCode,200,billedKitchen.body);
+  assert.equal((await invoices()).rows[0].n,priorBillTotal);
+  const immutable=(await client.query('SELECT snapshot_json,snapshot_sha256 FROM restaurant_kitchen_dispatches WHERE shop_id=$1 AND ticket_id=$2',[shopA,kitchenTicket.id])).rows[0];
+  assert.deepEqual(immutable.snapshot_json,snapshot);
+  assert.equal(immutable.snapshot_sha256,committed.snapshotSha256);
+  console.log('REST06_KITCHEN_QUEUE_SINGLE_SNAPSHOT_CONCURRENT_REPLAY_TENANT_STATUS_FREEZE_PASS');
   console.log('REST05_CANONICAL_BILL_SINGLE_WRITER_REPLAY_DUPLICATE_TENANT_PRICE_VERSION_PASS');
   console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');
   console.log('REST01A_TICKET_SUMMARY_PASS');

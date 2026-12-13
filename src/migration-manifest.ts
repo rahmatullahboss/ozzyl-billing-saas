@@ -319,13 +319,14 @@ export const MIGRATION_FILES=[
   '327_hr_staff_commission_review.sql',
   '328_hr_effective_salary.sql',
   '329_restaurant_canonical_invoice_link.sql',
-  '330_hr_classified_deductions.sql',
-  '331_hr_classified_finance.sql',
-  '332_hr_legacy_payroll_reversal_private.sql',
-  '333_hr_finance_period_reporting.sql',
-  '334_hr_linked_payroll_correction.sql',
-  '335_hr_finance_operating_report_access.sql',
-  '336_hr_finance_cashflow_event_export.sql'
+  '330_restaurant_kitchen_dispatch_snapshot.sql',
+  '331_hr_classified_deductions.sql',
+  '332_hr_classified_finance.sql',
+  '333_hr_legacy_payroll_reversal_private.sql',
+  '334_hr_finance_period_reporting.sql',
+  '335_hr_linked_payroll_correction.sql',
+  '336_hr_finance_operating_report_access.sql',
+  '337_hr_finance_cashflow_event_export.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
