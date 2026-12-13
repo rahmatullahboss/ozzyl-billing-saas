@@ -33,6 +33,10 @@ try{
     has_table_privilege('rest03_control','public.shop_restaurant_preferences','SELECT') AS control_select,
     has_function_privilege('rest03_control','public.read_shop_restaurant_setting(uuid,text,uuid)','EXECUTE') AS controlled_reader`)).rows[0];
   assert.deepEqual(acl,{app_select:false,control_select:false,controlled_reader:true});
+  const functionRights=(await client.query(`SELECT
+    has_function_privilege('ozzyl_app','public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean)','EXECUTE') AS app_exec,
+    has_function_privilege('rest03_control','public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean)','EXECUTE') AS control_exec`)).rows[0];
+  assert.deepEqual(functionRights,{app_exec:true,control_exec:false});
   const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(receipts.length,MIGRATION_FILES.length);
  await migrate();
@@ -92,6 +96,68 @@ try{
   assert.equal(enable.statusCode,200,enable.body);
   assert.equal(enable.json().enabled,true);
   assert.equal(enable.json().version,3);
+  // REST04 concurrency A: writer holds shared setting key until transaction COMMIT.
+  // Owner OFF cannot complete ahead of a committed Restaurant mutation.
+  const checkSql='SELECT public.restaurant_scaffold_write_allowed_locked($1::uuid,$2::text,$3::uuid,$4::boolean) AS allowed';
+  const writer=await pool.connect();
+  try{
+    await writer.query('BEGIN');
+    await writer.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    const admitted=await writer.query(checkSql,[cashier,hashTok(cashierTok),shopA,false]);
+    assert.equal(admitted.rows[0].allowed,true);
+    const mutation=await writer.query("UPDATE public.restaurant_tables SET status='OCCUPIED',version=version+1 WHERE shop_id=$1 AND id=$2 RETURNING version",[shopA,table]);
+    assert.equal(Number(mutation.rows[0].version),2);
+    let ownerOffFinished=false;
+    const ownerOffPromise=Promise.resolve(app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
+      payload:{enabled:false,expectedVersion:3,requestKey:'rest04-disable-while-writing-v3'}})).then(r=>{ownerOffFinished=true;return r});
+    await sleep(180);
+    assert.equal(ownerOffFinished,false,'OWNER_DISABLE_OVERRAN_UNCOMMITTED_WRITE');
+    assert.equal((await client.query('SELECT enabled FROM shop_restaurant_preferences WHERE shop_id=$1',[shopA])).rows[0].enabled,true);
+    await writer.query('COMMIT');
+    const ownerOff=await ownerOffPromise;
+    assert.equal(ownerOff.statusCode,200,ownerOff.body);
+    assert.equal(ownerOff.json().enabled,false);
+    assert.equal(ownerOff.json().version,4);
+    assert.equal(Number((await client.query('SELECT version FROM public.restaurant_tables WHERE shop_id=$1 AND id=$2',[shopA,table])).rows[0].version),2);
+  }finally{await writer.query('ROLLBACK').catch(()=>{});writer.release();}
+  assert.equal((await app.inject({method:'POST',url:restBase+'/tickets',headers:h(cashierTok),payload:{tableId:table}})).statusCode,409);
+  const ownerOn4=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
+    payload:{enabled:true,expectedVersion:4,requestKey:'rest04-enable-after-write-v4'}});
+  assert.equal(ownerOn4.statusCode,200,ownerOn4.body);
+  assert.equal(ownerOn4.json().version,5);
+
+  // REST04 concurrency B: Owner OFF already has the EXCLUSIVE key. A newly
+  // arriving transaction must wait then recheck OFF, not accept a stale snapshot.
+  const {authControlClient}=await import('../src/auth-control-db.ts');
+  const control=await authControlClient(),waiting=await pool.connect();
+  try{
+    await control.query('BEGIN');
+    const pendingOff=await control.query(
+      'SELECT enabled,version FROM public.publish_shop_restaurant_setting($1::uuid,$2::text,$3::uuid,$4::text,$5::bigint,$6::boolean)',
+      [owner,hashTok(ownerTok),shopA,'rest04-owner-first-disable-v5',5,false]
+    );
+    assert.equal(pendingOff.rows[0].enabled,false);
+    await waiting.query('BEGIN');
+    await waiting.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
+    let waiterDone=false;
+    const pendingWriteCheck=waiting.query(checkSql,[cashier,hashTok(cashierTok),shopA,false])
+      .then(r=>{waiterDone=true;return r});
+    await sleep(180);
+    assert.equal(waiterDone,false,'WRITER_OVERRAN_OWNER_SETTING_LOCK');
+    await control.query('COMMIT');
+    const rejected=await pendingWriteCheck;
+    assert.equal(rejected.rows[0].allowed,false,'STALE_RESTAURANT_SETTING_ACCEPTED');
+    await waiting.query('ROLLBACK');
+  }finally{
+    await control.query('ROLLBACK').catch(()=>{});
+    await waiting.query('ROLLBACK').catch(()=>{});
+    control.release();waiting.release();
+  }
+  const ownerOn6=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
+    payload:{enabled:true,expectedVersion:6,requestKey:'rest04-enable-owner-first-v6'}});
+  assert.equal(ownerOn6.statusCode,200,ownerOn6.body);
+  assert.equal(ownerOn6.json().version,7);
+  console.log('REST04_SHOP_SETTING_CONCURRENCY_WRITE_FIRST_AND_OWNER_FIRST_PASS');
   const noAuth=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets`});
   assert.equal(noAuth.statusCode,401);
   const outsiderRes=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets`,headers:h(outTok)});
@@ -107,7 +173,7 @@ try{
   const item=addItem.json();
   assert.equal(item.qty,2);
   const offWithOpenTicket=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
-    payload:{enabled:false,expectedVersion:3,requestKey:'rest03-disable-open-ticket-v3'}});
+    payload:{enabled:false,expectedVersion:7,requestKey:'rest04-disable-open-ticket-v7'}});
   assert.equal(offWithOpenTicket.statusCode,200,offWithOpenTicket.body);
   const deniedWhenOff=[
     {method:'POST',url:restBase+'/tickets/'+ticket.id+'/items',payload:{nameSnapshot:'Blocked',qty:1}},
@@ -124,7 +190,7 @@ try{
   }
   assert.equal((await client.query('SELECT qty FROM restaurant_ticket_items WHERE id=$1',[item.id])).rows[0].qty,2);
   const onAgain=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
-    payload:{enabled:true,expectedVersion:4,requestKey:'rest03-enable-open-ticket-v4'}});
+    payload:{enabled:true,expectedVersion:8,requestKey:'rest04-enable-open-ticket-v8'}});
   assert.equal(onAgain.statusCode,200,onAgain.body);
   const updItem=await app.inject({method:'PATCH',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}`,headers:h(cashierTok),payload:{qty:3,note:'less sugar'}});
   assert.equal(updItem.statusCode,200);

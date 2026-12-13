@@ -1,17 +1,19 @@
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
+import {requireRestaurantTransactionalActivation,type RestaurantTxActor} from './restaurant-transactional-access.js';
 
 export class RestaurantTicketError extends Error {
   constructor(public readonly statusCode:number, public readonly code:string, message:string){super(message);this.name='RestaurantTicketError';}
 }
 const fail=(status:number,code:string,message:string):never=>{throw new RestaurantTicketError(status,code,message);};
-export interface Actor {id:string;shopId:string;role:string;active?:boolean}
+export interface Actor extends RestaurantTxActor {role:string;active?:boolean}
 
 async function authorizeWrite(tx:PoolClient, actor:Actor){
   const r=await tx.query('SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE',[actor.shopId,actor.id]);
   const m=r.rows[0];
   if(!m || !m.active || m.invite_revoked_at || !['OWNER','CASHIER'].includes(m.role)) fail(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
   if(m.subscription_disabled_at || (m.subscription_mode!=='ONGOING' && new Date(m.active_until).getTime()<=Date.now())) fail(403,'SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ হয়েছে');
+ await requireRestaurantTransactionalActivation(tx,actor,false);
 }
 function row(r:Record<string,unknown>){
   return {id:String(r.id),shopId:String(r.shop_id),tableId:String(r.table_id),ticketNo:Number(r.ticket_no),status:String(r.status),note:r.note==null?null:String(r.note),version:Number(r.version)};

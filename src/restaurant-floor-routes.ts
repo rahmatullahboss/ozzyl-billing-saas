@@ -3,7 +3,7 @@ import {ZodError} from 'zod';
 import {actorFromRequest, shopActor, type ShopActor} from './auth.js';
 import {restaurantShopParams, restaurantFloorParams, restaurantTableParams, floorCreateSchema, floorUpdateSchema, tableCreateSchema, tableUpdateSchema} from './restaurant-floor-schema.js';
 import {RestaurantFloorError, listFloorsWithTables, createFloor, updateFloor, createTable, updateTable} from './restaurant-floor-repository.js';
-import {requireRestaurantScaffoldEnabled} from './restaurant-scaffold-access.js';
+import {requireRestaurantScaffoldEnabled,restaurantMutationActor} from './restaurant-scaffold-access.js';
 
 async function requireRestaurantMember(request:FastifyRequest, shopId:string, ownerOnly=false):Promise<ShopActor>{
   const actor = await actorFromRequest(request);
@@ -38,24 +38,24 @@ export async function registerRestaurantFloorRoutes(app:FastifyInstance):Promise
     const {shopId}=restaurantShopParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=floorCreateSchema.parse((request as any).body);
-    return createFloor({id:member.id, shopId, role:member.role, active:true}, input);
+    return createFloor(restaurantMutationActor(request,member), input);
   }));
   app.patch('/api/shops/:shopId/restaurant/floors/:floorId', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,floorId}=restaurantFloorParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=floorUpdateSchema.parse((request as any).body);
-    return updateFloor({id:member.id, shopId, role:member.role, active:true}, floorId, input);
+    return updateFloor(restaurantMutationActor(request,member), floorId, input);
   }));
   app.post('/api/shops/:shopId/restaurant/floors/:floorId/tables', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,floorId}=restaurantFloorParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=tableCreateSchema.parse((request as any).body);
-    return createTable({id:member.id, shopId, role:member.role, active:true}, floorId, input);
+    return createTable(restaurantMutationActor(request,member), floorId, input);
   }));
   app.patch('/api/shops/:shopId/restaurant/tables/:tableId', mutation, (request,reply)=>guarded(reply, async()=>{
     const {shopId,tableId}=restaurantTableParams.parse((request as any).params);
     const member=await requireRestaurantMember(request, shopId, true);
     const input=tableUpdateSchema.parse((request as any).body);
-    return updateTable({id:member.id, shopId, role:member.role, active:true}, tableId, input);
+    return updateTable(restaurantMutationActor(request,member), tableId, input);
   }));
 }

@@ -52,6 +52,10 @@ try{
     has_table_privilege('rest03_control','public.shop_restaurant_preferences','SELECT') AS control_select,
     has_function_privilege('rest03_control','public.read_shop_restaurant_setting(uuid,text,uuid)','EXECUTE') AS controlled_reader`)).rows[0];
   assert.deepEqual(acl,{app_select:false,control_select:false,controlled_reader:true});
+  const functionRights=(await client.query(`SELECT
+    has_function_privilege('ozzyl_app','public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean)','EXECUTE') AS app_exec,
+    has_function_privilege('rest03_control','public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean)','EXECUTE') AS control_exec`)).rows[0];
+  assert.deepEqual(functionRights,{app_exec:true,control_exec:false});
   const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(receipts.length,MIGRATION_FILES.length);
  assert.ok(receipts.some(r=>r.filename===m301));
