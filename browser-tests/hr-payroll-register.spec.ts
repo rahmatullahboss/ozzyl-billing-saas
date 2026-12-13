@@ -124,3 +124,41 @@ test('classified deductions saved, read back, immutable on approval and not net-
  await expect(page.getByText('Classified liabilities use the reviewed HR financial journal below, not net-only Expense.')).toBeVisible();
  expect(writes).toBe(2);
 });
+
+test('HR advance ledger posts reviewed journal and verifies readback',async({page})=>{
+ const events:any[]=[];let confirmations=0;
+ const balances={advanceMinor:'0',salaryPaidMinor:'0',taxRemittedMinor:'0',statRemittedMinor:'0',accrualId:null};
+ const reviewDigest='b'.repeat(64);
+ await page.route('**/api/shops/**/hr/payroll**',async route=>{
+ const req=route.request(),url=new URL(req.url());
+ if(url.pathname.endsWith('/classified-finance/review')){
+  const command=req.postDataJSON();expect(command.kind).toBe('ADVANCE_ISSUE');expect(command.amountMinor).toBe(50000);expect(command.reference).toBe('ADV-RECEIPT');
+  return route.fulfill({json:{shopId:'shop-a',command:{...command,payrollId:null,originalEventId:null},sourceKind:'HR_ADVANCE_DISBURSEMENT',amountMinor:'50000',lines:[{lineId:'advance-receivable',accountId:'asset',accountRevision:'1',side:'DEBIT',amountMinor:'50000'},{lineId:'recorded-clearing',accountId:'cash',accountRevision:'1',side:'CREDIT',amountMinor:'50000'}],sourceDigest:'a'.repeat(64),reviewDigest,moneyMovement:false,statutoryCertified:false}});
+ }
+ if(url.pathname.endsWith('/classified-finance')){
+  if(req.method()==='GET')return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',payrollId:null,balances,events,moneyMovement:false,statutoryCertified:false}});
+  const v=req.postDataJSON();expect(v.reviewDigest).toBe(reviewDigest);expect(v.confirmedSourceAndOpeningOverlap).toBe(true);confirmations++;
+  events.push({id:v.requestId,kind:v.kind,payrollId:null,reversesId:null,effectiveDay:v.effectiveDay,amountMinor:'50000',method:v.method,reference:v.reference,journalId:'journal-1',reason:v.reason,reversed:false});
+  balances.advanceMinor='50000';return route.fulfill({json:{shopId:'shop-a',eventId:v.requestId,journalId:'journal-1',receiptDigest:'c'.repeat(64),reviewDigest,exactReplay:false,moneyMovement:false}});
+ }
+ return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',record:null,canReopen:false}});
+ });
+ await page.goto('/browser-tests/hr-payroll-register-fixture.html');
+ await page.getByRole('button',{name:'Monthly payroll register',exact:true}).click();
+ await page.getByLabel('Payroll employee').selectOption('emp-a');
+ await page.getByLabel('Payroll register month').fill('2026-12');
+ await page.getByRole('button',{name:'Load payroll'}).click();
+ await page.getByRole('button',{name:'HR financial ledger',exact:true}).click();
+ await expect(page.getByText('Advance outstanding: ৳0.00')).toBeVisible();
+ await page.getByLabel('HR financial date').fill('2026-12-01');
+ await page.getByLabel('HR financial amount (৳)').fill('500');
+ await page.getByLabel('External receipt reference').fill('ADV-RECEIPT');
+ await page.getByRole('button',{name:'Review HR financial journal'}).click();
+ await expect(page.getByText('৳500.00 · HR_ADVANCE_DISBURSEMENT')).toBeVisible();
+ const post=page.getByRole('button',{name:'Post reviewed HR financial journal'});
+ await expect(post).toBeDisabled();await page.getByLabel('HR financial review reason').fill('Reviewed cash receipt');
+ await page.getByRole('checkbox',{name:/উৎস ও opening overlap/}).check();await post.click();
+ await expect(page.getByText('Advance outstanding: ৳500.00')).toBeVisible();
+ await expect(page.getByText(/Reviewed financial journal সংরক্ষিত/)).toBeVisible();
+ await expect(page.getByText('ADV-RECEIPT')).toBeVisible();expect(confirmations).toBe(1);
+});
