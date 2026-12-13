@@ -197,3 +197,28 @@ test('partial linked payroll reversal verifies return evidence and unlocks corre
  await expect(page.getByText(/Financial reversal recorded/)).toBeVisible();await expect(page.getByRole('button',{name:'Correct unlinked payroll'})).toBeVisible();
  await expect(page.getByRole('button',{name:'Record salary payment'})).toHaveCount(0);expect(writes).toBe(1);
 });
+
+test('Bangladesh reference tax and verified matched scheme never change existing tax silently',async({page})=>{
+ await page.route('**/api/shops/**/hr/payroll**',async route=>route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',record:null,canReopen:false}}));
+ await page.goto('/browser-tests/hr-payroll-register-fixture.html');
+ await page.getByRole('button',{name:'Monthly payroll register',exact:true}).click();await page.getByLabel('Payroll employee').selectOption('emp-a');await page.getByLabel('Payroll register month').fill('2026-12');await page.getByRole('button',{name:'Load payroll'}).click();
+ await page.getByRole('button',{name:'Use current base as suggestion'}).click();
+ await page.getByRole('checkbox',{name:'Classify reviewed deductions'}).check();
+ await page.getByLabel('Tax withholding (৳)').fill('100');
+ await page.getByRole('button',{name:'Reviewed deduction estimate',exact:true}).click();
+ await page.getByRole('button',{name:'Bangladesh statutory reference',exact:true}).click();
+ await expect(page.getByText(/Assessment year 2027-28/)).toBeVisible();
+ await page.getByLabel('Reviewed taxable annual income (৳)').fill('700000');
+ await expect(page.getByText('Slab tax ৳30000.00 · Minimum ৳5000.00 · Before rebates/surcharge ৳30000.00')).toBeVisible();
+ const apply=page.getByRole('button',{name:'Use as reviewed annual tax input'});await expect(apply).toBeDisabled();
+ await page.getByRole('checkbox',{name:/Reviewed this reference/}).check();await apply.click();
+ await expect(page.getByLabel('Reviewed annual tax liability (৳)')).toHaveValue('30000.00');
+ await page.getByLabel('Verified covered basic wage (৳)').fill('10000');
+ await expect(page.getByRole('button',{name:'Use reviewed scheme amounts'})).toHaveCount(0);
+ await page.getByRole('checkbox',{name:/Verified fund, permanent worker/}).check();
+ await page.getByRole('button',{name:'Use reviewed scheme amounts'}).click();
+ await expect(page.getByLabel('Statutory contribution (৳)')).toHaveValue('800.00');
+ await expect(page.getByLabel('Employer contribution (৳; not deducted)')).toHaveValue('800.00');
+ await expect(page.getByLabel('Tax withholding (৳)')).toHaveValue('100');
+ await expect(page.getByText('Gross ৳10000.00 · Net ৳9100.00')).toBeVisible();
+});
