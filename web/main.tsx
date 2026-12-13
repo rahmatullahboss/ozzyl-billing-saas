@@ -89,6 +89,11 @@ const SHOWROOM_EMI_UI_ENABLED=commerceDeploymentEnabled('INSTALLMENTS','web',imp
 import type {OrderPaymentMethod} from '../shared/order-delivery-contract.js';
 import {emptyCustomer,fromCustomer,validCustomer,type CustomerDraft} from './customer-api.js';
 import {MobileAppNavigation} from './MobileAppNavigation.js';
+import {BusinessWorkspaceNavigation} from './retail/BusinessWorkspaceNavigation.js';
+import {BusinessWorkspaceHome} from './retail/BusinessWorkspaceHome.js';
+import {BusinessCheckoutStrip} from './retail/BusinessCheckoutStrip.js';
+import {businessFocusSchema,type BusinessFocus} from '../shared/business-focus-contract.js';
+const RestaurantWorkspace=React.lazy(async()=>({default:(await import('./RestaurantWorkspace.js')).RestaurantWorkspace}));
 import {LanguageProvider,useLanguage,type TranslationKey} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
 import './saas-refresh.css';
@@ -122,7 +127,7 @@ const viewLabels:Record<AppView,TranslationKey>={dashboard:'nav.dashboard',billi
   orders:'nav.orders','branch-pickup':'nav.branchPickup',today:'nav.todayMine','instant-print':'nav.instantPrint',shifts:'nav.shifts',reports:'nav.reports',
   expenses:'nav.expenses',purchases:'nav.purchases',customers:'nav.customers',
   staff:'nav.staff',catalog:'nav.catalog','online-store':'nav.onlineStore',warranty:'nav.warranty',emi:'nav.emi',stock:'nav.stock',branches:'nav.branches',audit:'nav.audit',
-  branding:'nav.branding',settings:'nav.settings',platform:'nav.platform'};
+  branding:'nav.branding',settings:'nav.settings',restaurant:'nav.restaurant',platform:'nav.platform'};
 type Shop=SubscribedShop & {id:string;role:'OWNER'|'CASHIER'};
 type Session={user:SecurityUser;shops:Shop[];isPlatformAdmin:boolean};
 type Bill={id:string;number:string;status:string;totalMinor:number;issuedAt:string;cashierName?:string;catalogSavedCount?:number};
@@ -193,6 +198,7 @@ function App(){
   }
   const [shopId,setShopId]=useState('');
   const [catalogTab,setCatalogTab]=useState<'products'|'categories'|'medicines'|'insights'>('products');
+  const [shopWorkspace,setShopWorkspace]=useState<{shopId:string;focus:BusinessFocus;version:number;ready:boolean}|null>(null);
   const [stockAdjustTarget,setStockAdjustTarget]=useState<string|null>(null);
   // Session-only Owner planning handoff: never post a PO or persist a supplier/price.
   const [purchasePlan,setPurchasePlan]=useState<ReorderPurchasePrefill|null>(null);
@@ -304,6 +310,32 @@ function App(){
   // A box lookup belongs only to the shop in which it was scanned.
   useEffect(()=>{setSmartScanGroup(null);pendingScans.current.length=0;},[shop?.id]);
   const owner=shop?.role==='OWNER';
+  const workspaceFocus=shopWorkspace&&shopWorkspace.shopId===shop?.id?shopWorkspace.focus:'GENERAL';
+  const workspaceReady=Boolean(shopWorkspace&&shopWorkspace.shopId===shop?.id&&shopWorkspace.ready);
+  // Business preference is presentation-only; it never grants rights.
+  useEffect(()=>{
+    const id=shop?.id,user=session?.user.id;
+    setShopWorkspace(null);
+    if(!id||!user)return;
+    let cancelled=false,revision=0;
+    const refresh=async()=>{
+      const request=++revision;
+      try{
+        const response=await fetch('/api/shops/'+id+'/onboarding/workspace',{credentials:'same-origin',cache:'no-store'});
+        if(!response.ok)throw Error('WORKSPACE_UNAVAILABLE');
+        const value=await response.json() as {focus:unknown;version:unknown;presentationOnly?:boolean};
+        const focus=businessFocusSchema.safeParse(value.focus);
+        if(!focus.success||value.presentationOnly!==true||!Number.isInteger(value.version)||
+          Number(value.version)<0||Number(value.version)>=2147483647)throw Error('WORKSPACE_UNTRUSTED');
+        if(!cancelled&&request===revision)setShopWorkspace(previous=>
+          previous?.shopId===id&&previous.version>Number(value.version)?previous:
+          {shopId:id,focus:focus.data,version:Number(value.version),ready:true});
+      }catch{if(!cancelled&&request===revision)setShopWorkspace(previous=>previous?.shopId===id?previous:null)}
+    };
+    const onFocus=()=>{void refresh()};
+    void refresh();window.addEventListener('focus',onFocus);
+    return()=>{cancelled=true;window.removeEventListener('focus',onFocus)};
+  },[shop?.id,session?.user.id]);
   // Guard late two-device refreshes against an account or tenant switch.
   const holdScope=useRef('');
   holdScope.current=(session?.user.id??'')+':'+(shop?.id??'');
@@ -1351,45 +1383,21 @@ function App(){
       <div className="brand"><img className="ozzyl-wordmark" src="/branding/ozzyl-wordmark.svg" width="180" height="45" alt="Ozzyl Billing" /></div>
       <div className="store-label">{t('common.yourShop')}</div>
       <div className="store-switch"><ShoppingBag size={18}/><div><strong>{shop.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div>
-      <nav>
-        {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'দৈনন্দিন কাজ':'Daily operations'}</span>}
-        {owner&&<button className={view==='dashboard'?'active':''} onClick={()=>setView('dashboard')}><LayoutDashboard size={18}/>{t('nav.dashboard')}</button>}
-        <button className={view==='billing'?'active':''} onClick={()=>setView('billing')}><Plus size={18}/>{t('nav.billing')}</button>
-        <button className={view==='today'?'active':''} onClick={()=>setView('today')}><Receipt size={18}/>{t('nav.todayMine')}</button>
-        <button className={view==='instant-print'?'active':''} onClick={()=>setView('instant-print')}><Printer size={18}/>{t('nav.instantPrint')}</button>
-        <button className={view==='shifts'?'active':''} onClick={()=>setView('shifts')}><Wallet size={18}/>{t('nav.shifts')}</button>
-        {import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<button className={view==='branches'?'active':''} onClick={()=>setView('branches')}><Package size={18}/>{t('nav.branches')}</button>}
-        {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'গ্রাহক ও অর্ডার':'Customers & orders'}</span>}
-        <button className={view==='customers'?'active':''} onClick={()=>setView('customers')}><Users size={18}/>{t('nav.customers')}</button>
-        {!owner&&import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'&&<button className={view==='branch-pickup'?'active':''} onClick={()=>setView('branch-pickup')}><Package size={18}/>{language==='bn'?'শাখা পিকআপ':'Branch pickup'}</button>}
-        {owner&&<button className={view==='orders'?'active':''} onClick={()=>setView('orders')}><Wallet size={18}/>{t('nav.orders')}</button>}
-        {owner&&<>{view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'হিসাব ও কর্মী':'Finance & team'}</span>}<button className={view==='reports'?'active':''} onClick={()=>setView('reports')}><BarChart3 size={18}/>{t('nav.reports')}</button>
-          <button className={view==='expenses'?'active':''} onClick={()=>setView('expenses')}><Wallet size={18}/>{t('nav.expenses')}</button>
-          <button className={view==='purchases'?'active':''} onClick={()=>setView('purchases')}><Package size={18}/>{t('nav.purchases')}</button>
-          <button className={view==='staff'?'active':''} onClick={()=>setView('staff')}><Users size={18}/>{t('nav.staff')}</button>
-          {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'পণ্য ও বিক্রয়':'Products & sales'}</span>}
-          <button className={view==='catalog'?'active':''} onClick={()=>setView('catalog')}><Package size={18}/>{t('nav.catalog')}</button>
-          <button className={view==='online-store'?'active':''} onClick={()=>setView('online-store')}><ShoppingBag size={18}/>{t('nav.onlineStore')}</button>
-          <button className={view==='stock'?'active':''} onClick={()=>setView('stock')}><Package size={18}/>{t('nav.stock')}</button>
-          <button className={view==='warranty'?'active':''} onClick={()=>setView('warranty')}><Shield size={18}/>{t('nav.warranty')}</button>
-          {SHOWROOM_EMI_UI_ENABLED&&<button className={view==='emi'?'active':''} onClick={()=>{setEmiFocus(null);setView('emi');}}><Wallet size={18}/>{t('nav.emi')}</button>}
-          {view!=='billing'&&<span className="admin-nav-label">{language==='bn'?'ব্যবস্থাপনা':'Administration'}</span>}
-          <button className={view==='audit'?'active':''} onClick={()=>setView('audit')}><Shield size={18}/>{t('nav.audit')}</button>
-          <button className={view==='branding'?'active':''} onClick={()=>setView('branding')}><Settings2 size={18}/>{t('nav.branding')}</button></>}
-        <button className={view==='settings'?'active':''} onClick={()=>setView('settings')}><Shield size={18}/>{t('nav.settings')}</button>
-        {session.isPlatformAdmin&&<button className={view==='platform'?'active':''} onClick={()=>window.location.assign('/platform')}><Shield size={18}/>{t('nav.platform')}</button>}
-        {session.isPlatformAdmin&&<button type="button" onClick={()=>window.location.assign('/platform/dealers')}><Users size={18}/>{t('nav.dealerManagement')}</button>}
-      </nav>
+      <BusinessWorkspaceNavigation key={shop.id+'|'+workspaceFocus} focus={workspaceFocus}
+        view={view} shopName={shop.name} owner={!!owner} admin={session.isPlatformAdmin}
+        onOpen={setView}
+        onOpenMedicines={()=>{setCatalogTab('medicines');setView('catalog');}}/>
       <div className="sidebar-bottom"><span><Shield size={15}/>{view==='billing'?(owner?'OWNER ACCESS':'CASHIER ACCESS'):t(owner?'common.owner':'common.cashier')}</span><button onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);})}><LogOut size={18}/>{t('common.logout')}</button></div>
     </aside>
     <main className="content">
-      <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin}
+      <MobileAppNavigation view={view} owner={!!owner} admin={session.isPlatformAdmin} focus={workspaceFocus}
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{if(next==='emi')setEmiFocus(null);setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
       <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{t(owner?'app.backDashboard':'app.backToday')}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label={t('app.validating')}/>
+        {view==='billing'&&<BusinessCheckoutStrip focus={workspaceFocus} owner={!!owner} onOpen={(destination,tab)=>{if(tab)setCatalogTab(tab);setView(destination);}}/>}
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}
         {error&&<div role="alert" className={'alert error'+(view==='billing'?' billing-inline-notice billing-inline-error':'')}>{error}<button onClick={()=>setError('')}>{t('common.close')}</button></div>}
         {notice&&<div className={'alert success'+(view==='billing'?' billing-inline-notice':'')} role="status">{notice}{view==='billing'&&<button type="button" aria-label={t('common.close')} onClick={()=>setNotice('')}>{t('common.close')}</button>}</div>}
@@ -1398,6 +1406,7 @@ function App(){
           {!receipt&&<button type="button" className="secondary" disabled={busy} onClick={()=>{void retryCommittedReceipt();}}>{t('app.receiptOpen')}</button>}
           <button type="button" className="secondary" disabled={busy} onClick={reset}>{t('app.nextBill')}</button>
         </div>}
+        {view==='dashboard'&&owner&&<BusinessWorkspaceHome focus={workspaceFocus} ready={!!workspaceReady} owner={!!owner} onOpen={(destination,tab)=>{if(tab)setCatalogTab(tab);setView(destination);}}/>}
         {view==='dashboard'&&owner&&<React.Suspense fallback={<p role="status">{t('app.loadingDashboard')}</p>}><OwnerDashboard shopId={shop.id} shopName={shop.name} subscription={shop} report={report} loading={reportLoading} openBilling={()=>setView('billing')} openReports={()=>setView('reports')} openExpenses={()=>setView('expenses')} openSettings={()=>setView('branding')} openProducts={()=>setView('catalog')} openStaff={()=>setView('staff')} openAccountSettings={()=>setView('settings')} openBill={openBill}/></React.Suspense>}
         {view==='billing'&&bundleEnabled&&<section className="panel" aria-label="Mixed Bundle Quick Add" style={{marginBottom:12}}>
           <strong>Mixed Bundle — দ্রুত বিল যোগ</strong>
@@ -1635,6 +1644,7 @@ function App(){
           <StaffRestoreAction key={shop.id} shopId={shop.id} refreshKey={staffRefreshVersion} onChanged={()=>void refreshStaff()}/>
           {addStaff&&<AddStaff key={shop.id} shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
         </>}
+        {view==='restaurant'&&owner&&<React.Suspense fallback={<p role="status">{language==='bn'?'রেস্টুরেন্ট লোড হচ্ছে…':'Loading restaurant…'}</p>}><RestaurantWorkspace key={shop.id} shopId={shop.id} onOpenCatalog={()=>{setCatalogTab('products');setView('catalog');}}/></React.Suspense>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>{t('nav.catalog')}</h1><p>{t('app.catalogHelp')}</p></div></div>
           <div role="group" aria-label={t('app.catalogTabs')} className="catalog-workspace-tabs">
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>{t('app.productStock')}</button>
@@ -1654,10 +1664,12 @@ function App(){
           walkInAllowed={walkInAllowed} walkInPolicyBusy={walkInPolicyLoading||walkInPolicySaving||busy||!!inFlight.current}
           onChangeWalkInAllowed={enabled=>{void updateWalkInAllowed(enabled);}}
           onIdentityChanged={async()=>{setSession(await api<Session>('/me'));}} onOpenInvoiceDesign={()=>setView('branding')}
+          onFocusSaved={(focus,version)=>{setShopWorkspace({shopId:shop.id,focus,version,ready:true});}}
           onOpenSetupTarget={target=>{
             if(!owner)return;
             if(target==='invoiceDesign'){setView('branding');return;}
             if(target==='medicines'){setCatalogTab('medicines');setView('catalog');return;}
+            if(target==='restaurant'){setView('restaurant');return;}
             if(target==='products'){setCatalogTab('products');setView('catalog');return;}
             const destinations={stock:'stock',purchases:'purchases',warranty:'warranty',onlineStore:'online-store'} as const;
             setView(destinations[target]);

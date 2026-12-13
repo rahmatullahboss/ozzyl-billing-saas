@@ -309,7 +309,8 @@ export const MIGRATION_FILES=[
   '317_hr_leave_decision_integrity.sql',
   '318_hr_duty_roster.sql',
   '319_hr_leave_entitlement.sql',
-  '320_hr_payroll_register.sql'
+  '320_hr_payroll_register.sql',
+  '322_shop_restaurant_business_focus.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

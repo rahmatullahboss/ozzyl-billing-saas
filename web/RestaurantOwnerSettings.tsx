@@ -9,7 +9,7 @@ async function getJson(url:string,options:RequestInit={}):Promise<unknown>{
  if(!response.ok)throw Error('RESTAURANT_HTTP_'+response.status);
  return json;
 }
-export function RestaurantOwnerSettings({shopId}:{shopId:string}){
+export function RestaurantOwnerSettings({shopId,onChanged}:{shopId:string;onChanged?:()=>void}){
  const [setting,setSetting]=useState<RestaurantSetting|null>(null);
  const [loading,setLoading]=useState(true),[busy,setBusy]=useState(false);
  const [message,setMessage]=useState(''),[error,setError]=useState('');
@@ -35,7 +35,7 @@ export function RestaurantOwnerSettings({shopId}:{shopId:string}){
    if(!result.deploymentReady||result.enabled!==request.enabled||
       result.version!==request.expectedVersion+1)
     throw Error('RESTAURANT_UNTRUSTED_RESULT');
-   if(live.current){setSetting(result);setPending(null);
+   if(live.current){setSetting(result);setPending(null);onChanged?.();
     setMessage(result.enabled?'Restaurant/Cafe সেটিং চালু হয়েছে (শুধু সেটিং scaffold; KOT/অর্ডার/পেমেন্ট/স্টক posting এখনো চালু নয়)।':
       'Restaurant/Cafe সেটিং বন্ধ হয়েছে।');}
   }catch{

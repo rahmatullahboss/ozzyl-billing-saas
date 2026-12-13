@@ -1,0 +1,39 @@
+import React,{useCallback,useEffect,useState} from 'react';
+import {restaurantSetting} from '../src/restaurant-setting-schema.js';
+import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
+import {RestaurantTicketPanel} from './RestaurantTicketPanel.js';
+import {useLanguage} from './i18n.js';
+import './retail/business-workspace.css';
+export function RestaurantWorkspace({shopId,onOpenCatalog}:{shopId:string;onOpenCatalog:()=>void}){
+ const {language}=useLanguage(),bn=language==='bn';
+ const [ready,setReady]=useState(false),[checked,setChecked]=useState(false);
+ const refresh=useCallback(async(signal?:AbortSignal)=>{
+  try{
+   const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/restaurant-setting',
+    {credentials:'same-origin',cache:'no-store',signal,headers:{'x-ozzyl-client':'1'}});
+   if(!response.ok)throw Error('SETTING_UNAVAILABLE');
+   const setting=restaurantSetting.parse(await response.json());
+   if(!signal?.aborted){setReady(setting.enabled&&setting.deploymentReady);setChecked(true)}
+  }catch{if(!signal?.aborted){setReady(false);setChecked(true)}}
+ },[shopId]);
+ useEffect(()=>{const controller=new AbortController();setChecked(false);setReady(false);
+  void refresh(controller.signal);return()=>controller.abort()},[refresh]);
+ return <div className="restaurant-workspace-page">
+  <div className="heading"><div><div className="eyebrow">RESTAURANT / CAFE</div>
+   <h1>{bn?'রেস্টুরেন্ট পরিচালনা':'Restaurant workspace'}</h1>
+   <p>{bn?'টেবিল, খাবারের অর্ডার ও KOT—বিদ্যমান মডিউলের নিরাপদ অবস্থায়।':'Tables, tickets and KOT using the existing bounded module.'}</p></div>
+   <button type="button" className="secondary" onClick={onOpenCatalog}>{bn?'খাবারের মেনু':'Food menu'}</button>
+  </div>
+  <p className="restaurant-workspace-note" role="note">{bn
+    ?'Restaurant মডিউল চালু থাকলেও টিকিট থেকে স্বয়ংক্রিয় বিল, পেমেন্ট বা স্টক পোস্টিং হবে না।'
+    :'Restaurant ticket handoff does not automatically post bills, payments or stock.'}</p>
+  <RestaurantOwnerSettings key={'setting-'+shopId} shopId={shopId} onChanged={()=>void refresh()}/>
+  {!checked&&<p role="status">{bn?'টিকিট অ্যাক্সেস যাচাই হচ্ছে…':'Checking ticket availability…'}</p>}
+  {checked&&!ready&&<section className="panel" role="status">
+   <strong>{bn?'Restaurant টিকিট মডিউল এখন বন্ধ':'Restaurant tickets are not active'}</strong>
+   <p>{bn?'উপরের সেটিং চালু করার অনুমতি ও Server deployment প্রয়োজন। কোনো টিকিট বা অর্থপ্রদানের কাজ স্বয়ংক্রিয়ভাবে চালু হয়নি।':
+    'Enable the module above only when server deployment permits. No ticket or financial workflow has been activated automatically.'}</p>
+  </section>}
+  {checked&&ready&&<RestaurantTicketPanel key={'tickets-'+shopId} shopId={shopId}/>}
+ </div>;
+}

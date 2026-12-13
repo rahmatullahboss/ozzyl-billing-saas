@@ -1,7 +1,7 @@
 /** Advisory-only business setup suggestions. These do not activate licensed modules. */
 import {businessFocuses,type BusinessFocus} from '../../shared/business-focus-contract.js';
 export {businessFocuses,type BusinessFocus} from '../../shared/business-focus-contract.js';
-export type BusinessSetupTarget='products'|'stock'|'purchases'|'medicines'|'warranty'|'onlineStore'|'invoiceDesign';
+export type BusinessSetupTarget='products'|'stock'|'purchases'|'medicines'|'warranty'|'onlineStore'|'invoiceDesign'|'restaurant';
 export type BusinessSetupStep={target:BusinessSetupTarget;titleBn:string;titleEn:string;detailBn:string;detailEn:string};
 const steps:Record<BusinessFocus,readonly BusinessSetupStep[]>={
   GENERAL:[
@@ -23,6 +23,14 @@ const steps:Record<BusinessFocus,readonly BusinessSetupStep[]>={
   ELECTRONICS:[
     {target:'products',titleBn:'Serial / IMEI পণ্য',titleEn:'Serial / IMEI products',detailBn:'পণ্যভিত্তিক সিরিয়াল সেটিংস যাচাই',detailEn:'Review product-level serial settings'},
     {target:'warranty',titleBn:'ওয়ারেন্টি ও এক্সচেঞ্জ',titleEn:'Warranty and exchange',detailBn:'বিদ্যমান ওয়ারেন্টি নীতি যাচাই',detailEn:'Review existing warranty policies'}
+  ],
+  FASHION:[
+    {target:'products',titleBn:'সাইজ ও রঙের ভ্যারিয়েন্ট',titleEn:'Size and color variants',detailBn:'বিদ্যমান Product Variants সেটআপ করুন',detailEn:'Configure existing product variants'},
+    {target:'stock',titleBn:'সংগ্রহ ও স্টক',titleEn:'Collections and stock',detailBn:'ভ্যারিয়েন্ট স্টক যাচাই করুন',detailEn:'Review variant stock'}
+  ],
+  RESTAURANT:[
+    {target:'restaurant',titleBn:'টেবিল ও রান্নাঘরের অর্ডার',titleEn:'Tables and kitchen tickets',detailBn:'বিদ্যমান Restaurant সেটিংস ও টিকিট কার্যপ্রবাহ খুলুন',detailEn:'Open existing restaurant settings and ticket workflow'},
+    {target:'products',titleBn:'খাবারের মেনু ও দাম',titleEn:'Menu items and pricing',detailBn:'খাবারের পণ্য ও বিক্রয়মূল্য প্রস্তুত করুন',detailEn:'Prepare menu items and selling prices'}
   ],
   ONLINE:[
     {target:'products',titleBn:'অনলাইন পণ্য প্রস্তুত',titleEn:'Prepare online catalog',detailBn:'পণ্যের ছবি ও প্রকাশযোগ্য ইউনিট যাচাই',detailEn:'Review images and eligible units'},

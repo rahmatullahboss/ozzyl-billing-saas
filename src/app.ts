@@ -13,6 +13,7 @@ import helmet from '@fastify/helmet';
 import {isIP} from 'node:net';
 import {resolve} from 'node:path';
 import { z, ZodError } from 'zod';
+import {businessFocusSchema} from '../shared/business-focus-contract.js';
 import { randomUUID, createHash } from 'node:crypto';
 import { pool, scopedTx } from './db.js';
 import {resolveBillRecoveryEvidence} from './bill-recovery-policy.js';
@@ -152,7 +153,7 @@ import {PRINT_TEMPLATES,LEGACY_TEMPLATE_IDS,defaultPrinterForPaper,requiredTempl
 const bad = (code: string, message: string, status=400): never => { throw new HttpError(status,code,message); };
 const uuid = z.string().uuid();
 const authInput = z.object({ email: z.email().max(254).transform(x=>x.trim().toLowerCase()), password: z.string().min(8).max(128) });
-const signupInput = authInput.extend({ displayName: z.string().trim().min(2).max(80), shopName: z.string().trim().min(2).max(100) });
+const signupInput = authInput.extend({ displayName: z.string().trim().min(2).max(80), shopName: z.string().trim().min(2).max(100), businessFocus: businessFocusSchema.optional() });
 const staffInput = z.object({email:z.email().max(254).transform(x=>x.trim().toLowerCase()),displayName:z.string().trim().min(2).max(80)});
 const tokenInput=z.object({token:z.string().min(30).max(128)});
 const inviteAcceptInput=tokenInput.extend({password:z.string().min(10).max(128)});
@@ -760,7 +761,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const slug='shop-'+randomUUID().replaceAll('-','').slice(0,18);
       const policy=await client.query('SELECT trial_days FROM platform_settings WHERE singleton_id=1');
       const trialDays=Number(policy.rows[0].trial_days);
-      const s=await client.query("INSERT INTO shops(slug,name,owner_user_id,active_until,trial_days_granted) VALUES($1,$2,$3,now()+$4::int * interval '1 day',$4) RETURNING id",[slug,x.shopName,userId,trialDays]);
+      const s=await client.query("INSERT INTO shops(slug,name,owner_user_id,active_until,trial_days_granted,business_focus) VALUES($1,$2,$3,now()+$4::int * interval '1 day',$4,$5) RETURNING id",[slug,x.shopName,userId,trialDays,x.businessFocus??'GENERAL']);
       shopId=s.rows[0].id;
       await client.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",[shopId,userId]);
       verificationToken=await issueIdentityToken(client,userId,'VERIFY_EMAIL',shopId);

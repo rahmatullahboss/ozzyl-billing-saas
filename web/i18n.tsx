@@ -59,6 +59,7 @@ const messages = {
   'nav.audit': {bn:'অডিট ইতিহাস', en:'Audit history'},
   'nav.branding': {bn:'দোকান ও বিল ডিজাইন', en:'Shop & invoice design'},
   'nav.settings': {bn:'সেটিংস', en:'Settings'},
+  'nav.restaurant': {bn:'রেস্টুরেন্ট পরিচালনা', en:'Restaurant workspace'},
   'nav.platform': {bn:'প্ল্যাটফর্ম অ্যাডমিন', en:'Platform administration'},
   'settings.title': {bn:'সেটিংস', en:'Settings'},
   'settings.eyebrow': {bn:'অ্যাকাউন্ট ও সাবস্ক্রিপশন', en:'ACCOUNT & SUBSCRIPTION'},

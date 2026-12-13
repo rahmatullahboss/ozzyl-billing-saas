@@ -1,0 +1,22 @@
+.business-workspace-home{display:grid;gap:12px;margin-bottom:16px;min-width:0}
+.business-workspace-heading{display:flex;align-items:start;justify-content:space-between;flex-wrap:wrap;gap:8px}
+.business-workspace-heading h2{margin:3px 0;font-size:20px}
+.business-workspace-heading p{margin:0;opacity:.78;line-height:1.5}
+.business-workspace-heading small{font-size:11px;font-weight:750;letter-spacing:.06em}
+.business-workspace-state{font-size:11px;border:1px solid var(--border,#cbd5e1);border-radius:100px;padding:4px 8px;opacity:.75}
+.business-workspace-actions{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px}
+.business-workspace-actions button{display:grid;text-align:left;gap:6px;padding:13px;border:1px solid var(--border,#cbd5e1);border-radius:11px;background:transparent;color:inherit;cursor:pointer;min-width:0}
+.business-workspace-actions button:hover,.business-workspace-actions button:focus-visible{border-color:#168174;outline-offset:2px}
+.business-workspace-actions strong{font-size:14px}.business-workspace-actions small{font-size:12px;opacity:.75;line-height:1.4}
+.business-workspace-disclaimer{font-size:11px;opacity:.7;line-height:1.5;margin:0}
+.business-other-tools{border-top:1px solid var(--border,#cbd5e1);padding:7px 0;margin-top:5px}
+.business-other-tools summary{padding:7px 10px;cursor:pointer;font-weight:650;font-size:12px}
+.business-other-tools>div{display:grid;gap:2px}
+.sidebar nav .business-other-tools button{width:100%}
+.sidebar .business-medicine-link{border-left:3px solid #168174}
+.business-checkout-strip{display:flex;flex-wrap:wrap;align-items:center;gap:6px 12px;padding:7px 11px;margin-bottom:9px;border:1px solid var(--border,#cbd5e1);border-radius:9px;font-size:12px;line-height:1.4}.business-checkout-strip>div{display:flex;align-items:center;gap:9px;flex-wrap:wrap}.business-checkout-strip span,.business-checkout-strip small{opacity:.7}.business-checkout-strip button{margin-left:auto;font-size:12px;padding:5px 8px}
+.restaurant-workspace-page{display:grid;gap:12px}
+.restaurant-workspace-page>.panel{margin:0}
+.restaurant-workspace-note{font-size:12px;opacity:.78;line-height:1.6}
+@media(max-width:700px){.business-workspace-actions{grid-template-columns:1fr 1fr}.business-workspace-heading h2{font-size:18px}}
+@media(max-width:450px){.business-workspace-actions{grid-template-columns:1fr}.business-workspace-actions button{padding:11px}}

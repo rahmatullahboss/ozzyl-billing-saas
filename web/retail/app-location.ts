@@ -6,7 +6,7 @@ import {commerceDeploymentEnabled} from '../../shared/commerce-capability-policy
  */
 export const appViews=[
   'dashboard','billing','orders','branch-pickup','today','shifts','reports','expenses','purchases',
-  'customers','staff','catalog','online-store','warranty','emi','stock','branches','audit','branding','instant-print','settings','platform'
+  'customers','staff','catalog','online-store','warranty','emi','stock','branches','audit','branding','instant-print','settings','restaurant','platform'
 ] as const;
 export type AppView=typeof appViews[number];
 
@@ -22,7 +22,7 @@ export function appViewFromPath(pathname:string):AppView|null{
 
 const ownerViews=new Set<AppView>([
   'dashboard','orders','reports','expenses','purchases','staff',
-  'catalog','online-store','warranty','emi','stock','audit','branding'
+  'catalog','online-store','warranty','emi','stock','audit','branding','restaurant'
 ]);
 export function canOpenAppView(view:AppView,role:'OWNER'|'CASHIER'|null,isPlatformAdmin:boolean):boolean{
   if(view==='emi'&&!commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env))return false;

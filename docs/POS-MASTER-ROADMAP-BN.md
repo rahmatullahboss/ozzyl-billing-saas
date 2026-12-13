@@ -20,6 +20,7 @@
 | OPS-01 | P0 | Owner activation, setup/presets, role isolation; reuse settings and signed shop/session checks; connected checkout smoke, correct capability disclosure. |
 | OPS-02 | P0 | Storefront visibility, selected/bulk/opt-in auto-publish, active/PCS rules, inventory reservation and tenant isolation; merchant-specific listing diagnosis. |
 | OPS-03 | P0 | Non-billing desktop/mobile UI polish: navigation, responsive lists, dialogs, empty/error states, shop-switch reset; no unrequested Billing redesign. |
+| BIZ-01 | P0 | Versioned business-focus based dashboard, desktop/mobile menu, billing presentation, Owner/Cashier read-only preference, existing industry modules and shop isolation; Restaurant/Fashion additions; actual domain posting/dispensing/regulated rights require separate acceptance. |
 | OPS-04 | P0 | Connected E2E: ordinary sale/hold/due/return/exchange/void; reservation/partial delivery; cash shift/refund, supplier purchase/GRN/return, branch transfer and financial reports; exact money, stock and idempotency. Reuse valid PG18/browser evidence; targeted gaps only. |
 | OPS-05 | P0 | Actual device usability: printer, scanner, receipt, reconnect, paper profile and cash drawer where supported; operator self-test already exists; separate physical acceptance from debug/emulator tests. |
 | OPS-06 | P0 | Android QA package and signed distribution: existing Capacitor shared bundle, version bump, owner-controlled normal signing, physical installation/update; public release/Play if intended. |

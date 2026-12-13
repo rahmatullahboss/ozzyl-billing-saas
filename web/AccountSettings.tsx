@@ -6,8 +6,6 @@ import {SubscriptionNotice,type SubscribedShop} from './SubscriptionNotice.js';
 import {MerchantPlanSelection} from './MerchantPlanSelection.js';
 import {SubscriptionLifecycleCard} from './SubscriptionLifecycleCard.js';
 import {G15OfflineOwnerSettings} from './G15OfflineOwnerSettings.js';
-import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
-import {RestaurantTicketPanel} from './RestaurantTicketPanel.js';
 import {HrEmployeePanel} from './HrEmployeePanel.js';
 import {HrLeavePanel} from './HrLeavePanel.js';
 import {HrRosterPanel} from './HrRosterPanel.js';
@@ -19,13 +17,13 @@ import {LanguageSwitcher} from './LanguageSwitcher.js';
 import {CommerceCapabilitiesSettings} from './CommerceCapabilitiesSettings.js';
 import {InventoryOwnerModuleSettings} from './InventoryOwnerModuleSettings.js';
 import {BusinessSetupGuide} from './retail/BusinessSetupGuide.js';
-import type {BusinessSetupTarget} from './retail/business-setup-guidance.js';
+import type {BusinessSetupTarget,BusinessFocus} from './retail/business-setup-guidance.js';
 
-export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,onChangeWalkInAllowed,onIdentityChanged,onOpenInvoiceDesign,onOpenSetupTarget}:{
+export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,onChangeWalkInAllowed,onIdentityChanged,onOpenInvoiceDesign,onOpenSetupTarget,onFocusSaved}:{
   shop:SubscribedShop & {id:string};user:SecurityUser;owner:boolean;
   walkInAllowed:boolean;walkInPolicyBusy:boolean;onChangeWalkInAllowed:(enabled:boolean)=>void;
   onIdentityChanged:()=>Promise<void>;onOpenInvoiceDesign:()=>void;
-  onOpenSetupTarget:(target:BusinessSetupTarget)=>void;
+  onOpenSetupTarget:(target:BusinessSetupTarget)=>void;onFocusSaved?:(focus:BusinessFocus,version:number)=>void;
 }){
   const {t}=useLanguage();
   return <div className="account-settings-page">
@@ -39,7 +37,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       <a href="#settings-language">{t('common.language')}</a>
       <a href="#settings-subscription">{t('settings.subscription')}</a>
       <a href="#settings-login">{t('settings.login')}</a>
-      {owner&&<><a href="#settings-business-guide">{t('settings.eyebrow')}</a><a href="#settings-walkin">{t('settings.walkin')}</a><a href="#settings-inventory">{t('catalog.stockTracking')}</a><a href="#settings-capabilities">{t('settings.permissions')}</a><a href="#settings-offline-draft">Offline Draft</a><a href="#settings-restaurant">Restaurant / Cafe</a><a href="#settings-design">{t('settings.invoiceDesign')}</a></>}
+      {owner&&<><a href="#settings-business-guide">{t('settings.eyebrow')}</a><a href="#settings-walkin">{t('settings.walkin')}</a><a href="#settings-inventory">{t('catalog.stockTracking')}</a><a href="#settings-capabilities">{t('settings.permissions')}</a><a href="#settings-offline-draft">Offline Draft</a><a href="#settings-design">{t('settings.invoiceDesign')}</a></>}
     </nav>
     <div className="account-settings-sections">
       <section id="settings-language" className="panel account-settings-section" aria-label={t('common.language')}>
@@ -63,7 +61,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
         <AccountSecurity user={user} onChanged={onIdentityChanged}/>
         <p className="account-settings-footnote"><ShieldCheck size={15}/> {t('settings.passwordNote')}</p>
       </section>
-      {owner&&<div id="settings-business-guide"><BusinessSetupGuide key={shop.id} shopId={shop.id} openTarget={onOpenSetupTarget}/></div>}
+      {owner&&<div id="settings-business-guide"><BusinessSetupGuide key={shop.id} shopId={shop.id} openTarget={onOpenSetupTarget} onFocusSaved={onFocusSaved}/></div>}
       {owner&&<section id="settings-walkin" className="panel account-settings-section account-settings-walkin" aria-label={t('settings.walkin')}>
         <div className="account-settings-section-head">
           <span className="account-settings-icon"><ShoppingBag size={19}/></span>
@@ -79,8 +77,6 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       {owner&&<CommerceCapabilitiesSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<InventoryOwnerModuleSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<G15OfflineOwnerSettings key={shop.id} shopId={shop.id}/> }
-      {owner&&<RestaurantOwnerSettings key={'rest-'+shop.id} shopId={shop.id}/> }
-      {owner&&<RestaurantTicketPanel key={'rest-tickets-'+shop.id} shopId={shop.id}/> }
       {owner&&<HrEmployeePanel key={'hr-'+shop.id} shopId={shop.id} shopName={shop.name}/> }
       {owner&&<HrLeavePanel key={'hr-leave-'+shop.id} shopId={shop.id}/> }
       {owner&&<HrRosterPanel key={'hr-roster-'+shop.id} shopId={shop.id}/> }

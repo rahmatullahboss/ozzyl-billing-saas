@@ -7,7 +7,7 @@ import './business-setup-guide.css';
 const names:Record<BusinessFocus,[string,string]>={
   GENERAL:['সাধারণ দোকান','Retail'],GROCERY:['মুদি / গ্রোসারি','Grocery'],
   WHOLESALE:['পাইকারি','Wholesale'],PHARMACY:['ফার্মেসি','Pharmacy'],
-  ELECTRONICS:['ইলেকট্রনিক্স','Electronics'],ONLINE:['অনলাইন স্টোর','Online store']
+  ELECTRONICS:['ইলেকট্রনিক্স','Electronics'],ONLINE:['অনলাইন স্টোর','Online store'],RESTAURANT:['রেস্টুরেন্ট / ক্যাফে','Restaurant / Cafe'],FASHION:['পোশাক / ফ্যাশন','Fashion & clothing']
 };
 type Saved={focus:BusinessFocus;version:number;advisoryOnly:true};
 const endpoint=(shopId:string)=>'/api/shops/'+encodeURIComponent(shopId)+'/onboarding/business-focus';
@@ -19,8 +19,8 @@ function validate(value:unknown):Saved{
     throw new Error('INVALID_FOCUS_RESPONSE');
   return {focus:parsed.data,version:data.version!,advisoryOnly:true};
 }
-export function BusinessSetupGuide({shopId,openTarget}:{
-  shopId:string;openTarget:(target:BusinessSetupTarget)=>void
+export function BusinessSetupGuide({shopId,openTarget,onFocusSaved}:{
+  shopId:string;openTarget:(target:BusinessSetupTarget)=>void;onFocusSaved?:(focus:BusinessFocus,version:number)=>void
 }){
   const {language}=useLanguage(),bn=language==='bn';
   const [saved,setSaved]=useState<Saved|null>(null);
@@ -72,7 +72,7 @@ export function BusinessSetupGuide({shopId,openTarget}:{
       }
       const result=validate(await response.json());
       if(result.focus!==focus)throw new Error('BUSINESS_FOCUS_RESPONSE_MISMATCH');
-      if(activeShop.current===id){setSaved(result);setSelected(result.focus);setNotice(
+      if(activeShop.current===id){setSaved(result);setSelected(result.focus);onFocusSaved?.(result.focus,result.version);setNotice(
         bn?'দোকানের ধরন সব ডিভাইসের জন্য সংরক্ষিত হয়েছে।':'Business focus saved for this shop across devices.');}
     }catch(e){if(activeShop.current===id)setError(String((e as Error).message??e));}
     finally{if(activeShop.current===id)setSaving(false);}
@@ -108,7 +108,7 @@ export function BusinessSetupGuide({shopId,openTarget}:{
       </div>)}
     </div>}
     <p className="business-focus-note">{bn?
-      'এই দোকানের গাইড সব ডিভাইসে সিঙ্ক হবে। কোনো Feature, অনুমতি, VAT বা Provider স্বয়ংক্রিয়ভাবে চালু হবে না; সেগুলো মালিককে আলাদাভাবে অনুমোদন করতে হবে।':
-      'Shop guide settings sync across devices. No modules, tax, permission or external provider is auto-activated; the owner must separately authorize them.'}</p>
+      'সংরক্ষিত ব্যবসার ধরন অনুযায়ী প্রধান কাজের মেনু ও ড্যাশবোর্ড বদলাবে। অনুমতি, লাইসেন্স, VAT, স্টক ও আর্থিক নিয়ন্ত্রণ অপরিবর্তিত থাকবে।':
+      'The saved business type personalizes the workspace and dashboard. Permissions, licensing, tax, stock and financial controls remain unchanged.'}</p>
   </section>;
 }

@@ -1,6 +1,7 @@
 import type {FastifyInstance,FastifyRequest} from 'fastify';
 import {randomBytes,timingSafeEqual,randomUUID,createHash} from 'node:crypto';
 import {z} from 'zod';
+import {businessFocusSchema} from '../shared/business-focus-contract.js';
 import {pool} from './db.js';
 import {authControlClient} from './auth-control-db.js';
 import {config} from './config.js';
@@ -16,7 +17,7 @@ const reject=(status:number,code:string,message:string):never=>{throw new Google
 const cookieKey='ozzyl_google_nonce';
 const cookiePath='/api/auth/google';
 const tokenSchema=z.object({credential:z.string().min(100).max(8192),
-  shopName:z.string().trim().min(2).max(100).optional()});
+  shopName:z.string().trim().min(2).max(100).optional(),businessFocus:businessFocusSchema.optional()});
 const configSchema=z.object({clientId:z.string().trim().max(255).refine(validGoogleClientId),
   reason:z.string().trim().min(8).max(300)});
 type Check=(assertion:string,audience:string)=>Promise<GoogleIdentity>;
@@ -99,8 +100,8 @@ export async function registerGoogleAuthRoutes(app:FastifyInstance,verify:Check=
       const trialDays=Number(policy.rows[0].trial_days);
       const slug='shop-'+randomUUID().replaceAll('-','').slice(0,18);
       const shop=await client.query(
-        "INSERT INTO shops(slug,name,owner_user_id,active_until,trial_days_granted) VALUES($1,$2,$3,now()+$4::int*interval '1 day',$4) RETURNING id",
-        [slug,input.shopName,userId,trialDays]);
+        "INSERT INTO shops(slug,name,owner_user_id,active_until,trial_days_granted,business_focus) VALUES($1,$2,$3,now()+$4::int*interval '1 day',$4,$5) RETURNING id",
+        [slug,input.shopName,userId,trialDays,input.businessFocus??'GENERAL']);
       await client.query("INSERT INTO memberships(shop_id,user_id,role) VALUES($1,$2,'OWNER')",
         [shop.rows[0].id,userId]);
       if(!identity.authoritative){

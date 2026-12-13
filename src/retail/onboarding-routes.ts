@@ -1,5 +1,5 @@
 import type {FastifyInstance} from 'fastify';
-import {businessFocusUpdateSchema} from '../../shared/business-focus-contract.js';
+import {businessFocusSchema,businessFocusUpdateSchema} from '../../shared/business-focus-contract.js';
 import {actorFromRequest,shopActor} from '../auth.js';
 import {scopedTx} from '../db.js';
 import {HttpError} from '../http-error.js';
@@ -32,6 +32,23 @@ export function registerShopOnboardingRoutes(app:FastifyInstance):void{
         cashierReady:Boolean(r.cashier_ready),firstInvoiceReady:Boolean(r.first_invoice_ready),
         printerVerified:false,printerVerificationManual:true};
     },{readOnly:true,isolation:'REPEATABLE READ'});
+  });
+  // Minimal presentation preference for active shop members, including cashiers.
+  // The original owner-only settings GET/PUT remains unchanged.
+  app.get('/api/shops/:shopId/onboarding/workspace',async(request,reply)=>{
+    const id=retailId.safeParse((request.params as {shopId?:unknown}).shopId);
+    if(!id.success)throw new HttpError(422,'INVALID_SHOP','দোকানের তথ্য সঠিক নয়');
+    const actor=await actorFromRequest(request);
+    if(!actor)throw new HttpError(401,'NOT_AUTHENTICATED','লগইন করুন');
+    if(!await shopActor(request,id.data))throw new HttpError(403,'FORBIDDEN','দোকানের অনুমতি নেই');
+    const profile=await scopedTx(id.data,async tx=>{
+      const rows=await tx.query<{focus:string;version:number}>(`SELECT s.business_focus AS focus,s.business_focus_version AS version
+        FROM shops s JOIN memberships m ON m.shop_id=s.id AND m.user_id=$2
+        WHERE s.id=$1 AND m.active=true AND m.invite_revoked_at IS NULL AND m.role IN ('OWNER','CASHIER')`,[id.data,actor.id]);
+      if(!rows.rowCount)throw new HttpError(403,'FORBIDDEN','দোকানের অনুমতি নেই');
+      return {focus:businessFocusSchema.parse(rows.rows[0].focus),version:rows.rows[0].version,presentationOnly:true};
+    },{readOnly:true,isolation:'REPEATABLE READ'});
+    return reply.header('Cache-Control','no-store').send(profile);
   });
   // Extends the canonical Owner Onboarding API; the chosen category is
   // advisory only and never changes a commerce/shop capability or receipt.

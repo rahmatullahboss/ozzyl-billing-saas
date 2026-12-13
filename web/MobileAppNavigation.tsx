@@ -1,12 +1,14 @@
 import {commerceDeploymentEnabled} from '../shared/commerce-capability-policy.js';
 import React,{useState} from 'react';
 import {ThemeToggle} from './retail/ThemeToggle.js';
-import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X,Printer} from 'lucide-react';
+import {BarChart3,ChevronRight,FileText,LayoutDashboard,LogOut,Menu,Package,Plus,Settings2,Shield,ShoppingBag,Users,Wallet,X,Printer,UtensilsCrossed} from 'lucide-react';
 import './mobile-experience.css';
 import {useLanguage, type TranslationKey} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
+import type {BusinessFocus} from '../shared/business-focus-contract.js';
+import {orderedWorkspaceViews,workspaceProfile} from './retail/business-workspace.js';
 
-export type MobileView='dashboard'|'billing'|'orders'|'branch-pickup'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'warranty'|'emi'|'stock'|'branches'|'audit'|'branding'|'instant-print'|'settings'|'platform';
+export type MobileView='dashboard'|'billing'|'orders'|'branch-pickup'|'today'|'shifts'|'reports'|'expenses'|'purchases'|'customers'|'staff'|'catalog'|'online-store'|'warranty'|'emi'|'stock'|'branches'|'audit'|'branding'|'instant-print'|'settings'|'restaurant'|'platform';
 
 type Item={id:MobileView;labelKey:TranslationKey;icon:React.ReactNode;ownerOnly?:boolean;cashierOnly?:boolean;adminOnly?:boolean};
 const items:Item[]=[
@@ -30,20 +32,25 @@ const items:Item[]=[
   {id:'audit',labelKey:'nav.audit',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'staff',labelKey:'nav.staff',icon:<Users size={21}/>,ownerOnly:true},
   {id:'branding',labelKey:'nav.branding',icon:<Settings2 size={21}/>,ownerOnly:true},
+  {id:'restaurant',labelKey:'nav.restaurant',icon:<UtensilsCrossed size={21}/>,ownerOnly:true},
   {id:'settings',labelKey:'nav.settings',icon:<Shield size={21}/>},
   {id:'platform',labelKey:'nav.platform',icon:<Shield size={21}/>,adminOnly:true}
 ];
-export function MobileAppNavigation({view,shopName,userName,owner,admin,onNavigate,onLogout}:{
-  view:MobileView;shopName:string;userName:string;owner:boolean;admin:boolean;
+export function MobileAppNavigation({view,shopName,userName,owner,admin,focus,onNavigate,onLogout}:{
+  view:MobileView;shopName:string;userName:string;owner:boolean;admin:boolean;focus:BusinessFocus;
   onNavigate:(v:MobileView)=>void;onLogout:()=>void;
 }){
   const [open,setOpen]=useState(false);
-  const {t}=useLanguage();
+  const {t,language}=useLanguage();
   const available=items.filter(i=>(!i.ownerOnly||owner)&&(!i.cashierOnly||!owner)&&(!i.adminOnly||admin)&&
     (i.id!=='emi'||commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env)));
-  const showMore=!['dashboard','billing','today','reports'].includes(view);
+  const preferred=orderedWorkspaceViews(focus,available.map(item=>item.id));
+  const order=new Map(available.map(item=>[item.id,item]));
+  const ordered=preferred.map(id=>order.get(id)!).filter(Boolean);
+  const mobileQuick:MobileView[]=owner?['dashboard','billing',preferred.find(v=>!['dashboard','billing','settings','platform'].includes(v))??'today','reports']:['billing','today','customers'];
+  const nav=Array.from(new Set(mobileQuick)).map(id=>order.get(id)).filter((item):item is Item=>Boolean(item));
+  const showMore=!nav.some(item=>item.id===view);
   const openView=(v:MobileView)=>{setOpen(false);onNavigate(v);};
-  const nav=[...(owner?[items[0]]:[]),items[1],items[2],...(owner?[items.find(i=>i.id==='reports')!]:[])];
   return <>
     <header className="mobile-app-header">
       <button type="button" className="mobile-header-menu" aria-label={t('common.openMenu')} aria-expanded={open} onClick={()=>setOpen(true)}><Menu size={22}/></button>
@@ -64,7 +71,7 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,onNaviga
     {open&&<div className="mobile-drawer-backdrop" role="presentation" onClick={()=>setOpen(false)}>
       <div className="mobile-drawer" role="dialog" aria-modal="true" aria-label={t('common.mobileMenu')} onClick={e=>e.stopPropagation()}>
         <div className="mobile-drawer-top"><div><strong>{shopName}</strong><small>{userName} · {t(owner?'common.owner':'common.cashier')}</small></div><button type="button" aria-label={t('common.closeMenu')} onClick={()=>setOpen(false)}><X size={20}/></button></div>
-        <div className="mobile-drawer-items">{available.map(item=><button key={item.id} type="button" className={view===item.id?'active':''} onClick={()=>openView(item.id)}>{item.icon}<span>{t(item.labelKey)}</span><ChevronRight size={17}/></button>)}</div>
+        <div className="mobile-drawer-items"><small className="mobile-workspace-caption">{language==='bn'?workspaceProfile(focus).nameBn:workspaceProfile(focus).nameEn}</small>{ordered.map(item=><button key={item.id} type="button" className={view===item.id?'active':''} onClick={()=>openView(item.id)}>{item.icon}<span>{t(item.labelKey)}</span><ChevronRight size={17}/></button>)}</div>
         <ThemeToggle compact/>
         <LanguageSwitcher/>
         <button className="mobile-drawer-logout" onClick={()=>{setOpen(false);onLogout();}}><LogOut size={19}/> {t('common.logout')}</button>
