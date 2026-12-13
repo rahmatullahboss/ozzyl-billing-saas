@@ -217,9 +217,8 @@ GRANT EXECUTE ON FUNCTION public.g17_hr_finance_period_report(uuid,date,date) TO
 CREATE FUNCTION public.hr_legacy_reversed_expense_lock() RETURNS trigger LANGUAGE plpgsql AS $guard$
 DECLARE eid uuid;
 BEGIN
- eid:=CASE WHEN TG_TABLE_NAME='expenses' THEN OLD.id ELSE NEW.expense_id END;
- IF TG_TABLE_NAME='expense_payments' THEN
- PERFORM 1 FROM public.expenses WHERE shop_id=NEW.shop_id AND id=eid FOR UPDATE;
+ IF TG_TABLE_NAME='expenses' THEN eid:=OLD.id;
+ ELSE eid:=NEW.expense_id;PERFORM 1 FROM public.expenses WHERE shop_id=NEW.shop_id AND id=eid FOR UPDATE;
  END IF;
  IF EXISTS(SELECT 1 FROM public.hr_legacy_payroll_reversals WHERE shop_id=NEW.shop_id AND expense_id=eid)
  THEN RAISE EXCEPTION 'HR_LEGACY_REVERSED_EXPENSE_LOCKED' USING ERRCODE='23514'; END IF;
