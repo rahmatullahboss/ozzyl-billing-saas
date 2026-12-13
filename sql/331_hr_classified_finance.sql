@@ -158,7 +158,12 @@ CREATE FUNCTION public.g17_hr_finance_event_verified(p_shop uuid,p_event uuid) R
  JOIN public.gl_journal_source_audit a ON a.shop_id=j.shop_id AND a.journal_id=j.id
  WHERE e.shop_id=p_shop AND e.id=p_event AND j.effective_day=e.effective_day
  AND j.debit_minor=e.amount_minor AND j.credit_minor=e.amount_minor
+ AND e.command=e.review_snapshot->'command' AND e.review_digest=e.review_snapshot->>'reviewDigest'
+ AND e.review_digest=encode(sha256(convert_to((e.review_snapshot-'reviewDigest')::text,'UTF8')),'hex')
+ AND (e.kind='REVERSE' OR j.source_digest=encode(sha256(convert_to((e.review_snapshot-'reviewDigest'-'sourceDigest')::text,'UTF8')),'hex'))
  AND j.source_kind=e.review_snapshot->>'sourceKind' AND j.source_digest=e.review_snapshot->>'sourceDigest'
+ AND (SELECT jsonb_agg(value-'accountCode'-'accountName'-'accountKind' ORDER BY value->>'lineId' COLLATE "C") FROM jsonb_array_elements(j.lines))=
+ (SELECT jsonb_agg(value ORDER BY value->>'lineId' COLLATE "C") FROM jsonb_array_elements(e.review_snapshot->'lines'))
  AND j.source_id=CASE WHEN e.kind='ACCRUAL' THEN e.payroll_id::text WHEN e.kind='REVERSE' THEN e.review_snapshot->>'originalJournalId' ELSE e.id::text END
  AND a.source_kind=j.source_kind AND a.source_id=j.source_id AND a.source_digest=j.source_digest AND a.actor_id=e.actor_id
  AND j.receipt_digest=encode(sha256(convert_to(jsonb_build_array('GL_DB_RECEIPT_V1',j.shop_id::text,j.source_kind,j.source_id,j.source_digest,to_char(j.effective_day,'YYYY-MM-DD'),j.fiscal_revision::text,j.mapping_revision::text,j.reverses_id::text,j.lines)::text,'UTF8')),'hex'))
@@ -202,7 +207,7 @@ BEGIN
  command:=jsonb_build_object('employeeId',p_employee,'kind',p_kind,'payrollId',p_payroll,'originalEventId',p_original,
  'effectiveDay',to_char(p_day,'YYYY-MM-DD'),'amountMinor',p_amount,'method',p_method,'reference',p_reference);
  balances:=public.g17_hr_finance_balances(p_shop,p_employee,p_payroll);
- IF (balances->>'advanceMinor')::numeric<0 THEN RAISE EXCEPTION 'HR_ADVANCE_BALANCE_INVALID' USING ERRCODE='23514'; END IF;
+ IF (balances->>'advanceMinor')::numeric<0 OR (balances->>'advanceMinor')::numeric>9007199254740991 THEN RAISE EXCEPTION 'HR_ADVANCE_BALANCE_INVALID' USING ERRCODE='23514'; END IF;
  PERFORM pg_advisory_xact_lock(hashtext('g17_payment_mapping'),hashtext(p_shop::text));
  SELECT * INTO m FROM public.gl_payment_mapping_revisions WHERE shop_id=p_shop ORDER BY revision DESC LIMIT 1 FOR SHARE;
  SELECT * INTO fiscal FROM public.gl_fiscal_policies WHERE shop_id=p_shop FOR SHARE;
@@ -254,6 +259,7 @@ BEGIN
    IF stat>0 THEN raw:=raw||jsonb_build_array(jsonb_build_object('lineId','stat-payable','slot','SALARY_STATUTORY_PAYABLE','kind','LIABILITY','side','CREDIT','amountMinor',stat::text));END IF;
    IF adv>0 THEN raw:=raw||jsonb_build_array(jsonb_build_object('lineId','advance-receivable','slot','SALARY_ADVANCE_RECEIVABLE','kind','ASSET','side','CREDIT','amountMinor',adv::text));END IF;
   ELSIF p_kind='ADVANCE_ISSUE' THEN
+   IF (balances->>'advanceMinor')::numeric+p_amount>9007199254740991 THEN RAISE EXCEPTION 'HR_ADVANCE_AMOUNT_LIMIT' USING ERRCODE='23514';END IF;
    amount:=p_amount;adv:=p_amount;source_kind:='HR_ADVANCE_DISBURSEMENT';
    raw:=jsonb_build_array(jsonb_build_object('lineId','advance-receivable','slot','SALARY_ADVANCE_RECEIVABLE','kind','ASSET','side','DEBIT','amountMinor',amount::text),
    jsonb_build_object('lineId','recorded-clearing','slot',clear_key,'kind','ASSET','side','CREDIT','amountMinor',amount::text));
@@ -273,7 +279,7 @@ BEGIN
    raw:=jsonb_build_array(jsonb_build_object('lineId',historical_line,'slot',account_key,'kind','LIABILITY','side','DEBIT','amountMinor',amount::text),
    jsonb_build_object('lineId','recorded-clearing','slot',clear_key,'kind','ASSET','side','CREDIT','amountMinor',amount::text));
   END IF;
-  FOR line IN SELECT value FROM jsonb_array_elements(raw) ORDER BY value->>'lineId' LOOP
+  FOR line IN SELECT value FROM jsonb_array_elements(raw) ORDER BY m.slots->(value->>'slot')->>'accountId',value->>'lineId' LOOP
    slot:=m.slots->(line->>'slot');
    SELECT * INTO acct FROM public.gl_chart_accounts WHERE shop_id=p_shop AND id=(slot->>'accountId')::uuid FOR SHARE;
    IF acct.id IS NULL OR NOT acct.active OR acct.kind<>line->>'kind' OR acct.revision::text IS DISTINCT FROM slot->>'accountRevision'

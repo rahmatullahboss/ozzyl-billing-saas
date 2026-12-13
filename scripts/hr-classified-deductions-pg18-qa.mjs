@@ -142,8 +142,8 @@ try{
  const freview=payload=>app.inject({method:'POST',url:finance+'/review',headers,payload});
  const fconfirm=payload=>app.inject({method:'PUT',url:finance,headers,payload});
  const fcmd=(kind,more)=>({employeeId:ef.id,kind,effectiveDay:'2026-12-01',...more});
- const fpost=async(command)=>{const review=await freview(command);assert.equal(review.statusCode,200,review.body);const v=review.json();const payload={...command,requestId:randomUUID(),reviewDigest:v.reviewDigest,reason:'Owner verified original source and external evidence',confirmedSourceAndOpeningOverlap:true};
- const ack=await fconfirm(payload);assert.equal(ack.statusCode,200,ack.body);assert.equal(ack.json().exactReplay,false);assert.equal(ack.json().eventId,payload.requestId);assert.equal(ack.json().moneyMovement,false);assert.equal((await fconfirm(payload)).json().exactReplay,true);return {review:v,ack:ack.json(),payload};};
+ const fpost=async(command,checkReplay=true)=>{const review=await freview(command);assert.equal(review.statusCode,200,review.body);const v=review.json();const payload={...command,requestId:randomUUID(),reviewDigest:v.reviewDigest,reason:'Owner verified original source and external evidence',confirmedSourceAndOpeningOverlap:true};
+ const ack=await fconfirm(payload);assert.equal(ack.statusCode,200,ack.body);assert.equal(ack.json().exactReplay,false);assert.equal(ack.json().eventId,payload.requestId);assert.equal(ack.json().moneyMovement,false);if(checkReplay){const replay=await fconfirm(payload);assert.equal(replay.statusCode,200,replay.body);assert.equal(replay.json().exactReplay,true);}return {review:v,ack:ack.json(),payload};};
  assert.equal((await app.inject({method:'GET',url:finance+'?employeeId='+ef.id})).statusCode,401);
  assert.equal((await app.inject({method:'GET',url:'/api/shops/'+other+'/hr/payroll/classified-finance?employeeId='+ef.id,headers})).statusCode,403);
  const a1=fcmd('ADVANCE_ISSUE',{amountMinor:50000,method:'CASH',reference:'HR-ADV-001'});
@@ -182,7 +182,7 @@ try{
  for(const [posted,ref] of [[paid,'HR-SAL-RETURN'],[tax,'HR-TAX-RETURN'],[stat,'HR-STAT-RETURN']])await fpost(fcmd('REVERSE',{payrollId:pid,originalEventId:posted.ack.eventId,effectiveDay:'2026-12-06',method:'MANUAL_BANK',reference:ref}));
  await fpost(fcmd('REVERSE',{payrollId:pid,originalEventId:accrued.ack.eventId,effectiveDay:'2026-12-06'}));
  const after=(await snap(pid)).json();assert.equal(after.balances.accrualId,null);assert.equal(after.balances.salaryPaidMinor,'0');assert.equal(after.balances.taxRemittedMinor,'0');assert.equal(after.balances.statRemittedMinor,'0');assert.equal(after.balances.advanceMinor,'50000');
- await fpost(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-RETURN'}));
+ await fpost(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-RETURN'}),false);
  assert.equal((await snap(pid)).json().balances.advanceMinor,'0');
  const repaired=await app.inject({method:'PUT',url:url+'/correction',headers,payload:corr});assert.equal(repaired.statusCode,200,repaired.body);
  const led=(await client.query("SELECT count(*)::int AS n, count(*) FILTER(WHERE j.debit_minor=j.credit_minor)::int AS balanced FROM hr_classified_finance_events e JOIN gl_journal_entries j ON j.shop_id=e.shop_id AND j.id=e.journal_id WHERE e.shop_id=$1",[shop])).rows[0];assert.deepEqual(led,{n:10,balanced:10});

@@ -121,6 +121,6 @@ test('classified deductions saved, read back, immutable on approval and not net-
  await page.getByRole('button',{name:'Confirm approval'}).click();
  await expect(page.getByText('Status: APPROVED · Revision 2')).toBeVisible();
  await expect(page.getByLabel('Advance recovery (৳)')).toBeDisabled();
- await expect(page.getByText('Classified liability accounting required — Expense posting unavailable.')).toBeVisible();
+ await expect(page.getByText('Classified liabilities use the reviewed HR financial journal below, not net-only Expense.')).toBeVisible();
  expect(writes).toBe(2);
 });
