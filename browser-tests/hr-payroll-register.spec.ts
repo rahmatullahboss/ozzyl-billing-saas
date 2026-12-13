@@ -34,6 +34,6 @@ test('draft, exact approval readback and isolated print statement',async({page})
  await expect(popup.getByRole('heading',{name:'Approved Payroll Statement'})).toBeVisible();
  await expect(popup.getByText('Synthetic shop',{exact:true})).toBeVisible();
  await expect(popup.getByText('BDT 10400.00',{exact:true})).toBeVisible();
- await expect(popup.getByText(/Payment is not recorded or verified/)).toBeVisible();
+ await expect(popup.getByText(/This statement does not certify payment/)).toBeVisible();
  expect(writes).toBe(2);
 });

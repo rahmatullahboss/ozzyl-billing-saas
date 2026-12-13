@@ -81,7 +81,7 @@ function ShopHrEmployeePanel({shopId,shopName}:{shopId:string;shopName?:string})
   return <section className="panel account-settings-section restaurant-owner-setting" aria-label="HR Employees">
     <div className="account-settings-section-head"><div>
       <h2>HR / Employees (bounded)</h2>
-      <p>কর্মী তালিকা ও আজকের attendance (owner-only)। Payroll register ও preview আছে; payment/GL posting নেই।</p>
+      <p>কর্মী তালিকা ও আজকের attendance (owner-only)। Payroll register, salary expense ও manual payment record আছে; GL posting নেই।</p>
     </div></div>
     {busy&&<p role="status">লোড হচ্ছে…</p>}
     {err&&<p role="alert" className="error-text">{err}</p>}

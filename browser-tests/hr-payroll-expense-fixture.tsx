@@ -1,0 +1,1 @@
+import React from 'react';import {createRoot} from 'react-dom/client';import {HrPayrollExpensePanel} from '../web/HrPayrollExpensePanel.js';createRoot(document.getElementById('root')!).render(<HrPayrollExpensePanel shopId="shop-a" record={{id:'payroll-a',employeeId:'emp-a',period:'2026-12',grossMinor:1050000,netMinor:1000000,deductionsMinor:50000}}/>);

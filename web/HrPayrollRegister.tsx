@@ -1,5 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka} from '../shared/hr-payroll-preview.ts';
+import {HrPayrollExpensePanel} from './HrPayrollExpensePanel.js';
 type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';baseSalaryMinor?:number;joinDate:string};
 type PayrollRecord={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';employeeName:string;baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;actorId:string;createdAt:string;postingAllowed:false;paid:false};
 type Snapshot={shopId:string;employeeId:string;period:string;record:PayrollRecord|null};
@@ -28,7 +29,7 @@ function printStatement(r:PayrollRecord,shopName:string){
  add('h1','Approved Payroll Statement');add('p',shopName);add('p',r.employeeName+' — '+r.period);add('p','Statement ID: '+r.id);add('p','Approved revision '+r.revision+' · '+r.createdAt);
  const table=doc.createElement('table');
  for(const [name,amount] of [['Base salary',r.baseSalaryMinor],['Additional earnings',r.additionalEarningsMinor],['Gross',r.grossMinor],['Deductions',r.deductionsMinor],['Approved net',r.netMinor]] as const){const row=table.insertRow();row.insertCell().textContent=name;row.insertCell().textContent='BDT '+formatPayrollTaka(amount);}
- doc.body.append(table);add('p','Approved calculation only. Payment is not recorded or verified. This is not a payment receipt or statutory tax certificate.');add('p','Approval note: '+r.reason);
+ doc.body.append(table);add('p','Approved calculation only. This statement does not certify payment; see linked expense records. This is not a payment receipt or statutory tax certificate.');add('p','Approval note: '+r.reason);
  const b=doc.createElement('button');b.textContent='Print / Save as PDF';b.onclick=()=>win.print();doc.body.append(b);return true;
 }
 export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;shopName:string;employees:readonly Employee[]}){
@@ -60,7 +61,7 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  finally{pending.current=false;setBusy(false);}
  }
  return <section aria-label="Monthly payroll register">
- <h3>Monthly Payroll / মাসিক বেতন</h3><p>নির্বাচিত মাসের জন্য হাতে যাচাই করা মূল বেতন, অতিরিক্ত আয় ও কর্তন। Approval করলে ওই কর্মীর মাসটি অপরিবর্তনীয় হবে। স্বয়ংক্রিয় কর, হাজিরা কর্তন, বেতন প্রদান ও হিসাবখাত posting নেই।</p>
+ <h3>Monthly Payroll / মাসিক বেতন</h3><p>নির্বাচিত মাসের জন্য হাতে যাচাই করা মূল বেতন, অতিরিক্ত আয় ও কর্তন। Approval করলে ওই কর্মীর মাসটি অপরিবর্তনীয় হবে। স্বয়ংক্রিয় কর, হাজিরা কর্তন, টাকা পাঠানো ও GL posting নেই। অনুমোদিত বেতনের Expense ও payment record সংযুক্ত করা যাবে।</p>
  <button type="button" className="btn-secondary" disabled={busy} aria-expanded={open} onClick={()=>{reset();setOpen(v=>!v);}}>Monthly payroll register</button>
  {open&&<div><label>Payroll employee <select disabled={busy} value={employeeId} onChange={e=>{reset();setEmployeeId(e.target.value);}}><option value="">Select</option>{employees.filter(e=>e.shopId===shopId).map(e=><option key={e.id} value={e.id}>{e.name} ({e.status})</option>)}</select></label>
  <label>Payroll register month <input type="month" disabled={busy} value={period} onChange={e=>{reset();setPeriod(e.target.value);}}/></label>
@@ -73,7 +74,7 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  {(['base','earnings','deductions'] as const).map(k=><label key={k}>{({base:'Reviewed base salary (৳)',earnings:'Monthly earnings (৳)',deductions:'Monthly deductions (৳)'})[k]} <input inputMode="decimal" value={values[k]} onChange={e=>{setConfirm(false);setValues(v=>({...v,[k]:e.target.value}));}}/></label>)}
  </fieldset>
  {preview&&<p>Gross ৳{formatPayrollTaka(preview.grossMinor)} · Net ৳{formatPayrollTaka(preview.estimatedNetMinor)}</p>}
- {record?.status==='APPROVED'?<><p>Approved statement · Payment not recorded</p><button type="button" onClick={()=>{if(!printStatement(record,shopName))setError('Print window খুলতে অনুমতি দিন।');}}>Print approved statement</button></>:<>
+ {record?.status==='APPROVED'?<><p>Approved statement · See linked expense for payment status</p><button type="button" onClick={()=>{if(!printStatement(record,shopName))setError('Print window খুলতে অনুমতি দিন।');}}>Print approved statement</button><HrPayrollExpensePanel key={record.id} shopId={shopId} record={record}/></>:<>
  <label>Payroll review reason <input disabled={busy||confirm} maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
  <button type="button" disabled={busy||confirm||!preview||!reason.trim()} onClick={()=>void save(false)}>Save payroll draft</button>
  <button type="button" disabled={busy||confirm||!unchanged||record?.status!=='DRAFT'||!reason.trim()} onClick={()=>setConfirm(true)}>Approve and lock</button>
