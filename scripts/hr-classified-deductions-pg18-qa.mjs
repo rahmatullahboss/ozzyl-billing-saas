@@ -164,6 +164,8 @@ try{
  assert.equal((await fconfirm({...issued.payload,reason:'Different evidence'})).statusCode,409);
  const fd={...draft,employeeId:ef.id,requestId:randomUUID(),baseSalaryMinor:1000000,additionalEarningsMinor:0,deductionsMinor:60000,deductionBreakdown:{otherDeductionsMinor:10000,taxWithholdingMinor:20000,statutoryDeductionMinor:10000,advanceRecoveryMinor:20000,employerContributionMinor:8000}};
  const fdr=await save(fd);assert.equal(fdr.statusCode,200,fdr.body);
+ assert.equal((await save({...fd,deductionBreakdown:{...fd.deductionBreakdown,employerContributionMinor:8001}})).statusCode,409);
+ assert.equal((await save({...fd,requestId:randomUUID(),expectedRevision:1,deductionBreakdown:{...fd.deductionBreakdown,employerContributionMinor:-1}})).statusCode,422);
  const fa=await save({...approve,employeeId:ef.id,expectedRevision:1,requestId:randomUUID()},true);assert.equal(fa.statusCode,200,fa.body);assert.equal(fa.json().deductionBreakdown.employerContributionMinor,8000);assert.equal(fa.json().netMinor,940000);const pid=fa.json().id;
  const accru=fcmd('ACCRUAL',{payrollId:pid,effectiveDay:'2026-12-02'});
  const accrued=await fpost(accru);assert.equal(accrued.review.amountMinor,'998000');assert.equal(accrued.review.lines.length,5);
@@ -193,6 +195,13 @@ try{
  const led=(await client.query("SELECT count(*)::int AS n, count(*) FILTER(WHERE j.debit_minor=j.credit_minor)::int AS balanced FROM hr_classified_finance_events e JOIN gl_journal_entries j ON j.shop_id=e.shop_id AND j.id=e.journal_id WHERE e.shop_id=$1",[shop])).rows[0];assert.deepEqual(led,{n:10,balanced:10});
  const acls=(await client.query("SELECT has_function_privilege('ozzyl_app','public.g17_hr_finance_confirm(uuid,uuid,text,uuid,uuid,date,bigint,text,text,uuid,text,text,boolean)','EXECUTE') AS app_execute,has_function_privilege('ozzyl_hr_payroll_writer','public.g17_hr_finance_confirm(uuid,uuid,text,uuid,uuid,date,bigint,text,text,uuid,text,text,boolean)','EXECUTE') AS writer_execute,has_table_privilege('ozzyl_hr_payroll_writer','public.hr_classified_finance_events','INSERT') AS direct_insert")).rows[0];assert.deepEqual(acls,{app_execute:false,writer_execute:true,direct_insert:false});
  console.log('HR_CLASSIFIED_FINANCE_HTTP_PG18_PASS',led);
+ // Employer-only contribution: approved net unchanged, cannot link net-only Expense.
+ const only={...fd,requestId:randomUUID(),expectedRevision:3,deductionsMinor:0,deductionBreakdown:{otherDeductionsMinor:0,taxWithholdingMinor:0,statutoryDeductionMinor:0,advanceRecoveryMinor:0,employerContributionMinor:8000}};
+ const od=await save(only);assert.equal(od.statusCode,200,od.body);const oa=await save({...approve,employeeId:ef.id,expectedRevision:4,requestId:randomUUID()},true);assert.equal(oa.statusCode,200,oa.body);assert.equal(oa.json().netMinor,1000000);
+ const onlyId=oa.json().id;assert.equal((await app.inject({method:'GET',url:url+'/expense?payrollId='+onlyId,headers})).json().canLink,false);
+ const onlyReview=(await accountant.query('SELECT public.g17_hr_finance_review($1,$2,$3,$4,NULL,$5::date,NULL,NULL,NULL) AS r',[shop,ef.id,'ACCRUAL',onlyId,'2026-12-07'])).rows[0].r;
+ assert.equal(onlyReview.amountMinor,'1008000');assert.equal(onlyReview.lines.find(l=>l.lineId==='stat-payable').amountMinor,'8000');assert.equal(onlyReview.lines.find(l=>l.lineId==='salary-payable').amountMinor,'1000000');
+ console.log('HR_EMPLOYER_ONLY_APPROVAL_AND_REVIEW_PASS');
  }finally{await accountant.end();}
 
  await client.query('GRANT ozzyl_hr_entitlement_writer TO hr_payroll_qa_login');

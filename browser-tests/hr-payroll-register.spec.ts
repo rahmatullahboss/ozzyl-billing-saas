@@ -87,7 +87,7 @@ test('effective salary schedule save and explicit payroll suggestion',async({pag
 
 test('classified deductions saved, read back, immutable on approval and not net-only payable',async({page})=>{
  let row:any=null,writes=0;
- const breakdown={otherDeductionsMinor:1000,taxWithholdingMinor:20000,statutoryDeductionMinor:3000,advanceRecoveryMinor:10000};
+ const breakdown={otherDeductionsMinor:1000,taxWithholdingMinor:20000,statutoryDeductionMinor:3000,advanceRecoveryMinor:10000,employerContributionMinor:3000};
  await page.route('**/api/shops/**/hr/payroll**',async route=>{
   const req=route.request(),url=new URL(req.url());
   if(req.method()==='GET')return route.fulfill({json:{shopId:'shop-a',employeeId:'emp-a',period:'2026-12',record:row,canReopen:row?.status==='APPROVED'}});
@@ -110,6 +110,7 @@ test('classified deductions saved, read back, immutable on approval and not net-
  await page.getByLabel('Tax withholding (৳)').fill('200');
  await page.getByLabel('Statutory contribution (৳)').fill('30');
  await page.getByLabel('Advance recovery (৳)').fill('100');
+ await page.getByLabel('Employer contribution (৳; not deducted)').fill('30');
  await page.getByLabel('Payroll review reason').fill('Reviewed classified amounts');
  await expect(page.getByText('Gross ৳10000.00 · Net ৳9660.00')).toBeVisible();
  await page.getByRole('button',{name:'Save payroll draft'}).click();
@@ -121,6 +122,7 @@ test('classified deductions saved, read back, immutable on approval and not net-
  await page.getByRole('button',{name:'Confirm approval'}).click();
  await expect(page.getByText('Status: APPROVED · Revision 2')).toBeVisible();
  await expect(page.getByLabel('Advance recovery (৳)')).toBeDisabled();
+ await expect(page.getByLabel('Employer contribution (৳; not deducted)')).toBeDisabled();await expect(page.getByLabel('Employer contribution (৳; not deducted)')).toHaveValue('30.00');
  await expect(page.getByText('Classified liabilities use the reviewed HR financial journal below, not net-only Expense.')).toBeVisible();
  expect(writes).toBe(2);
 });
