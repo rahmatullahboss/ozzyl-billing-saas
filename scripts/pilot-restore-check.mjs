@@ -66,7 +66,12 @@ try{
     'ozzyl_g16_pharmacy_verifier','ozzyl_g16_refund_allocation_writer',
     'ozzyl_g16_shift_handover_writer','ozzyl_g16_supplier_cash_writer',
     'ozzyl_marketing_writer','ozzyl_pos_sms_admin','ozzyl_pos_sms_dispatcher',
-    'ozzyl_dealer_commission_runtime','ozzyl_dealer_public_ingress'
+    'ozzyl_dealer_commission_runtime','ozzyl_dealer_public_ingress',
+    // HR migrations 304–328: restore actual grants, never production login secrets.
+    'ozzyl_hr_entitlement_login','ozzyl_hr_entitlement_writer',
+    'ozzyl_hr_leave_decision_writer','ozzyl_hr_leave_login',
+    'ozzyl_hr_payroll_login','ozzyl_hr_payroll_writer',
+    'ozzyl_hr_roster_login','ozzyl_hr_roster_writer'
   ]){
     run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
       '-v','ON_ERROR_STOP=1','-c',
