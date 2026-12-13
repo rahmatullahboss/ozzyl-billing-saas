@@ -24,7 +24,7 @@ try{
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
  const {migrate}=await import('../src/migrate.ts');
  await migrate();
- const migration='330_hr_classified_deductions.sql';
+ const migration='331_hr_classified_finance.sql';
  const source=readFileSync(new URL('../sql/'+migration,import.meta.url),'utf8');
  assert.equal((await client.query('SELECT checksum FROM schema_migrations WHERE filename=$1',[migration])).rows[0]?.checksum,createHash('sha256').update(source).digest('hex'));
  await migrate();
@@ -135,6 +135,61 @@ try{
 
  const correction=await app.inject({method:'PUT',url:url+'/correction',headers,payload:{employeeId:emp.id,period:cd.period,approvedId:ca.json().id,expectedRevision:3,requestId:randomUUID(),reason:'Reviewed correction',confirmedUnlinked:true}});assert.equal(correction.statusCode,200,correction.body);assert.deepEqual(correction.json().deductionBreakdown,cd.deductionBreakdown);
  console.log('HR_CLASSIFIED_DEDUCTION_HTTP_PG18_PASS');
+ // Classified payroll finance: real Owner HTTP + canonical GL source evidence.
+ const ef=await createHrEmployee(actor,{shopId:shop,name:'Classified finance staff',phone:'+8801711000040',roleTitle:'Staff',department:'Sales',joinDate:'2026-12-01',status:'active'});
+ const finance=url+'/classified-finance';
+ const snap=(payrollId)=>app.inject({method:'GET',url:finance+'?employeeId='+ef.id+(payrollId?'&payrollId='+payrollId:''),headers});
+ const freview=payload=>app.inject({method:'POST',url:finance+'/review',headers,payload});
+ const fconfirm=payload=>app.inject({method:'PUT',url:finance,headers,payload});
+ const fcmd=(kind,more)=>({employeeId:ef.id,kind,effectiveDay:'2026-12-01',...more});
+ const fpost=async(command)=>{const review=await freview(command);assert.equal(review.statusCode,200,review.body);const v=review.json();const payload={...command,requestId:randomUUID(),reviewDigest:v.reviewDigest,reason:'Owner verified original source and external evidence',confirmedSourceAndOpeningOverlap:true};
+ const ack=await fconfirm(payload);assert.equal(ack.statusCode,200,ack.body);assert.equal(ack.json().exactReplay,false);assert.equal(ack.json().eventId,payload.requestId);assert.equal(ack.json().moneyMovement,false);assert.equal((await fconfirm(payload)).json().exactReplay,true);return {review:v,ack:ack.json(),payload};};
+ assert.equal((await app.inject({method:'GET',url:finance+'?employeeId='+ef.id})).statusCode,401);
+ assert.equal((await app.inject({method:'GET',url:'/api/shops/'+other+'/hr/payroll/classified-finance?employeeId='+ef.id,headers})).statusCode,403);
+ const a1=fcmd('ADVANCE_ISSUE',{amountMinor:50000,method:'CASH',reference:'HR-ADV-001'});
+ assert.equal((await freview(a1)).statusCode,409);
+ const accountant=new pg.Client({connectionString:ownerUrl});await accountant.connect();
+ try{
+ await accountant.query("SELECT set_config('app.shop_id',$1,false),set_config('app.g17_bearer_token',$2,false)",[shop,token]);
+ const slots={};
+ for(const [key,code,name,kind] of [['SALARY_EXPENSE','SAL','Salary expense','EXPENSE'],['SALARY_PAYABLE','SALPAY','Salary payable','LIABILITY'],['SALARY_TAX_PAYABLE','SALTAX','Tax payable','LIABILITY'],['SALARY_STATUTORY_PAYABLE','SALSTAT','Statutory payable','LIABILITY'],['SALARY_ADVANCE_RECEIVABLE','SALADV','Advance receivable','ASSET'],['CASH_RECORDED_CLEARING','CASHCLR','Cash clearing','ASSET'],['MANUAL_BANK_CLEARING','BANKCLR','Bank clearing','ASSET']]){
+  const id=randomUUID();await accountant.query('SELECT * FROM public.g17_chart_account_put($1,$2,$3,$4,$5,true,0)',[shop,id,code,name,kind]);slots[key]={accountId:id,accountRevision:'1'};
+ }
+ await accountant.query('SELECT * FROM public.g17_fiscal_policy_put($1,1::smallint,0)',[shop]);
+ await accountant.query("SELECT * FROM public.g17_period_set($1,'2026-12-01',0,'OPEN',$2,'QA period opened')",[shop,randomUUID()]);
+ await accountant.query('SELECT * FROM public.g17_all_account_mapping_put($1,$2,0,$3)',[shop,randomUUID(),JSON.stringify(slots)]);
+ await accountant.query("SELECT * FROM public.g17_opening_draft_put($1,'2026-01-01',1,$2,0)",[shop,JSON.stringify([{source:'CASH',accountId:slots.CASH_RECORDED_CLEARING.accountId,accountRevision:'1',evidenceRef:'Synthetic opening cash',amountMinor:'0',side:'DEBIT'}])]);
+ const issued=await fpost(a1);assert.equal((await snap()).json().balances.advanceMinor,'50000');
+ assert.equal((await freview(a1)).statusCode,409);
+ assert.equal((await fconfirm({...issued.payload,reason:'Different evidence'})).statusCode,409);
+ const fd={...draft,employeeId:ef.id,requestId:randomUUID(),baseSalaryMinor:1000000,additionalEarningsMinor:0,deductionsMinor:60000,deductionBreakdown:{otherDeductionsMinor:10000,taxWithholdingMinor:20000,statutoryDeductionMinor:10000,advanceRecoveryMinor:20000}};
+ const fdr=await save(fd);assert.equal(fdr.statusCode,200,fdr.body);
+ const fa=await save({...approve,employeeId:ef.id,expectedRevision:1,requestId:randomUUID()},true);assert.equal(fa.statusCode,200,fa.body);const pid=fa.json().id;
+ const accru=fcmd('ACCRUAL',{payrollId:pid,effectiveDay:'2026-12-02'});
+ const accrued=await fpost(accru);assert.equal(accrued.review.amountMinor,'990000');assert.equal(accrued.review.lines.length,5);
+ assert.equal((await snap(pid)).json().balances.advanceMinor,'30000');
+ assert.equal((await freview(accru)).statusCode,409);
+ const corr={employeeId:ef.id,period:'2026-12',approvedId:pid,expectedRevision:2,requestId:randomUUID(),reason:'Cannot correct posted payroll',confirmedUnlinked:true};
+ assert.equal((await app.inject({method:'PUT',url:url+'/correction',headers,payload:corr})).statusCode,409);
+ const pay=fcmd('SALARY_PAYMENT',{payrollId:pid,effectiveDay:'2026-12-03',amountMinor:940000,method:'MANUAL_BANK',reference:'HR-SAL-001'});
+ assert.equal((await freview({...pay,amountMinor:940001})).statusCode,409);
+ const paid=await fpost(pay);assert.equal((await snap(pid)).json().balances.salaryPaidMinor,'940000');
+ const tax=await fpost(fcmd('TAX_REMIT',{payrollId:pid,effectiveDay:'2026-12-04',amountMinor:20000,method:'MANUAL_BANK',reference:'HR-TAX-001'}));
+ const stat=await fpost(fcmd('STAT_REMIT',{payrollId:pid,effectiveDay:'2026-12-05',amountMinor:10000,method:'MANUAL_BANK',reference:'HR-STAT-001'}));
+ assert.equal((await snap(pid)).json().balances.taxRemittedMinor,'20000');assert.equal((await snap(pid)).json().balances.statRemittedMinor,'10000');
+ assert.equal((await freview(fcmd('REVERSE',{payrollId:pid,originalEventId:accrued.ack.eventId,effectiveDay:'2026-12-06'}))).statusCode,409);
+ assert.equal((await freview(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-REFUND-BLOCK'}))).statusCode,409);
+ for(const [posted,ref] of [[paid,'HR-SAL-RETURN'],[tax,'HR-TAX-RETURN'],[stat,'HR-STAT-RETURN']])await fpost(fcmd('REVERSE',{payrollId:pid,originalEventId:posted.ack.eventId,effectiveDay:'2026-12-06',method:'MANUAL_BANK',reference:ref}));
+ await fpost(fcmd('REVERSE',{payrollId:pid,originalEventId:accrued.ack.eventId,effectiveDay:'2026-12-06'}));
+ const after=(await snap(pid)).json();assert.equal(after.balances.accrualId,null);assert.equal(after.balances.salaryPaidMinor,'0');assert.equal(after.balances.taxRemittedMinor,'0');assert.equal(after.balances.statRemittedMinor,'0');assert.equal(after.balances.advanceMinor,'50000');
+ await fpost(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-RETURN'}));
+ assert.equal((await snap(pid)).json().balances.advanceMinor,'0');
+ const repaired=await app.inject({method:'PUT',url:url+'/correction',headers,payload:corr});assert.equal(repaired.statusCode,200,repaired.body);
+ const led=(await client.query("SELECT count(*)::int AS n, count(*) FILTER(WHERE j.debit_minor=j.credit_minor)::int AS balanced FROM hr_classified_finance_events e JOIN gl_journal_entries j ON j.shop_id=e.shop_id AND j.id=e.journal_id WHERE e.shop_id=$1",[shop])).rows[0];assert.deepEqual(led,{n:10,balanced:10});
+ const acls=(await client.query("SELECT has_function_privilege('ozzyl_app','public.g17_hr_finance_confirm(uuid,uuid,text,uuid,uuid,date,bigint,text,text,uuid,text,text,boolean)','EXECUTE') AS app_execute,has_function_privilege('ozzyl_hr_payroll_writer','public.g17_hr_finance_confirm(uuid,uuid,text,uuid,uuid,date,bigint,text,text,uuid,text,text,boolean)','EXECUTE') AS writer_execute,has_table_privilege('ozzyl_hr_payroll_writer','public.hr_classified_finance_events','INSERT') AS direct_insert")).rows[0];assert.deepEqual(acls,{app_execute:false,writer_execute:true,direct_insert:false});
+ console.log('HR_CLASSIFIED_FINANCE_HTTP_PG18_PASS',led);
+ }finally{await accountant.end();}
+
  await client.query('GRANT ozzyl_hr_entitlement_writer TO hr_payroll_qa_login');
  try{assert.equal((await save({...draft,period:'2027-01',requestId:randomUUID()})).statusCode,503);}finally{await client.query('REVOKE ozzyl_hr_entitlement_writer FROM hr_payroll_qa_login');}
  await client.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,owner]);assert.equal((await read()).statusCode,403);assert.equal((await save(draft)).statusCode,403);
