@@ -22,4 +22,13 @@
 - Existing POS operational flows are safe under REST-04 only if they use the existing Floor/Ticket repositories. Any future Ticket → Canonical Bill, KOT dispatch or recipe decrement must implement their own identical atomic authorization/idempotency and accounting acceptance; REST-04 is not permission to release those workflows.
 - Physical printers and real merchant UAT remain separately outstanding.
 
-**Production:** Not claimed until guarded deploy receipt appended.
+## Production verification receipt — 2026-12-13
+- Main implementation/release source: `aa7afe484737be4e1dcea2d2fc1a8905367691be`. New Docker image: `ozzyl-billing:rest04-transactional-setting-20261213` built from exact prior HR325 live image at `ab9c51942a533b7b57b954828f82ad248854a1b2`; existing Web bundle inherited unchanged.
+- Guarded preflight `REST04_TRANSACTIONAL_PREFLIGHT_PASS`: 311 original migration checksums/manifest prefix matched, image/server artifact hashes verified, paired backup/recovery freshness and storage preflight passed, Compose, PostgreSQL container and isolation preserved.
+- Apply `REST04_TRANSACTIONAL_LIVE_VERIFIED`: canonical forward-only `326_restaurant_transactional_activation.sql` installed, schema 312; latest HR SQL324/325 preserved, all prior migration checksums unchanged. No Finance, Invoice, Payroll, Stock, Restaurant or Pharmacy row mutations. No Docker PostgreSQL recreation or credential changes.
+- Image/host configuration exact, app ready and healthy. Anonymous Restaurant/Pharmacy endpoints HTTP401. `ozzyl_app` executes REST04 function; `ozzyl_auth_control_writer` denied. Independent readback: schema312; 32,777 BDMedData reference rows intact; 0 shops with Restaurant enabled; 0 live Restaurant tickets; `/api/ready` returned `{\"ok\":true}`. No rollback required.
+- Actual positive merchant write on Production was **not** performed. Local real PostgreSQL18 concurrency test proves both ordering cases, including an actual committed Table update. The REST01 Ticket/Floor authenticated HTTP suites and migration replay 312/312 passed.
+- Release is specifically Restaurant nonposting CRUD transaction safety. It **does not** activate any shop or enable Kitchen KOT dispatch, canonical financial billing, payment, recipes, or Pharmacy dispensing.
+
+## Next task
+Build signed, canonical Restaurant ticket-to-bill draft/order linkage with explicit item/product prices, tax, stock authority and idempotency; avoid parallel invoice/stock writer. Thermal KOT and physical operator acceptance are separate.
