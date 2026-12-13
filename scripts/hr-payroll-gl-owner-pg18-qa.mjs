@@ -215,6 +215,41 @@ try{
  await accountant.query("SELECT * FROM public.g17_period_set($1,'2026-12-01',1,'CLOSED',$2,'QA period closed')",[shop,randomUUID()]);
  assert.ok((await review(a2.json().id)).json().blockers.includes('ACCOUNTING_PERIOD_NOT_OPEN'));
  assert.equal((await confirm(acc)).statusCode,409);
+ // Partial legacy salary: original accrued liability 1000 BDT, only 200 BDT paid.
+ // Reversal cancels the whole expense but cash inflow is only the actual returned 200.
+ await accountant.query("SELECT * FROM public.g17_period_set($1,'2026-12-01',2,'OPEN',$2,'QA reopen for partial reversal')",[shop,randomUUID()]);
+ const partialPayroll=a2.json().id,partialLink=(await readLink(partialPayroll)).json().link,partialPayId=partialLink.payments[0].id;
+ const accrualReview=(await review(partialPayroll)).json();
+ assert.equal(accrualReview.status,'READY');
+ const partialAcc=await confirm({...command,payrollId:partialPayroll,requestId:randomUUID(),reviewDigest:accrualReview.reviewDigest});
+ assert.equal(partialAcc.statusCode,200,partialAcc.body);
+ const partialPaymentReview=(await review(partialPayroll,partialPayId)).json();assert.equal(partialPaymentReview.status,'READY');
+ const partialPosted=await confirm({...command,payrollId:partialPayroll,paymentId:partialPayId,requestId:randomUUID(),reviewDigest:partialPaymentReview.reviewDigest});
+ assert.equal(partialPosted.statusCode,200,partialPosted.body);
+ const legacyPath=url+'/legacy-reversal',legacyCommand={payrollId:partialPayroll,effectiveDay:'2026-12-13',returns:[{paymentId:partialPayId,method:'CASH',amountMinor:'20000',reference:'ACTUAL-RETURN-PARTIAL'}]};
+ const lpReview=payload=>app.inject({method:'POST',url:legacyPath+'/review',headers,payload});
+ const lpConfirm=payload=>app.inject({method:'PUT',url:legacyPath,headers,payload});
+ const lpRead=()=>app.inject({method:'GET',url:legacyPath+'?payrollId='+partialPayroll,headers});
+ assert.equal((await app.inject({method:'GET',url:legacyPath+'?payrollId='+partialPayroll})).statusCode,401);
+ assert.equal((await app.inject({method:'GET',url:'/api/shops/'+other+'/hr/payroll/legacy-reversal?payrollId='+partialPayroll,headers})).statusCode,403);
+ assert.equal((await lpReview({...legacyCommand,returns:[]})).statusCode,409);
+ const partialReview=await lpReview(legacyCommand);assert.equal(partialReview.statusCode,200,partialReview.body);
+ assert.equal(partialReview.json().amountMinor,'100000');assert.equal(partialReview.json().returnedMinor,'20000');
+ const pc={...legacyCommand,requestId:randomUUID(),reviewDigest:partialReview.json().reviewDigest,reason:'Actual cash returned and payroll fully cancelled',confirmedActualReturn:true};
+ assert.equal((await lpConfirm({...pc,confirmedActualReturn:false})).statusCode,422);
+ const partialReverse=await lpConfirm(pc);assert.equal(partialReverse.statusCode,200,partialReverse.body);assert.equal(partialReverse.json().journals.length,2);
+ assert.equal((await lpConfirm(pc)).json().exactReplay,true);assert.equal((await lpRead()).json().reversed,true);
+ assert.equal((await lpConfirm({...pc,requestId:randomUUID()})).statusCode,409);
+ const afterPartial=await app.inject({method:'GET',url:url+'/finance-report?from=2026-12-13&to=2026-12-13',headers});assert.equal(afterPartial.statusCode,200,afterPartial.body);
+ assert.equal(afterPartial.json().combinedExpenseMinor,'-2749999');assert.equal(afterPartial.json().combinedRecordedOutflowMinor,'-2669999');
+ assert.equal(afterPartial.json().legacyPayrollReturnedMinor,'2669999');
+ const dueAfter=await app.inject({method:'GET',url:'/api/shops/'+shop+'/expense-reports?from=2026-12-01&to=2026-12-13',headers});assert.equal(dueAfter.json().outstandingAllTimeMinor,0);
+ assert.equal((await post(exp+'/'+eid2+'/payments',{amountMinor:1,method:'CASH',paidOn:'2026-12-13'})).statusCode,422);
+ const oldPartial=(await readLink(partialPayroll)).json().link;assert.equal(oldPartial.reversed,true);assert.equal(oldPartial.expense.paidMinor,20000);
+ const openPartial=await app.inject({method:'GET',url:url+'?employeeId='+emp2.id+'&period=2026-12',headers});assert.equal(openPartial.json().canReopen,true);
+ const correctedPartial=await app.inject({method:'PUT',url:url+'/correction',headers,payload:{employeeId:emp2.id,period:'2026-12',approvedId:partialPayroll,expectedRevision:2,requestId:randomUUID(),reason:'Reopen after verified partial salary reversal',confirmedUnlinked:true}});
+ assert.equal(correctedPartial.statusCode,200,correctedPartial.body);assert.equal(correctedPartial.json().correctsId,partialPayroll);
+ console.log('HR_LEGACY_PARTIAL_PAID_REVERSAL_HTTP_PG18_PASS',{expenseMinor:100000,returnedMinor:20000,newDraft:true,paymentLocked:true,reportParity:true});
  console.log('HR_PAYROLL_GL_OWNER_HTTP_PG18_PASS',{journals:3,reviewReceipts:3,openingCutoff:true,staleReviewRejected:true,exactReplay:true,concurrentPost:true,privateEngineDenied:true});
  }finally{await accountant.end();}
  // Corrections supersede only the currently approved unlinked statement.
