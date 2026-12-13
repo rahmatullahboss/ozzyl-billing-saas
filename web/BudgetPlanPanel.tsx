@@ -30,7 +30,7 @@ export function BudgetPlanPanel({shopId}:{shopId:string}){
     setBusy(true);setErr('');setMsg('');
     try{
       const r=await getJson<{budgetMinor:number;actualExpenseMinor:number;varianceMinor:number;actualSource:string;glCertified:boolean}>(base+'/'+encodeURIComponent(id)+'/vs-actual');
-      setMsg(`Budget ${r.budgetMinor} · Actual(expense, non-GL) ${r.actualExpenseMinor} · Variance ${r.varianceMinor}`);
+      setMsg(`Budget ${r.budgetMinor} · Actual(${r.actualSource==='expenses_and_reviewed_payroll'?'Expense + reviewed Payroll':'Expense'}, non-GL) ${r.actualExpenseMinor} · Variance ${r.varianceMinor}`);
     }catch{ setErr('Budget vs actual লোড করা যায়নি।'); } finally{ setBusy(false); }
   }
   return <section className="panel account-settings-section restaurant-owner-setting" aria-label="Budget Plans">

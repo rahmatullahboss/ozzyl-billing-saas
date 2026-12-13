@@ -1,3 +1,4 @@
+import {hrFinanceProjectionTx} from '../hr/finance-period-projection.js';
 import type {PoolClient} from 'pg';
 import {scopedTx} from '../db.js';
 import {budgetPlanCreateSchema, type BudgetPlan} from './budget-schema.js';
@@ -27,12 +28,12 @@ export async function listBudgetPlans(shopId:string):Promise<BudgetPlan[]>{
   return scopedTx(shopId, async (tx:PoolClient)=>{
     const q=await tx.query(`SELECT id,shop_id,name,period_start::text,period_end::text,amount_minor,status,note FROM budget_plans WHERE shop_id=$1 ORDER BY period_start DESC,id DESC LIMIT 500`,[shopId]);
     return q.rows.map(mapRow);
-  }, {readOnly:true});
+  }, {isolation:'REPEATABLE READ',readOnly:true});
 }
 
-export type BudgetVsActual = {budgetId:string;name:string;periodStart:string;periodEnd:string;budgetMinor:number;actualExpenseMinor:number;varianceMinor:number;actualSource:'expenses_active_spent_on';glCertified:false};
+export type BudgetVsActual = {budgetId:string;name:string;periodStart:string;periodEnd:string;budgetMinor:number;actualExpenseMinor:number;varianceMinor:number;actualSource:'expenses_active_spent_on'|'expenses_and_reviewed_payroll';glCertified:false};
 
-export async function getBudgetVsActual(shopId:string,budgetId:string):Promise<BudgetVsActual>{
+export async function getBudgetVsActual(shopId:string,budgetId:string,bearer?:string):Promise<BudgetVsActual>{
   return scopedTx(shopId, async (tx:PoolClient)=>{
     const b=await tx.query(`SELECT id,name,period_start::text,period_end::text,amount_minor FROM budget_plans WHERE shop_id=$1 AND id=$2`,[shopId,budgetId]);
     if(!b.rows[0]){ const e:any=new Error('BUDGET_NOT_FOUND'); e.statusCode=404; e.code='BUDGET_NOT_FOUND'; throw e; }
@@ -43,8 +44,12 @@ export async function getBudgetVsActual(shopId:string,budgetId:string):Promise<B
         WHERE shop_id=$1 AND status='ACTIVE' AND spent_on >= $2::date AND spent_on <= $3::date`,
       [shopId,row.period_start,row.period_end]
     );
-    const actual=Number(a.rows[0]?.actual_minor ?? 0);
-    const budgetMinor=Number(row.amount_minor);
-    return {budgetId:String(row.id),name:String(row.name),periodStart:String(row.period_start).slice(0,10),periodEnd:String(row.period_end).slice(0,10),budgetMinor,actualExpenseMinor:actual,varianceMinor:budgetMinor-actual,actualSource:'expenses_active_spent_on',glCertified:false};
+    if(bearer)await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[bearer]);
+    const payroll=await hrFinanceProjectionTx(tx,shopId,row.period_start,row.period_end);
+    const actualExact=payroll?BigInt(payroll.combinedExpenseMinor):BigInt(a.rows[0]?.actual_minor??0);
+    const budgetExact=BigInt(row.amount_minor),varianceExact=budgetExact-actualExact;
+    if([actualExact,budgetExact,varianceExact].some(n=>n>BigInt(Number.MAX_SAFE_INTEGER)||n<BigInt(Number.MIN_SAFE_INTEGER)))throw Object.assign(new Error('BUDGET_AMOUNT_OVERFLOW'),{statusCode:409,code:'BUDGET_AMOUNT_OVERFLOW'});
+    const actual=Number(actualExact),budgetMinor=Number(budgetExact);
+    return {budgetId:String(row.id),name:String(row.name),periodStart:String(row.period_start).slice(0,10),periodEnd:String(row.period_end).slice(0,10),budgetMinor,actualExpenseMinor:actual,varianceMinor:budgetMinor-actual,actualSource:payroll?'expenses_and_reviewed_payroll':'expenses_active_spent_on',glCertified:false};
   }, {readOnly:true});
 }

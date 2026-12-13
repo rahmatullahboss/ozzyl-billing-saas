@@ -347,6 +347,8 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
     </section>}
 
     {section==='overview'&&<>
+      <HrFinancePeriodReport key={shopId+from+to+refreshTick} shopId={shopId} from={from} to={to}/>
+      <p>মূল Expense ledger-এর ঐতিহাসিক অঙ্ক ও বকেয়া নিচে দেখানো হয়েছে। Payroll-সহ সমন্বিত ব্যয় ও cashflow উপরে আলাদা করে দেখুন।</p>
       <div className="expense-metric-grid">
         <Metric title={t('expense.incurred')} amount={report?.incurredMinor??null} caption={t('expense.incurredCaption')} tone="incurred" icon={<ReceiptText size={20}/>}/>
         <Metric title={t('expense.paid')} amount={report?.paidMinor??null} caption={t('expense.paidCaption')} tone="paid" icon={<ArrowDownLeft size={20}/>}/>
@@ -388,7 +390,6 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
       </section>
     </>}
 
-    {section==='overview'&&<HrFinancePeriodReport key={shopId+from+to+refreshTick} shopId={shopId} from={from} to={to}/>}
     {section==='history'&&<section className="expense-card expense-history">
       <div className="expense-card-heading"><div><span className="expense-overline">EXPENSE LEDGER</span><h2>{t('expense.history')}</h2><p>{t('expense.ledgerDesc')}</p></div>
         <span className="expense-total-records">{number(list?.total??0)} {t('expense.records')}</span>

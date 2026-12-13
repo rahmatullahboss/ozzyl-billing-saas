@@ -323,7 +323,8 @@ export const MIGRATION_FILES=[
   '331_hr_classified_finance.sql',
   '332_hr_legacy_payroll_reversal_private.sql',
   '333_hr_finance_period_reporting.sql',
-  '334_hr_linked_payroll_correction.sql'
+  '334_hr_linked_payroll_correction.sql',
+  '335_hr_finance_operating_report_access.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

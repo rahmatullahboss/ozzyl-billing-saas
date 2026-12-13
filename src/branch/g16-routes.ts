@@ -360,6 +360,6 @@ export function registerG16BranchRoutes(app:FastifyInstance):void{
     const {branchId:branch,from,to}=z.object({branchId:uuid,from:z.string().optional(),to:z.string().optional()}).parse(request.query);
     if((from===undefined)!==(to===undefined))throw new HttpError(422,'G16_FIN_INVALID_DATE_RANGE','Start and end date required');
     const period=from!==undefined&&to!==undefined?validateFinancePeriod(from,to):undefined;
-    return scopedTx(id,tx=>g16BranchSummaryTx(tx,p,branch,period),{isolation:'REPEATABLE READ'});
+    return scopedTx(id,async tx=>{if(period&&p.actor.role==='OWNER')await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[request.cookies[cookieName]??'']);return g16BranchSummaryTx(tx,p,branch,period);},{isolation:'REPEATABLE READ'});
   });
 }

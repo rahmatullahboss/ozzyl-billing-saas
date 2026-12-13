@@ -243,6 +243,8 @@ try{
  const afterPartial=await app.inject({method:'GET',url:url+'/finance-report?from=2026-12-13&to=2026-12-13',headers});assert.equal(afterPartial.statusCode,200,afterPartial.body);
  assert.equal(afterPartial.json().combinedExpenseMinor,'-2749999');assert.equal(afterPartial.json().combinedRecordedOutflowMinor,'-2669999');
  assert.equal(afterPartial.json().legacyPayrollReturnedMinor,'2669999');
+ const budget=await post('/api/shops/'+shop+'/budgets',{name:'Reversal date budget',periodStart:'2026-12-13',periodEnd:'2026-12-13',amountMinor:100000,status:'active'});assert.ok([200,201].includes(budget.statusCode),budget.body);
+ const budgetResult=await app.inject({method:'GET',url:'/api/shops/'+shop+'/budgets/'+budget.json().id+'/vs-actual',headers});assert.equal(budgetResult.statusCode,200,budgetResult.body);assert.equal(budgetResult.json().actualExpenseMinor,-2749999);assert.equal(budgetResult.json().varianceMinor,2849999);assert.equal(budgetResult.json().actualSource,'expenses_and_reviewed_payroll');
  const dueAfter=await app.inject({method:'GET',url:'/api/shops/'+shop+'/expense-reports?from=2026-12-01&to=2026-12-13',headers});assert.equal(dueAfter.json().outstandingAllTimeMinor,0);
  assert.equal((await post(exp+'/'+eid2+'/payments',{amountMinor:1,method:'CASH',paidOn:'2026-12-13'})).statusCode,422);
  const oldPartial=(await readLink(partialPayroll)).json().link;assert.equal(oldPartial.reversed,true);assert.equal(oldPartial.expense.paidMinor,20000);

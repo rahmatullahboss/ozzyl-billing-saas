@@ -1,3 +1,4 @@
+import {hrFinanceProjectionTx} from '../hr/finance-period-projection.js';
 import type {PoolClient} from 'pg';
 import {verifiedOriginalSoldBase} from '../retail/ri06-verified-margin-service.js';
 import {verifiedImmediateRefundInvoices} from '../retail/ri06-immediate-refund-margin.js';
@@ -114,7 +115,11 @@ export async function g16RecordedOperatingResultTx(tx:PoolClient,shop:string,fro
     (SELECT count(*)::text FROM expenses WHERE shop_id=$1 AND status='ACTIVE' AND spent_on BETWEEN $2::date AND $3::date) count,
     transaction_timestamp() AS as_of`,[shop,from,to]);
  const blockers=new Set<string>(), exp=expenses.rows[0];
- const expense=amount(exp.incurred);amount(exp.paid);amount(exp.count);
+ const historicalExpense=amount(exp.incurred),historicalPaid=amount(exp.paid);amount(exp.count);
+ const payroll=await hrFinanceProjectionTx(tx,shop,from,to);
+ if(payroll&&(amount(payroll.legacyExpenseMinor)!==historicalExpense||amount(payroll.legacyPaidMinor)!==historicalPaid))return g16Fail('G16_HR_EXPENSE_SNAPSHOT_MISMATCH');
+ const expense=payroll?amount(payroll.combinedExpenseMinor,true):historicalExpense;
+ const expensePaid=payroll?historicalPaid+amount(payroll.classified.salaryPaidMinor,true)-amount(payroll.legacyPayrollReturnedMinor):historicalPaid;
  if(revenue.rows.length>5000||cost.rows.length>10000)blockers.add('PERIOD_SOURCE_SCAN_LIMIT');
  let issued=0n,voided=0n,credited=0n,tax=0n;
  const knownRefunds=await verifiedImmediateRefundInvoices(tx,shop,[...new Set(revenue.rows.filter(r=>r.immediate_refund).map(r=>r.invoice_id))]);
@@ -228,7 +233,8 @@ export async function g16RecordedOperatingResultTx(tx:PoolClient,shop:string,fro
    netTaxMinor:complete?tax.toString():null,netRevenueMinor:complete?netRevenue.toString():null,
    verifiedSaleCogsMinor:sale.toString(),verifiedRecoveredCogsMinor:recovery.toString(),
    physicalCogsMinor:complete?cogs.toString():null,grossMarginMinor:complete?gross.toString():null,
-   expenseIncurredMinor:expense.toString(),expensePaidMinor:exp.paid,expenseCount:exp.count,
+   expenseIncurredMinor:expense.toString(),expensePaidMinor:expensePaid.toString(),expenseCount:exp.count,
+   ...(payroll?{expenseCoverage:'LEGACY_PLUS_REVIEWED_PAYROLL' as const,payrollRecordedOutflowMinor:payroll.combinedRecordedOutflowMinor,legacyExpenseCount:exp.count}:{}),
    disposalWriteOffMinor:disposal?.exactWriteOffMinor??null,transitWriteOffMinor:transit.exactWriteOffMinor,
    supplierReturnVarianceMinor:supplier.exactVarianceMinor,recordedOperatingResultMinor:exact?.toString()??null,
    bankSettlementIncluded:false as const,auditedNetProfit:false as const,branchExpenseAllocated:false as const};
