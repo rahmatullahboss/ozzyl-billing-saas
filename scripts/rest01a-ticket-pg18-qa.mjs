@@ -7,7 +7,7 @@ if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIO
 for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  if(process.env[k])throw Error('EXTERNAL_DATABASE_FORBIDDEN_'+k);
 const tag='rest01a-ticket-'+randomBytes(4).toString('hex'),db='rest01aticket';
-const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex');
+const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex'),controlPassword=randomBytes(24).toString('hex');
 const d=args=>execFileSync('docker',args,{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
 let started=false,client;
 try{
@@ -20,11 +20,20 @@ try{
  await client.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
  Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,
   DATABASE_URL:'postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/'+db,
-  DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
+  DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2',
+   AUTH_CONTROL_DATABASE_URL:'postgres://rest03_control:'+controlPassword+'@127.0.0.1:'+port+'/'+db,
+   OZZYL_RESTAURANT_ENABLED:'true'});
  const {migrate}=await import('../src/migrate.ts'),{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
  for(const m of ['301_restaurant_feature_setting.sql','302_restaurant_floor_table.sql','303_restaurant_ticket_scaffold.sql']) assert.ok(MIGRATION_FILES.includes(m));
  await migrate();
- const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+ await client.query("CREATE ROLE rest03_control LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+controlPassword+"'");
+  await client.query('GRANT ozzyl_auth_control_writer TO rest03_control');
+  const acl=(await client.query(`SELECT
+    has_table_privilege('ozzyl_app','public.shop_restaurant_preferences','SELECT') AS app_select,
+    has_table_privilege('rest03_control','public.shop_restaurant_preferences','SELECT') AS control_select,
+    has_function_privilege('rest03_control','public.read_shop_restaurant_setting(uuid,text,uuid)','EXECUTE') AS controlled_reader`)).rows[0];
+  assert.deepEqual(acl,{app_select:false,control_select:false,controlled_reader:true});
+  const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(receipts.length,MIGRATION_FILES.length);
  await migrate();
  assert.deepEqual((await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows,receipts);
@@ -47,11 +56,42 @@ try{
   await client.query(`INSERT INTO memberships(shop_id,user_id,role,active) VALUES
    ($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)`,[shopA,owner,cashier,shopB,outsider]);
   await client.query(`INSERT INTO sessions(token_hash,user_id,expires_at) VALUES ($1,$2,now()+interval '1 hour'),($3,$4,now()+interval '1 hour'),($5,$6,now()+interval '1 hour')`,[hashTok(ownerTok),owner,hashTok(cashierTok),cashier,hashTok(outTok),outsider]);
+  await client.query('INSERT INTO shop_restaurant_preferences(shop_id,enabled,version,updated_by) VALUES ($1,true,1,$2),($3,true,1,$4)',[shopA,owner,shopB,outsider]);
   await client.query(`INSERT INTO catalog_products(id,shop_id,name,unit_price_minor,active) VALUES ($1,$2,'Tea',5000,true)`,[product,shopA]);
   await client.query(`INSERT INTO restaurant_floors(id,shop_id,name,sort_order,created_by,updated_by) VALUES ($1,$2,'Main',0,$3,$3)`,[floor,shopA,owner]);
   await client.query(`INSERT INTO restaurant_tables(id,shop_id,floor_id,name,seats,status,created_by,updated_by) VALUES ($1,$2,$3,'T1',4,'FREE',$4,$4)`,[table,shopA,floor,owner]);
 
   const h=(tok)=>({cookie:`ozzyl_session=${tok}`,'x-ozzyl-client':'1'});
+  // REST03: shop settings and server flag are independent. These requests
+  // must fail before any restaurant write, including for a valid Cashier.
+  const restBase=`/api/shops/${shopA}/restaurant`;
+  const falseFeature=process.env.OZZYL_RESTAURANT_ENABLED;
+  process.env.OZZYL_RESTAURANT_ENABLED='false';
+  const flagGet=await app.inject({method:'GET',url:restBase+'/tickets',headers:h(ownerTok)});
+  assert.equal(flagGet.statusCode,503,flagGet.body);
+  assert.equal(flagGet.json().code,'RESTAURANT_MODULE_DISABLED');
+  const flagPost=await app.inject({method:'POST',url:restBase+'/tickets',headers:h(cashierTok),payload:{tableId:table}});
+  assert.equal(flagPost.statusCode,503,flagPost.body);
+  process.env.OZZYL_RESTAURANT_ENABLED=falseFeature;
+  const disable=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
+    payload:{enabled:false,expectedVersion:1,requestKey:'rest03-disable-setting-v1'}});
+  assert.equal(disable.statusCode,200,disable.body);
+  assert.equal(disable.json().enabled,false);
+  const noOptInGet=await app.inject({method:'GET',url:restBase+'/tickets',headers:h(cashierTok)});
+  assert.equal(noOptInGet.statusCode,409,noOptInGet.body);
+  assert.equal(noOptInGet.json().code,'RESTAURANT_SHOP_NOT_ENABLED');
+  const noOptInPost=await app.inject({method:'POST',url:restBase+'/tickets',headers:h(ownerTok),payload:{tableId:table}});
+  assert.equal(noOptInPost.statusCode,409,noOptInPost.body);
+  const deniedCount=await client.query('SELECT count(*)::int n FROM restaurant_tickets WHERE shop_id=$1',[shopA]);
+  assert.equal(deniedCount.rows[0].n,0);
+  const cashierSetting=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(cashierTok),
+    payload:{enabled:true,expectedVersion:2,requestKey:'rest03-cashier-setting-deny'}});
+  assert.equal(cashierSetting.statusCode,403,cashierSetting.body);
+  const enable=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
+    payload:{enabled:true,expectedVersion:2,requestKey:'rest03-enable-setting-v2'}});
+  assert.equal(enable.statusCode,200,enable.body);
+  assert.equal(enable.json().enabled,true);
+  assert.equal(enable.json().version,3);
   const noAuth=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets`});
   assert.equal(noAuth.statusCode,401);
   const outsiderRes=await app.inject({method:'GET',url:`/api/shops/${shopA}/restaurant/tickets`,headers:h(outTok)});
@@ -66,6 +106,26 @@ try{
   assert.equal(addItem.statusCode,200);
   const item=addItem.json();
   assert.equal(item.qty,2);
+  const offWithOpenTicket=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
+    payload:{enabled:false,expectedVersion:3,requestKey:'rest03-disable-open-ticket-v3'}});
+  assert.equal(offWithOpenTicket.statusCode,200,offWithOpenTicket.body);
+  const deniedWhenOff=[
+    {method:'POST',url:restBase+'/tickets/'+ticket.id+'/items',payload:{nameSnapshot:'Blocked',qty:1}},
+    {method:'PATCH',url:restBase+'/tickets/'+ticket.id+'/items/'+item.id,payload:{qty:4}},
+    {method:'DELETE',url:restBase+'/tickets/'+ticket.id+'/items/'+item.id},
+    {method:'POST',url:restBase+'/tickets/'+ticket.id+'/status',payload:{status:'READY'}},
+    {method:'GET',url:restBase+'/tickets/'+ticket.id+'/kot'},
+    {method:'GET',url:restBase+'/tickets/'+ticket.id+'/bill-handoff'}
+  ];
+  for(const probe of deniedWhenOff){
+    const res=await app.inject({...probe,headers:h(cashierTok)});
+    assert.equal(res.statusCode,409,probe.method+' '+probe.url+' '+res.body);
+    assert.equal(res.json().code,'RESTAURANT_SHOP_NOT_ENABLED');
+  }
+  assert.equal((await client.query('SELECT qty FROM restaurant_ticket_items WHERE id=$1',[item.id])).rows[0].qty,2);
+  const onAgain=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
+    payload:{enabled:true,expectedVersion:4,requestKey:'rest03-enable-open-ticket-v4'}});
+  assert.equal(onAgain.statusCode,200,onAgain.body);
   const updItem=await app.inject({method:'PATCH',url:`/api/shops/${shopA}/restaurant/tickets/${ticket.id}/items/${item.id}`,headers:h(cashierTok),payload:{qty:3,note:'less sugar'}});
   assert.equal(updItem.statusCode,200);
   assert.equal(updItem.json().qty,3);

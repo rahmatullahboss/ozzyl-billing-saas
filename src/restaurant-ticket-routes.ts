@@ -2,6 +2,7 @@ import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest, shopActor} from './auth.js';
 import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema} from './restaurant-ticket-schema.js';
+import {requireRestaurantScaffoldEnabled} from './restaurant-scaffold-access.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -9,6 +10,7 @@ async function requireMember(request:FastifyRequest, shopId:string){
   if(!actor) throw new RestaurantTicketError(401,'NOT_AUTHENTICATED','লগইন করুন');
   const member=await shopActor(request, shopId);
   if(!member) throw new RestaurantTicketError(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
+  await requireRestaurantScaffoldEnabled(request,member);
   return member;
 }
 async function guarded(reply:FastifyReply, run:()=>Promise<unknown>){

@@ -7,7 +7,7 @@ if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIO
 for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  if(process.env[k])throw Error('EXTERNAL_DATABASE_FORBIDDEN_'+k);
 const tag='rest01a-'+randomBytes(4).toString('hex'),db='rest01aqa';
-const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex');
+const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex'),controlPassword=randomBytes(24).toString('hex');
 const d=args=>execFileSync('docker',args,{encoding:'utf8',timeout:30000,stdio:['ignore','pipe','pipe']}).trim();
 const owner='11111111-1111-4111-8111-111111111111';
 const cashier='22222222-2222-4222-8222-222222222222';
@@ -36,14 +36,23 @@ try{
   DATABASE_OWNER_URL:ownerUrl,
   DATABASE_URL:'postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/'+db,
   DATABASE_APP_PASSWORD:appPassword,
-  DATABASE_APP_POOL_MAX:'2'
+  DATABASE_APP_POOL_MAX:'2',
+   AUTH_CONTROL_DATABASE_URL:'postgres://rest03_control:'+controlPassword+'@127.0.0.1:'+port+'/'+db,
+   OZZYL_RESTAURANT_ENABLED:'true'
  });
  const {migrate}=await import('../src/migrate.ts'),{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
  const m301='301_restaurant_feature_setting.sql',m302='302_restaurant_floor_table.sql';
  assert.ok(MIGRATION_FILES.includes(m301));
  assert.ok(MIGRATION_FILES.includes(m302));
  await migrate();
- const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
+ await client.query("CREATE ROLE rest03_control LOGIN NOSUPERUSER NOBYPASSRLS PASSWORD '"+controlPassword+"'");
+  await client.query('GRANT ozzyl_auth_control_writer TO rest03_control');
+  const acl=(await client.query(`SELECT
+    has_table_privilege('ozzyl_app','public.shop_restaurant_preferences','SELECT') AS app_select,
+    has_table_privilege('rest03_control','public.shop_restaurant_preferences','SELECT') AS control_select,
+    has_function_privilege('rest03_control','public.read_shop_restaurant_setting(uuid,text,uuid)','EXECUTE') AS controlled_reader`)).rows[0];
+  assert.deepEqual(acl,{app_select:false,control_select:false,controlled_reader:true});
+  const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(receipts.length,MIGRATION_FILES.length);
  assert.ok(receipts.some(r=>r.filename===m301));
  assert.ok(receipts.some(r=>r.filename===m302));
@@ -92,7 +101,8 @@ try{
  [shop,otherShop,owner,outsider]);
  await client.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true),($1,$3,'CASHIER',true),($4,$5,'OWNER',true)",[shop,owner,cashier,otherShop,outsider]);
 
- // RLS isolation at DB layer (app role + shop scope, transaction-local setting)
+ await client.query('INSERT INTO shop_restaurant_preferences(shop_id,enabled,version,updated_by) VALUES ($1,true,1,$2),($3,true,1,$4)',[shop,owner,otherShop,outsider]);
+  // RLS isolation at DB layer (app role + shop scope, transaction-local setting)
  await client.query('SET ROLE ozzyl_app');
  try{
   await client.query('BEGIN');
@@ -121,6 +131,28 @@ try{
  const cashHeaders={cookie:'ozzyl_session='+cashCookie,'x-ozzyl-client':'1'};
  const otherHeaders={cookie:'ozzyl_session='+otherCookie,'x-ozzyl-client':'1'};
  try{
+  // REST03: businessFocus is presentation-only. Independent server and
+  // Owner setting must be available for Floor/Table GET as well as writes.
+  process.env.OZZYL_RESTAURANT_ENABLED='false';
+  const globalOff=await app.inject({method:'GET',url:base,headers:ownHeaders});
+  assert.equal(globalOff.statusCode,503,globalOff.body);
+  assert.equal(globalOff.json().code,'RESTAURANT_MODULE_DISABLED');
+  const globalOffWrite=await app.inject({method:'POST',url:base,headers:ownHeaders,payload:{name:'Forbidden flag'}});
+  assert.equal(globalOffWrite.statusCode,503,globalOffWrite.body);
+  process.env.OZZYL_RESTAURANT_ENABLED='true';
+  const disable=await app.inject({method:'POST',url:'/api/shops/'+shop+'/restaurant-setting',
+   headers:ownHeaders,payload:{enabled:false,expectedVersion:1,requestKey:'rest03-floor-disable-v1'}});
+  assert.equal(disable.statusCode,200,disable.body);
+  const disabledRead=await app.inject({method:'GET',url:base,headers:cashHeaders});
+  assert.equal(disabledRead.statusCode,409,disabledRead.body);
+  const disabledWrite=await app.inject({method:'POST',url:base,headers:ownHeaders,payload:{name:'Forbidden shop'}});
+  assert.equal(disabledWrite.statusCode,409,disabledWrite.body);
+  assert.equal(disabledWrite.json().code,'RESTAURANT_SHOP_NOT_ENABLED');
+  const enabled=await app.inject({method:'POST',url:'/api/shops/'+shop+'/restaurant-setting',
+   headers:ownHeaders,payload:{enabled:true,expectedVersion:2,requestKey:'rest03-floor-enable-v2'}});
+  assert.equal(enabled.statusCode,200,enabled.body);
+  assert.equal(enabled.json().version,3);
+  assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_floors WHERE shop_id=$1',[shop])).rows[0].n,1);
   // auth: no session 401
   assert.equal((await app.inject({method:'GET',url:base})).statusCode,401);
   assert.equal((await app.inject({method:'POST',url:base,headers:{'x-ozzyl-client':'1'},payload:{name:'NoAuth'}})).statusCode,401);
@@ -164,6 +196,24 @@ try{
   assert.equal(patchTable2.statusCode,200,patchTable2.body);
   assert.equal(patchTable2.json().version,3);
   assert.equal(patchTable2.json().status,'BILL_REQUESTED');
+  const restOff=await app.inject({method:'POST',url:'/api/shops/'+shop+'/restaurant-setting',
+    headers:ownHeaders,payload:{enabled:false,expectedVersion:3,requestKey:'rest03-floor-disable-active-v3'}});
+  assert.equal(restOff.statusCode,200,restOff.body);
+  const blockTable=await app.inject({method:'PATCH',url:'/api/shops/'+shop+'/restaurant/tables/'+table.id,
+    headers:ownHeaders,payload:{status:'FREE'}});
+  assert.equal(blockTable.statusCode,409,blockTable.body);
+  const blockFloor=await app.inject({method:'PATCH',url:base+'/'+floor.id,
+    headers:ownHeaders,payload:{name:'Forbidden'}});
+  assert.equal(blockFloor.statusCode,409,blockFloor.body);
+  const blockedFloorCreate=await app.inject({method:'POST',url:base,
+    headers:ownHeaders,payload:{name:'Forbidden New Floor'}});
+  assert.equal(blockedFloorCreate.statusCode,409,blockedFloorCreate.body);
+  const blockedGet=await app.inject({method:'GET',url:base,headers:cashHeaders});
+  assert.equal(blockedGet.statusCode,409,blockedGet.body);
+  assert.equal(Number((await client.query('SELECT version,status FROM restaurant_tables WHERE id=$1',[table.id])).rows[0].version),3);
+  const restOn=await app.inject({method:'POST',url:'/api/shops/'+shop+'/restaurant-setting',
+    headers:ownHeaders,payload:{enabled:true,expectedVersion:4,requestKey:'rest03-floor-enable-active-v4'}});
+  assert.equal(restOn.statusCode,200,restOn.body);
 
   // duplicate name conflict (floor)
   const dupFloor=await app.inject({method:'POST',url:base,headers:ownHeaders,payload:{name:'Main Hall A'}});
