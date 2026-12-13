@@ -176,6 +176,8 @@ try{
  const paid=await fpost(pay);assert.equal((await snap(pid)).json().balances.salaryPaidMinor,'940000');
  const tax=await fpost(fcmd('TAX_REMIT',{payrollId:pid,effectiveDay:'2026-12-04',amountMinor:20000,method:'MANUAL_BANK',reference:'HR-TAX-001'}));
  const stat=await fpost(fcmd('STAT_REMIT',{payrollId:pid,effectiveDay:'2026-12-05',amountMinor:10000,method:'MANUAL_BANK',reference:'HR-STAT-001'}));
+ const report=async(from,to)=>{const r=await app.inject({method:'GET',url:url+'/finance-report?from='+from+'&to='+to,headers});assert.equal(r.statusCode,200,r.body);return r.json();};
+ const initialReport=await report('2026-12-01','2026-12-05');assert.equal(initialReport.combinedExpenseMinor,'990000');assert.equal(initialReport.combinedRecordedOutflowMinor,'1020000');assert.deepEqual(initialReport.recordedOutflowByMethod,{CASH:'50000',MANUAL_BANK:'970000'});
  assert.equal((await snap(pid)).json().balances.taxRemittedMinor,'20000');assert.equal((await snap(pid)).json().balances.statRemittedMinor,'10000');
  assert.equal((await freview(fcmd('REVERSE',{payrollId:pid,originalEventId:accrued.ack.eventId,effectiveDay:'2026-12-06'}))).statusCode,409);
  assert.equal((await freview(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-REFUND-BLOCK'}))).statusCode,409);
@@ -184,6 +186,8 @@ try{
  const after=(await snap(pid)).json();assert.equal(after.balances.accrualId,null);assert.equal(after.balances.salaryPaidMinor,'0');assert.equal(after.balances.taxRemittedMinor,'0');assert.equal(after.balances.statRemittedMinor,'0');assert.equal(after.balances.advanceMinor,'50000');
  await fpost(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-RETURN'}),false);
  assert.equal((await snap(pid)).json().balances.advanceMinor,'0');
+ const reversalReport=await report('2026-12-06','2026-12-06');assert.equal(reversalReport.combinedExpenseMinor,'-990000');assert.equal(reversalReport.combinedRecordedOutflowMinor,'-1020000');assert.deepEqual(reversalReport.recordedOutflowByMethod,{CASH:'-50000',MANUAL_BANK:'-970000'});
+ const fullReport=await report('2026-12-01','2026-12-06');assert.equal(fullReport.combinedExpenseMinor,'0');assert.equal(fullReport.combinedRecordedOutflowMinor,'0');
  const repaired=await app.inject({method:'PUT',url:url+'/correction',headers,payload:corr});assert.equal(repaired.statusCode,200,repaired.body);
  const led=(await client.query("SELECT count(*)::int AS n, count(*) FILTER(WHERE j.debit_minor=j.credit_minor)::int AS balanced FROM hr_classified_finance_events e JOIN gl_journal_entries j ON j.shop_id=e.shop_id AND j.id=e.journal_id WHERE e.shop_id=$1",[shop])).rows[0];assert.deepEqual(led,{n:10,balanced:10});
  const acls=(await client.query("SELECT has_function_privilege('ozzyl_app','public.g17_hr_finance_confirm(uuid,uuid,text,uuid,uuid,date,bigint,text,text,uuid,text,text,boolean)','EXECUTE') AS app_execute,has_function_privilege('ozzyl_hr_payroll_writer','public.g17_hr_finance_confirm(uuid,uuid,text,uuid,uuid,date,bigint,text,text,uuid,text,text,boolean)','EXECUTE') AS writer_execute,has_table_privilege('ozzyl_hr_payroll_writer','public.hr_classified_finance_events','INSERT') AS direct_insert")).rows[0];assert.deepEqual(acls,{app_execute:false,writer_execute:true,direct_insert:false});

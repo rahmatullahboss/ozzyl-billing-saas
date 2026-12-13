@@ -1,4 +1,4 @@
-import {readHrFinance,reviewHrFinance,confirmHrFinance} from './classified-finance-repository.js';
+import {readHrFinance,reviewHrFinance,confirmHrFinance,readHrFinanceReport} from './classified-finance-repository.js';
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash} from '../auth.js';
@@ -21,6 +21,7 @@ async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
 }
 export function registerHrPayrollRoutes(app:FastifyInstance){
  const path='/api/shops/:shopId/hr/payroll';
+ app.get(path+'/finance-report',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readHrFinanceReport(await actor(request,shopId,true),request.cookies[cookieName]??'',request.query);}));
  app.get(path+'/classified-finance',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readHrFinance(await actor(request,shopId,true),request.cookies[cookieName]??'',request.query);}));
  app.post(path+'/classified-finance/review',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return reviewHrFinance(await actor(request,shopId,true),request.cookies[cookieName]??'',request.body);}));
  app.put(path+'/classified-finance',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return confirmHrFinance(await actor(request,shopId,true),request.cookies[cookieName]??'',request.body);}));

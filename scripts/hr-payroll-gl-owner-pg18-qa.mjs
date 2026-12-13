@@ -209,6 +209,8 @@ try{
  const reverseJournals=(await client.query("SELECT j.debit_minor::text,j.credit_minor::text FROM public.gl_journal_entries j WHERE shop_id=$1 AND reverses_id IS NOT NULL",[shop])).rows;
  assert.equal(reverseJournals.length,3);assert.ok(reverseJournals.every(x=>x.debit_minor===x.credit_minor));
  assert.equal((await client.query("SELECT has_function_privilege('ozzyl_hr_payroll_writer','public.g17_hr_legacy_reversal_confirm(uuid,uuid,date,jsonb,uuid,text,text,boolean)','EXECUTE') allowed")).rows[0].allowed,false);
+ const summary=await app.inject({method:'GET',url:url+'/finance-report?from=2026-12-13&to=2026-12-13',headers});assert.equal(summary.statusCode,200,summary.body);
+ assert.equal(summary.json().combinedExpenseMinor,'-2649999');assert.equal(summary.json().combinedRecordedOutflowMinor,'-2649999');
  console.log('HR_LEGACY_FULL_PAID_REVERSAL_PRIVATE_PG18_PASS',{journals:3,exactReplay:true,originalExpensePreserved:true,restricted:true});
  await accountant.query("SELECT * FROM public.g17_period_set($1,'2026-12-01',1,'CLOSED',$2,'QA period closed')",[shop,randomUUID()]);
  assert.ok((await review(a2.json().id)).json().blockers.includes('ACCOUNTING_PERIOD_NOT_OPEN'));

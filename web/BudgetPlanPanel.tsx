@@ -1,3 +1,4 @@
+import {HrFinancePeriodReport} from './HrFinancePeriodReport.js';
 import React,{useEffect,useState}from'react';
 import './restaurant-owner-settings.css';
 
@@ -7,7 +8,7 @@ async function postJson<T>(url:string,body:unknown):Promise<T>{ const r=await fe
 
 export function BudgetPlanPanel({shopId}:{shopId:string}){
   const today=new Date().toISOString().slice(0,10);
-  const [items,setItems]=useState<Plan[]>([]);
+  const [items,setItems]=useState<Plan[]>([]);const [selectedBudget,setSelectedBudget]=useState<Plan|null>(null);
   const [name,setName]=useState(''); const [periodStart,setPeriodStart]=useState(today.slice(0,8)+'01'); const [periodEnd,setPeriodEnd]=useState(today);
   const [amount,setAmount]=useState('0'); const [status,setStatus]=useState<Plan['status']>('draft'); const [note,setNote]=useState('');
   const [msg,setMsg]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
@@ -25,6 +26,7 @@ export function BudgetPlanPanel({shopId}:{shopId:string}){
   }
 
   async function showVsActual(id:string){
+    setSelectedBudget(items.find(b=>b.id===id)??null);
     setBusy(true);setErr('');setMsg('');
     try{
       const r=await getJson<{budgetMinor:number;actualExpenseMinor:number;varianceMinor:number;actualSource:string;glCertified:boolean}>(base+'/'+encodeURIComponent(id)+'/vs-actual');
@@ -47,6 +49,7 @@ export function BudgetPlanPanel({shopId}:{shopId:string}){
       <button type="button" className="btn-secondary" onClick={()=>void add()} disabled={busy}>Add budget</button>
       <button type="button" className="btn-secondary" onClick={()=>void load()} disabled={busy}>Refresh</button>
     </div>
+    {selectedBudget&&<HrFinancePeriodReport key={shopId+selectedBudget.id} shopId={shopId} from={selectedBudget.periodStart} to={selectedBudget.periodEnd} budgetMinor={selectedBudget.amountMinor}/>}
     <div style={{overflow:'auto'}}>
       {items.map(b=>(<div key={b.id} style={{display:'flex',gap:8,marginBottom:6,flexWrap:'wrap',alignItems:'center'}}><strong>{b.name}</strong><span>{b.periodStart}..{b.periodEnd}</span><span>{b.amountMinor}</span><span>{b.status}</span>{b.note?<span>{b.note}</span>:null}<button type="button" className="btn-secondary" onClick={()=>void showVsActual(b.id)} disabled={busy}>Vs actual</button></div>))}
       {!busy && items.length===0 && <p>কোনো budget plan নেই।</p>}

@@ -1,3 +1,4 @@
+import {HrFinancePeriodReport} from './HrFinancePeriodReport.js';
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {
   ArrowDownLeft,ArrowRight,CalendarDays,Check,ChevronLeft,ChevronRight,
@@ -386,6 +387,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
       </section>
     </>}
 
+    {section==='overview'&&<HrFinancePeriodReport key={shopId+from+to+refreshTick} shopId={shopId} from={from} to={to}/>}
     {section==='history'&&<section className="expense-card expense-history">
       <div className="expense-card-heading"><div><span className="expense-overline">EXPENSE LEDGER</span><h2>{t('expense.history')}</h2><p>{t('expense.ledgerDesc')}</p></div>
         <span className="expense-total-records">{number(list?.total??0)} {t('expense.records')}</span>

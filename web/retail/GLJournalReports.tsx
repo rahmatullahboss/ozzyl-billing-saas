@@ -1,3 +1,4 @@
+import {HrFinancePeriodReport} from '../HrFinancePeriodReport.js';
 import React,{useEffect,useState} from 'react';
 import './gl-fiscal-calendar.css';
 
@@ -48,6 +49,7 @@ export function GLJournalReports({shopId,todayDhaka}:{shopId:string;todayDhaka:s
   }catch(e){setError((e as Error).message);}finally{setBusy(false);}
  }
  return <section className="g17-fiscal-preview" aria-label="Posted journal reports">
+ <HrFinancePeriodReport key={shopId+from+to} shopId={shopId} from={from} to={to}/>
   <details onToggle={e=>setOpened(e.currentTarget.open)}>
    <summary>General Ledger, Trial Balance ও Statement Preview</summary>
    <p className="g17-fiscal-note">শুধুমাত্র ইতোমধ্যে পোস্ট হওয়া immutable Journal থেকে তৈরি।
