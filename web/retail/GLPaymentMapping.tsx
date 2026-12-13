@@ -2,7 +2,7 @@ import React,{useEffect,useRef,useState} from 'react';
 import type {OpeningAccount} from '../../shared/gl-opening-draft.js';
 import type {PaymentSlot} from '../../src/retail/gl-payment-source.js';
 
-type MappingSlot=PaymentSlot|'SALES_REVENUE'|'SALES_TAX_PAYABLE'|'INVENTORY_ASSET'|'COGS_EXPENSE'|'SUPPLIER_AP_PAYABLE'|'SUPPLIER_REFUND_RECEIVABLE'|'SUPPLIER_RETURN_LOSS'|'SUPPLIER_RETURN_GAIN';
+type MappingSlot=PaymentSlot|'SALES_REVENUE'|'SALES_TAX_PAYABLE'|'INVENTORY_ASSET'|'COGS_EXPENSE'|'SUPPLIER_AP_PAYABLE'|'SUPPLIER_REFUND_RECEIVABLE'|'SUPPLIER_RETURN_LOSS'|'SUPPLIER_RETURN_GAIN'|'SALARY_EXPENSE'|'SALARY_PAYABLE';
 const labels:Record<MappingSlot,string>={
  RECEIVABLE:'গ্রাহক বকেয়া (Receivable)',CASH_RECORDED_CLEARING:'রেকর্ডকৃত নগদ Clearing',
  MANUAL_BANK_CLEARING:'ম্যানুয়াল ব্যাংক Clearing',MANUAL_MOBILE_CLEARING:'মোবাইল ব্যাংকিং Clearing',
@@ -11,15 +11,17 @@ const labels:Record<MappingSlot,string>={
  SUPPLIER_AP_PAYABLE:'সরবরাহকারীর পাওনা দায় (Supplier AP — Liability)',
  SUPPLIER_REFUND_RECEIVABLE:'সরবরাহকারীর কাছ থেকে ফেরত পাওনা (Refund Receivable)',
  SUPPLIER_RETURN_LOSS:'সরবরাহকারী ফেরত — মূল্য পার্থক্যের ক্ষতি (Return Loss)',
- SUPPLIER_RETURN_GAIN:'সরবরাহকারী ফেরত — মূল্য পার্থক্যের লাভ (Return Gain)'
+ SUPPLIER_RETURN_GAIN:'সরবরাহকারী ফেরত — মূল্য পার্থক্যের লাভ (Return Gain)',
+ SALARY_EXPENSE:'বেতন ব্যয় (Salary Expense)',SALARY_PAYABLE:'বেতন প্রদেয় (Salary Payable)'
 };
 const keys=Object.keys(labels) as MappingSlot[];
 const extraKeys:MappingSlot[]=['SUPPLIER_REFUND_RECEIVABLE','SUPPLIER_RETURN_LOSS','SUPPLIER_RETURN_GAIN'];
-const category=(k:MappingSlot)=>(k==='SALES_REVENUE'||k==='SUPPLIER_RETURN_GAIN')?'REVENUE':(k==='SALES_TAX_PAYABLE'||k==='SUPPLIER_AP_PAYABLE')?'LIABILITY':(k==='COGS_EXPENSE'||k==='SUPPLIER_RETURN_LOSS')?'EXPENSE':'ASSET';
+const salaryKeys:MappingSlot[]=['SALARY_EXPENSE','SALARY_PAYABLE'];
+const category=(k:MappingSlot)=>(k==='SALES_REVENUE'||k==='SUPPLIER_RETURN_GAIN')?'REVENUE':(k==='SALES_TAX_PAYABLE'||k==='SUPPLIER_AP_PAYABLE'||k==='SALARY_PAYABLE')?'LIABILITY':(k==='COGS_EXPENSE'||k==='SUPPLIER_RETURN_LOSS'||k==='SALARY_EXPENSE')?'EXPENSE':'ASSET';
 type Slots=Partial<Record<MappingSlot,{accountId:string;accountRevision:string}>>;
 type Mapping={requestId:string;revision:string;slots:Slots};
 type Reply={mode:'PAYMENT_MAPPING_CONFIG_ONLY';mapping:Mapping|null;staleSlots:MappingSlot[];
- canPostJournal:false;settlementVerified:false;supplierAdjustmentMappingSupported?:boolean};
+ canPostJournal:false;settlementVerified:false;supplierAdjustmentMappingSupported?:boolean;payrollMappingSupported?:boolean};
 const stable=(slots:Slots)=>JSON.stringify(keys.map(k=>[k,slots[k]?.accountId??null,slots[k]?.accountRevision??null]));
 function proof(r:Reply){
  if(r.mode!=='PAYMENT_MAPPING_CONFIG_ONLY'||r.canPostJournal!==false||r.settlementVerified!==false||
@@ -31,9 +33,10 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  const [opened,setOpened]=useState(false),[loaded,setLoaded]=useState(false),[busy,setBusy]=useState(false);
  const [revision,setRevision]=useState('0'),[slots,setSlots]=useState<Slots>({}),[saved,setSaved]=useState<Slots>({});
  const [supplierAdjustmentMappingSupported,setSupplierAdjustmentMappingSupported]=useState(false);
+  const [payrollMappingSupported,setPayrollMappingSupported]=useState(false);
  const [error,setError]=useState(''),[notice,setNotice]=useState(''),[refresh,setRefresh]=useState(0);
  const retry=useRef<{requestId:string;key:string}|null>(null);
- const visibleKeys=supplierAdjustmentMappingSupported?keys:keys.filter(k=>!extraKeys.includes(k));
+ const visibleKeys=keys.filter(k=>(supplierAdjustmentMappingSupported||!extraKeys.includes(k))&&(payrollMappingSupported||!salaryKeys.includes(k)));
  const candidates=(k:MappingSlot)=>accounts.filter(a=>a.kind===category(k)&&a.active);
  const stale=visibleKeys.filter(k=>slots[k]&&!candidates(k).some(a=>a.id===slots[k]!.accountId&&a.revision===slots[k]!.accountRevision));
  const ids=Object.values(slots).map(s=>s!.accountId);
@@ -58,11 +61,11 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
  useEffect(()=>{
   if(!opened)return;
   const ac=new AbortController();
-  setLoaded(false);setError('');setNotice('');retry.current=null;setSupplierAdjustmentMappingSupported(false);
+  setLoaded(false);setError('');setNotice('');retry.current=null;setSupplierAdjustmentMappingSupported(false);setPayrollMappingSupported(false);
   void call('GET',undefined,ac.signal).then(r=>{
    if(ac.signal.aborted)return;
    setRevision(r.mapping?.revision??'0');setSlots(r.mapping?.slots??{});setSaved(r.mapping?.slots??{});
-   setSupplierAdjustmentMappingSupported(r.supplierAdjustmentMappingSupported===true);setLoaded(true);
+   setSupplierAdjustmentMappingSupported(r.supplierAdjustmentMappingSupported===true);setPayrollMappingSupported(r.payrollMappingSupported===true);setLoaded(true);
   }).catch(e=>{if(!ac.signal.aborted)setError(String(e.message??e));});
   return()=>ac.abort();
  },[opened,refresh,shopId]);
@@ -79,7 +82,7 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
     SUPPLIER_RETURN_GAIN:slots.SUPPLIER_RETURN_GAIN??null
    }:{};
    const r=await call('PUT',{requestId,expectedRevision:Number(revision),slots:{...slots,
-    SUPPLIER_AP_PAYABLE:slots.SUPPLIER_AP_PAYABLE??null,...adjustments}});
+    SUPPLIER_AP_PAYABLE:slots.SUPPLIER_AP_PAYABLE??null,...adjustments,...(payrollMappingSupported?{SALARY_EXPENSE:slots.SALARY_EXPENSE??null,SALARY_PAYABLE:slots.SALARY_PAYABLE??null}:{})}});
    if(!r.mapping||r.mapping.requestId!==requestId||r.mapping.revision!==String(BigInt(revision)+1n)||stable(r.mapping.slots)!==stable(slots))
      throw Error('সেভের নির্ভরযোগ্য প্রমাণ পাওয়া যায়নি। একই অনুরোধ পুনরায় চেষ্টা করুন বা লোড করুন।');
    setRevision(r.mapping.revision);setSaved(r.mapping.slots);setSlots(r.mapping.slots);retry.current=null;
@@ -90,7 +93,8 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
   <details onToggle={e=>{if(e.currentTarget.open)setOpened(true);}}>
    <summary>Payment, Sales, Inventory & Supplier AP Account Mapping — Settings</summary>
    <p className="g17-note">পেমেন্ট, বিক্রয় আয়, কর, Inventory, COGS ও Supplier AP-এর জন্য সঠিক শ্রেণির সক্রিয় Account বেছে নিন। Supplier AP আলাদা Liability account হতে হবে; শুধু mapping করলেই Payable Journal বা Bank Payment তৈরি হয় না। গ্রাহক বকেয়ার Account একই থাকবে। খালি রাখলে সেটি অনির্ধারিত। Clearing মানে রেকর্ডকৃত পেমেন্ট, ব্যাংক বা হাতে নগদ যাচাই নয়।</p>
-   {supplierAdjustmentMappingSupported&&<p className="g17-note">Supplier Refund-এর জন্য আলাদা Asset account ও Return Gain/Loss-এর জন্য Revenue/Expense account নির্বাচন করুন। কোনো Journal স্বয়ংক্রিয়ভাবে পোস্ট হবে না।</p>}
+   {payrollMappingSupported&&<p className="g17-note">Salary Expense ও Salary Payable-এর জন্য আলাদা Account নির্বাচন করুন। এটি কেবল mapping; merchant GL posting এখনো সক্রিয় নয়।</p>}
+    {supplierAdjustmentMappingSupported&&<p className="g17-note">Supplier Refund-এর জন্য আলাদা Asset account ও Return Gain/Loss-এর জন্য Revenue/Expense account নির্বাচন করুন। কোনো Journal স্বয়ংক্রিয়ভাবে পোস্ট হবে না।</p>}
    {error&&<p role="alert">{error}</p>}
    {notice&&<p role="status">{notice}</p>}
    {opened&&!loaded&&!error&&<p>Mapping লোড হচ্ছে…</p>}

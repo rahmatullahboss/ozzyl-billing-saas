@@ -82,6 +82,38 @@ test('payment mapping settings save exact receipt, retry and shop isolation at 3
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).toHaveValue('');
  await expect(page.getByLabel('Payment mapping RECEIVABLE',{exact:true})).not.toContainText('AR-01');
 });
+test('salary account mapping saves exact references and clears explicitly',async({page})=>{
+ await page.setViewportSize({width:390,height:844});
+ const chart=[{id:'salary',code:'SAL',name:'Salary expense',kind:'EXPENSE',active:true,revision:'1'},{id:'payable',code:'SALPAY',name:'Salary payable',kind:'LIABILITY',active:true,revision:'2'},{id:'cash',code:'CASH',name:'Cash clearing',kind:'ASSET',active:true,revision:'1'}];
+ let mapping:any=null,calls=0;
+ await page.route('**/api/**',async route=>{
+  const req=route.request(),url=req.url();
+  if(url.endsWith('/accounting/chart'))return route.fulfill({json:{mode:'CHART_CONFIG_ONLY',noBalance:true,noJournalPosting:true,accounts:chart}});
+  if(!url.endsWith('/accounting/all-account-mapping'))return route.fulfill({status:404});
+  const base={mode:'PAYMENT_MAPPING_CONFIG_ONLY',canPostJournal:false,settlementVerified:false,staleSlots:[],payrollMappingSupported:true};
+  if(req.method()==='GET')return route.fulfill({json:{...base,mapping}});
+  const body=req.postDataJSON();calls++;
+  expect(body.slots.SALARY_EXPENSE).toEqual(calls===1?{accountId:'salary',accountRevision:'1'}:null);
+  expect(body.slots.SALARY_PAYABLE).toEqual(calls===1?{accountId:'payable',accountRevision:'2'}:null);
+  mapping={requestId:body.requestId,revision:String(body.expectedRevision+1),slots:Object.fromEntries(Object.entries(body.slots).filter(([,v])=>v!==null))};
+  return route.fulfill({json:{...base,mapping}});
+ });
+ const region=await mount(page);
+ await region.getByText('Payment, Sales, Inventory & Supplier AP Account Mapping — Settings').click();
+ const panel=region.getByRole('region',{name:'Payment Account Mapping settings'});
+ const salary=panel.getByLabel('Payment mapping SALARY_EXPENSE',{exact:true}),payable=panel.getByLabel('Payment mapping SALARY_PAYABLE',{exact:true});
+ await expect(salary.locator('option[value="payable"]')).toHaveCount(0);
+ await expect(payable.locator('option[value="cash"]')).toHaveCount(0);
+ await salary.selectOption('salary');await payable.selectOption('payable');
+ await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('Mapping সেভ হয়েছে');
+ await panel.getByRole('button',{name:'Reload Mapping'}).click();
+ await expect(salary).toHaveValue('salary');await expect(payable).toHaveValue('payable');
+ await panel.getByRole('button',{name:'Clear mapping'}).click();
+ await panel.getByRole('button',{name:'Mapping Save',exact:true}).click();
+ await expect(panel.getByRole('status')).toContainText('Mapping সেভ হয়েছে');
+ expect(calls).toBe(2);
+});
 test('GL05BH supplier adjustment mapping is feature-gated and exact on narrow layout',async({page})=>{
  await page.setViewportSize({width:390,height:844});
  const chart=[
