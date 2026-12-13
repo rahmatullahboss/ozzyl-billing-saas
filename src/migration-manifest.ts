@@ -313,6 +313,8 @@ export const MIGRATION_FILES=[
   '321_hr_payroll_expense_links.sql',
   '322_shop_restaurant_business_focus.sql',
   '323_gl_payroll_expense_private_engine.sql',
+  '324_gl_payroll_owner_review_post.sql',
+  '325_hr_payroll_reviewed_correction.sql',
   '326_restaurant_transactional_activation.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];

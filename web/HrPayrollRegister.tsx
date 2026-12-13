@@ -1,9 +1,11 @@
 import React,{useRef,useState} from 'react';
 import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka} from '../shared/hr-payroll-preview.ts';
 import {HrPayrollExpensePanel} from './HrPayrollExpensePanel.js';
+import {HrPayrollBatchPanel} from './HrPayrollBatchPanel.js';
+import {HrPayrollHistory} from './HrPayrollHistory.js';
 type Employee={id:string;shopId:string;name:string;status:'active'|'inactive';baseSalaryMinor?:number;joinDate:string};
-type PayrollRecord={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';employeeName:string;baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;actorId:string;createdAt:string;postingAllowed:false;paid:false};
-type Snapshot={shopId:string;employeeId:string;period:string;record:PayrollRecord|null};
+type PayrollRecord={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';employeeName:string;baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;actorId:string;createdAt:string;postingAllowed:false;paid:false;correctsId?:string|null};
+type Snapshot={shopId:string;employeeId:string;period:string;record:PayrollRecord|null;canReopen?:boolean};
 type Amounts={base:string;earnings:string;deductions:string};
 const empty=():Amounts=>({base:'',earnings:'0',deductions:'0'});
 function amounts(r:PayrollRecord):Amounts{return {base:formatPayrollTaka(r.baseSalaryMinor),earnings:formatPayrollTaka(r.additionalEarningsMinor),deductions:formatPayrollTaka(r.deductionsMinor)};}
@@ -35,11 +37,12 @@ function printStatement(r:PayrollRecord,shopName:string){
 export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;shopName:string;employees:readonly Employee[]}){
  const [open,setOpen]=useState(false),[employeeId,setEmployeeId]=useState(''),[period,setPeriod]=useState('');
  const [loaded,setLoaded]=useState(false),[record,setRecord]=useState<PayrollRecord|null>(null),[values,setValues]=useState(empty),[reason,setReason]=useState(''),[confirm,setConfirm]=useState(false),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
+ const [canReopen,setCanReopen]=useState(false),[correction,setCorrection]=useState(false),[correctionReason,setCorrectionReason]=useState('');
  const pending=useRef(false);
  const employee=employees.find(e=>e.id===employeeId&&e.shopId===shopId);
  const base='/api/shops/'+encodeURIComponent(shopId)+'/hr/payroll';
- function reset(){setLoaded(false);setRecord(null);setValues(empty());setReason('');setConfirm(false);setError('');setMessage('');}
- async function read(id:string,month:string){const s=await req<Snapshot>(base+'?employeeId='+encodeURIComponent(id)+'&period='+encodeURIComponent(month));if(s.shopId!==shopId||s.employeeId!==id||s.period!==month||s.record===undefined)throw Error('INVALID_SNAPSHOT');return s.record===null?null:verify(s.record,shopId,id,month);}
+ function reset(){setCanReopen(false);setCorrection(false);setCorrectionReason('');setLoaded(false);setRecord(null);setValues(empty());setReason('');setConfirm(false);setError('');setMessage('');}
+ async function read(id:string,month:string){const s=await req<Snapshot>(base+'?employeeId='+encodeURIComponent(id)+'&period='+encodeURIComponent(month));if(s.shopId!==shopId||s.employeeId!==id||s.period!==month||s.record===undefined)throw Error('INVALID_SNAPSHOT');setCanReopen(s.canReopen===true);return s.record===null?null:verify(s.record,shopId,id,month);}
  function accept(r:PayrollRecord|null){setRecord(r);setValues(r?amounts(r):empty());setLoaded(true);setReason('');setConfirm(false);}
  async function load(){if(pending.current||!employee||!/^\d{4}-(0[1-9]|1[0-2])$/.test(period))return;pending.current=true;setBusy(true);reset();try{accept(await read(employee.id,period));}catch{setError('Payroll লোড করা যায়নি।');}finally{pending.current=false;setBusy(false);}}
  let preview:ReturnType<typeof buildPayrollPreview>|null=null;
@@ -60,21 +63,31 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  }catch{setError('ফল নিশ্চিত নয় অথবা revision বদলেছে। Load payroll করে যাচাই করুন; স্বয়ংক্রিয়ভাবে আবার Save করা হয়নি।');}
  finally{pending.current=false;setBusy(false);}
  }
+ async function reopen(){
+ if(pending.current||!record||record.status!=='APPROVED'||!canReopen||!correction||correctionReason.trim().length<8||!employee||!globalThis.crypto?.randomUUID)return;
+ const old=record,submitted={employeeId:employee.id,period,approvedId:old.id,expectedRevision:old.revision,requestId:crypto.randomUUID(),reason:correctionReason.trim(),confirmedUnlinked:true};
+ pending.current=true;setBusy(true);setLoaded(false);setCorrection(false);setError('');setMessage('');
+ try{const ack=verify(await req<PayrollRecord>(base+'/correction',submitted),shopId,employee.id,period),latest=await read(employee.id,period);
+ const valid=(r:PayrollRecord|null)=>!!r&&r.status==='DRAFT'&&r.correctsId===old.id&&r.revision===old.revision+1&&r.requestId===submitted.requestId&&r.reason===submitted.reason&&r.baseSalaryMinor===old.baseSalaryMinor&&r.additionalEarningsMinor===old.additionalEarningsMinor&&r.deductionsMinor===old.deductionsMinor;
+ if(!valid(ack)||!valid(latest)||ack.id!==latest?.id)throw Error('UNCONFIRMED');
+ accept(latest);setCorrectionReason('');setMessage('Correction draft তৈরি হয়েছে। আগের অনুমোদন ইতিহাসে অক্ষত আছে।');
+ }catch{setError('Correction নিশ্চিত হয়নি বা Payroll ইতিমধ্যে Expense-এর সঙ্গে যুক্ত। Reload করে যাচাই করুন।');}finally{pending.current=false;setBusy(false);}
+ }
  return <section aria-label="Monthly payroll register">
- <h3>Monthly Payroll / মাসিক বেতন</h3><p>নির্বাচিত মাসের জন্য হাতে যাচাই করা মূল বেতন, অতিরিক্ত আয় ও কর্তন। Approval করলে ওই কর্মীর মাসটি অপরিবর্তনীয় হবে। স্বয়ংক্রিয় কর, হাজিরা কর্তন, টাকা পাঠানো ও GL posting নেই। অনুমোদিত বেতনের Expense ও payment record সংযুক্ত করা যাবে।</p>
+ <h3>Monthly Payroll / মাসিক বেতন</h3><p>নির্বাচিত মাসের জন্য হাতে যাচাই করা মূল বেতন, অতিরিক্ত আয় ও কর্তন। Approval করলে ওই কর্মীর মাসটি অপরিবর্তনীয় হবে। স্বয়ংক্রিয় কর, হাজিরা কর্তন ও টাকা পাঠানো নেই। GL-এর জন্য আলাদা Owner review প্রয়োজন। অনুমোদিত বেতনের Expense ও payment record সংযুক্ত করা যাবে।</p>
  <button type="button" className="btn-secondary" disabled={busy} aria-expanded={open} onClick={()=>{reset();setOpen(v=>!v);}}>Monthly payroll register</button>
  {open&&<div><label>Payroll employee <select disabled={busy} value={employeeId} onChange={e=>{reset();setEmployeeId(e.target.value);}}><option value="">Select</option>{employees.filter(e=>e.shopId===shopId).map(e=><option key={e.id} value={e.id}>{e.name} ({e.status})</option>)}</select></label>
  <label>Payroll register month <input type="month" disabled={busy} value={period} onChange={e=>{reset();setPeriod(e.target.value);}}/></label>
  <button type="button" disabled={busy||!employee||!period} onClick={()=>void load()}>Load payroll</button>
  {error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
- {loaded&&<><p>Status: {record?.status??'NOT CREATED'} · Revision {record?.revision??0}</p>
+ {loaded&&<><HrPayrollHistory key={employeeId+':'+period+':'+(record?.revision??0)} shopId={shopId} employeeId={employeeId} period={period}/><p>Status: {record?.status??'NOT CREATED'} · Revision {record?.revision??0}</p>
  <fieldset disabled={busy||record?.status==='APPROVED'||confirm}>
  <legend>Reviewed monthly amounts (BDT)</legend>
  {record?.status!=='APPROVED'&&employee?.baseSalaryMinor!==undefined&&<button type="button" onClick={()=>setValues(v=>({...v,base:formatPayrollTaka(employee.baseSalaryMinor!)}))}>Use current base as suggestion</button>}
  {(['base','earnings','deductions'] as const).map(k=><label key={k}>{({base:'Reviewed base salary (৳)',earnings:'Monthly earnings (৳)',deductions:'Monthly deductions (৳)'})[k]} <input inputMode="decimal" value={values[k]} onChange={e=>{setConfirm(false);setValues(v=>({...v,[k]:e.target.value}));}}/></label>)}
  </fieldset>
  {preview&&<p>Gross ৳{formatPayrollTaka(preview.grossMinor)} · Net ৳{formatPayrollTaka(preview.estimatedNetMinor)}</p>}
- {record?.status==='APPROVED'?<><p>Approved statement · See linked expense for payment status</p><button type="button" onClick={()=>{if(!printStatement(record,shopName))setError('Print window খুলতে অনুমতি দিন।');}}>Print approved statement</button><HrPayrollExpensePanel key={record.id} shopId={shopId} record={record}/></>:<>
+ {record?.status==='APPROVED'?<><p>Approved statement · See linked expense for payment status</p><button type="button" onClick={()=>{if(!printStatement(record,shopName))setError('Print window খুলতে অনুমতি দিন।');}}>Print approved statement</button>{canReopen?<><button type="button" onClick={()=>{setCorrection(v=>!v);setCorrectionReason('');}}>Correct unlinked payroll</button>{correction&&<fieldset disabled={busy}><legend>Reopen as correction draft</legend><p>আগের approval মুছে যাবে না। নতুন draft আবার অনুমোদন করতে হবে। পুরোনো approval থেকে Expense করা যাবে না।</p><label>Correction reason <input value={correctionReason} maxLength={300} onChange={e=>setCorrectionReason(e.target.value)}/></label><button type="button" disabled={correctionReason.trim().length<8} onClick={()=>void reopen()}>Confirm payroll correction</button><button type="button" onClick={()=>setCorrection(false)}>Back</button></fieldset>}</>:<p>Expense-linked Payroll সরাসরি সংশোধন করা যায় না; আর্থিক reversal প্রয়োজন।</p>}<HrPayrollExpensePanel key={record.id} shopId={shopId} record={record} onLinked={()=>{setCanReopen(false);setCorrection(false);}}/></>:<>
  <label>Payroll review reason <input disabled={busy||confirm} maxLength={300} value={reason} onChange={e=>setReason(e.target.value)}/></label>
  <button type="button" disabled={busy||confirm||!preview||!reason.trim()} onClick={()=>void save(false)}>Save payroll draft</button>
  <button type="button" disabled={busy||confirm||!unchanged||record?.status!=='DRAFT'||!reason.trim()} onClick={()=>setConfirm(true)}>Approve and lock</button>
@@ -82,5 +95,6 @@ export function HrPayrollRegister({shopId,shopName,employees}:{shopId:string;sho
  </>}
  </>}
  </div>}
+ <HrPayrollBatchPanel key={shopId} shopId={shopId}/>
  </section>;
 }

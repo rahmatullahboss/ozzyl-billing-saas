@@ -93,7 +93,7 @@ export function GLPaymentMapping({shopId,accounts}:{shopId:string;accounts:Openi
   <details onToggle={e=>{if(e.currentTarget.open)setOpened(true);}}>
    <summary>Payment, Sales, Inventory & Supplier AP Account Mapping — Settings</summary>
    <p className="g17-note">পেমেন্ট, বিক্রয় আয়, কর, Inventory, COGS ও Supplier AP-এর জন্য সঠিক শ্রেণির সক্রিয় Account বেছে নিন। Supplier AP আলাদা Liability account হতে হবে; শুধু mapping করলেই Payable Journal বা Bank Payment তৈরি হয় না। গ্রাহক বকেয়ার Account একই থাকবে। খালি রাখলে সেটি অনির্ধারিত। Clearing মানে রেকর্ডকৃত পেমেন্ট, ব্যাংক বা হাতে নগদ যাচাই নয়।</p>
-   {payrollMappingSupported&&<p className="g17-note">Salary Expense ও Salary Payable-এর জন্য আলাদা Account নির্বাচন করুন। এটি কেবল mapping; merchant GL posting এখনো সক্রিয় নয়।</p>}
+   {payrollMappingSupported&&<p className="g17-note">Salary Expense ও Salary Payable-এর জন্য আলাদা Account নির্বাচন করুন। এটি কেবল mapping; Salary journal-এর জন্য Payroll-এ পৃথক Owner review ও confirmation প্রয়োজন।</p>}
     {supplierAdjustmentMappingSupported&&<p className="g17-note">Supplier Refund-এর জন্য আলাদা Asset account ও Return Gain/Loss-এর জন্য Revenue/Expense account নির্বাচন করুন। কোনো Journal স্বয়ংক্রিয়ভাবে পোস্ট হবে না।</p>}
    {error&&<p role="alert">{error}</p>}
    {notice&&<p role="status">{notice}</p>}

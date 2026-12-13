@@ -1,8 +1,9 @@
 import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash} from '../auth.js';
-import {readPayroll,savePayroll} from './payroll-repository.js';
+import {readPayroll,savePayroll,readPayrollMonth,savePayrollBatch,reopenPayroll,readPayrollHistory} from './payroll-repository.js';
 import {readPayrollExpense,linkPayrollExpense,payPayrollExpense} from './payroll-expense-repository.js';
+import {reviewPayrollGl,confirmPayrollGl} from './payroll-gl-repository.js';
 const params=z.strictObject({shopId:z.string().uuid()});
 async function actor(request:FastifyRequest,shopId:string,write:boolean){
  if(!await actorFromRequest(request))throw Object.assign(Error('NOT_AUTHENTICATED'),{statusCode:401,code:'NOT_AUTHENTICATED'});
@@ -18,6 +19,12 @@ async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
 }
 export function registerHrPayrollRoutes(app:FastifyInstance){
  const path='/api/shops/:shopId/hr/payroll';
+ app.get(path+'/gl',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return reviewPayrollGl(await actor(request,shopId,true),request.cookies[cookieName]??'',request.query);}));
+ app.put(path+'/gl',{config:{rateLimit:{max:20,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return confirmPayrollGl(await actor(request,shopId,true),request.cookies[cookieName]??'',request.body);}));
+ app.get(path+'/history',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readPayrollHistory(await actor(request,shopId,false),request.query);}));
+ app.put(path+'/correction',{config:{rateLimit:{max:12,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return reopenPayroll(await actor(request,shopId,true),request.body);}));
+ app.get(path+'/month',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readPayrollMonth(await actor(request,shopId,false),request.query);}));
+ app.put(path+'/batch',{config:{rateLimit:{max:12,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return savePayrollBatch(await actor(request,shopId,true),request.body);}));
  app.get(path+'/expense',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readPayrollExpense(await actor(request,shopId,false),request.query);}));
  app.put(path+'/expense',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return linkPayrollExpense(await actor(request,shopId,true),request.body);}));
  app.put(path+'/expense/payment',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return payPayrollExpense(await actor(request,shopId,true),request.body);}));

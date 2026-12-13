@@ -1,5 +1,6 @@
 import React,{useRef,useState} from 'react';
 import {formatPayrollTaka,parsePayrollTaka} from '../shared/hr-payroll-preview.ts';
+import {HrPayrollGlPanel} from './HrPayrollGlPanel.js';
 import type {ExpenseDetailResponse,ExpenseCategoryDto,ExpensePaymentMethod} from '../shared/expense-contract.js';
 type Approved={id:string;employeeId:string;period:string;grossMinor:number;netMinor:number;deductionsMinor:number};
 type Link=ExpenseDetailResponse&{deductionTreatment:'NONE'|'NON_PAYABLE_REDUCTION';reviewReason:string};
@@ -12,7 +13,7 @@ async function req<T>(url:string,body?:unknown):Promise<T>{
  if(!r.ok){const j=await r.json().catch(()=>null);throw Error(typeof j?.code==='string'?j.code:'HTTP_'+r.status);}
  return r.json() as Promise<T>;
 }
-export function HrPayrollExpensePanel({shopId,record}:{shopId:string;record:Approved}){
+export function HrPayrollExpensePanel({shopId,record,onLinked}:{shopId:string;record:Approved;onLinked?:()=>void}){
  const base='/api/shops/'+encodeURIComponent(shopId)+'/hr/payroll/expense';
  const [open,setOpen]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const [category,setCategory]=useState(''),[spentOn,setSpentOn]=useState(record.period+'-01'),[existing,setExisting]=useState(''),[reason,setReason]=useState(''),[classified,setClassified]=useState(false),[confirmed,setConfirmed]=useState(false);
@@ -24,7 +25,7 @@ export function HrPayrollExpensePanel({shopId,record}:{shopId:string;record:Appr
   return s;
  }
  async function read(){return check(await req<Snapshot>(base+'?payrollId='+encodeURIComponent(record.id)));}
- function accept(s:Snapshot){setSnapshot(s);setConfirmed(false);setPaidConfirmed(false);setPayAmount(s.link?formatPayrollTaka(s.link.expense.dueMinor):'');}
+ function accept(s:Snapshot){if(s.link)onLinked?.();setSnapshot(s);setConfirmed(false);setPaidConfirmed(false);setPayAmount(s.link?formatPayrollTaka(s.link.expense.dueMinor):'');}
  async function refresh(){if(running.current)return;running.current=true;setBusy(true);setSnapshot(null);setError('');setMessage('');try{accept(await read());}catch{setError('Payroll expense তথ্য লোড করা যায়নি।');}finally{running.current=false;setBusy(false);}}
  async function mutate(mode:'CREATE'|'LINK_EXISTING'|'PAY'){
   if(running.current||!snapshot)return;
@@ -58,11 +59,11 @@ export function HrPayrollExpensePanel({shopId,record}:{shopId:string;record:Appr
  }
  const link=snapshot?.link;
  return <section aria-label="Payroll expense and payment"><h4>Salary Expense &amp; Payment</h4>
- <p>অনুমোদিত বেতনকে বিদ্যমান Expense Management-এর সঙ্গে যুক্ত করুন। Payment শুধু ইতিমধ্যে দেওয়া টাকার রেকর্ড; এখানে টাকা পাঠানো হয় না। GL posting এখনও সক্রিয় নয়।</p>
+ <p>অনুমোদিত বেতনকে বিদ্যমান Expense Management-এর সঙ্গে যুক্ত করুন। Payment শুধু ইতিমধ্যে দেওয়া টাকার রেকর্ড; এখানে টাকা পাঠানো হয় না। GL journal-এর জন্য পৃথক Owner review প্রয়োজন।</p>
  <button type="button" disabled={busy} aria-expanded={open} onClick={()=>{setOpen(v=>!v);if(!open)void refresh();}}>Salary expense &amp; payment</button>
  {open&&<div><button type="button" disabled={busy} onClick={()=>void refresh()}>Refresh payment status</button>
  {busy&&<p role="status">লোড হচ্ছে…</p>}{error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
- {snapshot&&<><p>Approved net: {money(snapshot.netMinor)} · GL: Not posted</p>
+ {snapshot&&<><p>Approved net: {money(snapshot.netMinor)} · GL: Separate journal review</p>
  {link?<><p>Expense: {link.expense.title} · {link.expense.spentOn}</p><p>Payment: {link.expense.paymentStatus} · Paid {money(link.expense.paidMinor)} · Due {money(link.expense.dueMinor)}</p>
  <div style={{overflowX:'auto'}}><table><thead><tr><th>Date</th><th>Method</th><th>Amount</th><th>Reference</th></tr></thead><tbody>{link.payments.map(p=><tr key={p.id}><td>{p.paidOn}</td><td>{p.method}</td><td>{money(p.amountMinor)}</td><td>{p.reference??'—'}</td></tr>)}</tbody></table></div>
  {link.expense.dueMinor>0&&<fieldset disabled={busy}><legend>Record completed external payment</legend>
@@ -72,7 +73,7 @@ export function HrPayrollExpensePanel({shopId,record}:{shopId:string;record:Appr
  <label>Payment reference <input maxLength={160} value={reference} onChange={e=>{setPaidConfirmed(false);setReference(e.target.value);}}/></label>
  <label><input type="checkbox" checked={paidConfirmed} onChange={e=>setPaidConfirmed(e.target.checked)}/> নিশ্চিত করছি টাকা ইতিমধ্যে দেওয়া হয়েছে।</label>
  <button type="button" disabled={!paidConfirmed||(method!=='CASH'&&!reference.trim())} onClick={()=>void mutate('PAY')}>Record salary payment</button>
- </fieldset>}</>:snapshot.canLink?<fieldset disabled={busy}><legend>Link one canonical expense</legend>
+ </fieldset>}<HrPayrollGlPanel key={link.expense.id} shopId={shopId} payrollId={record.id} expenseId={link.expense.id} expenseDay={link.expense.spentOn} expenseAmountMinor={link.expense.amountMinor} payments={link.payments}/></>:snapshot.canLink?<fieldset disabled={busy}><legend>Link one canonical expense</legend>
  {record.deductionsMinor>0&&<label><input type="checkbox" checked={classified} onChange={e=>{setConfirmed(false);setClassified(e.target.checked);}}/> সব কর্তন বেতন ব্যয় কমায়; কোনো tax withholding, advance recovery বা অন্য payable নেই। অন্যথায় এখানে link করবেন না।</label>}
  {snapshot.candidates.length>0?<><p>মিলে যাওয়া Expense পাওয়া গেছে; নতুন Expense তৈরি করবেন না।</p><label>Existing expense <select value={existing} onChange={e=>{setConfirmed(false);setExisting(e.target.value);}}><option value="">Select</option>{snapshot.candidates.map(c=><option key={c.id} value={c.id}>{c.title} · {c.spentOn} · Paid {money(c.paidMinor)}</option>)}</select></label>{snapshot.candidatesTruncated&&<p>প্রথম ৫০টি ফল দেখানো হচ্ছে।</p>}</>:<>
  <label>Expense category <select value={category} onChange={e=>{setConfirmed(false);setCategory(e.target.value);}}><option value="">Select</option>{snapshot.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>

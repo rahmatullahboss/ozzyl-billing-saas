@@ -31,5 +31,5 @@ test('deduction review, expense link, partial bank payment and readback',async({
  await page.getByRole('checkbox',{name:/নিশ্চিত করছি টাকা/}).check();
  await page.getByRole('button',{name:'Record salary payment'}).click();
  await expect(page.getByText(/Payment: PARTIAL/)).toContainText('Due ৳6999.75');
- await expect(page.getByText(/GL: Not posted/)).toBeVisible();expect(writes).toBe(2);
+ await expect(page.getByText(/GL: Separate journal review/)).toBeVisible();expect(writes).toBe(2);
 });

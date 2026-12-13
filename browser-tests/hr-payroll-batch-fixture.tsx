@@ -1,0 +1,1 @@
+import React from 'react';import {createRoot} from 'react-dom/client';import {HrPayrollBatchPanel} from '../web/HrPayrollBatchPanel.js';createRoot(document.getElementById('root')!).render(<HrPayrollBatchPanel shopId="shop-a"/>);
