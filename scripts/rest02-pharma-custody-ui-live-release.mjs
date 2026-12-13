@@ -1,0 +1,100 @@
+/** REST02/PHARM01 web-only, exact-parent deploy. No schema, app-server or shop changes. */
+import assert from 'node:assert/strict';
+import {execFileSync} from 'node:child_process';
+import {existsSync,readFileSync,writeFileSync,unlinkSync} from 'node:fs';
+import {createHash} from 'node:crypto';
+import {hostname} from 'node:os';
+import {resolve,dirname} from 'node:path';
+import {fileURLToPath} from 'node:url';
+import {isDeepStrictEqual} from 'node:util';
+import {MIGRATION_FILES} from '../src/migration-manifest.ts';
+const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),phase=process.argv[2];
+const oldImage='ozzyl-billing:hr-payroll-gl-323-20261213',newImage='ozzyl-billing:rest02-pharma-custody-ui-20261213';
+const parent='8e47657aaebb158fb14e68340c341c01bce3c9b1';
+const envFile='/data/pos/ozzyl-billing-production/.env.production';
+const overlay='/data/pos/ozzyl-billing-production/compose.rest02-pharma-custody-ui-20261213.yml';
+const tmp='/tmp/ozzyl-rest02-'+process.pid+'.yml';
+let env=process.env,base,attempted=false,step='source';
+const run=(cmd,args,timeout=60000)=>execFileSync(cmd,args,{cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:24e6}).trim();
+const docker=(...args)=>run('docker',args,120000);
+const inspect=n=>JSON.parse(docker('inspect',n))[0];
+const sql=q=>docker('exec','ozzyl-billing-postgres-1','psql','-X','-qAt','-v','ON_ERROR_STOP=1','-U','ozzyl_owner','-d','ozzyl_billing','-c',q);
+const sha=p=>createHash('sha256').update(readFileSync(root+'/'+p)).digest('hex');
+const envMap=a=>Object.fromEntries(a.map(x=>[x.slice(0,x.indexOf('=')),x.slice(x.indexOf('=')+1)]));
+const same=(a,b,msg)=>assert.ok(isDeepStrictEqual(a,b),msg);
+const ready=async(image,max=40)=>{for(let i=0;i<max;i++){try{const c=inspect('ozzyl-billing-app-1');if(c.Config.Image===image&&c.State.Health?.Status==='healthy'){const r=await fetch('http://127.0.0.1:18788/api/ready',{signal:AbortSignal.timeout(4000)});if(r.ok&&(await r.json()).ok)return true}}catch{}if(i+1<max)await new Promise(r=>setTimeout(r,1000))}return false};
+const census=()=>sql("SELECT (SELECT count(*) FROM public.invoices)||'|'||(SELECT count(*) FROM public.medicine_reference_catalog WHERE source='BDMEDDATA')||'|'||(SELECT count(*) FROM public.restaurant_floors)||'|'||(SELECT count(*) FROM public.restaurant_tables)||'|'||(SELECT count(*) FROM public.restaurant_tickets)||'|'||(SELECT count(*) FROM public.restaurant_ticket_items)||'|'||(SELECT count(*) FROM public.pharmacy_batches)||'|'||(SELECT count(*) FROM public.hr_payroll_expense_links)");
+const changedAllowed=[
+ 'web/MobileAppNavigation.tsx','web/RestaurantFloorTablePanel.tsx','web/RestaurantTicketPanel.tsx','web/RestaurantWorkspace.tsx','web/main.tsx',
+ 'web/pharmacy/PharmacyBatchCustodyPanel.tsx','web/pharmacy/pharmacy-batch-custody.css',
+ 'web/restaurant-operations.css','web/retail/BusinessWorkspaceNavigation.tsx','web/retail/app-location.ts'
+];
+try{
+ assert.ok(['preflight','apply'].includes(phase)&&process.argv.length===3,'RELEASE_MODE_INVALID');
+ assert.equal(hostname(),'pcare','LOCAL_HOST_REQUIRED');
+ if(phase==='apply')assert.equal(process.env.REST02_UI_RELEASE,'YES','EXPLICIT_OPERATOR_RELEASE_REQUIRED');
+ const source=run('git',['rev-parse','HEAD']),main=run('git',['rev-parse','origin/main']);
+ assert.equal(source,main,'REVIEWED_MAIN_REQUIRED');assert.equal(run('git',['status','--porcelain']),'','DIRTY_SOURCE');
+ const changes=run('git',['diff','--name-only',parent,source]).split('\n').filter(f=>/^(src\/|web\/|sql\/|shared\/|package|vite\.config|tsconfig|public\/|android\/)/.test(f)).sort();
+ same(changes,changedAllowed.sort(),'UNRELATED_RUNTIME_CHANGE');
+ step='parent';const app=inspect('ozzyl-billing-app-1'),pg=inspect('ozzyl-billing-postgres-1');
+ assert.equal(app.Config.Image,oldImage,'LIVE_PARENT_CHANGED');
+ assert.equal(app.Config.Labels['org.opencontainers.image.revision'],parent,'LIVE_PARENT_SHA_CHANGED');
+ assert.equal(app.State.Health?.Status,'healthy');assert.equal(pg.State.Health?.Status,'healthy');
+ assert.ok(await ready(oldImage,1));assert.equal(app.HostConfig.Privileged,false);assert.equal(app.HostConfig.ReadonlyRootfs,true);
+ const old=JSON.parse(docker('image','inspect',oldImage))[0],next=JSON.parse(docker('image','inspect',newImage))[0];
+ for(const k of ['Cmd','Entrypoint','Env','User','WorkingDir','Volumes','ExposedPorts','Healthcheck'])same(next.Config[k],old.Config[k],'INHERITED_IMAGE_CONFIG_'+k);
+ for(const [k,v] of Object.entries(old.Config.Labels??{}))if(k.startsWith('org.ozzyl.'))assert.equal(next.Config.Labels[k],v,'INHERITED_LABEL_DRIFT_'+k);
+ assert.equal(next.Config.Labels['org.opencontainers.image.revision'],source);
+ assert.equal(next.Config.Labels['org.ozzyl.rest02.ui'],'true');
+ for(const f of ['dist/server/server.js','dist/server/migrate.js','dist/server/g16-authorized-expiry-worker.js']){
+  const previous=docker('run','--rm','--network','none','--entrypoint','sha256sum',oldImage,'/app/'+f).split(/\s+/)[0];
+  assert.equal(docker('run','--rm','--network','none','--entrypoint','sha256sum',newImage,'/app/'+f).split(/\s+/)[0],previous,'SERVER_IMAGE_CHANGED_'+f);
+ }
+ assert.equal(docker('run','--rm','--network','none','--entrypoint','sha256sum',newImage,'/app/dist/web/index.html').split(/\s+/)[0],sha('dist/web/index.html'),'WEB_INDEX_HASH');
+ step='ledger';
+ const ledger=()=>sql('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename').split('\n').map(x=>x.split('|'));
+ const beforeLedger=ledger();assert.equal(beforeLedger.length,MIGRATION_FILES.length,'SCHEMA_COUNT_DRIFT');
+ same(beforeLedger.map(x=>x[0]),[...MIGRATION_FILES],'SCHEMA_MANIFEST_DRIFT');
+ for(const [f,digest] of beforeLedger)assert.equal(sha('sql/'+f),digest,'MIGRATION_HASH_'+f);
+ const before=census();assert.equal(before.split('|')[1],'32777');
+ step='backup';const backup=JSON.parse(run(process.execPath,['scripts/a00-audit-backup-freshness-readonly.mjs','--require-paired-media']));
+ assert.equal(backup.status,'FRESH_DB_MEDIA_RESTORE_MARKER');assert.equal(backup.privateMediaJoinedRestoreEvidence,true);assert.ok(Date.now()-Date.parse(backup.latestUtc)<12*3600_000);
+ run(process.execPath,['scripts/storage-preflight.mjs']);
+ step='compose';const live=envMap(app.Config.Env);assert.ok(!live.DATABASE_OWNER_URL);
+ process.loadEnvFile(envFile);env={...process.env};for(const [k,v]of Object.entries(live)){env[k]=v;env['BILLING_'+k]=v}env.BILLING_PUBLIC_ORIGIN=live.APP_ORIGIN;
+ const files=app.Config.Labels['com.docker.compose.project.config_files'].split(',');assert.ok(files.length>=90&&files.every(existsSync));
+ base=['compose','--env-file',envFile,...files.flatMap(f=>['-f',f])];
+ assert.equal(docker(...base,'--profile','setup','config','--hash','postgres').match(/[a-f0-9]{64}/)?.[0],pg.Config.Labels['com.docker.compose.config-hash'],'POSTGRES_COMPOSE_HASH');
+ const target=phase==='apply'?overlay:tmp;
+ assert.ok(!existsSync(target),'RELEASE_OVERLAY_EXISTS');writeFileSync(target,'services:\n  app:\n    image: '+newImage+'\n',{flag:'wx',mode:0o600});
+ const current=JSON.parse(docker(...base,'--profile','setup','config','--format','json'));
+ const expected=structuredClone(current);expected.services.app.image=newImage;
+ const cfg=JSON.parse(docker(...base,'-f',target,'--profile','setup','config','--format','json'));
+ same(cfg,expected,'UNRELATED_COMPOSE_DIFF');same({...envMap(next.Config.Env??[]),...cfg.services.app.environment},live,'COMPOSE_ENV_DRIFT');
+ if(phase==='preflight')console.log(JSON.stringify({status:'REST02_PHARM01_PREFLIGHT_PASS',source,liveParent:parent,schema:beforeLedger.length,productionChanged:false}));
+ else{
+  step='activate';assert.equal(inspect('ozzyl-billing-postgres-1').Id,pg.Id);
+  same(ledger(),beforeLedger,'LEDGER_CHANGED_DURING_PREFLIGHT');attempted=true;
+  docker(...base,'-f',target,'up','-d','--no-deps','--no-build','--pull','never','app');
+  assert.ok(await ready(newImage),'APP_NOT_READY');
+  const deployed=inspect('ozzyl-billing-app-1');
+  same(envMap(deployed.Config.Env),live,'LIVE_ENV_DRIFT');
+  for(const k of ['Privileged','ReadonlyRootfs','Init','CapDrop','SecurityOpt','RestartPolicy','PortBindings','NetworkMode','Tmpfs'])
+   same(deployed.HostConfig[k],app.HostConfig[k],'LIVE_HOST_DRIFT_'+k);
+  same(deployed.Mounts.map(x=>[x.Source,x.Destination,x.RW]),app.Mounts.map(x=>[x.Source,x.Destination,x.RW]),'LIVE_MOUNT_DRIFT');
+  assert.equal(inspect('ozzyl-billing-postgres-1').Id,pg.Id,'POSTGRES_CONTAINER_CHANGED');
+  same(ledger(),beforeLedger,'LEDGER_CHANGED');assert.equal(census(),before,'PROTECTED_DATA_CHANGED');
+  const id='44444444-4444-4444-8444-444444444444';
+  const rest=await fetch('http://127.0.0.1:18788/api/shops/'+id+'/restaurant/tickets',{signal:AbortSignal.timeout(6000)});
+  assert.ok([401,403].includes(rest.status),'ANONYMOUS_RESTAURANT_DENIAL');
+  const pharma=await fetch('http://127.0.0.1:18788/api/shops/'+id+'/pharmacy/activation-readiness',{signal:AbortSignal.timeout(6000)});
+  assert.ok([401,403].includes(pharma.status),'ANONYMOUS_PHARMACY_DENIAL');
+  console.log(JSON.stringify({status:'REST02_PHARM01_LIVE_VERIFIED',source,image:newImage,schema:beforeLedger.length,catalogCount:32777,
+   postgresUnchanged:true,environmentExact:true,anonymousRestaurantHttp:rest.status,anonymousPharmacyHttp:pharma.status,rollbackRequired:false}));
+ }
+}catch(e){let rollbackHealthy=false;if(attempted&&base)try{
+  docker(...base,'up','-d','--no-deps','--no-build','--pull','never','app');rollbackHealthy=await ready(oldImage);
+ }catch{}
+ console.error(JSON.stringify({status:'REST02_PHARM01_RELEASE_HOLD',step,attempted,rollbackHealthy,reason:/^[A-Z0-9_]+$/.test(e.message)?e.message:'CHECK_FAILED'}));process.exitCode=2;
+}finally{if(existsSync(tmp))unlinkSync(tmp)}
