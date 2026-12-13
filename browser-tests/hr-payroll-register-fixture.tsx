@@ -1,0 +1,2 @@
+import React from 'react';import {createRoot} from 'react-dom/client';import {HrPayrollRegister} from '../web/HrPayrollRegister.js';
+createRoot(document.getElementById('root')!).render(<HrPayrollRegister shopId="shop-a" shopName="Synthetic shop" employees={[{id:'emp-a',shopId:'shop-a',name:'Synthetic employee',status:'active',joinDate:'2026-01-01',baseSalaryMinor:1000000}]}/>);

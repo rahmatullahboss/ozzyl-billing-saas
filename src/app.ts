@@ -39,6 +39,7 @@ import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import {registerHrLeaveRoutes} from './hr/leave-routes.js';
 import {registerHrRosterRoutes} from './hr/roster-routes.js';
 import {registerHrEntitlementRoutes} from './hr/entitlement-routes.js';
+import {registerHrPayrollRoutes} from './hr/payroll-routes.js';
 import {registerAssetRoutes} from './assets/asset-routes.js';
 import {registerCrmLeadRoutes} from './crm/lead-routes.js';
 import {registerCrmLeadActivityRoutes} from './crm/lead-activity-routes.js';
@@ -588,6 +589,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   await registerHrLeaveRoutes(app);
   registerHrRosterRoutes(app);
   registerHrEntitlementRoutes(app);
+  registerHrPayrollRoutes(app);
   await registerAssetRoutes(app);
   await registerCrmLeadRoutes(app);
   await registerCrmLeadActivityRoutes(app);

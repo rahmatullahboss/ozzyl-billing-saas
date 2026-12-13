@@ -14,7 +14,7 @@ const writerConfigSafe=!!rawWriterUrl&&isIsolatedHrLeaveWriter(
     config.consentWriterDatabaseUrl,config.domainControlDatabaseUrl,
     config.cashRefundDatabaseUrl,config.commerceCapabilityDatabaseUrl,
     config.dealerDatabaseUrl,config.dealerPublicIntakeDatabaseUrl,
-    process.env.G11_COUPON_CHECKOUT_DATABASE_URL,process.env.HR_ROSTER_DATABASE_URL,process.env.HR_ENTITLEMENT_DATABASE_URL]);
+    process.env.G11_COUPON_CHECKOUT_DATABASE_URL,process.env.HR_ROSTER_DATABASE_URL,process.env.HR_ENTITLEMENT_DATABASE_URL,process.env.HR_PAYROLL_DATABASE_URL]);
 const writerPool=writerConfigSafe?new pg.Pool({connectionString:rawWriterUrl!,max:2,
   idleTimeoutMillis:15000,connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs}):null;
 writerPool?.on('error',()=>{/* idle broken connections are removed by pg; no credential logs */});
@@ -113,7 +113,7 @@ async function checkRole(client:PoolClient):Promise<void>{
          WHERE other.rolname IN (
            'ozzyl_auth_session_writer','ozzyl_auth_control_writer',
            'ozzyl_consent_writer','ozzyl_dealer_platform',
-           'ozzyl_cash_refund_executor','ozzyl_commerce_capability_writer','ozzyl_hr_roster_writer','ozzyl_hr_entitlement_writer')
+           'ozzyl_cash_refund_executor','ozzyl_commerce_capability_writer','ozzyl_hr_roster_writer','ozzyl_hr_entitlement_writer','ozzyl_hr_payroll_writer')
          AND pg_has_role(session_user,other.rolname,'MEMBER')
        ) AS allowed
     FROM pg_roles r WHERE r.rolname=session_user`);

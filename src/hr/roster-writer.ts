@@ -10,7 +10,7 @@ const safe=!!raw&&isIsolatedHrLeaveWriter(config.databaseUrl,config.ownerUrl,raw
   config.authSessionDatabaseUrl,config.authControlDatabaseUrl,config.consentWriterDatabaseUrl,
   config.domainControlDatabaseUrl,config.cashRefundDatabaseUrl,config.commerceCapabilityDatabaseUrl,
   config.dealerDatabaseUrl,config.dealerPublicIntakeDatabaseUrl,
-  process.env.G11_COUPON_CHECKOUT_DATABASE_URL,process.env.HR_LEAVE_DECISION_DATABASE_URL,process.env.HR_ENTITLEMENT_DATABASE_URL]);
+  process.env.G11_COUPON_CHECKOUT_DATABASE_URL,process.env.HR_LEAVE_DECISION_DATABASE_URL,process.env.HR_ENTITLEMENT_DATABASE_URL,process.env.HR_PAYROLL_DATABASE_URL]);
 const pool=safe?new pg.Pool({connectionString:raw!,max:2,idleTimeoutMillis:15000,
   connectionTimeoutMillis:DB_TRANSACTION_LIMITS.poolAcquireMs}):null;
 pool?.on('error',()=>{});

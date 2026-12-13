@@ -1,6 +1,7 @@
 import React,{useEffect,useState}from'react';
 import './restaurant-owner-settings.css';
 import {HrPayrollPreview} from './HrPayrollPreview';
+import {HrPayrollRegister} from './HrPayrollRegister';
 import {parsePayrollTaka,formatPayrollTaka} from '../shared/hr-payroll-preview.ts';
 
 type Employee={id:string;shopId:string;name:string;phone:string;roleTitle:string;department:string;joinDate:string;status:'active'|'inactive';baseSalaryMinor?:number};
@@ -15,10 +16,10 @@ async function sendJson<T>(url:string,method:'POST'|'PUT'|'PATCH',body:unknown):
   const j=await r.json().catch(()=>null); if(!r.ok) throw new Error('HTTP_'+r.status); return j as T;
 }
 
-export function HrEmployeePanel({shopId}:{shopId:string}){
-  return <ShopHrEmployeePanel key={shopId} shopId={shopId}/>;
+export function HrEmployeePanel({shopId,shopName}:{shopId:string;shopName?:string}){
+  return <ShopHrEmployeePanel key={shopId} shopId={shopId} shopName={shopName}/>;
 }
-function ShopHrEmployeePanel({shopId}:{shopId:string}){
+function ShopHrEmployeePanel({shopId,shopName}:{shopId:string;shopName?:string}){
   const today=new Date().toISOString().slice(0,10);
   const [employees,setEmployees]=useState<Employee[]>([]);
   const [attendance,setAttendance]=useState<Attendance[]>([]);
@@ -80,7 +81,7 @@ function ShopHrEmployeePanel({shopId}:{shopId:string}){
   return <section className="panel account-settings-section restaurant-owner-setting" aria-label="HR Employees">
     <div className="account-settings-section-head"><div>
       <h2>HR / Employees (bounded)</h2>
-      <p>কর্মী তালিকা ও আজকের attendance (owner-only)। Payroll preview আছে; কোনো payroll/payment posting নেই।</p>
+      <p>কর্মী তালিকা ও আজকের attendance (owner-only)। Payroll register ও preview আছে; payment/GL posting নেই।</p>
     </div></div>
     {busy&&<p role="status">লোড হচ্ছে…</p>}
     {err&&<p role="alert" className="error-text">{err}</p>}
@@ -95,6 +96,7 @@ function ShopHrEmployeePanel({shopId}:{shopId:string}){
       <button type="button" className="btn-secondary" onClick={()=>void addEmployee()} disabled={busy||!ready}>Add employee</button>
       <button type="button" className="btn-secondary" onClick={()=>void load()} disabled={busy}>Refresh</button>
     </div>
+    {ready&&<HrPayrollRegister key={shopId} shopId={shopId} shopName={shopName??'Shop '+shopId} employees={employees}/>}
     <div style={{overflow:'auto'}}>
       {ready&&employees.map(e=>(
         <div key={e.id} style={{display:'flex',gap:8,alignItems:'center',marginBottom:6,flexWrap:'wrap'}}>

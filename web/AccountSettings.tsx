@@ -81,7 +81,7 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       {owner&&<G15OfflineOwnerSettings key={shop.id} shopId={shop.id}/> }
       {owner&&<RestaurantOwnerSettings key={'rest-'+shop.id} shopId={shop.id}/> }
       {owner&&<RestaurantTicketPanel key={'rest-tickets-'+shop.id} shopId={shop.id}/> }
-      {owner&&<HrEmployeePanel key={'hr-'+shop.id} shopId={shop.id}/> }
+      {owner&&<HrEmployeePanel key={'hr-'+shop.id} shopId={shop.id} shopName={shop.name}/> }
       {owner&&<HrLeavePanel key={'hr-leave-'+shop.id} shopId={shop.id}/> }
       {owner&&<HrRosterPanel key={'hr-roster-'+shop.id} shopId={shop.id}/> }
       {owner&&<AssetRegisterPanel key={'asset-'+shop.id} shopId={shop.id}/> }
