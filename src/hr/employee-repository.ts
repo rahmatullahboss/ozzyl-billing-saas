@@ -51,6 +51,9 @@ export async function updateHrEmployee(actor:Actor,employeeId:string,input:unkno
   if(actor.role!=='OWNER') forbidden();
   const patch=hrEmployeeUpdateInputSchema.parse(input);
   return scopedTx(actor.shopId, async (tx:PoolClient)=>{
+    // Serialize employee eligibility changes with leave approvals. Normalize UUIDs
+    // before hashing so equivalent textual IDs acquire the same advisory lock.
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text),hashtext($2::uuid::text))',[actor.shopId,employeeId]);
     const cur=await tx.query(`SELECT id FROM hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,employeeId]);
     if(!cur.rows[0]) notFound();
     const hasUserId = Object.prototype.hasOwnProperty.call(patch,'userId');

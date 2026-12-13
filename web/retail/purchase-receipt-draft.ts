@@ -2,12 +2,21 @@ import {planPurchaseReceiptQuantity} from '../../shared/purchase-receiving-quant
 import {physicalPackReceipt,emptySerialPackReceipt,type SerialPackReceiptDraft} from './SerialPackReceiptEditor.js';
 import type {ExplicitSerialPackReceipt} from '../../src/commerce/serial-physical-pack-persistence.js';
 
-export type PharmacyReceiptBatch={batchNumber:string;expiresOn:string;sourceReference:string;manufacturer?:string};
+export type PharmacyReceiptBatch={batchNumber:string;expiresOn:string;sourceReference:string;manufacturer?:string;printedMrpText?:string;printedMrpBaseUnits?:string};
+type PharmacyReceiptBatchPayload=Omit<PharmacyReceiptBatch,'printedMrpText'|'printedMrpBaseUnits'>&{printedMrp?:{amountMinor:string;baseUnits:string}};
+export function parsePrintedBatchMrp(amount:string,basis:string){
+ const a=amount.trim(),b=basis.trim();if(!a&&!b)return undefined;
+ const match=/^(0|[1-9][0-9]{0,8})(?:\.([0-9]{1,2}))?$/.exec(a);
+ if(!match||!/^[1-9][0-9]{0,9}$/.test(b))throw Error('Printed MRP and number of base pieces are required together');
+ const minor=BigInt(match[1])*100n+BigInt((match[2]??'').padEnd(2,'0'));
+ if(minor<1n||minor>10000000000n||BigInt(b)>1000000000n)throw Error('Invalid printed MRP or base pieces');
+ return {amountMinor:minor.toString(),baseUnits:b};
+}
 export type ReceivingAuthority={locations:{id:string;name:string;code:string}[];packRequired:boolean;packReady:boolean};
 export type ReceiptLineDraftSource={purchaseOrderLineId:string;productName:string;packQuantity:string;baseUnitsPerPack:string;
   receivedBaseUnits:string;pharmacyBatchRequired:boolean;manufacturerRequired?:boolean;serialPackRequired?:boolean};
 export type ReceiptPayload={reference:string|null;destinationLocationId?:string;lines:Array<{
-  purchaseOrderLineId:string;receivePacks:string;pharmacyBatch?:PharmacyReceiptBatch;serialNumbers?:string[];physicalPack?:ExplicitSerialPackReceipt}>};
+  purchaseOrderLineId:string;receivePacks:string;pharmacyBatch?:PharmacyReceiptBatchPayload;serialNumbers?:string[];physicalPack?:ExplicitSerialPackReceipt}>};
 
 /** UI validation only. The original locked GRN transaction remains authoritative. */
 export function buildPurchaseReceiptDraft(input:{

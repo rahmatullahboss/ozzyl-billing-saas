@@ -15,7 +15,7 @@ export function appPath(view:AppView):string{return '/app/'+view;}
 export function appViewFromPath(pathname:string):AppView|null{
   // Platform Admin canonical routes live outside /app. Preserve them after
   // authenticated refresh instead of redirecting mixed Owner/Admin to Billing.
-  if(/^\/platform(?:\/dealers)?\/?$/.test(pathname))return 'platform';
+  if(/^\/platform(?:\/(?:dealers|medicines))?\/?$/.test(pathname))return 'platform';
   const match=/^\/app\/([a-z-]+)\/?$/.exec(pathname);
   return match&&appViews.includes(match[1] as AppView)?match[1] as AppView:null;
 }

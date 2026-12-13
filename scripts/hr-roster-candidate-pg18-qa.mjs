@@ -5,7 +5,7 @@ import {execFileSync} from 'node:child_process';
 import {setTimeout as sleep} from 'node:timers/promises';
 import pg from 'pg';
 if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIONS||process.env.CODESPACES)throw Error('LOCAL_TEST_ONLY');
-for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
+for(const k of['DATABASE_URL','DATABASE_OWNER_URL','AUTH_CONTROL_DATABASE_URL','HR_ROSTER_DATABASE_URL','HR_LEAVE_DECISION_DATABASE_URL','PGHOST','PGPORT','PGDATABASE'])
  if(process.env[k])throw Error('EXTERNAL_DATABASE_FORBIDDEN_'+k);
 const tag='hr-roster-'+randomBytes(4).toString('hex'),db='hrrosterqa';
 const password=randomBytes(24).toString('hex'),appPassword=randomBytes(24).toString('hex');
@@ -24,14 +24,21 @@ try{
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2'});
  const {migrate}=await import('../src/migrate.ts');
  await migrate();
- // Candidate applied ONLY to the disposable loopback database after canonical migrations.
- await client.query(readFileSync(new URL('../sql/candidates/hr_roster_revisions_UNNUMBERED.sql',import.meta.url),'utf8'));
+ const migration='318_hr_duty_roster.sql';
+ const source=readFileSync(new URL('../sql/'+migration,import.meta.url),'utf8');
+ assert.equal((await client.query('SELECT checksum FROM schema_migrations WHERE filename=$1',[migration])).rows[0]?.checksum,createHash('sha256').update(source).digest('hex'));
+ await migrate();
  // The production candidate must deny the generic app SQL role INSERT.
  const grants=(await client.query("SELECT has_table_privilege('ozzyl_app','public.hr_roster_revisions','SELECT') AS can_read, has_table_privilege('ozzyl_app','public.hr_roster_revisions','INSERT') AS can_insert")).rows[0];
  assert.equal(grants.can_read,true);
  assert.equal(grants.can_insert,false);
- // Isolated QA-only grant exercises repository logic. Not a production admission proof.
- await client.query('GRANT INSERT ON public.hr_roster_revisions TO ozzyl_app');
+ // Test the actual independent writer; never grant generic app INSERT.
+ const writerPassword=randomBytes(24).toString('hex');
+ await client.query("CREATE ROLE hr_roster_qa_login LOGIN INHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS PASSWORD '"+writerPassword+"'");
+ await client.query('GRANT ozzyl_hr_roster_writer TO hr_roster_qa_login WITH INHERIT TRUE, SET FALSE');
+ process.env.HR_ROSTER_DATABASE_URL='postgres://hr_roster_qa_login:'+writerPassword+'@127.0.0.1:'+port+'/'+db;
+ process.env.HR_ROSTER_LOCAL_QA='YES';
+ const {closeHrRosterWriterForLocalQa}=await import('../src/hr/roster-writer.ts');
  const {pool}=await import('../src/db.ts');
  const {createHrEmployee}=await import('../src/hr/employee-repository.ts');
  const {assignRoster,listRoster}=await import('../src/hr/roster-repository.ts');
@@ -85,7 +92,29 @@ try{
  await client.query("UPDATE shops SET subscription_disabled_at=now() WHERE id=$1",[shop]);
  await assert.rejects(assignRoster(actor,input('2026-12-15',off)),/ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED/);
  await client.query("UPDATE shops SET subscription_disabled_at=NULL WHERE id=$1",[shop]);
+ // Actual Fastify HTTP routes and RLS boundary, not just repository calls.
+ const {buildApp}=await import('../src/app.ts');
+ const app=await buildApp();
+ try{
+   const url='/api/shops/'+shop+'/hr/roster';
+   const headers={cookie:'ozzyl_session='+token,'x-ozzyl-client':'1'};
+   assert.equal((await app.inject({method:'GET',url:url+'?from=2026-12-12&to=2026-12-13'})).statusCode,401);
+   const body=input('2026-12-29',shift(480,840));
+   const saved=await app.inject({method:'PUT',url,headers,payload:body});
+   assert.equal(saved.statusCode,200,saved.body);assert.equal(saved.json().revision,1);
+   assert.deepEqual((await app.inject({method:'PUT',url,headers,payload:body})).json(),saved.json());
+   const actual=await app.inject({method:'GET',url:url+'?from=2026-12-29&to=2026-12-29',headers});
+   assert.equal(actual.statusCode,200);assert.equal(actual.json().items[0].requestId,body.requestId);
+   assert.equal((await app.inject({method:'PUT',url,headers,payload:{...body,requestId:randomUUID()}})).statusCode,409);
+   assert.equal((await app.inject({method:'GET',url:'/api/shops/'+other+'/hr/roster?from=2026-12-29&to=2026-12-29',headers})).statusCode,403);
+   await client.query('GRANT ozzyl_hr_leave_decision_writer TO hr_roster_qa_login');
+   try{assert.equal((await app.inject({method:'PUT',url,headers,payload:input('2026-12-30',off)})).statusCode,503);}
+   finally{await client.query('REVOKE ozzyl_hr_leave_decision_writer FROM hr_roster_qa_login');}
+   assert.equal((await app.inject({method:'PUT',url,headers,payload:input('2026-12-30',off)})).statusCode,200);
+   console.log('HR_ROSTER_HTTP_PASS');
+ }finally{await app.close();}
  console.log('HR_ROSTER_CANDIDATE_PG18_PASS',JSON.stringify({revision:changed.revision,concurrentOverlapRejected:true,otherShopEmpty:true}));
+ await closeHrRosterWriterForLocalQa();
  await pool.end();
 } finally {
  if(client) await client.end().catch(()=>{});

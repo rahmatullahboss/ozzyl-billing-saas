@@ -1,4 +1,4 @@
--- HR-01 candidate only. A00 must reserve actual number, review privileges, QA and admit.
+-- 318 HR-01 candidate: planned duty roster and isolated append-only writer.
 -- Planned roster revisions; do not write attendance, payroll or ledger.
 CREATE TABLE public.hr_roster_revisions (
   id uuid PRIMARY KEY DEFAULT gen_random_uuid(),
@@ -29,7 +29,25 @@ CREATE POLICY hr_roster_shop_rls ON public.hr_roster_revisions
  WITH CHECK(shop_id=NULLIF(current_setting('app.shop_id',true),'')::uuid);
 REVOKE ALL ON public.hr_roster_revisions FROM PUBLIC, ozzyl_app;
 GRANT SELECT ON public.hr_roster_revisions TO ozzyl_app;
--- INSERT deliberately NOT granted to generic ozzyl_app. App-level CAS/overlap checks
--- can otherwise be bypassed by direct SQL. Production write admission requires
--- independently reviewed restricted writer authority and transactional auth proof.
--- Never grant INSERT to generic ozzyl_app in production.
+-- Independent capability; never grant generic app INSERT or existing leave-writer authority.
+CREATE ROLE ozzyl_hr_roster_writer NOLOGIN NOINHERIT NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION NOBYPASSRLS;
+GRANT USAGE ON SCHEMA public TO ozzyl_hr_roster_writer;
+GRANT SELECT(token_hash,user_id,expires_at) ON public.sessions TO ozzyl_hr_roster_writer;
+GRANT SELECT(id,email_verified_at) ON public.users TO ozzyl_hr_roster_writer;
+GRANT SELECT(user_id,shop_id,role,active,invite_revoked_at) ON public.memberships TO ozzyl_hr_roster_writer;
+GRANT SELECT(id,subscription_disabled_at,subscription_mode,active_until) ON public.shops TO ozzyl_hr_roster_writer;
+GRANT SELECT(id,shop_id,status,join_date) ON public.hr_employees TO ozzyl_hr_roster_writer;
+GRANT SELECT(id,shop_id,employee_id,roster_date,revision,request_id,kind,start_minute,end_minute,end_day_offset)
+ ON public.hr_roster_revisions TO ozzyl_hr_roster_writer;
+GRANT INSERT(shop_id,employee_id,roster_date,revision,request_id,kind,start_minute,end_minute,end_day_offset,created_by)
+ ON public.hr_roster_revisions TO ozzyl_hr_roster_writer;
+DO $acl$
+BEGIN
+ IF has_any_column_privilege('ozzyl_app','public.hr_roster_revisions','INSERT')
+ OR has_any_column_privilege('ozzyl_hr_leave_decision_writer','public.hr_roster_revisions','INSERT')
+ OR has_any_column_privilege('ozzyl_hr_roster_writer','public.hr_roster_revisions','UPDATE')
+ OR has_table_privilege('ozzyl_hr_roster_writer','public.hr_roster_revisions','DELETE')
+ OR has_any_column_privilege('ozzyl_hr_roster_writer','public.hr_leave_requests','UPDATE')
+ OR has_any_column_privilege('ozzyl_hr_roster_writer','public.hr_employees','UPDATE')
+ THEN RAISE EXCEPTION 'HR_ROSTER_ACL_UNSAFE' USING ERRCODE='42501'; END IF;
+END $acl$;

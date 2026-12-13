@@ -1,5 +1,6 @@
 import type {PoolClient} from 'pg';
 import {scopedTx} from '../db.js';
+import {scopedHrRosterTx} from './roster-writer.js';
 import {rosterAssignmentSchema,rosterReadSchema} from './roster-schema.js';
 import {rosterIntervalsOverlap,type RosterShift} from '../../shared/hr-roster-contract.js';
 
@@ -32,11 +33,11 @@ async function requireLiveRosterOwner(tx:PoolClient,actor:Actor,write:boolean):P
     JOIN public.memberships m ON m.user_id=se.user_id
     JOIN public.shops sh ON sh.id=m.shop_id
     WHERE se.token_hash=$1 AND se.user_id=$2
-      AND se.expires_at > now() AND u.email_verified_at IS NOT NULL
+      AND se.expires_at > clock_timestamp() AND u.email_verified_at IS NOT NULL
       AND m.shop_id=$3 AND m.role='OWNER' AND m.active=true
       AND m.invite_revoked_at IS NULL
       AND (NOT $4::boolean OR (sh.subscription_disabled_at IS NULL
-        AND (sh.subscription_mode='ONGOING' OR sh.active_until > now())))
+        AND (sh.subscription_mode='ONGOING' OR sh.active_until > clock_timestamp())))
     LIMIT 1
   `,[actor.sessionTokenHash,actor.id,actor.shopId,write]);
   if(!proof.rows[0])fail(403,'ROSTER_OWNER_SESSION_OR_SUBSCRIPTION_REVOKED');
@@ -45,10 +46,10 @@ async function requireLiveRosterOwner(tx:PoolClient,actor:Actor,write:boolean):P
 export async function assignRoster(actor:Actor,input:unknown):Promise<RosterRecord>{
   checkOwner(actor);
   const v=rosterAssignmentSchema.parse(input);
-  return scopedTx(actor.shopId,async(tx:PoolClient)=>{
-    await requireLiveRosterOwner(tx,actor,true);
-    // Employee lock serializes all dates of one employee, including adjacent overnight shifts.
-    const e=await tx.query('SELECT status,join_date::text AS join_date FROM public.hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE',[actor.shopId,v.employeeId]);
+  return scopedHrRosterTx(actor,requireLiveRosterOwner,async(tx:PoolClient)=>{
+    // Same normalized employee lock as employee edits and leave decisions.
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text),hashtext($2::uuid::text))',[actor.shopId,v.employeeId]);
+    const e=await tx.query('SELECT status,join_date::text AS join_date FROM public.hr_employees WHERE shop_id=$1 AND id=$2',[actor.shopId,v.employeeId]);
     if(!e.rows[0])fail(404,'ROSTER_EMPLOYEE_NOT_FOUND');
     const prior=await tx.query<RosterRow>('SELECT '+columns+' FROM public.hr_roster_revisions WHERE shop_id=$1 AND request_id=$2',[actor.shopId,v.requestId]);
     if(prior.rows[0]){

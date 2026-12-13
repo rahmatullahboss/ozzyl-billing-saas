@@ -10,6 +10,7 @@ type Employee={id:string;shopId:string;name:string;department:string;roleTitle:s
 type Assignment={id:string;shopId:string;employeeId:string;date:string;revision:number;requestId:string;shift:RosterShift};
 type Snapshot={employees:Employee[];assignments:Assignment[]};
 type RosterView='DAY'|'NEXT_SEVEN';
+function sameRosterShift(a:RosterShift,b:RosterShift){return !!a&&a.kind===b.kind&&a.startMinute===b.startMinute&&a.endMinute===b.endMinute&&a.endDayOffset===b.endDayOffset;}
 async function getJson<T>(url:string):Promise<T>{
   const r=await fetch(url,{method:'GET',credentials:'same-origin',redirect:'error',cache:'no-store',
     headers:{Accept:'application/json','x-ozzyl-client':'1'}});
@@ -26,6 +27,9 @@ async function putJson<T>(url:string,body:unknown):Promise<T>{
 
 /** Candidate UI, intentionally NOT mounted until migration/writer review and local QA pass. */
 export function HrRosterPanel({shopId}:{shopId:string}){
+  return <HrRosterPanelForShop key={shopId} shopId={shopId}/>;
+}
+function HrRosterPanelForShop({shopId}:{shopId:string}){
   const base='/api/shops/'+encodeURIComponent(shopId)+'/hr';
   const [day,setDay]=useState('');
   const [view,setView]=useState<RosterView>('DAY');
@@ -105,7 +109,7 @@ export function HrRosterPanel({shopId}:{shopId:string}){
     let mutationError='';
     try {
       const written=await putJson<Assignment>(base+'/roster',payload);
-      if(written.requestId!==requestId||written.shopId!==shopId||written.employeeId!==employee.id)
+      if(written.requestId!==requestId||written.shopId!==shopId||written.employeeId!==employee.id||written.date!==day||written.revision!==payload.expectedRevision+1||!sameRosterShift(written.shift,shift))
         throw new Error('ROSTER_RESPONSE_UNTRUSTED');
     } catch(err) {
       mutationError=err instanceof Error?err.message:'UNKNOWN_OUTCOME';
@@ -116,7 +120,7 @@ export function HrRosterPanel({shopId}:{shopId:string}){
       if(epoch.current!==current)return;
       setEmployees(latest.employees);setAssignments(latest.assignments);
       setReady(true);setEditing(null);
-      if(latest.assignments.some(a=>a.requestId===requestId)){
+      if(latest.assignments.some(a=>a.requestId===requestId&&a.shopId===shopId&&a.employeeId===employee.id&&a.date===day&&a.revision===payload.expectedRevision+1&&sameRosterShift(a.shift,shift))){
         setMessage('Duty Shift সংরক্ষিত হয়েছে। এটি Attendance বা Payroll নয়।');
       }else if(mutationError==='HTTP_409'){
         setError('অন্য কোনো পরিবর্তনের সঙ্গে সংঘর্ষ হয়েছে। নতুন Revision দেখে আবার নির্বাচন করুন।');

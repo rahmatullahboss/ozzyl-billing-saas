@@ -20,7 +20,7 @@ async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
     if(e instanceof ZodError)return reply.code(422).send({code:'VALIDATION_ERROR'});
     const err=e as {code?:string;statusCode?:number};
     if(err?.code==='23505')return reply.code(409).send({code:'ROSTER_REQUEST_CONFLICT'});
-    if(err?.statusCode&&[401,403,404,409].includes(err.statusCode))
+    if(err?.statusCode&&[401,403,404,409,503].includes(err.statusCode))
       return reply.code(err.statusCode).send({code:err.code});
     throw e;
   }

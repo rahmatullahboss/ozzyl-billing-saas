@@ -67,7 +67,8 @@ export async function fetchMedexCandidates(query:string,transport:typeof fetch=f
   redirect:'error',headers:{Accept:'text/html','User-Agent':'Ozzyl Pharmacy Medicine Lookup (authorized integration)'},
   signal:AbortSignal.timeout(6000)
  });
- if(!resp.ok||!resp.headers.get('content-type')?.toLowerCase().includes('text/html'))return [];
+ if(!resp.ok||!resp.headers.get('content-type')?.toLowerCase().includes('text/html'))
+  throw Error('External medicine source unavailable');
  const found=parseMedexSearchHtml(await limitedHtml(resp));
  if(cache.size>=80)cache.delete(cache.keys().next().value!);
  cache.set(key,{until:Date.now()+5*60_000,data:found});
