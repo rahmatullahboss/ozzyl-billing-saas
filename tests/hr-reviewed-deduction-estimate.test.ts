@@ -1,0 +1,9 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import {estimateReviewedDeductions as estimate} from '../shared/hr-reviewed-deduction-estimate.js';
+const sample={annualProjectedIncomeMinor:120000000,annualReviewedTaxMinor:6000000,priorIncomeMinor:50000000,currentIncomeMinor:10000000,priorWithholdingMinor:2500000,coveredBasicMinor:5000000,employeeContributionBps:800,employerContributionBps:800};
+test('cumulative target subtracts actual prior withholding, employer kept separate',()=>{assert.deepEqual(estimate(sample),{taxWithholdingMinor:500000,statutoryDeductionMinor:400000,employerContributionMinor:400000,excessWithholdingMinor:0,postingAllowed:false,statutoryCertified:false});});
+test('prior excess does not create a negative deduction or refund',()=>{const r=estimate({...sample,priorWithholdingMinor:4000000});assert.equal(r.taxWithholdingMinor,0);assert.equal(r.excessWithholdingMinor,1000000);});
+test('final projected month catches remaining reviewed liability',()=>{const r=estimate({...sample,priorIncomeMinor:110000000,priorWithholdingMinor:5500000});assert.equal(r.taxWithholdingMinor,500000);});
+test('invalid basis, fractional poisha, negative and excessive rates rejected',()=>{for(const x of [{annualProjectedIncomeMinor:0},{currentIncomeMinor:100000000},{employeeContributionBps:10001},{annualReviewedTaxMinor:120000001},{coveredBasicMinor:10000001},{priorIncomeMinor:0.5},{priorWithholdingMinor:-1}])assert.throws(()=>estimate({...sample,...x}),RangeError);});
+test('integer rounding is half up and zero reviewed contribution is valid',()=>{const r=estimate({...sample,annualProjectedIncomeMinor:2,annualReviewedTaxMinor:1,priorIncomeMinor:0,currentIncomeMinor:1,priorWithholdingMinor:0,coveredBasicMinor:1,employeeContributionBps:5000,employerContributionBps:0});assert.equal(r.taxWithholdingMinor,1);assert.equal(r.statutoryDeductionMinor,1);assert.equal(r.employerContributionMinor,0);});
