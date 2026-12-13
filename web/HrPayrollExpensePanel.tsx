@@ -65,7 +65,7 @@ export function HrPayrollExpensePanel({shopId,record,onLinked,onReversed}:{shopI
  {open&&<div><button type="button" disabled={busy} onClick={()=>void refresh()}>Refresh payment status</button>
  {busy&&<p role="status">লোড হচ্ছে…</p>}{error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  {snapshot&&<><p>Approved net: {money(snapshot.netMinor)} · GL: Separate journal review</p>
- {link?<><p>Expense: {link.expense.title} · {link.expense.spentOn}</p><p>Payment history: {link.reversed?'REVERSED':link.expense.paymentStatus} · Paid {money(link.expense.paidMinor)} · Due {money(link.expense.dueMinor)}</p>
+ {link?<><p>Expense: {link.expense.title} · {link.expense.spentOn}</p><p>Payment history: {link.reversed?'REVERSED':link.expense.paymentStatus} · {link.reversed?'Historically paid':'Paid'} {money(link.expense.paidMinor)} · {link.reversed?'Current due (closed)':'Due'} {money(link.reversed?0:link.expense.dueMinor)}</p>
  <div style={{overflowX:'auto'}}><table><thead><tr><th>Date</th><th>Method</th><th>Amount</th><th>Reference</th></tr></thead><tbody>{link.payments.map(p=><tr key={p.id}><td>{p.paidOn}</td><td>{p.method}</td><td>{money(p.amountMinor)}</td><td>{p.reference??'—'}</td></tr>)}</tbody></table></div>
  {!link.reversed&&link.expense.dueMinor>0&&<fieldset disabled={busy}><legend>Record completed external payment</legend>
  <label>Payment amount (৳) <input inputMode="decimal" value={payAmount} onChange={e=>{setPaidConfirmed(false);setPayAmount(e.target.value);}}/></label>
