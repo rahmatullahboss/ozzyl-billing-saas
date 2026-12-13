@@ -64,6 +64,7 @@ function getError(e:unknown){return e instanceof Error?e.message:'অনুর�
 
 function StatusPill({expense}:{expense:ExpenseDto}){
   const {t}=useLanguage();
+  if((expense as ExpenseDto&{payrollReversed?:boolean}).payrollReversed)return <span className="expense-status-pill void">Payroll reversed</span>;
   return <span className={'expense-status-pill '+(expense.status==='VOIDED'?'void':expense.paymentStatus.toLowerCase())}>
     <span aria-hidden="true"/>{t(expense.status==='VOIDED'?'expense.void':expense.paymentStatus==='PAID'?'expense.statusPaid':expense.paymentStatus==='PARTIAL'?'expense.statusPartial':'expense.unpaid')}
   </span>;
@@ -512,7 +513,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
             <div><span>{t('expense.paidShort')} <b>{formatBDT(detail.expense.paidMinor)}</b></span><span>{t('expense.dueShort')} <b>{formatBDT(detail.expense.dueMinor)}</b></span></div>
           </div>
           <div className="expense-detail-actions">
-            <button type="button" disabled={!canWrite||detail.expense.status==='VOIDED'||detail.expense.dueMinor<=0} onClick={()=>selectAction('pay')}><Wallet size={16}/> {t('expense.payDue')}</button>
+            <button type="button" disabled={!canWrite||(detail.expense as ExpenseDto&{payrollReversed?:boolean}).payrollReversed===true||detail.expense.status==='VOIDED'||detail.expense.dueMinor<=0} onClick={()=>selectAction('pay')}><Wallet size={16}/> {t('expense.payDue')}</button>
             <button type="button" disabled={!canWrite||detail.expense.status==='VOIDED'} onClick={()=>selectAction('correct')}><FilePenLine size={16}/> {t('expense.correct')}</button>
             <button type="button" onClick={()=>setShowVoucher(true)}><Printer size={16}/> {t('expense.voucher')}</button>
           </div>
@@ -577,7 +578,7 @@ function ExpenseRows({rows,loading,onOpen}:{rows:ExpenseDto[];loading:boolean;on
         <td data-label={t('app.date')}>{dayLabel(row.spentOn)}</td>
         <td data-label={t('expense.amount')} className="expense-amount">{formatBDT(row.amountMinor)}</td>
         <td data-label={t('expense.paidShort')} className="expense-amount">{formatBDT(row.paidMinor)}</td>
-        <td data-label={t('expense.dueShort')} className="expense-amount">{formatBDT(row.dueMinor)}</td>
+        <td data-label={t('expense.dueShort')} className="expense-amount">{(row as ExpenseDto&{payrollReversed?:boolean}).payrollReversed?'—':formatBDT(row.dueMinor)}</td>
         <td data-label={t('app.status')}><StatusPill expense={row}/></td>
         <td className="expense-row-action"><button type="button" aria-label={row.title+' '+t('expense.openDetail')} onClick={()=>onOpen(row.id)}><ChevronRight size={19}/></button></td>
       </tr>)}

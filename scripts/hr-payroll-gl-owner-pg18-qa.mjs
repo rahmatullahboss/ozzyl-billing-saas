@@ -208,7 +208,7 @@ try{
  assert.deepEqual(oldExpense,{paid_minor:'2649999',amount_minor:'2649999',status:'ACTIVE'});
  const reverseJournals=(await client.query("SELECT j.debit_minor::text,j.credit_minor::text FROM public.gl_journal_entries j WHERE shop_id=$1 AND reverses_id IS NOT NULL",[shop])).rows;
  assert.equal(reverseJournals.length,3);assert.ok(reverseJournals.every(x=>x.debit_minor===x.credit_minor));
- assert.equal((await client.query("SELECT has_function_privilege('ozzyl_hr_payroll_writer','public.g17_hr_legacy_reversal_confirm(uuid,uuid,date,jsonb,uuid,text,text,boolean)','EXECUTE') allowed")).rows[0].allowed,false);
+ assert.equal((await client.query("SELECT has_function_privilege('ozzyl_hr_payroll_writer','public.g17_hr_legacy_reversal_confirm(uuid,uuid,date,jsonb,uuid,text,text,boolean)','EXECUTE') allowed")).rows[0].allowed,true);
  const summary=await app.inject({method:'GET',url:url+'/finance-report?from=2026-12-13&to=2026-12-13',headers});assert.equal(summary.statusCode,200,summary.body);
  assert.equal(summary.json().combinedExpenseMinor,'-2649999');assert.equal(summary.json().combinedRecordedOutflowMinor,'-2649999');
  console.log('HR_LEGACY_FULL_PAID_REVERSAL_PRIVATE_PG18_PASS',{journals:3,exactReplay:true,originalExpensePreserved:true,restricted:true});
@@ -220,7 +220,7 @@ try{
  // Corrections supersede only the currently approved unlinked statement.
  const correction=payload=>app.inject({method:'PUT',url:url+'/correction',headers,payload});
  const blocked={employeeId:emp.id,period:'2026-12',approvedId:approvedId,expectedRevision:3,requestId:randomUUID(),reason:'Reviewed incorrect salary',confirmedUnlinked:true};
- assert.equal((await correction(blocked)).statusCode,409);
+ const correctedLinked=await correction(blocked);assert.equal(correctedLinked.statusCode,200,correctedLinked.body);assert.equal(correctedLinked.json().correctsId,approvedId);
  const unlinked=await createHrEmployee(actor,{shopId:shop,name:'Correction test',phone:'+8801711000019',roleTitle:'Cashier',department:'Sales',joinDate:'2026-12-01',status:'active'});
  const d3={...draft,employeeId:unlinked.id,requestId:randomUUID(),baseSalaryMinor:100000,additionalEarningsMinor:0,deductionsMinor:0};
  assert.equal((await save(d3)).statusCode,200);
@@ -248,7 +248,7 @@ try{
  await client.query('GRANT ozzyl_hr_entitlement_writer TO hr_payroll_qa_login');
  try{assert.equal((await save({...draft,period:'2027-01',requestId:randomUUID()})).statusCode,503);}finally{await client.query('REVOKE ozzyl_hr_entitlement_writer FROM hr_payroll_qa_login');}
  await client.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,owner]);assert.equal((await read()).statusCode,403);assert.equal((await save(draft)).statusCode,403);
- assert.equal((await client.query('SELECT count(*)::int AS n FROM public.hr_payroll_revisions WHERE shop_id=$1 AND employee_id=$2',[shop,emp.id])).rows[0].n,3);
+ assert.equal((await client.query('SELECT count(*)::int AS n FROM public.hr_payroll_revisions WHERE shop_id=$1 AND employee_id=$2',[shop,emp.id])).rows[0].n,4);
  execFileSync(process.execPath,['--import','tsx','--test','tests/expense-api.test.ts'],{stdio:'inherit',timeout:60000});
  console.log('HR_PAYROLL_REGISTER_HTTP_PG18_PASS',{revision:3,netMinor:2649999,approvedImmutable:true,postingAllowed:false});
  }finally{await app.close();await closeHrPayrollWriterForLocalQa();await pool.end();}

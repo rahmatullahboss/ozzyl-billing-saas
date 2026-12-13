@@ -23,7 +23,8 @@ async function linked(tx:PoolClient,a:Actor,id:string){
  if(!r.rows[0])return null;
  const detail=await expenseDetail(tx,a.shopId,r.rows[0].expense_id);
  if(!detail)expenseFail('PAYROLL_EXPENSE_EVIDENCE_MISSING','Linked expense evidence missing',409);
- return {...detail,deductionTreatment:r.rows[0].deduction_treatment,reviewReason:r.rows[0].review_reason};
+ const reversed=(await tx.query('SELECT 1 FROM public.hr_legacy_payroll_reversals WHERE shop_id=$1 AND payroll_id=$2',[a.shopId,id])).rowCount!==0;
+ return {...detail,reversed,deductionTreatment:r.rows[0].deduction_treatment,reviewReason:r.rows[0].review_reason};
 }
 async function snapshot(tx:PoolClient,a:Actor,id:string){
  const p=await payroll(tx,a,id),link=await linked(tx,a,id),net=Number(p.net_minor);
@@ -76,6 +77,7 @@ export async function payPayrollExpense(a:Actor,input:unknown){
  return expenseWrite(a,async tx=>{await session(tx,a);await lock(tx,a,v.payrollId);
  const result=await idempotent(tx,a.shopId,v.requestId,'payroll_expense_payment',v,async()=>{
  await payroll(tx,a,v.payrollId);const link=await linked(tx,a,v.payrollId);
+ if(link?.reversed)expenseFail('PAYROLL_REVERSED','Reversed payroll cannot receive payment',409);
  if(!link)expenseFail('PAYROLL_EXPENSE_REQUIRED','Link canonical expense first',409);
  const locked=await tx.query('SELECT paid_minor FROM public.expenses WHERE shop_id=$1 AND id=$2 FOR UPDATE',[a.shopId,link.expense.id]);
  if(Number(locked.rows[0]?.paid_minor)!==v.expectedPaidMinor)expenseFail('PAYROLL_PAYMENT_STALE','Payment status changed; refresh and verify',409);

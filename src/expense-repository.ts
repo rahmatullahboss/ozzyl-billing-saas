@@ -11,16 +11,16 @@ export function expenseFail(code:string,message:string,status=409):never{throw n
 const dateOrIso=(x:unknown)=>x instanceof Date?x.toISOString():String(x);
 function num(x:unknown):number{const n=Number(x);if(!Number.isSafeInteger(n)||n<0)expenseFail('AMOUNT_OVERFLOW','টাকার অঙ্ক নিরাপদ সীমা অতিক্রম করেছে',422);return n;}
 function categoryDto(r:any):ExpenseCategoryDto{return {id:r.id,name:r.name,active:r.active,createdAt:dateOrIso(r.created_at)};}
-function expenseDto(r:any):ExpenseDto{
+function expenseDto(r:any):ExpenseDto&{payrollReversed?:boolean}{
   const amount=num(r.amount_minor),paid=num(r.paid_minor);
   const paymentStatus:ExpensePaymentStatus=paid===0?'UNPAID':paid===amount?'PAID':'PARTIAL';
   return {id:r.id,categoryId:r.category_id,categoryName:r.category_name,title:r.title,
     paidTo:r.paid_to,note:r.note,amountMinor:amount,paidMinor:paid,dueMinor:amount-paid,paymentStatus,
     spentOn:r.spent_on,status:r.status,createdByUserId:r.created_by,createdByName:r.created_by_name,
     createdAt:dateOrIso(r.created_at),updatedAt:dateOrIso(r.updated_at),
-    voidedAt:r.voided_at?dateOrIso(r.voided_at):null,voidReason:r.void_reason};
+    ...(r.payroll_reversed===true?{payrollReversed:true}:{}),voidedAt:r.voided_at?dateOrIso(r.voided_at):null,voidReason:r.void_reason};
 }
-const expenseSelect="SELECT e.*,to_char(e.spent_on,'YYYY-MM-DD') AS spent_on,c.name AS category_name,u.display_name AS created_by_name "+
+const expenseSelect="SELECT e.*,to_char(e.spent_on,'YYYY-MM-DD') AS spent_on,c.name AS category_name,u.display_name AS created_by_name,EXISTS(SELECT 1 FROM public.hr_legacy_payroll_reversals r WHERE r.shop_id=e.shop_id AND r.expense_id=e.id) AS payroll_reversed "+
   'FROM expenses e JOIN expense_categories c ON c.shop_id=e.shop_id AND c.id=e.category_id JOIN users u ON u.id=e.created_by';
 
 export async function recheckOwner(tx:Tx,actor:ShopActor,write:boolean){
@@ -161,9 +161,9 @@ export async function listExpenses(tx:Tx,shop:string,f:ExpenseFilters):Promise<E
 }
 export async function expenseReport(tx:Tx,shop:string,from:string,to:string):Promise<ExpenseReportResponse>{
   const args=[shop,from,to];
-  const a=await tx.query("SELECT COUNT(*)::bigint AS count,COALESCE(SUM(amount_minor),0)::text AS incurred,COALESCE(SUM(amount_minor-paid_minor),0)::text AS due FROM expenses WHERE shop_id=$1 AND status='ACTIVE' AND spent_on BETWEEN $2::date AND $3::date",args);
+  const a=await tx.query("SELECT COUNT(*)::bigint AS count,COALESCE(SUM(amount_minor),0)::text AS incurred,COALESCE(SUM(amount_minor-paid_minor) FILTER(WHERE NOT EXISTS(SELECT 1 FROM public.hr_legacy_payroll_reversals r WHERE r.shop_id=expenses.shop_id AND r.expense_id=expenses.id)),0)::text AS due FROM expenses WHERE shop_id=$1 AND status='ACTIVE' AND spent_on BETWEEN $2::date AND $3::date",args);
   const p=await tx.query("SELECT COALESCE(SUM(p.amount_minor),0)::text AS paid FROM expense_payments p JOIN expenses e ON e.shop_id=p.shop_id AND e.id=p.expense_id WHERE p.shop_id=$1 AND e.status='ACTIVE' AND p.paid_on BETWEEN $2::date AND $3::date",args);
-  const all=await tx.query("SELECT COALESCE(SUM(amount_minor-paid_minor),0)::text AS due FROM expenses WHERE shop_id=$1 AND status='ACTIVE'",[shop]);
+  const all=await tx.query("SELECT COALESCE(SUM(amount_minor-paid_minor),0)::text AS due FROM expenses WHERE shop_id=$1 AND status='ACTIVE' AND NOT EXISTS(SELECT 1 FROM public.hr_legacy_payroll_reversals r WHERE r.shop_id=expenses.shop_id AND r.expense_id=expenses.id)",[shop]);
   const cats=await tx.query("SELECT c.name AS key,COUNT(*)::bigint AS count,COALESCE(SUM(e.amount_minor),0)::text AS incurred FROM expenses e JOIN expense_categories c ON c.shop_id=e.shop_id AND c.id=e.category_id WHERE e.shop_id=$1 AND e.status='ACTIVE' AND e.spent_on BETWEEN $2::date AND $3::date GROUP BY c.id,c.name ORDER BY incurred DESC,c.name",args);
   const methods=await tx.query("SELECT p.method,COUNT(*)::bigint AS count,COALESCE(SUM(p.amount_minor),0)::text AS paid FROM expense_payments p JOIN expenses e ON e.shop_id=p.shop_id AND e.id=p.expense_id WHERE p.shop_id=$1 AND e.status='ACTIVE' AND p.paid_on BETWEEN $2::date AND $3::date GROUP BY p.method ORDER BY p.method",args);
   const days=await tx.query("WITH i AS (SELECT spent_on AS date,SUM(amount_minor) AS incurred FROM expenses WHERE shop_id=$1 AND status='ACTIVE' AND spent_on BETWEEN $2::date AND $3::date GROUP BY spent_on), p AS (SELECT ep.paid_on AS date,SUM(ep.amount_minor) AS paid FROM expense_payments ep JOIN expenses e ON e.shop_id=ep.shop_id AND e.id=ep.expense_id WHERE ep.shop_id=$1 AND e.status='ACTIVE' AND ep.paid_on BETWEEN $2::date AND $3::date GROUP BY ep.paid_on) SELECT to_char(COALESCE(i.date,p.date),'YYYY-MM-DD') AS date,COALESCE(i.incurred,0)::text AS incurred,COALESCE(p.paid,0)::text AS paid FROM i FULL JOIN p ON p.date=i.date ORDER BY date",args);

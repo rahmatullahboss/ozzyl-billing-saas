@@ -27,3 +27,10 @@ export async function confirmHrFinance(a:Actor,token:string,input:unknown){const
 
 const periodReport=z.strictObject({from:day,to:day}).refine(v=>v.from<=v.to&&(Date.parse(v.to)-Date.parse(v.from))<=366*86400000);
 export async function readHrFinanceReport(a:Actor,token:string,input:unknown){const v=periodReport.parse(input);return withOwner(a,token,async tx=>(await tx.query('SELECT public.g17_hr_finance_period_report($1,$2::date,$3::date) AS result',[a.shopId,v.from,v.to])).rows[0].result);}
+
+const legacyRead=z.strictObject({payrollId:uuid});
+const legacyCommand=legacyRead.extend({effectiveDay:day,returns:z.array(z.strictObject({paymentId:uuid,method,amountMinor:z.string().regex(/^[1-9]\d{0,12}$/),reference:z.string().trim().min(1).max(160)})).max(100)});
+const legacyConfirm=legacyCommand.extend({requestId:uuid,reviewDigest:z.string().regex(/^[0-9a-f]{64}$/),reason:z.string().trim().min(8).max(300),confirmedActualReturn:z.literal(true)});
+export async function readLegacyReversal(a:Actor,token:string,input:unknown){const v=legacyRead.parse(input);return withOwner(a,token,async tx=>(await tx.query('SELECT public.g17_hr_legacy_reversal_status($1,$2) AS result',[a.shopId,v.payrollId])).rows[0].result);}
+export async function reviewLegacyReversal(a:Actor,token:string,input:unknown){const v=legacyCommand.parse(input);return withOwner(a,token,async tx=>(await tx.query('SELECT public.g17_hr_legacy_reversal_review($1,$2,$3::date,$4::jsonb) AS result',[a.shopId,v.payrollId,v.effectiveDay,JSON.stringify(v.returns)])).rows[0].result);}
+export async function confirmLegacyReversal(a:Actor,token:string,input:unknown){const v=legacyConfirm.parse(input);return withOwner(a,token,async tx=>(await tx.query('SELECT public.g17_hr_legacy_reversal_confirm($1,$2,$3::date,$4::jsonb,$5,$6,$7,$8) AS result',[a.shopId,v.payrollId,v.effectiveDay,JSON.stringify(v.returns),v.requestId,v.reviewDigest,v.reason,v.confirmedActualReturn])).rows[0].result);}

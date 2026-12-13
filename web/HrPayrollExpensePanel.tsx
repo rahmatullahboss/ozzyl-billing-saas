@@ -1,9 +1,10 @@
+import {HrLegacyPayrollReversal} from './HrLegacyPayrollReversal.js';
 import React,{useRef,useState} from 'react';
 import {formatPayrollTaka,parsePayrollTaka} from '../shared/hr-payroll-preview.ts';
 import {HrPayrollGlPanel} from './HrPayrollGlPanel.js';
 import type {ExpenseDetailResponse,ExpenseCategoryDto,ExpensePaymentMethod} from '../shared/expense-contract.js';
 type Approved={id:string;employeeId:string;period:string;grossMinor:number;netMinor:number;deductionsMinor:number};
-type Link=ExpenseDetailResponse&{deductionTreatment:'NONE'|'NON_PAYABLE_REDUCTION';reviewReason:string};
+type Link=ExpenseDetailResponse&{reversed?:boolean;deductionTreatment:'NONE'|'NON_PAYABLE_REDUCTION';reviewReason:string};
 type Candidate={id:string;title:string;spentOn:string;paidMinor:number;categoryId:string};
 type Snapshot={shopId:string;payrollId:string;employeeId:string;period:string;netMinor:number;grossMinor:number;deductionsMinor:number;link:Link|null;canLink:boolean;categories:ExpenseCategoryDto[];candidates:Candidate[];candidatesTruncated:boolean;glCertified:false;glBlocker:string};
 const money=(n:number)=>'৳'+formatPayrollTaka(n);
@@ -13,7 +14,7 @@ async function req<T>(url:string,body?:unknown):Promise<T>{
  if(!r.ok){const j=await r.json().catch(()=>null);throw Error(typeof j?.code==='string'?j.code:'HTTP_'+r.status);}
  return r.json() as Promise<T>;
 }
-export function HrPayrollExpensePanel({shopId,record,onLinked}:{shopId:string;record:Approved;onLinked?:()=>void}){
+export function HrPayrollExpensePanel({shopId,record,onLinked,onReversed}:{shopId:string;record:Approved;onLinked?:()=>void;onReversed?:()=>void}){
  const base='/api/shops/'+encodeURIComponent(shopId)+'/hr/payroll/expense';
  const [open,setOpen]=useState(false),[snapshot,setSnapshot]=useState<Snapshot|null>(null),[busy,setBusy]=useState(false),[error,setError]=useState(''),[message,setMessage]=useState('');
  const [category,setCategory]=useState(''),[spentOn,setSpentOn]=useState(record.period+'-01'),[existing,setExisting]=useState(''),[reason,setReason]=useState(''),[classified,setClassified]=useState(false),[confirmed,setConfirmed]=useState(false);
@@ -25,14 +26,14 @@ export function HrPayrollExpensePanel({shopId,record,onLinked}:{shopId:string;re
   return s;
  }
  async function read(){return check(await req<Snapshot>(base+'?payrollId='+encodeURIComponent(record.id)));}
- function accept(s:Snapshot){if(s.link)onLinked?.();setSnapshot(s);setConfirmed(false);setPaidConfirmed(false);setPayAmount(s.link?formatPayrollTaka(s.link.expense.dueMinor):'');}
+ function accept(s:Snapshot){if(s.link?.reversed)onReversed?.();else if(s.link)onLinked?.();setSnapshot(s);setConfirmed(false);setPaidConfirmed(false);setPayAmount(s.link?formatPayrollTaka(s.link.expense.dueMinor):'');}
  async function refresh(){if(running.current)return;running.current=true;setBusy(true);setSnapshot(null);setError('');setMessage('');try{accept(await read());}catch{setError('Payroll expense তথ্য লোড করা যায়নি।');}finally{running.current=false;setBusy(false);}}
  async function mutate(mode:'CREATE'|'LINK_EXISTING'|'PAY'){
   if(running.current||!snapshot)return;
   if(!globalThis.crypto?.randomUUID){setError('Request ID unavailable');return;}
   const before=snapshot,requestId=crypto.randomUUID();let body:unknown;
   if(mode==='PAY'){
-   if(!before.link||!paidConfirmed)return;
+   if(!before.link||before.link.reversed||!paidConfirmed)return;
    let amountMinor:number;try{amountMinor=parsePayrollTaka(payAmount);}catch{setError('সঠিক টাকার অঙ্ক লিখুন।');return;}
    if(amountMinor<=0||amountMinor>before.link.expense.dueMinor){setError('বকেয়ার বেশি বা শূন্য payment নয়।');return;}
    body={payrollId:record.id,requestId,expectedPaidMinor:before.link.expense.paidMinor,confirmedExternalPayment:true,payment:{amountMinor,method,paidOn,reference:reference.trim()||null}};
@@ -64,16 +65,16 @@ export function HrPayrollExpensePanel({shopId,record,onLinked}:{shopId:string;re
  {open&&<div><button type="button" disabled={busy} onClick={()=>void refresh()}>Refresh payment status</button>
  {busy&&<p role="status">লোড হচ্ছে…</p>}{error&&<p role="alert">{error}</p>}{message&&<p role="status">{message}</p>}
  {snapshot&&<><p>Approved net: {money(snapshot.netMinor)} · GL: Separate journal review</p>
- {link?<><p>Expense: {link.expense.title} · {link.expense.spentOn}</p><p>Payment: {link.expense.paymentStatus} · Paid {money(link.expense.paidMinor)} · Due {money(link.expense.dueMinor)}</p>
+ {link?<><p>Expense: {link.expense.title} · {link.expense.spentOn}</p><p>Payment history: {link.reversed?'REVERSED':link.expense.paymentStatus} · Paid {money(link.expense.paidMinor)} · Due {money(link.expense.dueMinor)}</p>
  <div style={{overflowX:'auto'}}><table><thead><tr><th>Date</th><th>Method</th><th>Amount</th><th>Reference</th></tr></thead><tbody>{link.payments.map(p=><tr key={p.id}><td>{p.paidOn}</td><td>{p.method}</td><td>{money(p.amountMinor)}</td><td>{p.reference??'—'}</td></tr>)}</tbody></table></div>
- {link.expense.dueMinor>0&&<fieldset disabled={busy}><legend>Record completed external payment</legend>
+ {!link.reversed&&link.expense.dueMinor>0&&<fieldset disabled={busy}><legend>Record completed external payment</legend>
  <label>Payment amount (৳) <input inputMode="decimal" value={payAmount} onChange={e=>{setPaidConfirmed(false);setPayAmount(e.target.value);}}/></label>
  <label>Paid date <input type="date" min={link.expense.spentOn} max={today()} value={paidOn} onChange={e=>{setPaidConfirmed(false);setPaidOn(e.target.value);}}/></label>
  <label>Payment method <select value={method} onChange={e=>{setPaidConfirmed(false);setMethod(e.target.value as ExpensePaymentMethod);}}><option value="CASH">Cash</option><option value="MANUAL_BANK">Bank (manual)</option><option value="MANUAL_MOBILE">Mobile (manual)</option></select></label>
  <label>Payment reference <input maxLength={160} value={reference} onChange={e=>{setPaidConfirmed(false);setReference(e.target.value);}}/></label>
  <label><input type="checkbox" checked={paidConfirmed} onChange={e=>setPaidConfirmed(e.target.checked)}/> নিশ্চিত করছি টাকা ইতিমধ্যে দেওয়া হয়েছে।</label>
  <button type="button" disabled={!paidConfirmed||(method!=='CASH'&&!reference.trim())} onClick={()=>void mutate('PAY')}>Record salary payment</button>
- </fieldset>}<HrPayrollGlPanel key={link.expense.id} shopId={shopId} payrollId={record.id} expenseId={link.expense.id} expenseDay={link.expense.spentOn} expenseAmountMinor={link.expense.amountMinor} payments={link.payments}/></>:snapshot.canLink?<fieldset disabled={busy}><legend>Link one canonical expense</legend>
+ </fieldset>}{!link.reversed&&<HrPayrollGlPanel key={link.expense.id} shopId={shopId} payrollId={record.id} expenseId={link.expense.id} expenseDay={link.expense.spentOn} expenseAmountMinor={link.expense.amountMinor} payments={link.payments}/>}<HrLegacyPayrollReversal shopId={shopId} payrollId={record.id} expenseId={link.expense.id} expenseMinor={link.expense.amountMinor} payments={link.payments} reversed={!!link.reversed} onReversed={()=>{onReversed?.();void refresh();}}/></>:snapshot.canLink?<fieldset disabled={busy}><legend>Link one canonical expense</legend>
  {record.deductionsMinor>0&&<label><input type="checkbox" checked={classified} onChange={e=>{setConfirmed(false);setClassified(e.target.checked);}}/> সব কর্তন বেতন ব্যয় কমায়; কোনো tax withholding, advance recovery বা অন্য payable নেই। অন্যথায় এখানে link করবেন না।</label>}
  {snapshot.candidates.length>0?<><p>মিলে যাওয়া Expense পাওয়া গেছে; নতুন Expense তৈরি করবেন না।</p><label>Existing expense <select value={existing} onChange={e=>{setConfirmed(false);setExisting(e.target.value);}}><option value="">Select</option>{snapshot.candidates.map(c=><option key={c.id} value={c.id}>{c.title} · {c.spentOn} · Paid {money(c.paidMinor)}</option>)}</select></label>{snapshot.candidatesTruncated&&<p>প্রথম ৫০টি ফল দেখানো হচ্ছে।</p>}</>:<>
  <label>Expense category <select value={category} onChange={e=>{setConfirmed(false);setCategory(e.target.value);}}><option value="">Select</option>{snapshot.categories.map(c=><option key={c.id} value={c.id}>{c.name}</option>)}</select></label>
