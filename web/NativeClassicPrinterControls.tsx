@@ -26,7 +26,9 @@ export function NativeClassicPrinterControls({bill,paper,template,renderCanvas,l
   // A successful transport write is NOT proof of physical paper output. It is
   // enough to require explicit consent before sending the same receipt again.
   const lastSentReceipt=useRef<string|null>(null);
-  const receiptKey=classicReceiptPrintKey(bill,connection?.address??null);
+  const receiptKey=printIdentity&&connection?.address
+    ?JSON.stringify([connection.address.toUpperCase(),printIdentity])
+    :classicReceiptPrintKey(bill,connection?.address??null);
   // A synchronous guard prevents two clicks in the same React render tick from printing twice.
   const inFlight=useRef(false);
   async function action(task:()=>Promise<void>){

@@ -26,6 +26,16 @@
 .restaurant-kot-wrap{display:grid;gap:9px;justify-items:start}
 .restaurant-kot-print{width:min(100%,350px);border:1px dashed var(--border,#cbd5e1);border-radius:6px;padding:12px;background:white;color:#111;box-sizing:border-box}
 .restaurant-kot-print h2{font-size:15px}.restaurant-kot-print p{font-size:11px}.restaurant-kot-print table{border-collapse:collapse;width:100%;font-size:12px}.restaurant-kot-print th,.restaurant-kot-print td{padding:5px;border-bottom:1px solid #ddd;text-align:left;word-break:break-word}
+
+.restaurant-kitchen-queue{display:grid;gap:8px;padding:12px;border:1px solid var(--border,#cbd5e1);border-radius:10px;min-width:0}
+.restaurant-kitchen-queue h3{margin:0;font-size:15px}
+.restaurant-kitchen-queue p,.restaurant-kot-printer p{margin:0;font-size:12px;line-height:1.5}
+.restaurant-kitchen-queue .restaurant-ticket-list button[aria-pressed=true]{outline:2px solid #168174}
+.restaurant-kot-printer{display:grid;gap:9px;border:1px solid var(--border,#cbd5e1);border-radius:10px;padding:11px;max-width:470px;width:100%;box-sizing:border-box}
+.restaurant-kot-printer label{display:flex;flex-wrap:wrap;align-items:center;gap:9px}
+.restaurant-kot-printer select{max-width:120px}
+.restaurant-kot-printer .restaurant-ticket-actions{min-width:0}
+@media print{.restaurant-kot-printer,.restaurant-kitchen-queue{display:none!important}}
 @media(max-width:640px){.restaurant-setup-controls{grid-template-columns:1fr}.restaurant-ticket-items>div{align-items:start;flex-wrap:wrap}}
 @media print{
  body:has(.restaurant-kot-print) *{visibility:hidden!important}

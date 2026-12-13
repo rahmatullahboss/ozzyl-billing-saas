@@ -16,6 +16,10 @@ export const ticketStatusSchema=z.object({
   status:z.enum(['OPEN','SENT_TO_KITCHEN','READY','SERVED','BILL_REQUESTED','CANCELLED'])
 }).strict();
 
+export const kitchenDispatchInput=z.object({
+  expectedVersion:z.number().int().min(1).max(2147483647),
+  requestKey:z.string().regex(/^[A-Za-z0-9_-]{16,100}$/)
+}).strict();
 export const ticketItemUpdateSchema=z.object({
   nameSnapshot:z.string().trim().min(1).max(160).optional(),
   qty:z.number().int().min(1).max(100000).optional(),

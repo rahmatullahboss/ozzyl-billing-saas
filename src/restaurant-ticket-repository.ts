@@ -1,6 +1,7 @@
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
 import {requireRestaurantTransactionalActivation,type RestaurantTxActor} from './restaurant-transactional-access.js';
+import {restaurantKitchenEnabled} from './restaurant-kitchen-feature.js';
 
 export class RestaurantTicketError extends Error {
   constructor(public readonly statusCode:number, public readonly code:string, message:string){super(message);this.name='RestaurantTicketError';}
@@ -8,7 +9,7 @@ export class RestaurantTicketError extends Error {
 const fail=(status:number,code:string,message:string):never=>{throw new RestaurantTicketError(status,code,message);};
 export interface Actor extends RestaurantTxActor {role:string;active?:boolean}
 
-async function authorizeWrite(tx:PoolClient, actor:Actor){
+export async function authorizeWrite(tx:PoolClient, actor:Actor){
   const r=await tx.query('SELECT m.role,m.active,m.invite_revoked_at,s.active_until,s.subscription_mode,s.subscription_disabled_at FROM memberships m JOIN shops s ON s.id=m.shop_id WHERE m.shop_id=$1 AND m.user_id=$2 FOR SHARE',[actor.shopId,actor.id]);
   const m=r.rows[0];
   if(!m || !m.active || m.invite_revoked_at || !['OWNER','CASHIER'].includes(m.role)) fail(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
@@ -55,7 +56,7 @@ export async function addRestaurantTicketItem(actor:Actor,ticketId:string,input:
     const ticket=await tx.query(`SELECT id,status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,ticketId]);
     const tk=ticket.rows[0];
     if(!tk) fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
-    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))) fail(409,'TICKET_CLOSED','এই টিকিটে আর আইটেম যোগ করা যাবে না');
+    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))||(restaurantKitchenEnabled()&&String(tk.status)!=='OPEN')) fail(409,'TICKET_CLOSED','Kitchen-এ পাঠানো বা বন্ধ টিকিটে আর আইটেম যোগ করা যাবে না');
     if(input.productId){
       const p=await tx.query('SELECT id FROM catalog_products WHERE shop_id=$1 AND id=$2 AND active=true',[actor.shopId,input.productId]);
       if(!p.rows[0]) fail(404,'PRODUCT_NOT_FOUND','পণ্য পাওয়া যায়নি');
@@ -73,6 +74,25 @@ export async function addRestaurantTicketItem(actor:Actor,ticketId:string,input:
 export async function updateRestaurantTicketStatus(actor:Actor,ticketId:string,status:string){
   return scopedTx(actor.shopId, async tx=>{
     await authorizeWrite(tx,actor);
+    if(restaurantKitchenEnabled()){
+      const current=await tx.query<{status:string}>(
+        'SELECT status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2 FOR UPDATE',
+        [actor.shopId,ticketId]);
+      if(!current.rowCount)fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
+      const state=String(current.rows[0].status);
+      if(status==='SENT_TO_KITCHEN')
+        fail(409,'KITCHEN_DISPATCH_REQUIRED','Kitchen-এ পাঠাতে Queue command ব্যবহার করুন');
+      const next:Record<string,string>={
+        OPEN:'CANCELLED',SENT_TO_KITCHEN:'READY',READY:'SERVED',SERVED:'BILL_REQUESTED'
+      };
+      if(next[state]!==status)
+        fail(409,'KITCHEN_INVALID_TICKET_TRANSITION','টিকিটের এই অবস্থার পর নির্ধারিত ধাপ অনুসরণ করুন');
+      if(state==='SENT_TO_KITCHEN'){
+        const evidence=await tx.query('SELECT 1 FROM restaurant_kitchen_dispatches WHERE shop_id=$1 AND ticket_id=$2',
+          [actor.shopId,ticketId]);
+        if(!evidence.rowCount)fail(409,'KITCHEN_DISPATCH_MISSING','প্রকাশিত Kitchen Order পাওয়া যায়নি');
+      }
+    }
     const r=await tx.query(
       `UPDATE restaurant_tickets SET status=$3, updated_at=clock_timestamp(), version=version+1,
         closed_at=CASE WHEN $3 IN ('BILLED','VOIDED','CANCELLED') THEN clock_timestamp() ELSE closed_at END,
@@ -108,7 +128,7 @@ export async function updateRestaurantTicketItem(actor:Actor,ticketId:string,ite
     const ticket=await tx.query(`SELECT id,status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,ticketId]);
     const tk=ticket.rows[0];
     if(!tk) fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
-    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))) fail(409,'TICKET_CLOSED','বন্ধ টিকিটের আইটেম বদলানো যাবে না');
+    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))||(restaurantKitchenEnabled()&&String(tk.status)!=='OPEN')) fail(409,'TICKET_CLOSED','Kitchen-এ পাঠানো বা বন্ধ টিকিটের আইটেম বদলানো যাবে না');
     const r=await tx.query(
       `UPDATE restaurant_ticket_items SET
         name_snapshot=COALESCE($4,name_snapshot),
@@ -132,7 +152,7 @@ export async function voidRestaurantTicketItem(actor:Actor,ticketId:string,itemI
     const ticket=await tx.query(`SELECT id,status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,ticketId]);
     const tk=ticket.rows[0];
     if(!tk) fail(404,'TICKET_NOT_FOUND','টিকিট পাওয়া যায়নি');
-    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))) fail(409,'TICKET_CLOSED','বন্ধ টিকিটের আইটেম বদলানো যাবে না');
+    if(['BILLED','VOIDED','CANCELLED'].includes(String(tk.status))||(restaurantKitchenEnabled()&&String(tk.status)!=='OPEN')) fail(409,'TICKET_CLOSED','Kitchen-এ পাঠানো বা বন্ধ টিকিটের আইটেম বদলানো যাবে না');
     const existing=await tx.query(`SELECT id,ticket_id,product_id,name_snapshot,qty,note,status FROM restaurant_ticket_items WHERE shop_id=$1 AND ticket_id=$2 AND id=$3 FOR UPDATE`,[actor.shopId,ticketId,itemId]);
     const cur=existing.rows[0];
     if(!cur) fail(404,'TICKET_ITEM_NOT_FOUND','আইটেম পাওয়া যায়নি');
