@@ -1,0 +1,6 @@
+**
+!dist/
+!dist/server/
+!dist/server/**
+!sql/
+!sql/*.sql

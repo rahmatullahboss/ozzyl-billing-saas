@@ -2,7 +2,7 @@ import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest, shopActor} from './auth.js';
 import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema} from './restaurant-ticket-schema.js';
-import {requireRestaurantScaffoldEnabled} from './restaurant-scaffold-access.js';
+import {requireRestaurantScaffoldEnabled,restaurantMutationActor} from './restaurant-scaffold-access.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -48,7 +48,7 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const {shopId}=restaurantShopParams.parse((request as any).params);
     const member=await requireMember(request, shopId);
     const input=ticketCreateSchema.parse((request as any).body);
-    return createRestaurantTicket({id:member.id,shopId,role:member.role,active:true}, input);
+    return createRestaurantTicket(restaurantMutationActor(request,member), input);
   }));
   app.get('/api/shops/:shopId/restaurant/tickets/:ticketId', (request,reply)=>guarded(reply, async()=>{
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
@@ -59,7 +59,7 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     const member=await requireMember(request, shopId);
     const input=ticketItemAddSchema.parse((request as any).body);
-    return addRestaurantTicketItem({id:member.id,shopId,role:member.role,active:true}, ticketId, input);
+    return addRestaurantTicketItem(restaurantMutationActor(request,member), ticketId, input);
   }));
   app.patch('/api/shops/:shopId/restaurant/tickets/:ticketId/items/:itemId', mutation, (request,reply)=>guarded(reply, async()=>{
     const params = (request as any).params as {shopId:string;ticketId:string;itemId:string};
@@ -67,14 +67,14 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const itemId = z.string().uuid().parse(params.itemId);
     const member=await requireMember(request, shopId);
     const input=ticketItemUpdateSchema.parse((request as any).body);
-    return updateRestaurantTicketItem({id:member.id,shopId,role:member.role,active:true}, ticketId, itemId, input);
+    return updateRestaurantTicketItem(restaurantMutationActor(request,member), ticketId, itemId, input);
   }));
   const voidItem = (request:FastifyRequest,reply:FastifyReply)=>guarded(reply, async()=>{
     const params = (request as any).params as {shopId:string;ticketId:string;itemId:string};
     const {shopId,ticketId}=restaurantTicketParams.parse({shopId:params.shopId,ticketId:params.ticketId});
     const itemId = z.string().uuid().parse(params.itemId);
     const member=await requireMember(request, shopId);
-    return voidRestaurantTicketItem({id:member.id,shopId,role:member.role,active:true}, ticketId, itemId);
+    return voidRestaurantTicketItem(restaurantMutationActor(request,member), ticketId, itemId);
   });
   app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/items/:itemId/void', mutation, voidItem);
   app.delete('/api/shops/:shopId/restaurant/tickets/:ticketId/items/:itemId', mutation, voidItem);
@@ -92,6 +92,6 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     const member=await requireMember(request, shopId);
     const input=ticketStatusSchema.parse((request as any).body);
-    return updateRestaurantTicketStatus({id:member.id,shopId,role:member.role,active:true}, ticketId, input.status);
+    return updateRestaurantTicketStatus(restaurantMutationActor(request,member), ticketId, input.status);
   }));
 }

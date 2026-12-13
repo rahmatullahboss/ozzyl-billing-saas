@@ -6,10 +6,17 @@
  */
 import type {FastifyRequest} from 'fastify';
 import type {ShopActor} from './auth.js';
+import type {FastifyRequest as RestaurantRequest} from 'fastify';
 import {activeSubscription,cookieName,sessionTokenHash} from './auth.js';
 import {authControlClient} from './auth-control-db.js';
 import {HttpError} from './http-error.js';
 import {readRestaurantSetting,restaurantDeploymentReady} from './restaurant-setting-repository.js';
+
+export function restaurantMutationActor(request:RestaurantRequest,member:ShopActor){
+  const cookie=request.cookies?.[cookieName];
+  if(!cookie)throw new HttpError(401,'NOT_AUTHENTICATED','লগইন করুন');
+  return {id:member.id,shopId:member.shopId,role:member.role,active:true,sessionHash:sessionTokenHash(cookie)};
+}
 
 export async function requireRestaurantScaffoldEnabled(request:FastifyRequest,member:ShopActor):Promise<void>{
   // Platform release and merchant opt-in are independent, both default OFF.

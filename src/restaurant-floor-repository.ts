@@ -1,12 +1,13 @@
 import type {PoolClient} from 'pg';
 import {scopedTx} from './db.js';
+import {requireRestaurantTransactionalActivation,type RestaurantTxActor} from './restaurant-transactional-access.js';
 import type {FloorRow, TableRow} from './restaurant-floor-schema.js';
 
 export class RestaurantFloorError extends Error {
   constructor(public readonly statusCode:number, public readonly code:string, message:string){super(message); this.name='RestaurantFloorError';}
 }
 const fail = (status:number, code:string, message:string): never => { throw new RestaurantFloorError(status, code, message); };
-export interface RestaurantActor { id:string; shopId:string; role:string; active?:boolean }
+export interface RestaurantActor extends RestaurantTxActor { role:string; active?:boolean }
 
 async function authorizeOwnerWrite(tx:PoolClient, actor:RestaurantActor){
   const r = await tx.query(
@@ -17,6 +18,7 @@ async function authorizeOwnerWrite(tx:PoolClient, actor:RestaurantActor){
   if (!m || m.role !== 'OWNER' || !m.active || m.invite_revoked_at) fail(403,'FORBIDDEN','দোকানের মালিকের অনুমতি প্রয়োজন');
   if (m.subscription_disabled_at || (m.subscription_mode !== 'ONGOING' && new Date(m.active_until).getTime() <= Date.now()))
     fail(403,'SUBSCRIPTION_EXPIRED','দোকানের সাবস্ক্রিপশন শেষ হয়েছে');
+  await requireRestaurantTransactionalActivation(tx,actor,true);
 }
 function floorRow(r:Record<string,unknown>):FloorRow{
   return {id:String(r.id), shopId:String(r.shop_id), name:String(r.name), sortOrder:Number(r.sort_order), active:Boolean(r.active)};
