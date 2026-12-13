@@ -93,6 +93,7 @@ import {BusinessWorkspaceNavigation} from './retail/BusinessWorkspaceNavigation.
 import {BusinessWorkspaceHome} from './retail/BusinessWorkspaceHome.js';
 import {BusinessCheckoutStrip} from './retail/BusinessCheckoutStrip.js';
 import {businessFocusSchema,type BusinessFocus} from '../shared/business-focus-contract.js';
+import type {RestaurantBillHandoff} from './RestaurantTicketPanel.js';
 const RestaurantWorkspace=React.lazy(async()=>({default:(await import('./RestaurantWorkspace.js')).RestaurantWorkspace}));
 const PharmacyReadinessPanel=React.lazy(async()=>({default:(await import('./pharmacy/PharmacyReadinessPanel.js')).PharmacyReadinessPanel}));
 const PharmacyBatchCustodyPanel=React.lazy(async()=>({default:(await import('./pharmacy/PharmacyBatchCustodyPanel.js')).PharmacyBatchCustodyPanel}));
@@ -206,6 +207,7 @@ function App(){
   const [purchasePlan,setPurchasePlan]=useState<ReorderPurchasePrefill|null>(null);
   const [taxEnabled,setTaxEnabled]=useState(false);
   const [rows,setRows]=useState<Row[]>([mkRow()]);
+  const [restaurantSource,setRestaurantSource]=useState<{shopId:string;ticketId:string;expectedVersion:number}|null>(null);
   const [bundleRecipes,setBundleRecipes]=useState<BundleSummary[]>([]);
   const [bundleSelected,setBundleSelected]=useState('');
   const [bundleQuantity,setBundleQuantity]=useState('1');
@@ -267,6 +269,7 @@ function App(){
   const scanFlight=useRef(false);
   const pendingScans=useRef<string[]>([]);
   const shop=session?.shops.find(x=>x.id===shopId)??session?.shops[0];
+  useEffect(()=>setRestaurantSource(null),[shop?.id,session?.user.id]);
   // G16 checkout shares one explicit, authorized source across POS and tracked orders.
   // Flag-OFF bundles do not query any new endpoints or alter legacy requests.
   const g16Ui=import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true';
@@ -772,7 +775,7 @@ function App(){
     setCouponCode('');setCouponQuote(null);
     setLoyaltyMode('STANDARD');setLoyaltyPoints('');
     setLoyaltyPointDiscountMinor(null);setLoyaltyReferralCode('');
-    inFlight.current=null;setCommittedBill(null);setResumedHeld(null);
+    inFlight.current=null;setCommittedBill(null);setResumedHeld(null);setRestaurantSource(null);
     setRows([mkRow()]);setMethod('CASH');setDiscountMode('NONE');setDiscountValue('');
     setCustomer(emptyCustomer());setWalkIn(false);setReceipt(null);setError('');setNotice('');
   }
@@ -1207,6 +1210,39 @@ function App(){
       scanFlight.current=false;setScanBusy(false);
     }
   }
+  function prepareRestaurantCanonicalDraft(draft:RestaurantBillHandoff){
+    if(!shop||busy||inFlight.current||committedBill||advancedOpen||smartScanGroup){
+      setError('আগের বিল বা Pending Checkout আগে শেষ করুন।');return;
+    }
+    if(!draft.linkAvailable||draft.postingAllowed!==false||draft.kind!=='RESTAURANT_BILL_HANDOFF_DRAFT'||
+      draft.ticket.status!=='BILL_REQUESTED'||!Number.isSafeInteger(draft.ticket.version)||
+      draft.ticket.version<1||draft.cartLines.length<1||draft.cartLines.length>50){
+      setError('Restaurant Ticket থেকে Canonical Bill তৈরির অনুমতি বা প্রস্তুতি নেই।');return;
+    }
+    try{
+      const selected:Row[]=draft.cartLines.map(line=>{
+        if(!line.description.trim()||!Number.isSafeInteger(line.qty)||line.qty<1||line.qty>100000||
+          line.quantity!==String(line.qty))throw Error('INVALID_TICKET_LINE');
+        const product=line.productId?products.find(p=>p.id===line.productId):undefined;
+        if(line.productId&&!product)throw Error('RESTAURANT_CATALOG_RELOAD_REQUIRED');
+        return {id:crypto.randomUUID(),description:line.description,quantity:line.quantity,
+          price:product?(product.unitPriceMinor/100).toFixed(2):'',
+          ...(line.productId?{productId:line.productId}:{}),
+          saveToCatalog:false};
+      });
+      if(!window.confirm('Restaurant Ticket #'+draft.ticket.ticketNo+'-এর '+selected.length+
+        'টি আইটেম Canonical Billing-এ আনবেন? চূড়ান্ত মূল্য ও Payment নিশ্চিত না করা পর্যন্ত কোনো বিল বা Stock পরিবর্তন হবে না।'))return;
+      setRestaurantSource({shopId:shop.id,ticketId:draft.ticket.id,expectedVersion:draft.ticket.version});
+      setRows(selected);setDiscountMode('NONE');setDiscountValue('');setCouponCode('');setCouponQuote(null);
+      setLoyaltyMode('STANDARD');setLoyaltyPoints('');setLoyaltyReferralCode('');
+      setLoyaltyPointDiscountMinor(null);setMethod('CASH');setReceipt(null);setCommittedBill(null);
+      setError('');
+      setNotice('Ticket #'+draft.ticket.ticketNo+' থেকে Billing Draft প্রস্তুত। Unlinked খাবারের মূল্য নিজে দিন; সব মূল্য, গ্রাহক ও Payment যাচাই করে Confirm করুন।');
+      setView('billing');
+    }catch{
+      setError('টিকিটের Menu Product/পরিমাণ যাচাই করা যায়নি। পণ্য রিফ্রেশ করে আবার চেষ্টা করুন।');
+    }
+  }
   async function submit(){
     if(!shop||busy||committedBill||smartScanGroup)return;
     if(!inFlight.current&&!g16CheckoutReady){setError(language==='bn'?'অনুমোদিত বিক্রয় লোকেশন নির্বাচন করুন।':'Select a verified sale location.');return;}
@@ -1228,6 +1264,13 @@ function App(){
     }
     if(rows.some(r=>r.sellingUnitId)&&(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode)){
       setError('ইউনিট-ভিত্তিক বিলের সঙ্গে Coupon/Loyalty এখনো অনুমোদিত নয়');return;
+    }
+    if(restaurantSource){
+      if(restaurantSource.shopId!==shop.id||discountMode!=='NONE'||couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode||
+        rows.some(row=>row.saveToCatalog!==false||Boolean(row.sellingUnitId||row.bundleRecipeId||row.scaleBarcode))) {
+        setError('Restaurant Ticket-এর পণ্য ও মূল্য যাচাই করে শুধু সাধারণ Canonical Billing ব্যবহার করুন।');return;
+      }
+      if(!window.confirm('Restaurant Ticket-এর প্রতিটি পণ্য, পরিমাণ, মূল্য, গ্রাহক ও পুরো Payment যাচাই করেছেন? নিশ্চিত করলে কেবল একবার Canonical Bill পোস্ট হবে।'))return;
     }
     setBusy(true);setError('');
     try{
@@ -1265,7 +1308,7 @@ function App(){
             taxConfirmation={policyVersion:quote.policyVersion,subtotalMinor:quote.subtotalMinor,rateBps:quote.rateBps,taxMinor:quote.taxMinor,totalMinor:quote.totalMinor};
           }
         }
-        inFlight.current={key:crypto.randomUUID(),body:{...(g16OrderSource?{sourceLocationId:g16OrderSource.sourceLocationId}:{}),customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],
+        inFlight.current={key:crypto.randomUUID(),body:{...(g16OrderSource?{sourceLocationId:g16OrderSource.sourceLocationId}:{}),...(restaurantSource?{restaurantTicket:{ticketId:restaurantSource.ticketId,expectedVersion:restaurantSource.expectedVersion,confirmedPricing:true}}:{}),customer:walkIn?null:{...customer,name:customer.name.trim(),phone:customer.phone.trim(),address:customer.address.trim()||null},lines,payments:[{method,amountMinor:payable}],
           ...(usingCoupon?{couponCode}:discount.input?{discount:discount.input}:{}),
           ...(loyaltyMode!=='STANDARD'?{loyaltyPricingMode:loyaltyMode,
             ...(loyaltyMode==='POINTS'?{loyaltyRedeemPoints:loyaltyPoints}:{})}:{}),
@@ -1275,6 +1318,7 @@ function App(){
       const bill=await post<Bill>('/shops/'+shop.id+'/bills',inFlight.current.body,{'idempotency-key':inFlight.current.key});
       // The server has acknowledged a committed invoice. Never replay POST to recover its receipt.
       inFlight.current=null;
+      setRestaurantSource(null);
       setCommittedBill({id:bill.id,number:bill.number,shopId:shop.id});
       // Checkout is the sole financial writer. After acknowledged commit only,
       // best-effort CAS discard the resumed *non-financial* Hold.
@@ -1399,6 +1443,11 @@ function App(){
       <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{t(owner?'app.backDashboard':'app.backToday')}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label={t('app.validating')}/>
+        {view==='billing'&&restaurantSource&&restaurantSource.shopId===shop.id&&<div className="panel" role="status" style={{marginBottom:12}}>
+          <strong>Restaurant Ticket → Canonical Bill (Draft)</strong>
+          <p>প্রতিটি মূল্য ও সম্পূর্ণ Payment নিশ্চিত করুন। অন্য Ticket বা Hold হিসেবে সংরক্ষণ করবেন না। Server একই Ticket থেকে দ্বিতীয় Invoice প্রত্যাখ্যান করবে।</p>
+          <button type="button" className="secondary" disabled={busy||Boolean(inFlight.current)} onClick={reset}>Ticket Draft বাতিল করুন</button>
+        </div>}
         {view==='billing'&&<BusinessCheckoutStrip focus={workspaceFocus} owner={!!owner} onOpen={(destination,tab)=>{if(tab)setCatalogTab(tab);setView(destination);}}/>}
         {view==='billing'&&!subscriptionCanBill(shop)&&<SubscriptionNotice shop={shop}/>}
         {error&&<div role="alert" className={'alert error'+(view==='billing'?' billing-inline-notice billing-inline-error':'')}>{error}<button onClick={()=>setError('')}>{t('common.close')}</button></div>}
@@ -1498,7 +1547,7 @@ function App(){
               ?heldSales.filter(x=>x.shopId===shop.id).map(x=>({id:x.id,label:x.customer.name.trim()||t('app.unnamedDraft'),
                 itemCount:x.rows.filter(r=>r.description.trim()).length,createdAt:x.createdAt}))
               :[])}
-          onHold={holdCurrentSale} onResumeHeld={resumeHeldSale} onDiscardHeld={discardHeldSale} subscriptionBlocked={!subscriptionCanBill(shop)}
+          onHold={()=>{if(restaurantSource){setError('Restaurant Ticket Draft Hold করা যাবে না। আগে Ticket Draft বাতিল করুন।');return;}void holdCurrentSale();}} onResumeHeld={resumeHeldSale} onDiscardHeld={discardHeldSale} subscriptionBlocked={!subscriptionCanBill(shop)}
           onApplyPharmacyBatchQuote={(rowId,quote)=>{
             if(!shop||activeScanShopId.current!==shop.id||!g16OrderSource||
                quote.locationId!==g16OrderSource.sourceLocationId||!g16CheckoutReady||
@@ -1539,13 +1588,13 @@ function App(){
           onChooseSellingUnit={musEnabled?chooseSellingUnit:undefined}
           onChooseUnitTier={musEnabled?chooseSellingUnitTier:undefined}
           onSerialNumbersChange={(rowId,serials,pack)=>{if(!inFlight.current&&!committedBill)setRows(prev=>prev.map(r=>r.id===rowId?{...r,serialNumbers:pack?[]:serials,physicalPackIds:pack?serials:[]}:r));}}
-          canSaveCatalog={!!owner}
+          canSaveCatalog={!!owner&&!restaurantSource}
           onToggleCatalogSave={(rowId,checked)=>setRows(prev=>prev.map(row=>row.id===rowId?{...row,saveToCatalog:checked}:row))}
-          onAddRow={()=>setRows(current=>{
+          onAddRow={()=>{if(restaurantSource){setError('Restaurant Ticket Draft-এর নতুন লাইন যোগ করা যাবে না।');return;}setRows(current=>{
             if(current.length>=50){setError('এক বিলে সর্বোচ্চ ৫০টি লাইন');return current;}
             return [...current,mkRow()];
-          })}
-          onRemoveRow={rowId=>{if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
+          });}}
+          onRemoveRow={rowId=>{if(restaurantSource){setError('Ticket Draft-এর লাইন সরানো যাবে না।');return;}if(!inFlight.current)setRows(x=>x.filter(z=>z.id!==rowId));}}
           onQuickAdd={quickAddProduct} onQuickAddProduct={quickAddResolvedProduct} onChangeMethod={setMethod}
           onChangeScan={setScanValue} onScan={()=>{void scanProduct();}} onScanCode={code=>{void scanProduct(code);}} onScanBatch={items=>{void addNativeScannerBatch(items);}}
           onSubmit={()=>{void submit();}} onAdvanced={()=>{if(!g16CheckoutReady){setError(language==='bn'?'অনুমোদিত বিক্রয় লোকেশন নির্বাচন করুন।':'Select a verified sale location.');return;}if(rows.some(r=>r.scaleBarcode&&r.scaleQuoteVerified!==true)){setError('স্কেলের barcode পুনরায় যাচাই হয়নি');return;}if(rows.some(r=>r.bundleRecipeId&&r.bundleQuoteVerified!==true)){setError('Bundle-এর বর্তমান দাম যাচাই করে আবার চেষ্টা করুন।');return;}if(rows.some(r=>r.sellingUnitId&&r.sellingUnitQuoteVerified!==true)){setError('ইউনিটের বর্তমান দাম যাচাই না হওয়া পর্যন্ত Credit/Delivery করা যাবে না।');return;}if(couponCode||loyaltyMode!=='STANDARD'||loyaltyReferralCode){setError('কুপন/লয়্যালটিসহ Credit/Delivery অর্ডার এখনো চালু নয়।');return;}if(walkIn){setError(t('app.walkinCreditError'));return;}if(!inFlight.current&&!committedBill&&discount.summary){setError('');setAdvancedOpen(true);}}} onReset={reset}
@@ -1646,7 +1695,7 @@ function App(){
           <StaffRestoreAction key={shop.id} shopId={shop.id} refreshKey={staffRefreshVersion} onChanged={()=>void refreshStaff()}/>
           {addStaff&&<AddStaff key={shop.id} shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
         </>}
-        {view==='restaurant'&&<React.Suspense fallback={<p role="status">{language==='bn'?'রেস্টুরেন্ট লোড হচ্ছে…':'Loading restaurant…'}</p>}><RestaurantWorkspace key={shop.id} shopId={shop.id} owner={!!owner} onOpenCatalog={()=>{setCatalogTab('products');setView('catalog');}}/></React.Suspense>}
+        {view==='restaurant'&&<React.Suspense fallback={<p role="status">{language==='bn'?'রেস্টুরেন্ট লোড হচ্ছে…':'Loading restaurant…'}</p>}><RestaurantWorkspace key={shop.id} shopId={shop.id} owner={!!owner} onOpenCatalog={()=>{setCatalogTab('products');setView('catalog');}} onPrepareBill={prepareRestaurantCanonicalDraft}/></React.Suspense>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>{t('nav.catalog')}</h1><p>{t('app.catalogHelp')}</p></div></div>
           <div role="group" aria-label={t('app.catalogTabs')} className="catalog-workspace-tabs">
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>{t('app.productStock')}</button>

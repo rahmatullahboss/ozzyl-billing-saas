@@ -35,6 +35,7 @@ import {readG15Setting,writeG15Setting,g15DeploymentReady} from './g15-shop-sett
 import {registerRestaurantSettingRoutes} from './restaurant-setting-routes.js';
 import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
 import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
+import {prepareRestaurantBillLinkTx,finishRestaurantBillLinkTx} from './restaurant-bill-link.js';
 import {registerHrEmployeeRoutes} from './hr/employee-routes.js';
 import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import {registerHrLeaveRoutes} from './hr/leave-routes.js';
@@ -161,6 +162,7 @@ const resetConfirmInput=inviteAcceptInput;
 const emailInput=z.object({email:z.email().max(254).transform(x=>x.trim().toLowerCase())});
 const billInput = z.object({
   customer:checkoutCustomer.nullable(),
+  restaurantTicket:z.object({ticketId:uuid,expectedVersion:z.number().int().min(1).max(2147483647),confirmedPricing:z.literal(true)}).strict().optional(),
   // G16 ACTIVE only: explicit verified source SALEABLE location.
   sourceLocationId:uuid.optional(),
   lines: z.array(z.object({
@@ -1842,6 +1844,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
     // component-level pricing contract and must remain fail-closed.
     if(bundleRequested&&(body.loyaltyPricingMode==='TIER'||body.loyaltyPricingMode==='WHOLESALE'))
       bad('BUNDLE_MEMBER_UNIT_PRICE_CONFLICT','Bundle-এর সঙ্গে সদস্য/পাইকারি ইউনিট মূল্য একসঙ্গে নয়',422);
+    if(body.restaurantTicket&&(body.discount||body.couponCode||body.loyaltyPricingMode||body.loyaltyRedeemPoints||body.referralCode))
+      bad('RESTAURANT_BILL_DISCOUNT_UNSUPPORTED','Restaurant টিকিটের সঙ্গে discount/loyalty/coupon এখনো অনুমোদিত নয়',422);
     const saveRequested=body.lines.some(line=>line.saveToCatalog===true);
     if(body.lines.some(l=>l.sellingUnitId&&(l.saveToCatalog||!l.productId)))
       bad('SELLING_UNIT_PRODUCT_REQUIRED','বিক্রয় ইউনিটের জন্য ক্যাটালগ পণ্য প্রয়োজন',422);
@@ -1872,6 +1876,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
          serialNumbers:body.lines[i].serialNumbers??[],...(body.lines[i].physicalPackIds?{physicalPackIds:[...body.lines[i].physicalPackIds].sort()}:{}),saveToCatalog:body.lines[i].saveToCatalog===true})),payments:body.payments,discount:body.discount??null,taxConfirmation:body.taxConfirmation,customer:body.customer,
       ...(body.couponCode?{couponCode:body.couponCode}:{}),
       sourceLocationId:body.sourceLocationId??null,
+      ...(body.restaurantTicket?{restaurantTicket:body.restaurantTicket}:{}),
       ...(loyaltySelected?{loyaltyPricingMode:body.loyaltyPricingMode??null,
         loyaltyRedeemPoints:body.loyaltyRedeemPoints??null,referralCode:body.referralCode??null}:{})})).digest('hex');
     const couponPostingTx=body.couponCode?scopedG11CouponCheckoutTx:scopedTx;
@@ -1889,6 +1894,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       const idem=await tx.query('SELECT request_hash,response_json FROM idempotency_keys WHERE shop_id=$1 AND action=$2 AND idem_key=$3 FOR UPDATE',[shopId,action,key]);
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
+      const restaurantActor=body.restaurantTicket?{
+        id:actor.id,shopId,sessionHash:request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):''}:null;
+      const restaurantLinked=body.restaurantTicket&&restaurantActor
+        ?await prepareRestaurantBillLinkTx(tx,restaurantActor,body.restaurantTicket,body.lines):null;
       // Resolve selected unit pricing under this SAME authorized posting transaction.
       // The browser's price is only a stale-quote check, never the charged authority.
       const expansion=await expandMixedBundleCheckoutTx(tx,actor,body.lines);
@@ -2130,6 +2139,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // This enqueue shares the original invoice/payment/stock transaction.
       if(await shopCommerceCapabilityEnabled(tx,shopId,'TRANSACTIONAL_SMS'))
         await enqueueSaleConfirmation(tx,shopId,billId);
+      if(restaurantLinked&&restaurantActor)
+        await finishRestaurantBillLinkTx(tx,restaurantActor,restaurantLinked,billId);
       const output={id:billId,number:String(no).padStart(6,'0'),status:'POSTED',totalMinor:taxQuote.totalMinor,paidMinor:taxQuote.totalMinor,issuedAt:inv.rows[0].created_at,catalogSavedCount,
         ...(loyaltyEvidence?{loyalty:loyaltyEvidence}:{})};
       await tx.query('UPDATE idempotency_keys SET response_json=$1 WHERE shop_id=$2 AND action=$3 AND idem_key=$4',[JSON.stringify(output),shopId,action,key]);

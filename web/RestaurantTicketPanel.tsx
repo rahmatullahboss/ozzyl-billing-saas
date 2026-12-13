@@ -8,7 +8,7 @@ type TicketItem={id:string;nameSnapshot:string;qty:number;note:string|null;statu
 type TicketDetails={ticket:Ticket&{tableName:string;floorName:string};items:TicketItem[]};
 type Table={id:string;name:string;floorId:string;active:boolean};
 type Floor={id:string;name:string;active:boolean};
-type Handoff={kind:string;postingAllowed:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
+export type RestaurantBillHandoff={kind:string;postingAllowed:boolean;linkAvailable?:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;version:number;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
 type Kot={kind:string;postingAllowed:boolean;ticket:{id:string;ticketNo:number;status:string;note:string|null;openedAt:string};table:{id:string;name:string;floorName:string};items:{id:string;name:string;qty:number;note:string|null;status:string}[]};
 async function api<T>(url:string,init:RequestInit={}):Promise<T>{
  const r=await fetch(url,{...init,cache:'no-store',credentials:'same-origin',redirect:'error',
@@ -25,13 +25,13 @@ const steps:{from:string;to:string;bn:string}[]=[
  {from:'READY',to:'SERVED',bn:'খাবার পরিবেশন হয়েছে'},
  {from:'SERVED',to:'BILL_REQUESTED',bn:'বিলের অনুরোধ'}
 ];
-export function RestaurantTicketPanel({shopId}:{shopId:string}){
+export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPrepareBill?:(draft:RestaurantBillHandoff)=>void}){
  const base='/api/shops/'+encodeURIComponent(shopId)+'/restaurant';
  const [summary,setSummary]=useState<Summary|null>(null),[tickets,setTickets]=useState<Ticket[]>([]);
  const [floors,setFloors]=useState<Floor[]>([]),[tables,setTables]=useState<Table[]>([]);
  const [selected,setSelected]=useState(''),[tableId,setTableId]=useState('');
  const [itemName,setItemName]=useState(''),[itemQty,setItemQty]=useState('1');
- const [details,setDetails]=useState<TicketDetails|null>(null),[handoff,setHandoff]=useState<Handoff|null>(null),[kot,setKot]=useState<Kot|null>(null);
+ const [details,setDetails]=useState<TicketDetails|null>(null),[handoff,setHandoff]=useState<RestaurantBillHandoff|null>(null),[kot,setKot]=useState<Kot|null>(null);
  const [msg,setMsg]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const load=useCallback(async(signal?:AbortSignal)=>{
   const [s,t,f]=await Promise.all([
@@ -51,10 +51,10 @@ export function RestaurantTicketPanel({shopId}:{shopId:string}){
  const openTicket=useCallback(async(id:string)=>{
   const [detail,h]=await Promise.all([
    api<TicketDetails>(base+'/tickets/'+encodeURIComponent(id)),
-   api<Handoff>(base+'/tickets/'+encodeURIComponent(id)+'/bill-handoff')
+   api<RestaurantBillHandoff>(base+'/tickets/'+encodeURIComponent(id)+'/bill-handoff')
   ]);
   if(h.kind!=='RESTAURANT_BILL_HANDOFF_DRAFT'||h.postingAllowed!==false||!Array.isArray(h.cartLines)||
-   detail.ticket.id!==id||h.ticket.id!==id)throw Error('UNSAFE_RESTAURANT_HANDOFF');
+   detail.ticket.id!==id||h.ticket.id!==id||detail.ticket.version!==h.ticket.version)throw Error('UNSAFE_RESTAURANT_HANDOFF');
   setDetails(detail);setHandoff(h);setSelected(id);setKot(null);
  },[base]);
  useEffect(()=>{
@@ -149,6 +149,9 @@ export function RestaurantTicketPanel({shopId}:{shopId:string}){
     {next&&!ticketClosed&&<button type="button" disabled={busy} onClick={advance}>{next.bn}</button>}
     <button type="button" className="btn-secondary" disabled={busy} onClick={()=>void loadKot()}>KOT Preview</button>
     {handoff&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void copy()}>Bill Draft কপি</button>}
+    {handoff?.linkAvailable&&handoff.ticket.status==='BILL_REQUESTED'&&onPrepareBill&&
+      <button type="button" disabled={busy||handoff.cartLines.length===0||handoff.cartLines.length>50}
+       onClick={()=>onPrepareBill(handoff)}>Canonical Bill-এ পাঠান (মূল্য যাচাই)</button>}
    </div>
    {handoff&&<div className="restaurant-ticket-handoff">
     <strong>Bill Draft — {handoff.cartLines.length} লাইন</strong>

@@ -22,7 +22,7 @@ try{
   DATABASE_URL:'postgres://ozzyl_app:'+appPassword+'@127.0.0.1:'+port+'/'+db,
   DATABASE_APP_PASSWORD:appPassword,DATABASE_APP_POOL_MAX:'2',
    AUTH_CONTROL_DATABASE_URL:'postgres://rest03_control:'+controlPassword+'@127.0.0.1:'+port+'/'+db,
-   OZZYL_RESTAURANT_ENABLED:'true'});
+   OZZYL_RESTAURANT_ENABLED:'true',OZZYL_RESTAURANT_BILL_LINK_ENABLED:'true'});
  const {migrate}=await import('../src/migrate.ts'),{MIGRATION_FILES}=await import('../src/migration-manifest.ts');
  for(const m of ['301_restaurant_feature_setting.sql','302_restaurant_floor_table.sql','303_restaurant_ticket_scaffold.sql']) assert.ok(MIGRATION_FILES.includes(m));
  await migrate();
@@ -37,6 +37,11 @@ try{
     has_function_privilege('ozzyl_app','public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean)','EXECUTE') AS app_exec,
     has_function_privilege('rest03_control','public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean)','EXECUTE') AS control_exec`)).rows[0];
   assert.deepEqual(functionRights,{app_exec:true,control_exec:false});
+  const linkPrivilege=(await client.query(`SELECT
+    has_table_privilege('ozzyl_app','public.restaurant_ticket_bill_links','SELECT') AS can_read,
+    has_table_privilege('ozzyl_app','public.restaurant_ticket_bill_links','INSERT') AS can_insert,
+    has_table_privilege('ozzyl_app','public.restaurant_ticket_bill_links','UPDATE,DELETE') AS can_rewrite`)).rows[0];
+  assert.deepEqual(linkPrivilege,{can_read:true,can_insert:true,can_rewrite:false});
   const receipts=(await client.query('SELECT filename,checksum FROM schema_migrations ORDER BY filename')).rows;
  assert.equal(receipts.length,MIGRATION_FILES.length);
  await migrate();
@@ -305,6 +310,111 @@ try{
 
   const fin=(await client.query(`SELECT (SELECT count(*)::int FROM invoices)+(SELECT count(*)::int FROM invoice_payments)+(SELECT count(*)::int FROM stock_movements) AS n`)).rows[0].n;
   assert.equal(Number(fin),0);
+  // REST05: the Restaurant ticket is linked only by the EXISTING full-paid
+  // /bills financial writer. All negative checks precede a positive commit.
+  await client.query('UPDATE shops SET walk_in_full_paid_enabled=true WHERE id=$1',[shopA]);
+  const newRest=await app.inject({method:'POST',url:restBase+'/tickets',headers:h(cashierTok),payload:{tableId:table}});
+  assert.equal(newRest.statusCode,200,newRest.body);
+  const linkedTicket=newRest.json();
+  const tea=await app.inject({method:'POST',url:restBase+'/tickets/'+linkedTicket.id+'/items',
+    headers:h(cashierTok),payload:{productId:product,nameSnapshot:'Tea',qty:2}});
+  assert.equal(tea.statusCode,200,tea.body);
+  const requestBill=await app.inject({method:'POST',url:restBase+'/tickets/'+linkedTicket.id+'/status',
+    headers:h(cashierTok),payload:{status:'BILL_REQUESTED'}});
+  assert.equal(requestBill.statusCode,200,requestBill.body);
+  const ticketVersion=requestBill.json().version;
+  const body={customer:null,lines:[{description:'Tea',quantity:'2',unitPriceMinor:5000,productId:product}],
+    payments:[{method:'CASH',amountMinor:10000}],
+    restaurantTicket:{ticketId:linkedTicket.id,expectedVersion:ticketVersion,confirmedPricing:true}};
+  const billUrl='/api/shops/'+shopA+'/bills';
+  const checkout=(payload,key='rest05-restaurant-bill-'+randomBytes(10).toString('hex'),shopId=shopA,who=cashierTok)=>
+    app.inject({method:'POST',url:'/api/shops/'+shopId+'/bills',
+      headers:{...h(who),'idempotency-key':key},payload});
+  const invoices=()=>client.query('SELECT count(*)::int n FROM invoices WHERE shop_id=$1',[shopA]);
+  const beforeLinked=(await invoices()).rows[0].n;
+  let failBill=await checkout({...body,restaurantTicket:{...body.restaurantTicket,expectedVersion:ticketVersion-1}});
+  assert.equal(failBill.statusCode,409,failBill.body);
+  assert.equal(failBill.json().code,'RESTAURANT_TICKET_REVISION_STALE');
+  failBill=await checkout({...body,lines:[{...body.lines[0],quantity:'1'}],payments:[{method:'CASH',amountMinor:5000}]});
+  assert.equal(failBill.statusCode,409,failBill.body);
+  assert.equal(failBill.json().code,'RESTAURANT_BILL_ITEMS_CHANGED');
+  failBill=await checkout({...body,lines:[{...body.lines[0],unitPriceMinor:5500}],payments:[{method:'CASH',amountMinor:11000}]});
+  assert.equal(failBill.statusCode,409,failBill.body);
+  assert.equal(failBill.json().code,'RESTAURANT_CATALOG_PRICE_CHANGED');
+  failBill=await checkout({...body,lines:[{...body.lines[0],saveToCatalog:true}]},undefined,shopA,ownerTok);
+  assert.equal(failBill.statusCode,422,failBill.body);
+  assert.equal(failBill.json().code,'INVALID_CATALOG_SAVE');
+  failBill=await checkout(body,undefined,shopB,outTok);
+  assert.equal(failBill.statusCode,404,failBill.body);
+  assert.equal(failBill.json().code,'RESTAURANT_TICKET_NOT_FOUND');
+  failBill=await checkout(body,undefined,shopA,outTok);
+  assert.equal(failBill.statusCode,403,failBill.body);
+  assert.equal((await invoices()).rows[0].n,beforeLinked,'DENIED_RESTAURANT_BILL_POSTED');
+  const wrongAmount=await checkout({...body,payments:[{method:'CASH',amountMinor:9000}]});
+  assert.equal(wrongAmount.statusCode,422,wrongAmount.body);
+  assert.equal(wrongAmount.json().code,'PAYMENT_MISMATCH');
+  assert.equal((await invoices()).rows[0].n,beforeLinked,'FAILED_PAYMENT_POSTED_INVOICE');
+  assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_ticket_bill_links WHERE shop_id=$1',[shopA])).rows[0].n,0);
+  assert.equal((await client.query('SELECT status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2',[shopA,linkedTicket.id])).rows[0].status,'BILL_REQUESTED');
+  const key='rest05-canonical-positive-'+randomBytes(11).toString('hex');
+  const success=await checkout(body,key);
+  assert.equal(success.statusCode,201,success.body);
+  const invoice=success.json();
+  assert.equal(invoice.totalMinor,10000);
+  const link=(await client.query('SELECT ticket_id,invoice_id,ticket_version,snapshot_sha256 FROM restaurant_ticket_bill_links WHERE shop_id=$1 AND ticket_id=$2',[shopA,linkedTicket.id])).rows;
+  assert.equal(link.length,1);
+  assert.equal(link[0].invoice_id,invoice.id);
+  assert.equal(Number(link[0].ticket_version),ticketVersion);
+  assert.match(link[0].snapshot_sha256,/^[a-f0-9]{64}$/);
+  const ticketNow=(await client.query('SELECT status,version FROM restaurant_tickets WHERE shop_id=$1 AND id=$2',[shopA,linkedTicket.id])).rows[0];
+  assert.equal(ticketNow.status,'BILLED');
+  assert.equal(Number(ticketNow.version),ticketVersion+1);
+  const pay=(await client.query('SELECT amount_minor FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[shopA,invoice.id])).rows;
+  assert.equal(pay.length,1);assert.equal(Number(pay[0].amount_minor),10000);
+  const lines=(await client.query('SELECT description,quantity,unit_price_minor FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shopA,invoice.id])).rows;
+  assert.equal(lines.length,1);assert.equal(lines[0].description,'Tea');
+  const replay=await checkout(body,key);
+  assert.equal(replay.statusCode,200,replay.body);
+  assert.equal(replay.json().id,invoice.id);
+  const duplicate=await checkout(body,'rest05-fresh-key-'+randomBytes(12).toString('hex'));
+  assert.equal(duplicate.statusCode,409,duplicate.body);
+  assert.equal(duplicate.json().code,'RESTAURANT_TICKET_ALREADY_BILLED');
+  const blockedItem=await app.inject({method:'POST',url:restBase+'/tickets/'+linkedTicket.id+'/items',headers:h(cashierTok),
+    payload:{nameSnapshot:'No second dinner',qty:1}});
+  assert.equal(blockedItem.statusCode,409,blockedItem.body);
+  assert.equal((await invoices()).rows[0].n,beforeLinked+1);
+  assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_ticket_bill_links WHERE shop_id=$1',[shopA])).rows[0].n,1);
+  // Independent idempotency keys racing for the SAME new ticket: only one
+  // canonical invoice may win, enforced by the locked ticket and unique link.
+  const concurrentTicket=(await app.inject({method:'POST',url:restBase+'/tickets',headers:h(cashierTok),payload:{tableId:table}})).json();
+  assert.ok(concurrentTicket.id);
+  const concurrentItem=await app.inject({method:'POST',url:restBase+'/tickets/'+concurrentTicket.id+'/items',headers:h(cashierTok),payload:{productId:product,nameSnapshot:'Tea',qty:1}});
+  assert.equal(concurrentItem.statusCode,200,concurrentItem.body);
+  const concurrentStatus=await app.inject({method:'POST',url:restBase+'/tickets/'+concurrentTicket.id+'/status',headers:h(cashierTok),payload:{status:'BILL_REQUESTED'}});
+  assert.equal(concurrentStatus.statusCode,200,concurrentStatus.body);
+  const concurrentBody={...body,lines:[{...body.lines[0],quantity:'1'}],payments:[{method:'CASH',amountMinor:5000}],restaurantTicket:{...body.restaurantTicket,ticketId:concurrentTicket.id,expectedVersion:concurrentStatus.json().version}};
+  const candidates=await Promise.all([
+    checkout(concurrentBody,'rest05-race-one-'+randomBytes(14).toString('hex')),
+    checkout(concurrentBody,'rest05-race-two-'+randomBytes(14).toString('hex'))
+  ]);
+  assert.deepEqual(candidates.map(x=>x.statusCode).sort((a,b)=>a-b),[201,409],JSON.stringify(candidates.map(x=>x.body)));
+  assert.equal(candidates.find(x=>x.statusCode===409).json().code,'RESTAURANT_TICKET_ALREADY_BILLED');
+  assert.equal((await client.query('SELECT count(*)::int n FROM restaurant_ticket_bill_links WHERE shop_id=$1',[shopA])).rows[0].n,2);
+  assert.equal((await invoices()).rows[0].n,beforeLinked+2);
+  // Cashier may explicitly price a free-text menu item. The canonical bill
+  // remains full-paid and records no fictional catalog or stock reference.
+  const manualTicket=(await app.inject({method:'POST',url:restBase+'/tickets',headers:h(cashierTok),payload:{tableId:table}})).json();
+  assert.ok(manualTicket.id);
+  const manualItem=await app.inject({method:'POST',url:restBase+'/tickets/'+manualTicket.id+'/items',headers:h(cashierTok),payload:{nameSnapshot:'Fresh Soup',qty:1}});
+  assert.equal(manualItem.statusCode,200,manualItem.body);
+  const manualReady=await app.inject({method:'POST',url:restBase+'/tickets/'+manualTicket.id+'/status',headers:h(cashierTok),payload:{status:'BILL_REQUESTED'}});
+  assert.equal(manualReady.statusCode,200,manualReady.body);
+  const manualBody={customer:null,lines:[{description:'Fresh Soup',quantity:'1',unitPriceMinor:8000}],payments:[{method:'CASH',amountMinor:8000}],restaurantTicket:{ticketId:manualTicket.id,expectedVersion:manualReady.json().version,confirmedPricing:true}};
+  const manualBill=await checkout(manualBody);
+  assert.equal(manualBill.statusCode,201,manualBill.body);
+  assert.equal((await client.query('SELECT product_id FROM invoice_lines WHERE shop_id=$1 AND invoice_id=$2',[shopA,manualBill.json().id])).rows[0].product_id,null);
+  assert.equal((await invoices()).rows[0].n,beforeLinked+3);
+  console.log('REST05_CANONICAL_BILL_SINGLE_WRITER_REPLAY_DUPLICATE_TENANT_PRICE_VERSION_PASS');
   console.log('REST01A_TICKET_AUTH_CRUD_TENANT_PASS');
   console.log('REST01A_TICKET_SUMMARY_PASS');
   console.log('REST01A_TICKET_OPEN_BY_TABLE_PASS');

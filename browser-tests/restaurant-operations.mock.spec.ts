@@ -46,12 +46,13 @@ test('Restaurant Owner creates floor/table/ticket, previews and prints draft KOT
   if(path===`/api/shops/${shop}/restaurant/tickets/${ticketId}`&&method==='GET')
    return send({ticket:{...tickets[0],tableName:tables[0].name,floorName:floors[0].name},items});
   if(path===`/api/shops/${shop}/restaurant/tickets/${ticketId}/bill-handoff`&&method==='GET')
-   return send({kind:'RESTAURANT_BILL_HANDOFF_DRAFT',postingAllowed:false,canonicalCheckout:'/api/shops/:shopId/bills',
-    ticket:{id:ticketId,ticketNo:1,status:tickets[0].status,tableName:tables[0].name,floorName:floors[0].name},
+   return send({kind:'RESTAURANT_BILL_HANDOFF_DRAFT',postingAllowed:false,linkAvailable:true,canonicalCheckout:'/api/shops/:shopId/bills',
+    ticket:{id:ticketId,ticketNo:1,status:tickets[0].status,version:tickets[0].version,tableName:tables[0].name,floorName:floors[0].name},
     cartLines:items.filter(x=>x.status!=='VOIDED').map(x=>({productId:null,description:x.nameSnapshot,quantity:String(x.qty),qty:x.qty,note:null}))});
   if(path===`/api/shops/${shop}/restaurant/tickets/${ticketId}/items`&&method==='POST'){
    const body=req.postDataJSON() as {nameSnapshot:string;qty:number};
    items.push({id:itemId,nameSnapshot:body.nameSnapshot,qty:body.qty,note:null,status:'OPEN'});
+   tickets[0].version++;
    writes.push('item');return send(items[0]);
   }
   if(path===`/api/shops/${shop}/restaurant/tickets/${ticketId}/items/${itemId}/void`&&method==='POST'){
@@ -64,6 +65,7 @@ test('Restaurant Owner creates floor/table/ticket, previews and prints draft KOT
     items:items.map(x=>({id:x.id,name:x.nameSnapshot,qty:x.qty,note:null,status:x.status}))});
   if(path===`/api/shops/${shop}/restaurant/tickets/${ticketId}/status`&&method==='POST'){
    tickets[0].status=(req.postDataJSON() as {status:string}).status;
+   tickets[0].version++;
    writes.push('status');return send(tickets[0]);
   }
   if(method!=='GET')return send({code:'UNEXPECTED_WRITE'},405);
@@ -107,4 +109,17 @@ test('Restaurant Owner creates floor/table/ticket, previews and prints draft KOT
  await expect(page.locator('.mobile-drawer')).toContainText('রেস্টুরেন্ট পরিচালনা');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth<=innerWidth+1)).toBe(true);
  expect(writes).toEqual(beforeCashierWrites);
+ await page.getByRole('button',{name:'মেনু বন্ধ করুন'}).click();
+ await ticket.getByRole('button',{name:/#1/}).click();
+ for(const next of ['খাবার প্রস্তুত','খাবার পরিবেশন হয়েছে','বিলের অনুরোধ']){
+   await ticket.getByRole('button',{name:next}).click();
+ }
+ await expect(ticket.getByRole('button',{name:/Canonical Bill-এ পাঠান/})).toBeVisible();
+ page.on('dialog',dialog=>void dialog.accept());
+ await ticket.getByRole('button',{name:/Canonical Bill-এ পাঠান/}).click();
+ await expect(page).toHaveURL(/\/app\/billing$/);
+ await expect(page.getByText('Restaurant Ticket → Canonical Bill (Draft)')).toBeVisible();
+ await expect(page.getByText(/Unlinked খাবারের মূল্য নিজে দিন/)).toBeVisible();
+ await expect(page.getByRole('textbox',{name:'পণ্যের নাম'})).toHaveValue('Vegetable Rice');
+ expect(writes).toEqual([...beforeCashierWrites,'status','status','status']);
 });

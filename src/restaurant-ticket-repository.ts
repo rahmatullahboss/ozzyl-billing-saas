@@ -164,7 +164,7 @@ export async function getRestaurantTicketBillHandoff(shopId:string,ticketId:stri
       kind:'RESTAURANT_BILL_HANDOFF_DRAFT',
       postingAllowed:false,
       canonicalCheckout:'/api/shops/:shopId/bills',
-      ticket:{id:String(tk.id),ticketNo:Number(tk.ticket_no),status:String(tk.status),tableId:String(tk.table_id),tableName:String(tk.table_name),floorName:String(tk.floor_name)},
+      ticket:{id:String(tk.id),ticketNo:Number(tk.ticket_no),status:String(tk.status),version:Number(tk.version),tableId:String(tk.table_id),tableName:String(tk.table_name),floorName:String(tk.floor_name)},
       cartLines:items.rows.map(r=>({
         productId:r.product_id==null?null:String(r.product_id),
         description:String(r.name_snapshot),

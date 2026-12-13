@@ -1,11 +1,11 @@
 import React,{useCallback,useEffect,useState} from 'react';
 import {restaurantSetting} from '../src/restaurant-setting-schema.js';
 import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
-import {RestaurantTicketPanel} from './RestaurantTicketPanel.js';
+import {RestaurantTicketPanel,type RestaurantBillHandoff} from './RestaurantTicketPanel.js';
 import {RestaurantFloorTablePanel} from './RestaurantFloorTablePanel.js';
 import {useLanguage} from './i18n.js';
 import './retail/business-workspace.css';
-export function RestaurantWorkspace({shopId,owner,onOpenCatalog}:{shopId:string;owner:boolean;onOpenCatalog:()=>void}){
+export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onPrepareBill}:{shopId:string;owner:boolean;onOpenCatalog:()=>void;onPrepareBill?:(draft:RestaurantBillHandoff)=>void}){
  const {language}=useLanguage(),bn=language==='bn';
  const [ready,setReady]=useState(false),[checked,setChecked]=useState(false),[tableRevision,setTableRevision]=useState(0);
  const refresh=useCallback(async(signal?:AbortSignal)=>{
@@ -26,7 +26,7 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog}:{shopId:string;
    <button type="button" className="secondary" onClick={onOpenCatalog}>{bn?'খাবারের মেনু':'Food menu'}</button>
   </div>
   <p className="restaurant-workspace-note" role="note">{bn
-    ?'Restaurant মডিউল চালু থাকলেও টিকিট থেকে স্বয়ংক্রিয় বিল, পেমেন্ট বা স্টক পোস্টিং হবে না।'
+    ?'Ticket থেকে Canonical Billing-এ গেলে মূল্য, গ্রাহক ও Payment যাচাই করতে হবে। স্বয়ংক্রিয় বিল, পেমেন্ট বা স্টক পোস্টিং হবে না।'
     :'Restaurant ticket handoff does not automatically post bills, payments or stock.'}</p>
   {owner&&<RestaurantOwnerSettings key={'setting-'+shopId} shopId={shopId} onChanged={()=>void refresh()}/>}
   {!checked&&<p role="status">{bn?'টিকিট অ্যাক্সেস যাচাই হচ্ছে…':'Checking ticket availability…'}</p>}
@@ -36,6 +36,6 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog}:{shopId:string;
     'Enable the module above only when server deployment permits. No ticket or financial workflow has been activated automatically.'}</p>
   </section>}
   {checked&&ready&&<RestaurantFloorTablePanel key={'floor-'+shopId} shopId={shopId} owner={owner} onChanged={()=>setTableRevision(x=>x+1)}/>}
-  {checked&&ready&&<RestaurantTicketPanel key={'tickets-'+shopId+'-'+tableRevision} shopId={shopId}/>}
+  {checked&&ready&&<RestaurantTicketPanel key={'tickets-'+shopId+'-'+tableRevision} shopId={shopId} onPrepareBill={onPrepareBill}/>}
  </div>;
 }

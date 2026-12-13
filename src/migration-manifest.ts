@@ -316,7 +316,8 @@ export const MIGRATION_FILES=[
   '324_gl_payroll_owner_review_post.sql',
   '325_hr_payroll_reviewed_correction.sql',
   '326_restaurant_transactional_activation.sql',
-  '327_hr_staff_commission_review.sql'
+  '327_hr_staff_commission_review.sql',
+  '329_restaurant_canonical_invoice_link.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

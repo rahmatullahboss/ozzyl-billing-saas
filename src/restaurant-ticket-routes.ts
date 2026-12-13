@@ -3,6 +3,7 @@ import {z,ZodError} from 'zod';
 import {actorFromRequest, shopActor} from './auth.js';
 import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema} from './restaurant-ticket-schema.js';
 import {requireRestaurantScaffoldEnabled,restaurantMutationActor} from './restaurant-scaffold-access.js';
+import {restaurantBillLinkDeploymentEnabled} from './restaurant-bill-link.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -81,7 +82,7 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
   app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/bill-handoff', (request,reply)=>guarded(reply, async()=>{
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     await requireMember(request, shopId);
-    return getRestaurantTicketBillHandoff(shopId,ticketId);
+    return {...await getRestaurantTicketBillHandoff(shopId,ticketId),linkAvailable:restaurantBillLinkDeploymentEnabled()};
   }));
   app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/kot', (request,reply)=>guarded(reply, async()=>{
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
