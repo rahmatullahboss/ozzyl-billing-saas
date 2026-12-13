@@ -1,0 +1,15 @@
+.pharmacy-batch-custody{display:grid;gap:12px;margin-top:12px;min-width:0}
+.pharmacy-batch-header{display:flex;align-items:start;gap:10px;justify-content:space-between}
+.pharmacy-batch-header h2{font-size:18px;margin:0 0 5px}.pharmacy-batch-header p{font-size:12px;margin:0;opacity:.8}
+.pharmacy-batch-header button{flex-shrink:0}
+.pharmacy-batch-warning{font-size:12px;line-height:1.5;margin:0}
+.pharmacy-batch-counts{display:flex;flex-wrap:wrap;gap:7px}
+.pharmacy-batch-counts>*{border:1px solid var(--border,#cbd5e1);padding:6px 9px;border-radius:7px;font-size:12px}
+.pharmacy-batch-filters{display:flex;gap:7px;flex-wrap:wrap}
+.pharmacy-batch-list{display:grid;gap:7px}
+.pharmacy-batch-row{border:1px solid var(--border,#cbd5e1);padding:10px;border-radius:9px;display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:9px;min-width:0}
+.pharmacy-batch-row>div{display:grid;gap:4px;min-width:0}
+.pharmacy-batch-row span,.pharmacy-batch-row small{font-size:12px;overflow-wrap:anywhere;line-height:1.45}
+.pharmacy-batch-row>small{grid-column:1/-1;opacity:.75}
+@media(max-width:650px){.pharmacy-batch-row{grid-template-columns:1fr 1fr}.pharmacy-batch-row>div:first-child{grid-column:1/-1}}
+@media(max-width:390px){.pharmacy-batch-header{flex-wrap:wrap}.pharmacy-batch-row{grid-template-columns:1fr}.pharmacy-batch-row>div:first-child{grid-column:auto}}

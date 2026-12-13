@@ -38,7 +38,7 @@ export function BusinessWorkspaceNavigation({focus,view,shopName,owner,admin,onO
  onOpen:(view:AppView)=>void;onOpenMedicines:()=>void;
 }){
  const {language}=useLanguage(),bn=language==='bn';
- const available=entries.filter(x=>canOpenAppView(x.view,owner?'OWNER':'CASHIER',admin));
+ const available=entries.filter(x=>(x.view!=='restaurant'||focus==='RESTAURANT')&&canOpenAppView(x.view,owner?'OWNER':'CASHIER',admin));
  const ordered=orderedWorkspaceViews(focus,available.map(x=>x.view));
  const byId=new Map(available.map(x=>[x.view,x]));
  const primary=ordered.filter(x=>isPrimaryWorkspaceView(focus,x)&&x!=='settings');

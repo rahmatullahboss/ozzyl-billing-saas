@@ -1,148 +1,174 @@
-import React,{useEffect,useState}from'react';
+import React,{useCallback,useEffect,useState} from 'react';
 import './restaurant-owner-settings.css';
+import './restaurant-operations.css';
 
 type Summary={ticketsByStatus:{status:string;count:number}[];openTicketsByTable:{tableId:string;tableName:string;openTickets:number}[]};
-type Ticket={id:string;ticketNo:number;status:string;tableId:string;note:string|null};
+type Ticket={id:string;ticketNo:number;status:string;tableId:string;version:number;note:string|null};
+type TicketItem={id:string;nameSnapshot:string;qty:number;note:string|null;status:string};
+type TicketDetails={ticket:Ticket&{tableName:string;floorName:string};items:TicketItem[]};
 type Table={id:string;name:string;floorId:string;active:boolean};
+type Floor={id:string;name:string;active:boolean};
 type Handoff={kind:string;postingAllowed:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
-
 type Kot={kind:string;postingAllowed:boolean;ticket:{id:string;ticketNo:number;status:string;note:string|null;openedAt:string};table:{id:string;name:string;floorName:string};items:{id:string;name:string;qty:number;note:string|null;status:string}[]};
-
-async function getJson<T>(url:string):Promise<T>{
-  const r=await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',headers:{Accept:'application/json','x-ozzyl-client':'1'}});
-  const j=await r.json().catch(()=>null);
-  if(!r.ok) throw new Error('HTTP_'+r.status);
-  return j as T;
+async function api<T>(url:string,init:RequestInit={}):Promise<T>{
+ const r=await fetch(url,{...init,cache:'no-store',credentials:'same-origin',redirect:'error',
+  headers:{Accept:'application/json','x-ozzyl-client':'1',...init.headers}});
+ const body:unknown=await r.json().catch(()=>null);
+ if(!r.ok)throw Error('RESTAURANT_HTTP_'+r.status);
+ if(body===null)throw Error('RESTAURANT_RESPONSE_EMPTY');
+ return body as T;
 }
-async function postJson<T>(url:string,body:unknown):Promise<T>{
-  const r=await fetch(url,{method:'POST',credentials:'same-origin',redirect:'error',headers:{Accept:'application/json','content-type':'application/json','x-ozzyl-client':'1'},body:JSON.stringify(body)});
-  const j=await r.json().catch(()=>null);
-  if(!r.ok) throw new Error('HTTP_'+r.status);
-  return j as T;
-}
-
+const json=(body:unknown):RequestInit=>({method:'POST',headers:{'content-type':'application/json'},body:JSON.stringify(body)});
+const steps:{from:string;to:string;bn:string}[]=[
+ {from:'OPEN',to:'SENT_TO_KITCHEN',bn:'রান্নাঘরের জন্য প্রস্তুত করুন (dispatch নয়)'},
+ {from:'SENT_TO_KITCHEN',to:'READY',bn:'খাবার প্রস্তুত'},
+ {from:'READY',to:'SERVED',bn:'খাবার পরিবেশন হয়েছে'},
+ {from:'SERVED',to:'BILL_REQUESTED',bn:'বিলের অনুরোধ'}
+];
 export function RestaurantTicketPanel({shopId}:{shopId:string}){
-  const [summary,setSummary]=useState<Summary|null>(null);
-  const [tickets,setTickets]=useState<Ticket[]>([]);
-  const [tables,setTables]=useState<Table[]>([]);
-  const [selected,setSelected]=useState<string>('');
-  const [tableId,setTableId]=useState('');
-  const [itemName,setItemName]=useState(''); const [itemQty,setItemQty]=useState('1');
-  const [handoff,setHandoff]=useState<Handoff|null>(null);
-  const [kot,setKot]=useState<Kot|null>(null);
-  const [msg,setMsg]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
-  const base='/api/shops/'+encodeURIComponent(shopId)+'/restaurant';
-
-  async function load(){
-    setBusy(true);setErr('');setMsg('');
-    try{
-      const [s,t]=await Promise.all([
-        getJson<Summary>(base+'/summary'),
-        getJson<Ticket[]>(base+'/tickets')
-      ]);
-      setSummary(s); setTickets(t);
-      const tabs = (s.openTicketsByTable||[]).map(x=>({id:x.tableId,name:x.tableName,floorId:'',active:true}));
-      setTables(tabs);
-      if((!tableId || !tabs.some(x=>x.id===tableId)) && tabs[0]) setTableId(tabs[0].id);
-    }catch{ setErr('Restaurant টিকিট তথ্য লোড করা যায়নি।'); }
-    finally{ setBusy(false); }
-  }
-  useEffect(()=>{ void load(); },[shopId]);
-
-  async function openHandoff(ticketId:string){
-    setSelected(ticketId);setHandoff(null);setKot(null);setErr('');setMsg('');
-    try{
-      const h=await getJson<Handoff>(base+'/tickets/'+encodeURIComponent(ticketId)+'/bill-handoff');
-      setHandoff(h);
-    }catch{ setErr('Bill handoff লোড করা যায়নি।'); }
-  }
-
-  async function loadKot(){
-    if(!selected) return;
-    setErr('');setMsg('');
-    try{
-      const k=await getJson<Kot>(base+'/tickets/'+encodeURIComponent(selected)+'/kot');
-      setKot(k);
-    }catch{ setErr('KOT লোড করা যায়নি।'); }
-  }
-
-  async function createTicket(){
-    if(!tableId) return;
-    setBusy(true);setErr('');setMsg('');
-    try{
-      const t=await postJson<Ticket>(base+'/tickets',{tableId});
-      setMsg(`টিকিট #${t.ticketNo} তৈরি হয়েছে (posting হয়নি)।`);
-      setSelected(t.id);
-      await load(); await openHandoff(t.id);
-    }catch{ setErr('টিকিট তৈরি করা যায়নি।'); } finally{ setBusy(false); }
-  }
-
-  async function addItem(){
-    if(!selected || !itemName.trim()) return;
-    const qty=Number(itemQty||'1');
-    if(!Number.isInteger(qty)||qty<=0) { setErr('Qty সঠিক নয়।'); return; }
-    setBusy(true);setErr('');setMsg('');
-    try{
-      await postJson(base+'/tickets/'+encodeURIComponent(selected)+'/items',{nameSnapshot:itemName.trim(),qty});
-      setItemName(''); setItemQty('1');
-      setMsg('আইটেম যোগ হয়েছে (posting হয়নি)।');
-      await openHandoff(selected);
-      await load();
-    }catch{ setErr('আইটেম যোগ করা যায়নি।'); } finally{ setBusy(false); }
-  }
-
-  async function copyHandoff(){
-    if(!handoff) return;
-    const text=JSON.stringify({canonicalCheckout:handoff.canonicalCheckout,postingAllowed:false,cartLines:handoff.cartLines,ticket:handoff.ticket},null,2);
-    try{ await navigator.clipboard.writeText(text); setMsg('Handoff JSON কপি হয়েছে (posting হয়নি)।'); }
-    catch{ setMsg('কপি করা যায়নি; নিচের JSON вручনি ব্যবহার করুন।'); }
-  }
-
-  return <section className="panel account-settings-section restaurant-owner-setting" aria-label="Restaurant Tickets Read Model">
-    <div className="account-settings-section-head"><div>
-      <h2>Restaurant Tickets (non-posting)</h2>
-      <p>টিকিট তৈরি/আইটেম যোগ/হ্যান্ডঅফ read-model: restaurant ticket API ব্যবহার করে, কিন্তু কোনো বিল/স্টক/পেমেন্ট পোস্ট করে না। Canonical checkout <code>/api/shops/:shopId/bills</code>।</p>
-    </div></div>
-    {busy&&<p role="status">লোড হচ্ছে…</p>}
-    {err&&<p role="alert" className="error-text">{err}</p>}
-    {msg&&<p role="status">{msg}</p>}
-    {summary&&<div style={{marginBottom:8}}>
-      <strong>Summary:</strong> {summary.ticketsByStatus.length?summary.ticketsByStatus.map(s=>`${s.status}:${s.count}`).join(' · '):'No tickets'}
-    </div>}
-    <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
-      <select value={tableId} onChange={e=>setTableId(e.target.value)} aria-label="Table">
-        <option value="">Select table</option>
-        {tables.map(t=><option key={t.id} value={t.id}>{t.name}</option>)}
-      </select>
-      <button type="button" className="btn-secondary" onClick={()=>void createTicket()} disabled={busy||!tableId}>Create ticket</button>
-      <button type="button" className="btn-secondary" onClick={()=>void load()} disabled={busy}>Refresh</button>
-    </div>
-    <div style={{maxHeight:220,overflow:'auto',marginBottom:8}}>
-      {tickets.map(t=>(
-        <button key={t.id} type="button" className={selected===t.id?'btn-primary':'btn-secondary'} style={{margin:'2px'}} onClick={()=>void openHandoff(t.id)}>
-          #{t.ticketNo} · {t.status}
-        </button>
-      ))}
-      {!busy && tickets.length===0 && <p>কোনো টিকিট নেই।</p>}
-    </div>
-    <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
-      <input value={itemName} onChange={e=>setItemName(e.target.value)} placeholder="Item name" aria-label="Item name" />
-      <input value={itemQty} onChange={e=>setItemQty(e.target.value)} placeholder="Qty" aria-label="Qty" style={{width:80}} />
-      <button type="button" className="btn-secondary" onClick={()=>void addItem()} disabled={busy||!selected}>Add item</button>
-    </div>
-    {handoff&&<div>
-      <p><strong>Handoff:</strong> #{handoff.ticket.ticketNo} · {handoff.ticket.tableName} ({handoff.ticket.floorName}) · {handoff.ticket.status}</p>
-      <p><small>postingAllowed: {String(handoff.postingAllowed)} · canonical: {handoff.canonicalCheckout}</small></p>
-      <div style={{display:'flex',gap:8,flexWrap:'wrap',marginBottom:8}}>
-        <button type="button" className="btn-secondary" onClick={()=>void copyHandoff()}>Copy handoff JSON</button>
-        <button type="button" className="btn-secondary" onClick={()=>void loadKot()} disabled={!selected}>Load KOT</button>
-      </div>
-      <pre style={{whiteSpace:'pre-wrap',fontSize:12,marginTop:8}}>{JSON.stringify(handoff.cartLines,null,2)}</pre>
-    </div>}
-    {kot&&<div style={{marginTop:8}}>
-      <p><strong>KOT (read-only):</strong> #{kot.ticket.ticketNo} · {kot.table.name} ({kot.table.floorName}) · {kot.ticket.status}</p>
-      <p><small>postingAllowed: {String(kot.postingAllowed)}</small></p>
-      <pre style={{whiteSpace:'pre-wrap',fontSize:12,marginTop:8}}>{JSON.stringify(kot.items,null,2)}</pre>
-    </div>}
-  </section>;
+ const base='/api/shops/'+encodeURIComponent(shopId)+'/restaurant';
+ const [summary,setSummary]=useState<Summary|null>(null),[tickets,setTickets]=useState<Ticket[]>([]);
+ const [floors,setFloors]=useState<Floor[]>([]),[tables,setTables]=useState<Table[]>([]);
+ const [selected,setSelected]=useState(''),[tableId,setTableId]=useState('');
+ const [itemName,setItemName]=useState(''),[itemQty,setItemQty]=useState('1');
+ const [details,setDetails]=useState<TicketDetails|null>(null),[handoff,setHandoff]=useState<Handoff|null>(null),[kot,setKot]=useState<Kot|null>(null);
+ const [msg,setMsg]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
+ const load=useCallback(async(signal?:AbortSignal)=>{
+  const [s,t,f]=await Promise.all([
+   api<Summary>(base+'/summary',{signal}),
+   api<{tickets:Ticket[]}>(base+'/tickets',{signal}),
+   api<{floors:Floor[];tables:Table[]}>(base+'/floors',{signal})
+  ]);
+  if(signal?.aborted)return;
+  if(!Array.isArray(t.tickets)||!Array.isArray(f.floors)||!Array.isArray(f.tables)||
+   !Array.isArray(s.ticketsByStatus)||!Array.isArray(s.openTicketsByTable))throw Error('TICKET_INVALID_RESPONSE');
+  setSummary(s);setTickets(t.tickets);
+  const activeFloors=new Set(f.floors.filter(x=>x.active).map(x=>x.id));
+  const available=f.tables.filter(x=>x.active&&activeFloors.has(x.floorId));
+  setFloors(f.floors);setTables(available);
+  setTableId(current=>available.some(x=>x.id===current)?current:available[0]?.id??'');
+ },[base]);
+ const openTicket=useCallback(async(id:string)=>{
+  const [detail,h]=await Promise.all([
+   api<TicketDetails>(base+'/tickets/'+encodeURIComponent(id)),
+   api<Handoff>(base+'/tickets/'+encodeURIComponent(id)+'/bill-handoff')
+  ]);
+  if(h.kind!=='RESTAURANT_BILL_HANDOFF_DRAFT'||h.postingAllowed!==false||!Array.isArray(h.cartLines)||
+   detail.ticket.id!==id||h.ticket.id!==id)throw Error('UNSAFE_RESTAURANT_HANDOFF');
+  setDetails(detail);setHandoff(h);setSelected(id);setKot(null);
+ },[base]);
+ useEffect(()=>{
+  const ctrl=new AbortController();setLoading(true);setTickets([]);setSelected('');setDetails(null);setKot(null);setHandoff(null);setErr('');setMsg('');
+  void load(ctrl.signal).catch(()=>{if(!ctrl.signal.aborted)setErr('টিকিট/টেবিলের তথ্য লোড করা যায়নি।')})
+   .finally(()=>{if(!ctrl.signal.aborted)setLoading(false)});
+  return()=>ctrl.abort();
+ },[load]);
+ async function perform(run:()=>Promise<void>,message:string){
+  if(busy)return;
+  setBusy(true);setErr('');setMsg('');
+  try{await run();setMsg(message)}
+  catch{setErr('অপারেশন নিশ্চিত হয়নি। Refresh করে বর্তমান অবস্থা যাচাই করুন।')}
+  finally{setBusy(false)}
+ }
+ const choose=async(id:string)=>perform(()=>openTicket(id),'টিকিটের বিস্তারিত লোড হয়েছে।');
+ const create=()=>perform(async()=>{
+  if(!tables.some(x=>x.id===tableId))throw Error('INVALID_TABLE');
+  const result=await api<Ticket>(base+'/tickets',json({tableId}));
+  if(!result.id)throw Error('TICKET_CREATE_UNCONFIRMED');
+  await load();await openTicket(result.id);
+ },'নতুন Restaurant টিকিট তৈরি হয়েছে (কোনো বিল বা স্টক পোস্ট হয়নি)।');
+ const add=()=>perform(async()=>{
+  const qty=Number(itemQty);
+  if(!selected||!itemName.trim()||!Number.isInteger(qty)||qty<1||qty>100000)throw Error('INVALID_ITEM');
+  await api(base+'/tickets/'+encodeURIComponent(selected)+'/items',json({nameSnapshot:itemName.trim(),qty}));
+  setItemName('');setItemQty('1');await openTicket(selected);await load();
+ },'টিকিটে আইটেম যোগ হয়েছে; মূল্য/বিল/স্টক অপরিবর্তিত।');
+ const next=steps.find(s=>s.from===details?.ticket.status);
+ const advance=()=>perform(async()=>{
+  if(!details||!next)throw Error('TICKET_NOT_READY');
+  await api(base+'/tickets/'+encodeURIComponent(details.ticket.id)+'/status',json({status:next.to}));
+  await load();await openTicket(details.ticket.id);
+ },'টিকিটের ধাপ পরিবর্তন হয়েছে (কোনো বিল বা স্টক পোস্ট হয়নি)।');
+ const voidItem=(id:string)=>perform(async()=>{
+  if(!selected)throw Error('TICKET_NOT_SELECTED');
+  await api(base+'/tickets/'+encodeURIComponent(selected)+'/items/'+encodeURIComponent(id)+'/void',json({}));
+  await openTicket(selected);await load();
+ },'আইটেম বাতিল হয়েছে। বিল/স্টক অপরিবর্তিত।');
+ const loadKot=()=>perform(async()=>{
+  if(!selected)throw Error('NO_TICKET');
+  const r=await api<Kot>(base+'/tickets/'+encodeURIComponent(selected)+'/kot');
+  if(r.kind!=='RESTAURANT_KOT_DRAFT'||r.postingAllowed!==false)throw Error('UNSAFE_KOT');
+  setKot(r);
+ },'KOT Preview লোড হয়েছে; রান্নাঘরে স্বয়ংক্রিয়ভাবে পাঠানো হয়নি।');
+ const copy=()=>perform(async()=>{
+  if(!handoff||handoff.postingAllowed)throw Error('INVALID_HANDOFF');
+  await navigator.clipboard.writeText(JSON.stringify({ticket:handoff.ticket,cartLines:handoff.cartLines,postingAllowed:false},null,2));
+ },'Draft handoff কপি হয়েছে। মূল্য নির্ধারণ ও বিক্রির জন্য Canonical Billing আলাদাভাবে ব্যবহার করুন।');
+ const tableTitle=(id:string)=>{const t=tables.find(x=>x.id===id),f=floors.find(x=>x.id===t?.floorId);return t?(f?.name??'')+' · '+t.name:'অজানা টেবিল'};
+ const ticketClosed=details&&['BILLED','VOIDED','CANCELLED'].includes(details.ticket.status);
+ return <section className="panel restaurant-tickets-panel" aria-label="Restaurant Tickets Read Model">
+  <div className="account-settings-section-head"><div>
+   <h2>Restaurant Tickets / KOT</h2>
+   <p>টেবিল থেকে টিকিট ও রান্নাঘরের প্রিন্টযোগ্য খসড়া। <strong>এখানে বিল/পেমেন্ট/স্টক পোস্ট হয় না।</strong></p>
+  </div><button type="button" className="btn-secondary" disabled={busy||loading} onClick={()=>void perform(load,'বর্তমান টিকিট ও টেবিল আপডেট হয়েছে।')}>Refresh</button></div>
+  {loading&&<p role="status">টিকিট লোড হচ্ছে…</p>}
+  {err&&<p role="alert" className="error-text">{err}</p>}
+  {msg&&<p role="status">{msg}</p>}
+  {summary&&<div className="restaurant-ticket-stats">
+   {summary.ticketsByStatus.map(x=><span key={x.status}>{x.status}: <strong>{x.count}</strong></span>)}
+   {!summary.ticketsByStatus.length&&<span>এখনো কোনো টিকিট নেই।</span>}
+  </div>}
+  <div className="restaurant-ticket-create">
+   <label>টেবিল নির্বাচন<select value={tableId} onChange={e=>setTableId(e.target.value)}>
+    <option value="">টেবিল নির্বাচন করুন</option>
+    {tables.map(t=><option key={t.id} value={t.id}>{tableTitle(t.id)} ({summary?.openTicketsByTable.find(x=>x.tableId===t.id)?.openTickets??0} open)</option>)}
+   </select></label>
+   <button type="button" disabled={busy||!tableId} onClick={create}>নতুন টিকিট</button>
+  </div>
+  {!loading&&!tables.length&&<p role="status">সক্রিয় টেবিল নেই। মালিককে আগে ফ্লোর ও টেবিল তৈরি করতে হবে।</p>}
+  <div className="restaurant-ticket-list" role="group" aria-label="Restaurant tickets">
+   {tickets.map(t=><button key={t.id} type="button" disabled={busy} aria-pressed={selected===t.id}
+    onClick={()=>void choose(t.id)}>#{t.ticketNo} · {tableTitle(t.tableId)} · {t.status}</button>)}
+  </div>
+  {details&&<div className="restaurant-ticket-detail">
+   <h3>টিকিট #{details.ticket.ticketNo} · {details.ticket.tableName} · {details.ticket.status}</h3>
+   <div className="restaurant-ticket-items">
+    {details.items.map(item=><div key={item.id} className={item.status==='VOIDED'?'voided':''}>
+     <span>{item.nameSnapshot} × {item.qty} <small>{item.note??''} · {item.status}</small></span>
+     {!ticketClosed&&item.status!=='VOIDED'&&<button type="button" className="btn-secondary" disabled={busy}
+      onClick={()=>void voidItem(item.id)}>আইটেম বাদ দিন</button>}
+    </div>)}
+    {!details.items.length&&<p>আইটেম এখনো যোগ হয়নি।</p>}
+   </div>
+   {!ticketClosed&&<div className="restaurant-ticket-create">
+    <label>খাবারের নাম<input maxLength={160} value={itemName} onChange={e=>setItemName(e.target.value)} placeholder="খাবারের নাম"/></label>
+    <label>পরিমাণ<input type="number" min={1} max={100000} value={itemQty} onChange={e=>setItemQty(e.target.value)}/></label>
+    <button type="button" disabled={busy||!selected||!itemName.trim()||!Number.isInteger(Number(itemQty))||Number(itemQty)<1||Number(itemQty)>100000} onClick={add}>আইটেম যোগ করুন</button>
+   </div>}
+   <div className="restaurant-ticket-actions">
+    {next&&!ticketClosed&&<button type="button" disabled={busy} onClick={advance}>{next.bn}</button>}
+    <button type="button" className="btn-secondary" disabled={busy} onClick={()=>void loadKot()}>KOT Preview</button>
+    {handoff&&<button type="button" className="btn-secondary" disabled={busy} onClick={()=>void copy()}>Bill Draft কপি</button>}
+   </div>
+   {handoff&&<div className="restaurant-ticket-handoff">
+    <strong>Bill Draft — {handoff.cartLines.length} লাইন</strong>
+    <p>এটি শুধুই handoff। পণ্যের দাম, কর, স্টক ও গ্রাহকের তথ্য Canonical Billing-এ যাচাই না করে বিক্রি নয়।</p>
+    <ul>{handoff.cartLines.map((x,i)=><li key={i}>{x.description} × {x.qty}{x.productId?' (Catalog ID linked)':' (Unlinked item)'}</li>)}</ul>
+   </div>}
+  </div>}
+  {kot&&<div className="restaurant-kot-wrap">
+   <button type="button" className="btn-secondary" disabled={busy} onClick={()=>window.print()}>KOT খসড়া প্রিন্ট</button>
+   <article className="restaurant-kot-print" aria-label="Restaurant KOT print preview">
+    <h2>KITCHEN ORDER TICKET — DRAFT</h2>
+    <p>Not a sale or authorized kitchen dispatch</p>
+    <strong>Ticket #{kot.ticket.ticketNo}</strong>
+    <p>{kot.table.floorName} / {kot.table.name}</p>
+    <p>{new Date(kot.ticket.openedAt).toLocaleString('en-BD')}</p>
+    <table><thead><tr><th>Item</th><th>Qty</th><th>Note</th></tr></thead><tbody>
+     {kot.items.filter(x=>x.status!=='VOIDED').map(x=><tr key={x.id}><td>{x.name}</td><td>{x.qty}</td><td>{x.note??'—'}</td></tr>)}
+    </tbody></table>
+    <p>Kitchen dispatch / Payment / Stock: NOT POSTED</p>
+   </article>
+  </div>}
+ </section>;
 }

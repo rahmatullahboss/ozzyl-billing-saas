@@ -22,7 +22,7 @@ export function appViewFromPath(pathname:string):AppView|null{
 
 const ownerViews=new Set<AppView>([
   'dashboard','orders','reports','expenses','purchases','staff',
-  'catalog','online-store','warranty','emi','stock','audit','branding','restaurant'
+  'catalog','online-store','warranty','emi','stock','audit','branding'
 ]);
 export function canOpenAppView(view:AppView,role:'OWNER'|'CASHIER'|null,isPlatformAdmin:boolean):boolean{
   if(view==='emi'&&!commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env))return false;

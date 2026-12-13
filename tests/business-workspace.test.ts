@@ -26,7 +26,7 @@ test('pharmacy and restaurant open existing specialized workspaces without new p
  assert.ok(rest.actions.some(x=>x.view==='restaurant'));
  assert.ok(isPrimaryWorkspaceView('RESTAURANT','restaurant'));
  assert.equal(isPrimaryWorkspaceView('PHARMACY','restaurant'),false);
- assert.equal(canOpenAppView('restaurant','CASHIER',false),false);
+ assert.equal(canOpenAppView('restaurant','CASHIER',false),true);
  assert.equal(canOpenAppView('restaurant','OWNER',false),true);
 });
 test('business focus never expands cashier or missing shop authorization',()=>{
@@ -34,7 +34,8 @@ test('business focus never expands cashier or missing shop authorization',()=>{
   // INSTALLMENTS is build-flag gated; the node runner intentionally has no Vite env.
   const cashierAll=all.filter(x=>x!=='emi'&&canOpenAppView(x,'CASHIER',false));
   const visible=orderedWorkspaceViews(focus,cashierAll);
-  assert.ok(!visible.includes('restaurant')&&!visible.includes('dashboard')&&!visible.includes('reports'));
+  assert.ok(!visible.includes('dashboard')&&!visible.includes('reports'));
+  assert.equal(visible.includes('restaurant'),true);
   assert.ok(visible.includes('billing')&&visible.includes('settings'));
   assert.equal(canOpenAppView('billing',null,false),false);
  }

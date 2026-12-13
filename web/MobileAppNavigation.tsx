@@ -32,7 +32,7 @@ const items:Item[]=[
   {id:'audit',labelKey:'nav.audit',icon:<Shield size={21}/>,ownerOnly:true},
   {id:'staff',labelKey:'nav.staff',icon:<Users size={21}/>,ownerOnly:true},
   {id:'branding',labelKey:'nav.branding',icon:<Settings2 size={21}/>,ownerOnly:true},
-  {id:'restaurant',labelKey:'nav.restaurant',icon:<UtensilsCrossed size={21}/>,ownerOnly:true},
+  {id:'restaurant',labelKey:'nav.restaurant',icon:<UtensilsCrossed size={21}/> },
   {id:'settings',labelKey:'nav.settings',icon:<Shield size={21}/>},
   {id:'platform',labelKey:'nav.platform',icon:<Shield size={21}/>,adminOnly:true}
 ];
@@ -42,7 +42,7 @@ export function MobileAppNavigation({view,shopName,userName,owner,admin,focus,on
 }){
   const [open,setOpen]=useState(false);
   const {t,language}=useLanguage();
-  const available=items.filter(i=>(!i.ownerOnly||owner)&&(!i.cashierOnly||!owner)&&(!i.adminOnly||admin)&&
+  const available=items.filter(i=>(i.id!=='restaurant'||focus==='RESTAURANT')&&(!i.ownerOnly||owner)&&(!i.cashierOnly||!owner)&&(!i.adminOnly||admin)&&
     (i.id!=='emi'||commerceDeploymentEnabled('INSTALLMENTS','web',import.meta.env)));
   const preferred=orderedWorkspaceViews(focus,available.map(item=>item.id));
   const order=new Map(available.map(item=>[item.id,item]));
