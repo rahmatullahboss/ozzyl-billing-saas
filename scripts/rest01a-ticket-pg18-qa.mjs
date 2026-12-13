@@ -105,6 +105,8 @@ try{
     await writer.query("SELECT set_config('app.shop_id',$1,true)",[shopA]);
     const admitted=await writer.query(checkSql,[cashier,hashTok(cashierTok),shopA,false]);
     assert.equal(admitted.rows[0].allowed,true);
+    const mutation=await writer.query("UPDATE public.restaurant_tables SET status='OCCUPIED',version=version+1 WHERE shop_id=$1 AND id=$2 RETURNING version",[shopA,table]);
+    assert.equal(Number(mutation.rows[0].version),2);
     let ownerOffFinished=false;
     const ownerOffPromise=Promise.resolve(app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
       payload:{enabled:false,expectedVersion:3,requestKey:'rest04-disable-while-writing-v3'}})).then(r=>{ownerOffFinished=true;return r});
@@ -116,6 +118,7 @@ try{
     assert.equal(ownerOff.statusCode,200,ownerOff.body);
     assert.equal(ownerOff.json().enabled,false);
     assert.equal(ownerOff.json().version,4);
+    assert.equal(Number((await client.query('SELECT version FROM public.restaurant_tables WHERE shop_id=$1 AND id=$2',[shopA,table])).rows[0].version),2);
   }finally{await writer.query('ROLLBACK').catch(()=>{});writer.release();}
   assert.equal((await app.inject({method:'POST',url:restBase+'/tickets',headers:h(cashierTok),payload:{tableId:table}})).statusCode,409);
   const ownerOn4=await app.inject({method:'POST',url:`/api/shops/${shopA}/restaurant-setting`,headers:h(ownerTok),
