@@ -11,17 +11,7 @@ BEGIN
  IF (SELECT count(*) FROM jsonb_object_keys(p))<>4+(CASE WHEN p ? 'employerContributionMinor' THEN 1 ELSE 0 END) THEN RETURN false; END IF;
  IF p ? 'employerContributionMinor' THEN
   v:=p->'employerContributionMinor';
-  IF jsonb_typeof(v)<>'number' OR NOT (v::text ~ '^[1-9][0-9]{0,12}
- FOREACH k IN ARRAY ARRAY['otherDeductionsMinor','taxWithholdingMinor','statutoryDeductionMinor','advanceRecoveryMinor'] LOOP
-  v:=p->k;
-  IF v IS NULL OR jsonb_typeof(v)<>'number' OR NOT (v::text ~ '^[0-9]{1,13}$') THEN RETURN false; END IF;
-  n:=(v::text)::numeric;
-  IF n>1000000000000 THEN RETURN false; END IF;
-  s:=s+n;
- END LOOP;
- RETURN s=total AND s<=1000000000000;
-END $valid$;
-) THEN RETURN false; END IF;
+  IF jsonb_typeof(v)<>'number' OR NOT (v::text ~ '^[1-9][0-9]{0,12}$') THEN RETURN false; END IF;
   IF (v::text)::numeric>1000000000000 THEN RETURN false; END IF;
  END IF;
  FOREACH k IN ARRAY ARRAY['otherDeductionsMinor','taxWithholdingMinor','statutoryDeductionMinor','advanceRecoveryMinor'] LOOP
