@@ -22,4 +22,9 @@ Owner A00; branch task/rest06-kitchen-queue-kot-20261213; Main baseline f16b0669
 - Multi-round KOT amendments and audited cancel/reprint evidence, staff kitchen-specific access, recipe-to-ingredient stock, and restaurant reversal/return workflow are separately outstanding. Do not silently subtract ingredients on queue submission.
 - No merchant shop auto activation and no synthetic Production customer Ticket or KOT writes.
 
-Production release receipt pending guarded deployment.
+## Verified Production release — 2026-12-13
+- Preflight REST06_KITCHEN_PREFLIGHT_PASS: source ad63c229e0d2532aff0421e185b27443a73438ec; REST05 live image 4d9e54286f24dda09975a4472e58b12cdb85de86; all 315 original migration checksums, paired backup evidence and Compose security unchanged.
+- Deploy REST06_KITCHEN_LIVE_VERIFIED: forward SQL330 applied, schema 316, image rest06-kitchen-queue-20261213 healthy, /api/ready {ok:true}; original PostgreSQL container, Finance/HR/Pharmacy settings, financial and medicine data protected.
+- Runtime OZZYL_RESTAURANT_KITCHEN_ENABLED=true. Exact owner shop opt-in remains mandatory: 0 enabled shops, 0 Kitchen KOT, 0 queued Tickets in Production. Original BDMedData records 32777, app role SELECT/INSERT but not UPDATE/DELETE.
+- Anonymous Restaurant, Kitchen, canonical Bill and Pharmacy endpoints HTTP401. No synthetic merchant KOT, bill or stock mutation. No rollback required.
+- Physical Bluetooth/USB printer acceptance and Android native APK update not part of this Web/API deploy.
