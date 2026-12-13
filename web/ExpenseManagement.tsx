@@ -348,7 +348,7 @@ export function ExpenseManagement({shopId,active,shopName}:ExpenseManagementProp
 
     {section==='overview'&&<>
       <HrFinancePeriodReport key={shopId+from+to+refreshTick} shopId={shopId} from={from} to={to}/>
-      <p>মূল Expense ledger-এর ঐতিহাসিক অঙ্ক ও বকেয়া নিচে দেখানো হয়েছে। Payroll-সহ সমন্বিত ব্যয় ও cashflow উপরে আলাদা করে দেখুন।</p>
+      <p>মূল Expense ledger-এর ঐতিহাসিক অঙ্ক ও বকেয়া নিচে দেখানো হয়েছে। Payroll-সহ সমন্বিত ব্যয় ও cashflow উপরে। Expense CSV মূল ledger-এর historical export; সমন্বিত cashflow পেতে Reports-এর financial event CSV ব্যবহার করুন।</p>
       <div className="expense-metric-grid">
         <Metric title={t('expense.incurred')} amount={report?.incurredMinor??null} caption={t('expense.incurredCaption')} tone="incurred" icon={<ReceiptText size={20}/>}/>
         <Metric title={t('expense.paid')} amount={report?.paidMinor??null} caption={t('expense.paidCaption')} tone="paid" icon={<ArrowDownLeft size={20}/>}/>

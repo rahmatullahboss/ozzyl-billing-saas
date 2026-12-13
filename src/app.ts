@@ -2329,6 +2329,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
         "SELECT 1 FROM memberships WHERE shop_id=$1 AND user_id=$2 AND role='OWNER' AND active=true AND invite_revoked_at IS NULL",
         [shopId,member.id]);
       if(!allowed.rowCount)bad('FORBIDDEN','শুধু মালিক রিপোর্ট দেখতে পারবেন',403);
+      await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[request.cookies[cookieName]??'']);
       return financialEventsForExport(tx,shopId,from,to);
     },{isolation:'REPEATABLE READ',readOnly:true});
     if(events.length>10000)bad('EXPORT_TOO_LARGE','১০,০০০ ইভেন্টের বেশি; তারিখ সীমিত করুন',422);
@@ -2336,11 +2337,11 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       ['Event Date (Asia/Dhaka)','Event Type','Event ID','Invoice Number','Customer / Expense',
        'Method','Collected (poisha)','Refund Recorded (poisha)','Expense Paid (poisha)',
        'Noncash Credit Adjustment (poisha)','Recorded At (UTC)','External Provider Reversal',
-        'Signed Internal Exchange Allocation (poisha)'],
+        'Signed Internal Exchange Allocation (poisha)','Payroll Recorded Outflow Adjustment (signed poisha)','Payroll Expense Accrual Adjustment (signed poisha)'],
       ...events.map(e=>[e.event_day,e.kind,e.source_id,e.invoice_no??'',e.description??'',
         e.method??'',e.collection_minor,e.refund_minor,e.expense_minor,e.credit_minor,
         new Date(e.recorded_at).toISOString(),e.kind==='REFUND_RECORDED'?'NOT_EXECUTED_BY_APP':'NOT_APPLICABLE',
-        e.internal_allocation_minor])
+        e.internal_allocation_minor,e.payroll_cash_minor??'0',e.payroll_expense_adjustment_minor??'0'])
     ]);
     return reply.header('content-type','text/csv; charset=utf-8')
       .header('content-disposition','attachment; filename="ozzyl-financial-events-'+from+'-to-'+to+'.csv"')

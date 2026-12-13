@@ -10,7 +10,7 @@ export async function hrFinanceProjectionTx(tx:PoolClient,shop:string,from:strin
  if(!dates||dates.end<from)return null;
  const end=dates.end;
  const capability=(await tx.query<{ready:boolean}>("SELECT to_regprocedure('public.g17_hr_finance_period_report(uuid,date,date)') IS NOT NULL AND to_regclass('public.hr_legacy_payroll_reversals') IS NOT NULL AND has_function_privilege(current_user,'public.g17_hr_finance_period_report(uuid,date,date)','EXECUTE') AS ready")).rows[0]?.ready;
- if(!capability)return null;
+ if(!capability){const installed=(await tx.query<{installed:boolean}>("SELECT to_regclass('public.hr_classified_finance_events') IS NOT NULL AS installed")).rows[0]?.installed;if(installed)throw fail();return null;}
  const affected=(await tx.query<{present:boolean}>("SELECT EXISTS(SELECT 1 FROM public.hr_classified_finance_events WHERE shop_id=$1 AND effective_day BETWEEN $2::date AND $3::date) OR EXISTS(SELECT 1 FROM public.hr_legacy_payroll_reversals WHERE shop_id=$1 AND effective_day BETWEEN $2::date AND $3::date) AS present",[shop,from,end])).rows[0]?.present;
  if(!affected)return null;
  let r:Projection;

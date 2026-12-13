@@ -1,3 +1,4 @@
+import {hrFinanceProjectionTx} from './hr/finance-period-projection.js';
 import type {PoolClient} from 'pg';
 
 /** Owner-only event-date export. Every value remains an exact BIGINT decimal string.
@@ -10,6 +11,7 @@ export type FinancialEventRow={
   collection_minor:string;refund_minor:string;expense_minor:string;credit_minor:string;
   /** Signed paired internal transfer: applied +, released -. Not a refund or credit adjustment. */
   internal_allocation_minor:string;
+  payroll_cash_minor?:string;payroll_expense_adjustment_minor?:string;
 };
 export async function financialEventsForExport(
   tx:PoolClient,shopId:string,from:string,to:string,includeExpenses=true
@@ -64,5 +66,12 @@ export async function financialEventsForExport(
       AND ($4::boolean OR kind <> 'EXPENSE_PAID')
     ORDER BY event_day,recorded_at,kind,source_id LIMIT 10001
   `,[shopId,from,to,includeExpenses]);
-  return result.rows;
+  if(!includeExpenses||result.rows.length>10000)return result.rows;
+  const projection=await hrFinanceProjectionTx(tx,shopId,from,to);
+  if(!projection)return result.rows;
+  const additional=await tx.query<FinancialEventRow>(`SELECT to_char(event_day,'YYYY-MM-DD') AS event_day,recorded_at,kind,source_id,NULL::text AS invoice_no,NULL::text AS description,method,'0' AS collection_minor,'0' AS refund_minor,'0' AS expense_minor,'0' AS credit_minor,'0' AS internal_allocation_minor,payroll_cash_minor,payroll_expense_adjustment_minor FROM public.g17_hr_finance_export_events($1,$2::date,$3::date)`,[shopId,projection.from,projection.to]);
+  const all=[...result.rows,...additional.rows];if(all.length>10000)return all;
+  const total=(rows:FinancialEventRow[],field:keyof FinancialEventRow)=>rows.reduce((n,r)=>n+BigInt(String(r[field]??'0')),0n);
+  if(total(additional.rows,'payroll_cash_minor')!==BigInt(projection.combinedRecordedOutflowMinor)-BigInt(projection.legacyPaidMinor)||total(additional.rows,'payroll_expense_adjustment_minor')!==BigInt(projection.combinedExpenseMinor)-BigInt(projection.legacyExpenseMinor)||total(result.rows,'expense_minor')!==BigInt(projection.legacyPaidMinor))throw Error('HR_FINANCE_EXPORT_TOTAL_MISMATCH');
+  return all.sort((a,b)=>a.event_day.localeCompare(b.event_day)||new Date(a.recorded_at).getTime()-new Date(b.recorded_at).getTime()||a.kind.localeCompare(b.kind)||a.source_id.localeCompare(b.source_id));
 }
