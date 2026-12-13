@@ -1,6 +1,6 @@
 # BIZ-01 — Business-type dynamic workspace (2026-12-13)
 
-**Owner/Integrator:** A00. **Task branch:** `task/business-type-workspaces-20261213`, based on GitHub Main at task start. **Status at this checkpoint:** VERIFIED_LOCAL, not yet deployed. Existing POS (Fastify, PostgreSQL18, React/Vite, Capacitor) retained; no new checkout, customer, session, inventory or financial engine.
+**Owner/Integrator:** A00. **Task branch:** `task/business-type-workspaces-20261213`, based on GitHub Main at task start. **Current status:** LIVE_VERIFIED — code/SQL322 deployed on 2026-12-13. Existing POS (Fastify, PostgreSQL18, React/Vite, Capacitor) retained; no new checkout, customer, session, inventory or financial engine.
 
 ## Delivered scope
 - Canonical shop-scoped `business_focus` versioned Owner setting reused. Forward SQL322 after existing Payroll/Expense SQL321 extends CHECK to RESTAURANT and FASHION; existing GENERAL/GROCERY/WHOLESALE/PHARMACY/ELECTRONICS/ONLINE remain unchanged. No automatic migration/backfill to other categories.
@@ -15,7 +15,14 @@
 - Isolated real PostgreSQL18 canonical migration: 308/308 apply plus identical no-op replay after integrating latest Main SQL321; authenticated Fastify 5/5 PASS including new Restaurant/Fashion Owner CAS, active cashier preference, cross-shop/anonymous/cashier-write denial, revocation, original finance/Restaurant flag unchanged.
 - Chromium mock fixture: 3/3 tests PASS, including old owner capability settings, tenant switch and new Restaurant→Pharmacy desktop/mobile flow, fullscreen Billing back navigation, reload persistence, cashier limited menu, 390px horizontal overflow absent.
 - TypeScript 0 errors; Web/API production bundle PASS with nonblocking existing Rollup/Zod comment and large bundle warnings.
-- No production app/schema/merchant migration at this checkpoint.
+- At local-QA checkpoint no production changes occurred; subsequent guarded production release completed and was independently read back.
+
+## Production release receipt (2026-12-13)
+- Exact reviewed GitHub Main source SHA `280279f63be907b9507fe9e00850811596dde157`, Docker image `ozzyl-billing:biz01-business-workspaces-20261213` inherited from healthy HR321 live image. Existing database, Docker host security settings, runtime environment and PostgreSQL container preserved; no new database credentials.
+- Guarded preflight: `BIZ01_PREFLIGHT_PASS`, 307 canonical SQL migrations installed, backup/restore marker `2026-12-13T03:25:01.491Z`, hash/Compose diff and no production mutation verified.
+- Guarded apply: `BIZ01_LIVE_VERIFIED`; SQL322 installed as migration 308 and exactly one new forward migration applied by canonical migrator. Eight focus values now accepted; shop profile digest and protected invoice, retail catalog, restaurant/ticket, payroll expense counts unchanged. No capability, payment, stock or dispensing enabled by focus.
+- Live app and PostgreSQL remain healthy with `/api/ready` `{"ok":true}`; anonymous GET `/onboarding/workspace` and Owner focus setting return HTTP 401. Independent readback: image revision exact SHA and health=healthy, 308 migration rows, 32,777 BDMedData reference medicines retained, zero unexpected shop business-focus values; rollback not required.
+- Owner may select business focus under Settings → Business setup guide and access the newly ranked desktop/mobile navigation and existing modules. Authenticated production browser/physical Android UAT not performed; isolated Chromium 3/3 was performed. No new standalone domain posting module delivered.
 
 ## Functional boundaries / open after UX release
 - Restaurant operational POS is REST-01 scaffold: Kitchen integration/real KOT printing, table service and canonical posting not fully accepted. Owner selection must not turn it on.
