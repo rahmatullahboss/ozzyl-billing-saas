@@ -1,7 +1,7 @@
 import React,{useRef,useState} from 'react';
-import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka} from '../shared/hr-payroll-preview.ts';
+import {buildPayrollPreview,formatPayrollTaka,parsePayrollTaka,samePayrollDeductionBreakdown,type PayrollDeductionBreakdown} from '../shared/hr-payroll-preview.ts';
 import {validCommissionReview,type StaffCommissionReview} from './HrStaffCommissionPanel.js';
-type RecordRow={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;commissionReview?:StaffCommissionReview|null};
+type RecordRow={id:string;shopId:string;employeeId:string;period:string;revision:number;requestId:string;status:'DRAFT'|'APPROVED';baseSalaryMinor:number;additionalEarningsMinor:number;deductionsMinor:number;grossMinor:number;netMinor:number;reason:string;commissionReview?:StaffCommissionReview|null;deductionBreakdown?:PayrollDeductionBreakdown|null};
 type MonthRow={employeeId:string;employeeName:string;employeeStatus:string;joinDate:string;currentBaseMinor:number|null;effectiveBaseMinor?:number|null;salaryEffectiveMonth?:string|null;record:RecordRow|null};
 type Page={shopId:string;period:string;rows:MonthRow[];nextEmployeeId:string|null};
 type Edit={selected:boolean;base:string;earnings:string;deductions:string};
@@ -38,19 +38,19 @@ export function HrPayrollBatchPanel({shopId}:{shopId:string}){
  }
  const selected=(page?.rows??[]).filter(r=>edits[r.employeeId]?.selected);
  function preview(r:MonthRow){try{const e=edits[r.employeeId];if(!e)return null;return mode==='APPROVE'&&r.record?buildPayrollPreview({period,baseSalaryMinor:r.record.baseSalaryMinor,additionalEarningsMinor:r.record.additionalEarningsMinor,deductionsMinor:r.record.deductionsMinor}):buildPayrollPreview({period,baseSalaryMinor:parsePayrollTaka(e.base),additionalEarningsMinor:parsePayrollTaka(e.earnings),deductionsMinor:parsePayrollTaka(e.deductions)});}catch{return null;}}
- const valid=selected.length>0&&selected.every(r=>r.record?.status!=='APPROVED'&&(mode==='DRAFT'||r.record?.status==='DRAFT')&&preview(r)!==null&&preview(r)!.additionalEarningsMinor>=Number(r.record?.commissionReview?.commissionMinor??0))&&!!reason.trim();
+ const valid=selected.length>0&&selected.every(r=>r.record?.status!=='APPROVED'&&(mode==='DRAFT'||r.record?.status==='DRAFT')&&preview(r)!==null&&preview(r)!.additionalEarningsMinor>=Number(r.record?.commissionReview?.commissionMinor??0)&&(!r.record?.deductionBreakdown||preview(r)!.deductionsMinor===r.record.deductionsMinor))&&!!reason.trim();
  const total=selected.reduce((n,r)=>n+(preview(r)?.estimatedNetMinor??0),0);
  function update(id:string,patch:Partial<Edit>){setEdits(v=>({...v,[id]:{...v[id],...patch}}));setConfirm(false);}
  function changeMode(next:'DRAFT'|'APPROVE'){setMode(next);setConfirm(false);if(page)accept(page);}
  async function save(){
   if(running.current||!valid||!confirm||!globalThis.crypto?.randomUUID)return;
   const items=selected.map(r=>{const p=preview(r)!;return {employeeId:r.employeeId,period,requestId:crypto.randomUUID(),expectedRevision:r.record?.revision??0,reason:reason.trim(),...(mode==='DRAFT'?{baseSalaryMinor:p.baseSalaryMinor,additionalEarningsMinor:p.additionalEarningsMinor,deductionsMinor:p.deductionsMinor}:{})};});
-  const expected=new Map(selected.map(r=>[r.employeeId,preview(r)!]));
+  const expected=new Map(selected.map(r=>[r.employeeId,preview(r)!]));const expectedBreakdowns=new Map(selected.map(r=>[r.employeeId,r.record?.deductionBreakdown??null]));
   running.current=true;setBusy(true);setConfirm(false);setError('');setMessage('');
   try{
    const ack=await req<{shopId:string;period:string;mode:string;records:RecordRow[]}>(base+'/batch',{mode,period,items});
    if(ack.shopId!==shopId||ack.period!==period||ack.mode!==mode||!Array.isArray(ack.records)||ack.records.length!==items.length)throw Error('BAD_ACK');
-   const matches=(r:RecordRow|undefined,i:typeof items[number])=>{if(!r)return false;validate(r,shopId,period,i.employeeId);const p=expected.get(i.employeeId)!;return r.requestId===i.requestId&&r.revision===i.expectedRevision+1&&r.status===(mode==='DRAFT'?'DRAFT':'APPROVED')&&r.reason===i.reason&&r.baseSalaryMinor===p.baseSalaryMinor&&r.additionalEarningsMinor===p.additionalEarningsMinor&&r.deductionsMinor===p.deductionsMinor&&(r.commissionReview?.previewDigest??null)===(selected.find(x=>x.employeeId===i.employeeId)?.record?.commissionReview?.previewDigest??null);};
+   const matches=(r:RecordRow|undefined,i:typeof items[number])=>{if(!r)return false;validate(r,shopId,period,i.employeeId);const p=expected.get(i.employeeId)!;return samePayrollDeductionBreakdown(r.deductionBreakdown,expectedBreakdowns.get(i.employeeId))&& r.requestId===i.requestId&&r.revision===i.expectedRevision+1&&r.status===(mode==='DRAFT'?'DRAFT':'APPROVED')&&r.reason===i.reason&&r.baseSalaryMinor===p.baseSalaryMinor&&r.additionalEarningsMinor===p.additionalEarningsMinor&&r.deductionsMinor===p.deductionsMinor&&(r.commissionReview?.previewDigest??null)===(selected.find(x=>x.employeeId===i.employeeId)?.record?.commissionReview?.previewDigest??null);};
    const fresh=await read(cursor);
    for(const i of items){const a=ack.records.find(r=>r.employeeId===i.employeeId),b=fresh.rows.find(r=>r.employeeId===i.employeeId)?.record??undefined;if(!matches(a,i)||!matches(b,i)||a!.id!==b!.id)throw Error('UNCONFIRMED');}
    accept(fresh);setReason('');setMessage(items.length+' জন কর্মীর Payroll '+(mode==='DRAFT'?'Draft সংরক্ষিত হয়েছে।':'অনুমোদিত ও লক হয়েছে। Payment করা হয়নি।'));

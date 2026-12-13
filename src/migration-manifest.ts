@@ -318,7 +318,8 @@ export const MIGRATION_FILES=[
   '326_restaurant_transactional_activation.sql',
   '327_hr_staff_commission_review.sql',
   '328_hr_effective_salary.sql',
-  '329_restaurant_canonical_invoice_link.sql'
+  '329_restaurant_canonical_invoice_link.sql',
+  '330_hr_classified_deductions.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

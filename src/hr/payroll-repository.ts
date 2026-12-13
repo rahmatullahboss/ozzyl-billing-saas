@@ -1,3 +1,4 @@
+import {samePayrollDeductionBreakdown} from '../../shared/hr-payroll-preview.js';
 import type {PoolClient} from 'pg';
 import {scopedTx} from '../db.js';
 import {scopedHrPayrollTx} from './payroll-writer.js';
@@ -10,8 +11,8 @@ export async function requireOwner(tx:PoolClient,a:Actor,write:boolean){
  WHERE s.token_hash=$1 AND s.user_id=$2 AND s.expires_at>clock_timestamp() AND u.email_verified_at IS NOT NULL AND m.shop_id=$3 AND m.role='OWNER' AND m.active=true AND m.invite_revoked_at IS NULL AND (NOT $4::boolean OR (sh.subscription_disabled_at IS NULL AND (sh.subscription_mode='ONGOING' OR sh.active_until>clock_timestamp()))) LIMIT 1`,[a.sessionTokenHash,a.id,a.shopId,write]);
  if(!r.rows[0])fail(403,'PAYROLL_OWNER_REVOKED');
 }
-const cols="id,shop_id,employee_id,to_char(period,'YYYY-MM') AS period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,created_at,corrects_id,commission_review,commission_applied";
-function map(r:any){const base=Number(r.base_minor),earnings=Number(r.earnings_minor),deductions=Number(r.deductions_minor);return {id:r.id,shopId:r.shop_id,employeeId:r.employee_id,period:r.period,revision:r.revision,requestId:r.request_id,status:r.status,employeeName:r.employee_name,baseSalaryMinor:base,additionalEarningsMinor:earnings,deductionsMinor:deductions,grossMinor:base+earnings,netMinor:base+earnings-deductions,reason:r.reason,actorId:r.actor_snapshot,createdAt:r.created_at,correctsId:r.corrects_id??null,commissionReview:r.commission_review??null,commissionApplied:r.commission_applied===true,postingAllowed:false as const,paid:false as const};}
+const cols="id,shop_id,employee_id,to_char(period,'YYYY-MM') AS period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,created_at,corrects_id,commission_review,commission_applied,deduction_breakdown";
+function map(r:any){const base=Number(r.base_minor),earnings=Number(r.earnings_minor),deductions=Number(r.deductions_minor);return {id:r.id,shopId:r.shop_id,employeeId:r.employee_id,period:r.period,revision:r.revision,requestId:r.request_id,status:r.status,employeeName:r.employee_name,baseSalaryMinor:base,additionalEarningsMinor:earnings,deductionsMinor:deductions,grossMinor:base+earnings,netMinor:base+earnings-deductions,reason:r.reason,actorId:r.actor_snapshot,createdAt:r.created_at,correctsId:r.corrects_id??null,commissionReview:r.commission_review??null,commissionApplied:r.commission_applied===true,deductionBreakdown:r.deduction_breakdown??null,postingAllowed:false as const,paid:false as const};}
 async function current(tx:PoolClient,a:Actor,employeeId:string,period:string){const q=await tx.query('SELECT '+cols+' FROM public.hr_payroll_revisions WHERE shop_id=$1 AND employee_id=$2 AND period=$3::date ORDER BY revision DESC LIMIT 1',[a.shopId,employeeId,period+'-01']);return q.rows[0]?map(q.rows[0]):null;}
 export async function readPayroll(a:Actor,input:unknown){
  const v=payrollReadSchema.parse(input);
@@ -23,7 +24,7 @@ async function savePayrollTx(tx:PoolClient,a:Actor,input:unknown,approve:boolean
  await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text),hashtext($2::uuid::text))',[a.shopId,v.employeeId]);
  const prior=await tx.query('SELECT '+cols+' FROM public.hr_payroll_revisions WHERE shop_id=$1 AND request_id=$2',[a.shopId,v.requestId]);
  if(prior.rows[0]){
- const r=map(prior.rows[0]);if(r.employeeId!==v.employeeId||r.period!==v.period||r.revision!==v.expectedRevision+1||r.actorId!==a.id||r.status!==(approve?'APPROVED':'DRAFT')||r.correctsId!==null||r.commissionApplied||r.reason!==v.reason||draft&&(r.baseSalaryMinor!==draft.baseSalaryMinor||r.additionalEarningsMinor!==draft.additionalEarningsMinor||r.deductionsMinor!==draft.deductionsMinor))fail(409,'PAYROLL_REQUEST_CONFLICT');return r;
+ const r=map(prior.rows[0]);const previous=(await tx.query('SELECT deduction_breakdown FROM public.hr_payroll_revisions WHERE shop_id=$1 AND employee_id=$2 AND period=$3::date AND revision=$4',[a.shopId,v.employeeId,v.period+'-01',v.expectedRevision])).rows[0]?.deduction_breakdown??null; if(!samePayrollDeductionBreakdown(r.deductionBreakdown,draft?.deductionBreakdown??previous))fail(409,'PAYROLL_REQUEST_CONFLICT');if(r.employeeId!==v.employeeId||r.period!==v.period||r.revision!==v.expectedRevision+1||r.actorId!==a.id||r.status!==(approve?'APPROVED':'DRAFT')||r.correctsId!==null||r.commissionApplied||r.reason!==v.reason||draft&&(r.baseSalaryMinor!==draft.baseSalaryMinor||r.additionalEarningsMinor!==draft.additionalEarningsMinor||r.deductionsMinor!==draft.deductionsMinor))fail(409,'PAYROLL_REQUEST_CONFLICT');return r;
  }
  const old=await current(tx,a,v.employeeId,v.period);
  if(old?.status==='APPROVED')fail(409,'PAYROLL_LOCKED');
@@ -34,7 +35,9 @@ async function savePayrollTx(tx:PoolClient,a:Actor,input:unknown,approve:boolean
  if(String(emp.rows[0].join_date).slice(0,7)>v.period)fail(409,'PAYROLL_BEFORE_JOIN');
  // Explicitly reviewed amounts for this month, never inferred historical salary.
  const amounts=draft??old!;
- const q=await tx.query('INSERT INTO public.hr_payroll_revisions(shop_id,employee_id,period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,commission_review) VALUES($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13) RETURNING '+cols,[a.shopId,v.employeeId,v.period+'-01',v.expectedRevision+1,v.requestId,approve?'APPROVED':'DRAFT',approve?old!.employeeName:emp.rows[0].name,amounts.baseSalaryMinor,amounts.additionalEarningsMinor,amounts.deductionsMinor,v.reason,a.id,old?.commissionReview??null]);return map(q.rows[0]);
+ const breakdown=draft?.deductionBreakdown??old?.deductionBreakdown??null;
+ if(draft&&!draft.deductionBreakdown&&old?.deductionBreakdown&&draft.deductionsMinor!==old.deductionsMinor)fail(409,'PAYROLL_DEDUCTION_CLASSIFICATION_REQUIRED');
+ const q=await tx.query('INSERT INTO public.hr_payroll_revisions(shop_id,employee_id,period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,commission_review,deduction_breakdown) VALUES($1,$2,$3::date,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING '+cols,[a.shopId,v.employeeId,v.period+'-01',v.expectedRevision+1,v.requestId,approve?'APPROVED':'DRAFT',approve?old!.employeeName:emp.rows[0].name,amounts.baseSalaryMinor,amounts.additionalEarningsMinor,amounts.deductionsMinor,v.reason,a.id,old?.commissionReview??null,breakdown]);return map(q.rows[0]);
 }
 async function payrollBearer(tx:PoolClient,token:string){if(!token||token.length>256)fail(401,'NOT_AUTHENTICATED');await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[token]);}
 export async function savePayroll(a:Actor,input:unknown,approve:boolean,token:string){
@@ -81,7 +84,7 @@ export async function reopenPayroll(a:Actor,input:unknown){
  const old=await current(tx,a,v.employeeId,v.period);
  if(!old||old.status!=='APPROVED'||old.id!==v.approvedId||old.revision!==v.expectedRevision)fail(409,'PAYROLL_CORRECTION_STALE');
  if((await tx.query('SELECT 1 FROM public.hr_payroll_expense_links WHERE shop_id=$1 AND payroll_id=$2',[a.shopId,old.id])).rowCount)fail(409,'PAYROLL_CORRECTION_FINANCIALLY_LINKED');
- const q=await tx.query('INSERT INTO public.hr_payroll_revisions(shop_id,employee_id,period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,corrects_id,commission_review) VALUES($1,$2,$3::date,$4,$5,\'DRAFT\',$6,$7,$8,$9,$10,$11,$12,$13) RETURNING '+cols,[a.shopId,v.employeeId,v.period+'-01',v.expectedRevision+1,v.requestId,old.employeeName,old.baseSalaryMinor,old.additionalEarningsMinor,old.deductionsMinor,v.reason,a.id,old.id,old.commissionReview]);return map(q.rows[0]);
+ const q=await tx.query('INSERT INTO public.hr_payroll_revisions(shop_id,employee_id,period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,corrects_id,commission_review,deduction_breakdown) VALUES($1,$2,$3::date,$4,$5,\'DRAFT\',$6,$7,$8,$9,$10,$11,$12,$13,$14) RETURNING '+cols,[a.shopId,v.employeeId,v.period+'-01',v.expectedRevision+1,v.requestId,old.employeeName,old.baseSalaryMinor,old.additionalEarningsMinor,old.deductionsMinor,v.reason,a.id,old.id,old.commissionReview,old.deductionBreakdown]);return map(q.rows[0]);
  });
 }
 type CommissionInput=ReturnType<typeof payrollCommissionPreviewSchema.parse>;
@@ -110,7 +113,7 @@ export async function applyStaffCommission(a:Actor,token:string,input:unknown){
  if(snapshot.previewDigest!==v.previewDigest)fail(409,'STAFF_COMMISSION_SOURCE_STALE');
  const earnings=v.otherEarningsMinor+Number(snapshot.commissionMinor);
  if(!Number.isSafeInteger(earnings)||earnings>1000000000000||old.deductionsMinor>old.baseSalaryMinor+earnings)fail(409,'STAFF_COMMISSION_EARNINGS_MISMATCH');
- const q=await tx.query("INSERT INTO public.hr_payroll_revisions(shop_id,employee_id,period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,commission_review,commission_applied) VALUES($1,$2,$3::date,$4,$5,'DRAFT',$6,$7,$8,$9,$10,$11,$12,true) RETURNING "+cols,[a.shopId,v.employeeId,v.period+'-01',v.expectedRevision+1,v.requestId,old.employeeName,old.baseSalaryMinor,earnings,old.deductionsMinor,v.reason,a.id,snapshot]);
+ const q=await tx.query("INSERT INTO public.hr_payroll_revisions(shop_id,employee_id,period,revision,request_id,status,employee_name,base_minor,earnings_minor,deductions_minor,reason,actor_snapshot,commission_review,commission_applied,deduction_breakdown) VALUES($1,$2,$3::date,$4,$5,'DRAFT',$6,$7,$8,$9,$10,$11,$12,true,$13) RETURNING "+cols,[a.shopId,v.employeeId,v.period+'-01',v.expectedRevision+1,v.requestId,old.employeeName,old.baseSalaryMinor,earnings,old.deductionsMinor,v.reason,a.id,snapshot,old.deductionBreakdown]);
  return map(q.rows[0]);
  });
 }

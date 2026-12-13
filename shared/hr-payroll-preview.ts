@@ -74,3 +74,13 @@ export function buildClassifiedPayrollPreview(input:ClassifiedPayrollInput) {
   return {...preview,otherDeductionsMinor,taxWithholdingMinor,statutoryDeductionMinor,advanceRecoveryMinor,
     statutoryCertified:false as const,advanceBalanceVerified:false as const};
 }
+
+export type PayrollDeductionBreakdown=Pick<ClassifiedPayrollInput,'otherDeductionsMinor'|'taxWithholdingMinor'|'statutoryDeductionMinor'|'advanceRecoveryMinor'>;
+export const payrollDeductionKeys=['otherDeductionsMinor','taxWithholdingMinor','statutoryDeductionMinor','advanceRecoveryMinor'] as const;
+export function samePayrollDeductionBreakdown(a:PayrollDeductionBreakdown|null|undefined,b:PayrollDeductionBreakdown|null|undefined):boolean{
+ if(a==null||b==null)return a==null&&b==null;
+ return payrollDeductionKeys.every(k=>a[k]===b[k]);
+}
+export function hasPayrollLiabilityDeduction(d:PayrollDeductionBreakdown|null|undefined):boolean{
+ return !!d&&(d.taxWithholdingMinor>0||d.statutoryDeductionMinor>0||d.advanceRecoveryMinor>0);
+}
