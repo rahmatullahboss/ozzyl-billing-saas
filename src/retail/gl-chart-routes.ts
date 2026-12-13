@@ -16,6 +16,8 @@ import {loadCogsJournalReconciliationTx} from './gl-cogs-journal-reconciliation.
 import {loadInventoryAssetParityTx} from './gl-inventory-asset-parity.js';
 import {loadGrnApJournalReadbackTx} from './gl-grn-ap-journal-readback.js';
 import {loadSupplierApGlReconciliationTx} from './gl-supplier-ap-reconciliation.js';
+import {loadSupplierApSourceAggregateTx} from './gl-supplier-ap-source-aggregate.js';
+import {loadSupplierPaymentEvidenceTx} from './gl-supplier-ap-payment-evidence.js';
 import {loadReturnCogsSourceTx} from './gl-return-cogs-source.js';
 
 /** V11-09: Owner-only nonposting CoA configuration. PostgreSQL does the
@@ -240,6 +242,30 @@ export function registerGlChartRoutes(app:FastifyInstance):void{
      try{return await authTransaction(request,shopId,async tx=>{
        await tx.query("SELECT set_config('statement_timeout','7000',true)");
        return loadSupplierApGlReconciliationTx(tx,shopId,receiptId);
+     },true);}catch(error){return errorMapping(error);}
+    });
+   // GL05BT: Owner-only bounded full-source scan for receipt ↔ payable linkage.
+   // A linked operational record never certifies external payment, a journal
+   // or independent mapping approval. At >100 rows it fails closed as overflow.
+   app.get('/api/shops/:shopId/accounting/supplier-ap-source-integrity',
+    {config:{rateLimit:{max:6,timeWindow:'1 minute'}}},async(request,reply)=>{
+     reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+     const {shopId}=params.parse(request.params);
+     await assertOwner(request,shopId);
+     try{return await authTransaction(request,shopId,async tx=>{
+      await tx.query("SELECT set_config('statement_timeout','7000',true)");
+      return loadSupplierApSourceAggregateTx(tx,shopId);
+     },true);}catch(error){return errorMapping(error);}
+    });
+   // GL05BZ: recorded-only supplier payment methods; never external settlement.
+   app.get('/api/shops/:shopId/accounting/supplier-ap-payment-evidence',
+    {config:{rateLimit:{max:6,timeWindow:'1 minute'}}},async(request,reply)=>{
+     reply.header('Cache-Control','private, no-store').header('X-Content-Type-Options','nosniff');
+     const {shopId}=params.parse(request.params);
+     await assertOwner(request,shopId);
+     try{return await authTransaction(request,shopId,async tx=>{
+      await tx.query("SELECT set_config('statement_timeout','7000',true)");
+      return loadSupplierPaymentEvidenceTx(tx,shopId);
      },true);}catch(error){return errorMapping(error);}
     });
    // GL05BN: Owner receipt picker for read-only AP↔GL reconciliation.

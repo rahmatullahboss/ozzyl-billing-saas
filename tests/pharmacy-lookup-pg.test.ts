@@ -1,11 +1,12 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
 import {randomUUID,createHash} from 'node:crypto';
-import {readFile,mkdtemp,rm,writeFile} from 'node:fs/promises';
+import {mkdtemp,rm,writeFile} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 import {spawnSync} from 'node:child_process';
 import pg from 'pg';
+import {makeSyntheticHmsRightsReview} from './helpers/hms-rights-fixture.mjs';
 
 test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant auth and no dispense',
   {timeout:60_000},async t=>{
@@ -48,13 +49,10 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
         url:'/api/shops/'+shopId+'/pharmacy/medicines?q='+encodeURIComponent(q),
         headers:{cookie,'x-ozzyl-client':'1'}});
     }
-    const uninstalled=await lookup(a.sid,a.cookie,'Ace');
-    assert.equal(uninstalled.statusCode,503,uninstalled.body);
-    assert.equal(uninstalled.json().code,'HMS_MEDICINE_CATALOG_NOT_READY');
-    assert.equal(uninstalled.json().saleAllowed,false);
-    const candidate=await readFile(new URL('../docs/pharmacy/sql/UNNUMBERED-medicine-reference-catalog-candidate.sql',import.meta.url),'utf8');
-    assert.match(candidate,/ARCHITECTURE CANDIDATE ONLY/);
-    await admin.query(candidate);
+    const installed=await lookup(a.sid,a.cookie,'Ace');
+    assert.equal(installed.statusCode,200,installed.body);
+    assert.equal(installed.json().saleAllowed,false);
+    assert.equal((await admin.query("SELECT count(*)::int n FROM schema_migrations WHERE filename='311_pharmacy_reference_price_publication.sql'")).rows[0].n,1);
     const privileges=await admin.query(`
       SELECT has_table_privilege('ozzyl_app','medicine_reference_catalog','SELECT') AS can_read,
         has_table_privilege('ozzyl_app','medicine_reference_catalog','INSERT') AS can_insert,
@@ -87,10 +85,22 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     assert.equal(dry.exportRows,2);
     assert.equal(dry.uniqueApprovedRows,2);
     assert.equal(dry.rejectedRows,0);
-    const applyFlags=['--apply','--expect-source-rows=2','--approved-export-sha256='+dry.exportSha256];
-    const apply=importer(exportFile,applyFlags,{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+    const rights=makeSyntheticHmsRightsReview(dry.exportSha256,2);
+    const reviewFile=join(temporary,'signed-review.json');
+    await writeFile(reviewFile,JSON.stringify(rights.manifest),{mode:0o600});
+    const rowFile=join(temporary,'row-provenance.json');
+    await writeFile(rowFile,JSON.stringify(rights.signRowProvenance(original)),{mode:0o600});
+    const trustFile=join(temporary,'rights-reviewer-trust.json');
+    await writeFile(trustFile,JSON.stringify(rights.trustRegistry.manifest),{mode:0o600});
+    const applyFlags=['--apply','--expect-source-rows=2','--approved-export-sha256='+dry.exportSha256,
+      '--signed-rights-manifest='+reviewFile,'--signed-row-provenance='+rowFile,
+      '--signed-reviewer-registry='+trustFile];
+    const signedEnv={OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
+      OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:rights.trustRegistry.rootSpkiBase64,
+      OZZYL_HMS_REVIEWER_TRUST_SHA256:rights.trustRegistry.sha256};
+    const apply=importer(exportFile,applyFlags,signedEnv);
     assert.equal(apply.status,0,apply.stderr);
-    const again=importer(exportFile,applyFlags,{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+    const again=importer(exportFile,applyFlags,signedEnv);
     assert.equal(again.status,0,again.stderr);
     const matched=await lookup(a.sid,a.cookie,'Ace');
     assert.equal(matched.statusCode,200,matched.body);
@@ -121,9 +131,20 @@ test('Pharmacy HMS master: import dry-run/apply/replay, readonly lookup, tenant 
     const driftPreview=importer(drift,['--dry-run']);
     assert.equal(driftPreview.status,0,driftPreview.stderr);
     const digest=JSON.parse(driftPreview.stdout.trim()).exportSha256 as string;
+    const changedRights=makeSyntheticHmsRightsReview(digest,2);
+    const changedReviewFile=join(temporary,'changed-signed-review.json');
+    await writeFile(changedReviewFile,JSON.stringify(changedRights.manifest),{mode:0o600});
+    const changedRowFile=join(temporary,'changed-row-provenance.json');
+    await writeFile(changedRowFile,JSON.stringify(changedRights.signRowProvenance(changed)),{mode:0o600});
+    const changedTrustFile=join(temporary,'changed-reviewer-trust.json');
+    await writeFile(changedTrustFile,JSON.stringify(changedRights.trustRegistry.manifest),{mode:0o600});
     const blocked=importer(drift,[
-      '--apply','--expect-source-rows=2','--approved-export-sha256='+digest
-    ],{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes'});
+      '--apply','--expect-source-rows=2','--approved-export-sha256='+digest,
+      '--signed-rights-manifest='+changedReviewFile,'--signed-row-provenance='+changedRowFile,
+       '--signed-reviewer-registry='+changedTrustFile
+    ],{OZZYL_HMS_MEDICINE_IMPORT_APPROVED:'yes',
+      OZZYL_HMS_REVIEWER_TRUST_ROOT_SPKI_B64:changedRights.trustRegistry.rootSpkiBase64,
+       OZZYL_HMS_REVIEWER_TRUST_SHA256:changedRights.trustRegistry.sha256});
     assert.notEqual(blocked.status,0,'Changed HMS master may not overwrite verified catalog rows');
     const unchanged=await admin.query(
       "SELECT mrp_minor::text AS minor FROM medicine_reference_catalog WHERE source='HMS' AND source_key=$1",

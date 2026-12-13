@@ -23,6 +23,19 @@ export function parsePayrollMinor(text: string): number {
   if (!Number.isSafeInteger(value) || value > MAX_PAYROLL_COMPONENT_MINOR) throw new RangeError('INVALID_PAYROLL_AMOUNT');
   return value;
 }
+/** Convert user-entered BDT to integer minor units without floating-point rounding. */
+export function parsePayrollTaka(text:string):number{
+ if(!/^\d{1,11}(?:\.\d{1,2})?$/.test(text))throw RangeError('INVALID_PAYROLL_AMOUNT');
+ const [whole,fraction='']=text.split('.');
+ const value=BigInt(whole)*100n+BigInt(fraction.padEnd(2,'0'));
+ if(value>BigInt(MAX_PAYROLL_COMPONENT_MINOR))throw RangeError('INVALID_PAYROLL_AMOUNT');
+ return Number(value);
+}
+export function formatPayrollTaka(minor:number):string{
+ if(!Number.isSafeInteger(minor)||minor<0)throw RangeError('INVALID_PAYROLL_AMOUNT');
+ const n=BigInt(minor);
+ return (n/100n).toString()+'.'+(n%100n).toString().padStart(2,'0');
+}
 export function buildPayrollPreview(input: PayrollPreviewInput): PayrollPreview {
   const {period, baseSalaryMinor: base, additionalEarningsMinor: earnings, deductionsMinor: deductions} = input;
   if (typeof period !== 'string' || !/^(?:19\d{2}|[2-9]\d{3})-(?:0[1-9]|1[0-2])$/.test(period))

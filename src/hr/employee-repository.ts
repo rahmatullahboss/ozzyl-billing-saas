@@ -51,8 +51,15 @@ export async function updateHrEmployee(actor:Actor,employeeId:string,input:unkno
   if(actor.role!=='OWNER') forbidden();
   const patch=hrEmployeeUpdateInputSchema.parse(input);
   return scopedTx(actor.shopId, async (tx:PoolClient)=>{
-    const cur=await tx.query(`SELECT id FROM hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,employeeId]);
+    // Serialize employee eligibility changes with leave approvals. Normalize UUIDs
+    // before hashing so equivalent textual IDs acquire the same advisory lock.
+    await tx.query('SELECT pg_advisory_xact_lock(hashtext($1::uuid::text),hashtext($2::uuid::text))',[actor.shopId,employeeId]);
+    const cur=await tx.query(`SELECT id,base_salary_minor FROM hr_employees WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,employeeId]);
     if(!cur.rows[0]) notFound();
+    if(patch.expectedBaseSalaryMinor!==undefined){
+      const old=cur.rows[0].base_salary_minor==null?null:Number(cur.rows[0].base_salary_minor);
+      if(old!==patch.expectedBaseSalaryMinor)throw Object.assign(Error('SALARY_STALE_REVISION'),{statusCode:409,code:'SALARY_STALE_REVISION'});
+    }
     const hasUserId = Object.prototype.hasOwnProperty.call(patch,'userId');
     const hasBase = Object.prototype.hasOwnProperty.call(patch,'baseSalaryMinor');
     const q=await tx.query(

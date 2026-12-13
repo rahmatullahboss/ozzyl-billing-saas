@@ -1,6 +1,6 @@
 import {test} from 'node:test';
 import assert from 'node:assert/strict';
-import {buildPayrollPreview,parsePayrollMinor,MAX_PAYROLL_COMPONENT_MINOR} from '../shared/hr-payroll-preview.ts';
+import {buildPayrollPreview,parsePayrollMinor,parsePayrollTaka,formatPayrollTaka,MAX_PAYROLL_COMPONENT_MINOR} from '../shared/hr-payroll-preview.ts';
 const base={period:'2026-12',baseSalaryMinor:1000000,additionalEarningsMinor:150000,deductionsMinor:50000};
 test('manual hypothetical payroll conserves gross and net, no posting',()=>{
   const p=buildPayrollPreview(base);
@@ -38,4 +38,13 @@ test('manual minor-unit parsing rejects blanks, fractions, exponent and unsafe v
     assert.throws(()=>parsePayrollMinor(value),/INVALID_PAYROLL_AMOUNT/);
   assert.equal(parsePayrollMinor('0'),0);
   assert.equal(parsePayrollMinor('1000000000000'),MAX_PAYROLL_COMPONENT_MINOR);
+});
+test('taka entry converts exactly to minor units without floating point rounding',()=>{
+ assert.equal(parsePayrollTaka('1234.56'),123456);
+ assert.equal(parsePayrollTaka('0.1'),10);
+ assert.equal(parsePayrollTaka('0'),0);
+ assert.equal(parsePayrollTaka('10000000000.00'),MAX_PAYROLL_COMPONENT_MINOR);
+ assert.equal(formatPayrollTaka(123456),'1234.56');
+ assert.equal(formatPayrollTaka(1),'0.01');
+ for(const v of ['','-1','1.001','1e3','10000000000.01','1,000'])assert.throws(()=>parsePayrollTaka(v));
 });

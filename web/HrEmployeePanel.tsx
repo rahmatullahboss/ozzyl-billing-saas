@@ -1,10 +1,10 @@
 import React,{useEffect,useState}from'react';
 import './restaurant-owner-settings.css';
 import {HrPayrollPreview} from './HrPayrollPreview';
-import {parsePayrollMinor} from '../shared/hr-payroll-preview.ts';
+import {parsePayrollTaka,formatPayrollTaka} from '../shared/hr-payroll-preview.ts';
 
-type Employee={id:string;name:string;phone:string;roleTitle:string;department:string;joinDate:string;status:'active'|'inactive';baseSalaryMinor?:number};
-type Attendance={id:string;employeeId:string;attendanceDate:string;status:string;note:string|null};
+type Employee={id:string;shopId:string;name:string;phone:string;roleTitle:string;department:string;joinDate:string;status:'active'|'inactive';baseSalaryMinor?:number};
+type Attendance={id:string;shopId:string;employeeId:string;attendanceDate:string;status:string;note:string|null};
 
 async function getJson<T>(url:string):Promise<T>{
   const r=await fetch(url,{cache:'no-store',credentials:'same-origin',redirect:'error',headers:{Accept:'application/json','x-ozzyl-client':'1'}});
@@ -24,25 +24,28 @@ function ShopHrEmployeePanel({shopId}:{shopId:string}){
   const [attendance,setAttendance]=useState<Attendance[]>([]);
   const [name,setName]=useState(''); const [phone,setPhone]=useState(''); const [roleTitle,setRoleTitle]=useState(''); const [department,setDepartment]=useState('');
   const [baseSalary,setBaseSalary]=useState('');
+  const [ready,setReady]=useState(false);
+  const [salaryEdit,setSalaryEdit]=useState<{id:string;expected:number|null;value:string}|null>(null);
   const [joinDate,setJoinDate]=useState(today); const [msg,setMsg]=useState(''); const [err,setErr]=useState(''); const [busy,setBusy]=useState(false);
   const base='/api/shops/'+encodeURIComponent(shopId)+'/hr';
 
   async function load(){
-    setBusy(true);setErr('');
+    setBusy(true);setReady(false);setErr('');setSalaryEdit(null);
     try{
       const [e,a]=await Promise.all([
         getJson<Employee[]>(base+'/employees'),
         getJson<Attendance[]>(base+'/attendance?from='+encodeURIComponent(today)+'&to='+encodeURIComponent(today))
       ]);
-      setEmployees(e); setAttendance(a);
+      if(!Array.isArray(e)||!Array.isArray(a)||e.some(x=>x.shopId!==shopId)||a.some(x=>x.shopId!==shopId))throw Error('INVALID_HR_SNAPSHOT');
+      setEmployees(e); setAttendance(a);setReady(true);
     }catch{ setErr('HR তথ্য লোড করা যায়নি।'); } finally{ setBusy(false); }
   }
   useEffect(()=>{ void load(); },[shopId]);
 
   async function addEmployee(){
-    if(!name.trim()||!phone.trim()||!roleTitle.trim()||!department.trim()) return;
+    if(busy||!ready||!name.trim()||!phone.trim()||!roleTitle.trim()||!department.trim()) return;
     let baseSalaryMinor:number|undefined;
-    try{baseSalaryMinor=baseSalary===''?undefined:parsePayrollMinor(baseSalary);}catch{setErr('মূল বেতন minor units-এ সঠিকভাবে লিখুন।');return;}
+    try{baseSalaryMinor=baseSalary===''?undefined:parsePayrollTaka(baseSalary);}catch{setErr('মূল বেতন টাকায় সঠিকভাবে লিখুন।');return;}
     setBusy(true);setErr('');setMsg('');
     try{
       await sendJson(base+'/employees','POST',{name:name.trim(),phone:phone.trim(),roleTitle:roleTitle.trim(),department:department.trim(),joinDate,status:'active',baseSalaryMinor});
@@ -51,7 +54,21 @@ function ShopHrEmployeePanel({shopId}:{shopId:string}){
     }catch{ setErr('কর্মী যোগ করা যায়নি।'); } finally{ setBusy(false); }
   }
 
+  async function saveSalary(){
+    if(busy||!ready||!salaryEdit)return;
+    const edit=salaryEdit;let value:number|null;
+    try{value=edit.value===''?null:parsePayrollTaka(edit.value);}catch{setErr('বেতনের অঙ্ক সঠিক নয়।');return;}
+    setBusy(true);setReady(false);setErr('');setMsg('');
+    try{
+      const r=await sendJson<Employee>(base+'/employees/'+encodeURIComponent(edit.id),'PATCH',{baseSalaryMinor:value,expectedBaseSalaryMinor:edit.expected});
+      if(r.shopId!==shopId||r.id!==edit.id||(r.baseSalaryMinor??null)!==value)throw Error('SALARY_ACK_UNCONFIRMED');
+      setMsg('বর্তমান মূল বেতন আপডেট হয়েছে। আগের মাসের বেতন পরিবর্তন হয়নি।');
+      await load();
+    }catch{setErr('বেতন পরিবর্তনের ফল নিশ্চিত নয় বা অন্য পরিবর্তন হয়েছে। Refresh করে বর্তমান বেতন দেখুন।');}
+    finally{setBusy(false);}
+  }
   async function mark(employeeId:string,status:string){
+    if(!ready||busy)return;
     setBusy(true);setErr('');setMsg('');
     try{
       await sendJson(base+'/attendance','PUT',{employeeId,attendanceDate:today,status});
@@ -74,19 +91,22 @@ function ShopHrEmployeePanel({shopId}:{shopId:string}){
       <input value={roleTitle} onChange={e=>setRoleTitle(e.target.value)} placeholder="Role" aria-label="Role" />
       <input value={department} onChange={e=>setDepartment(e.target.value)} placeholder="Department" aria-label="Department" />
       <input type="date" value={joinDate} onChange={e=>setJoinDate(e.target.value)} aria-label="Join date" />
-      <input inputMode="numeric" value={baseSalary} onChange={e=>setBaseSalary(e.target.value)} placeholder="Base salary (minor, optional)" aria-label="Base salary in minor units (optional)" />
-      <button type="button" className="btn-secondary" onClick={()=>void addEmployee()} disabled={busy}>Add employee</button>
+      <input inputMode="decimal" value={baseSalary} onChange={e=>setBaseSalary(e.target.value)} placeholder="Base salary (৳, optional)" aria-label="Base salary in taka (optional)" />
+      <button type="button" className="btn-secondary" onClick={()=>void addEmployee()} disabled={busy||!ready}>Add employee</button>
       <button type="button" className="btn-secondary" onClick={()=>void load()} disabled={busy}>Refresh</button>
     </div>
     <div style={{overflow:'auto'}}>
-      {employees.map(e=>(
+      {ready&&employees.map(e=>(
         <div key={e.id} style={{display:'flex',gap:8,alignItems:'center',marginBottom:6,flexWrap:'wrap'}}>
           <strong>{e.name}</strong><span>{e.roleTitle}</span><span>{e.department}</span><span>{e.status}</span>
           <span>Today: {attByEmp.get(e.id)||'—'}</span>
           {(['PRESENT','LATE','ABSENT','LEAVE'] as const).map(s=>
             <button key={s} type="button" className="btn-secondary" onClick={()=>void mark(e.id,s)} disabled={busy}>{s}</button>
           )}
-          <HrPayrollPreview key={e.id} employee={e}/>
+          <span>Current base: {e.baseSalaryMinor===undefined?'Not configured':'৳'+formatPayrollTaka(e.baseSalaryMinor)}</span>
+          <button type="button" className="btn-secondary" disabled={busy} onClick={()=>setSalaryEdit({id:e.id,expected:e.baseSalaryMinor??null,value:e.baseSalaryMinor===undefined?'':formatPayrollTaka(e.baseSalaryMinor)})}>Edit current salary</button>
+          {salaryEdit?.id===e.id&&<div style={{flexBasis:'100%'}}><label>Current monthly base salary (৳) <input inputMode="decimal" value={salaryEdit.value} disabled={busy} onChange={ev=>setSalaryEdit(s=>s?{...s,value:ev.target.value}:null)}/></label><p>ফাঁকা রাখলে বর্তমান বেতন অনির্ধারিত হবে। এটি historical salary revision বা pay run নয়।</p><button type="button" disabled={busy} onClick={()=>void saveSalary()}>Save salary</button><button type="button" disabled={busy} onClick={()=>setSalaryEdit(null)}>Cancel</button></div>}
+          <HrPayrollPreview key={e.id+':'+String(e.baseSalaryMinor)} employee={e}/>
         </div>
       ))}
       {!busy && employees.length===0 && <p>কোনো কর্মী নেই।</p>}

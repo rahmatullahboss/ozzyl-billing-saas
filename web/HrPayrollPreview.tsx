@@ -1,5 +1,5 @@
 import React,{useState} from 'react';
-import {buildPayrollPreview,parsePayrollMinor} from '../shared/hr-payroll-preview.ts';
+import {buildPayrollPreview,parsePayrollTaka,formatPayrollTaka} from '../shared/hr-payroll-preview.ts';
 
 type Employee = Readonly<{baseSalaryMinor?:number;joinDate:string;status:'active'|'inactive'}>;
 export function HrPayrollPreview({employee}:{employee:Employee}){
@@ -14,7 +14,7 @@ export function HrPayrollPreview({employee}:{employee:Employee}){
     try{
       if(period<employee.joinDate.slice(0,7)) throw new RangeError('PERIOD_BEFORE_JOIN');
       preview=buildPayrollPreview({period,baseSalaryMinor:employee.baseSalaryMinor,
-        additionalEarningsMinor:parsePayrollMinor(earnings),deductionsMinor:parsePayrollMinor(deductions)});
+        additionalEarningsMinor:parsePayrollTaka(earnings),deductionsMinor:parsePayrollTaka(deductions)});
     }catch(e){error=e instanceof Error&&e.message==='DEDUCTIONS_EXCEED_GROSS'
       ?'কর্তন মোট আয়ের বেশি হতে পারে না।':'মাস ও অঙ্ক সঠিকভাবে লিখুন।';}
   }
@@ -25,13 +25,13 @@ export function HrPayrollPreview({employee}:{employee:Employee}){
     {open&&<div>
       <p>বর্তমান মূল বেতন ও হাতে দেওয়া সমন্বয় থেকে নমুনা হিসাব। কোনো বেতন অনুমোদন, কর গণনা, payment বা GL posting নয়।</p>
       {employee.baseSalaryMinor===undefined?<p role="status">মূল বেতন নির্ধারণ করা হয়নি। শূন্য ধরে হিসাব করা হবে না।</p>:<>
-        <p>Current base salary (minor units): {employee.baseSalaryMinor}</p>
+        <p>বর্তমান মূল বেতন: ৳{formatPayrollTaka(employee.baseSalaryMinor)}</p>
         <label>Payroll month <input type="month" value={period} min={employee.joinDate.slice(0,7)} max="9999-12" onChange={e=>setPeriod(e.target.value)}/></label>
-        <label>Additional earnings (minor units) <input inputMode="numeric" value={earnings} onChange={e=>setEarnings(e.target.value)}/></label>
-        <label>Deductions (minor units) <input inputMode="numeric" value={deductions} onChange={e=>setDeductions(e.target.value)}/></label>
+        <label>Additional earnings (৳) <input inputMode="decimal" value={earnings} onChange={e=>setEarnings(e.target.value)}/></label>
+        <label>Deductions (৳) <input inputMode="decimal" value={deductions} onChange={e=>setDeductions(e.target.value)}/></label>
         <p>Attendance, leave, tax, effective salary history ও proration স্বয়ংক্রিয়ভাবে গণনা করা হয়নি।</p>
         {error&&<p role="alert">{error}</p>}
-        {preview&&<p role="status">Gross {preview.grossMinor} · Deductions {preview.deductionsMinor} · Estimated net {preview.estimatedNetMinor} (not payable)</p>}
+        {preview&&<p role="status">Gross ৳{formatPayrollTaka(preview.grossMinor)} · Deductions ৳{formatPayrollTaka(preview.deductionsMinor)} · Estimated net ৳{formatPayrollTaka(preview.estimatedNetMinor)} (not payable)</p>}
       </>}
     </div>}
   </div>;

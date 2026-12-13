@@ -300,6 +300,15 @@ export const MIGRATION_FILES=[
   '308_crm_leads.sql',
   '309_crm_lead_activities.sql',
   '310_budget_plans.sql',
+  '311_pharmacy_reference_price_publication.sql',
+  '312_pharmacy_batch_printed_mrp.sql',
+  '313_pharmacy_reference_binding_suggestions.sql',
+  '314_shop_medicine_primary_evidence.sql',
+  '315_shop_medicine_evidence_revisions.sql',
+  '316_bdmeddata_reference_source.sql',
+  '317_hr_leave_decision_integrity.sql',
+  '318_hr_duty_roster.sql',
+  '319_hr_leave_entitlement.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

@@ -1,23 +1,23 @@
-import type {FastifyInstance} from 'fastify';
+import type {FastifyInstance,FastifyRequest} from 'fastify';
 import type {PoolClient} from 'pg';
 import {HttpError} from './http-error.js';
 import {restaurantSettingPublish, restaurantShopParams} from './restaurant-setting-schema.js';
 import {readRestaurantSetting, restaurantDeploymentReady, writeRestaurantSetting} from './restaurant-setting-repository.js';
 
-type Actor = {id: string; shopId: string; role: string; active?: boolean};
-type Deps = {
-  requireShop: (request: unknown, shopId: string, ownerOnly: boolean) => Promise<Actor>;
-  requireActive: (actor: Actor) => void;
-  sessionTokenHash: (cookie: string | undefined) => string;
+type Actor = {id:string;shopId:string;role:string;active?:boolean};
+type Deps<T extends Actor> = {
+  requireShop: (request: FastifyRequest, shopId: string, ownerOnly?: boolean) => Promise<T>;
+  requireActive: (actor: T) => void;
+  sessionTokenHash: (cookie: string) => string;
   cookieName: string;
   authControlClient: () => Promise<PoolClient & {release: () => void}>;
 };
 
-export function registerRestaurantSettingRoutes(app: FastifyInstance, deps: Deps): void {
+export function registerRestaurantSettingRoutes<T extends Actor>(app: FastifyInstance, deps: Deps<T>): void {
   app.get('/api/shops/:shopId/restaurant-setting', async (request, reply) => {
     const {shopId} = restaurantShopParams.parse((request as any).params);
     const actor = await deps.requireShop(request, shopId, false);
-    const tokenHash = deps.sessionTokenHash((request as any).cookies?.[deps.cookieName]);
+    const tokenHash = deps.sessionTokenHash(request.cookies?.[deps.cookieName]??'');
     const client = await deps.authControlClient();
     try {
       return reply.header('cache-control', 'no-store').send(
@@ -41,7 +41,7 @@ export function registerRestaurantSettingRoutes(app: FastifyInstance, deps: Deps
     if (!restaurantDeploymentReady())
       throw new HttpError(503, 'RESTAURANT_NOT_AVAILABLE', 'Restaurant মডিউল এখন চালু নেই');
     const input = restaurantSettingPublish.parse((request as any).body);
-    const tokenHash = deps.sessionTokenHash((request as any).cookies?.[deps.cookieName]);
+    const tokenHash = deps.sessionTokenHash(request.cookies?.[deps.cookieName]??'');
     const client = await deps.authControlClient();
     try {
       return reply.header('cache-control', 'no-store').send(

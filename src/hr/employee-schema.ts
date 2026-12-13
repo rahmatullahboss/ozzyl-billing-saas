@@ -61,7 +61,9 @@ export const hrEmployeeUpdateInputSchema = z.strictObject({
   joinDate: hrEmployeeDate.optional(),
   status: z.enum(HR_EMPLOYEE_STATUSES).optional(),
   baseSalaryMinor: hrBaseSalaryMinor.nullable().optional(),
-}).refine(value => Object.values(value).some(v => v !== undefined), 'At least one field must be provided');
+  expectedBaseSalaryMinor: hrBaseSalaryMinor.nullable().optional(),
+}).refine(value => Object.entries(value).some(([k,v]) => k!=='expectedBaseSalaryMinor'&&v!==undefined), 'At least one field must be provided')
+  .refine(value => value.expectedBaseSalaryMinor===undefined||value.baseSalaryMinor!==undefined,'Salary expectation requires a salary update');
 
 export type HrEmployeeUpdateInput = z.infer<typeof hrEmployeeUpdateInputSchema>;
 
