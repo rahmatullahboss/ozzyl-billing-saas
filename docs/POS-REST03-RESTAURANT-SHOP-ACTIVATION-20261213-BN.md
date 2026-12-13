@@ -19,4 +19,9 @@ Owner A00. Branch: task/rest03-scaffold-shop-activation-20261213. Base: 2644dd73
 - Canonical ticket-to-bill integration, idempotency, kitchen dispatch, thermal printer/device certification, recipe inventory and real authenticated merchant UAT remain outstanding.
 - Pharmacy dispensing, regulatory verification and sale-time FEFO remain independently OFF.
 
-Production release receipt will be appended only after verified deployment.
+## Production release — verified 2026-12-13
+- Main source: 387da42b19e49392f00e59dce7acdddbc4f07119. Image: ozzyl-billing:rest03-shop-activation-20261213, built on exact previous live rest02 image. Only server bundle replaced, previous Web assets inherited byte-for-byte.
+- Guarded preflight: REST03_SHOP_GATE_PREFLIGHT_PASS. Parent label and image/config hash, canonical schema309 migration SHA, paired backup/restore evidence, storage, isolated auth-control connection, Compose parity, no enabled shop before activation PASS.
+- Guarded production deploy: REST03_SHOP_GATE_LIVE_VERIFIED, API healthy, PostgreSQL container unchanged, all other env exact, OZZYL_RESTAURANT_ENABLED=true only added app environment setting, no schema migration or protected data changes.
+- Independent readback: exact source image healthy, /api/ready returns {ok:true}, canonical schema309, BDMedData references32777, shop Restaurant enabled count0 and Restaurant tickets0. Anonymous Restaurant/Pharmacy endpoints HTTP401. No rollback needed.
+- Activation policy: server Restaurant scaffold available, but every merchant remains default OFF. Owner must opt in on their own shop setting. Ticket remains non-posting; Kitchen routing, canonical Bill, payment and stock remain OFF.
