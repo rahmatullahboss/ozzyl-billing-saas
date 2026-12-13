@@ -397,8 +397,29 @@ try{
  const direct=new pg.Client({connectionString:url('price_control_qa',controlPass)});await direct.connect();
  try{await assert.rejects(direct.query('SELECT * FROM platform_medicine_price_preview_rows($1,$2,$3)',[admin,createHash('sha256').update(adminToken).digest('hex'),JSON.stringify([{source:'HMS',source_key:'101'}])]),e=>e.code==='42501');}finally{await direct.end();}
  pass('revoked admin rejected at HTTP and SQL boundary');
- assert.equal(passed,17,'OPS04_EXPECTED_HTTP_TEST_COUNT');
- console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/17 PASS');
+ // Real HTTP route with synthetic DGDA response. No network or production writes.
+ const dgdaRow=(await db.query("INSERT INTO medicine_reference_catalog(source,source_key,brand_name,generic_name,strength,dosage_form,manufacturer,source_dataset_version,source_dataset_sha256,source_dataset_row) VALUES('BDMEDDATA',$1,'Marvelous-FE','QA generic','QA strength','Tablet','QA manufacturer',5,$2,1) RETURNING id",['identity-sha256:'+'c'.repeat(64),'d'.repeat(64)])).rows[0].id;
+ const dgdaCode='353-0026-039--marvelous-fe';
+ const globalBefore=(await db.query("SELECT to_jsonb(c) AS row FROM medicine_reference_catalog c WHERE id=$1",[dgdaRow])).rows[0];
+ const dgdaRequest=(body={medicineId:dgdaRow,code:dgdaCode},shopId=shop,token=merchantToken)=>server.inject({method:'POST',url:'/api/shops/'+shopId+'/pharmacy/medicines/dgda-review',remoteAddress:'10.18.1.'+(++seq),headers:{...(token?{cookie:'ozzyl_session='+token}:{}),'x-ozzyl-client':'1'},payload:body});
+ const savedFetch=globalThis.fetch;let dgdaCalls=0,unavailable=false;
+ try{
+  globalThis.fetch=async(url,options)=>{dgdaCalls++;const u=new URL(url);assert.equal(u.hostname,'tr.ocl.dghs.gov.bd');assert.equal(u.searchParams.get('code'),dgdaCode);assert.equal(options.method,'GET');assert.equal(u.searchParams.size,2);
+   if(unavailable)return new Response('Unavailable',{status:503});
+   return new Response(JSON.stringify({resourceType:'Parameters',parameter:[{name:'name',valueString:'DGDA Registered Drug Products'},{name:'version',valueString:'v2.0.0'},{name:'display',valueString:'Marvelous-FE'}]}),{headers:{'content-type':'application/json'}})};
+  assert.equal((await dgdaRequest(undefined,shop,null)).statusCode,403);
+  assert.equal((await dgdaRequest(undefined,shop,cashierToken)).statusCode,403);
+  assert.equal((await dgdaRequest(undefined,shop2,merchantToken)).statusCode,403);
+  assert.equal((await dgdaRequest({medicineId:dgdaRow,code:'353-0026-039'})).statusCode,422);
+  assert.equal((await dgdaRequest({medicineId:dgdaRow,code:dgdaCode,brand:'injected'})).statusCode,422);
+  assert.equal((await dgdaRequest({medicineId:randomUUID(),code:dgdaCode})).statusCode,404);assert.equal(dgdaCalls,0);
+  const match=ok(await dgdaRequest());assert.equal(match.tradeNameMatch,true);assert.equal(match.registrationWriteAllowed,false);assert.equal(match.currentRegistrationVerified,false);assert.equal(match.dispensingAllowed,false);assert.equal(dgdaCalls,1);
+  unavailable=true;assert.equal((await dgdaRequest()).statusCode,503);
+  assert.deepEqual((await db.query("SELECT to_jsonb(c) AS row FROM medicine_reference_catalog c WHERE id=$1",[dgdaRow])).rows[0],globalBefore);
+ }finally{globalThis.fetch=savedFetch}
+ pass('DGDA review HTTP owner authorization, validated row, explicit lookup, no writes and unavailable handling');
+ assert.equal(passed,18,'OPS04_EXPECTED_HTTP_TEST_COUNT');
+ console.log('CANONICAL_PRICE_HTTP_QA '+passed+'/18 PASS');
 }finally{
  await server?.close().catch(()=>{});await database?.pool.end().catch(()=>{});await controlDb?.closeAuthControlPoolForLocalQa().catch(()=>{});
  await db?.end().catch(()=>{});if(started)run('rm','-f',name);

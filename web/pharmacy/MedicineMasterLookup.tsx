@@ -4,6 +4,7 @@ import {useLanguage} from '../i18n.js';
 import './medicine-lookup.css';
 import {ShopMedicineEvidenceForm,type RevisionSeed} from './ShopMedicineEvidenceForm.js';
 import {ShopMedicineEvidenceHistory} from './ShopMedicineEvidenceHistory.js';
+import {DgdaReferenceReview} from './DgdaReferenceReview.js';
 
 type MedicineIdentity={
   id?:string;source:'HMS'|'DGDA'|'MEDEX'|'BDMEDDATA'|'SHOP_EVIDENCE';sourceKey:string;
@@ -99,7 +100,7 @@ export function MedicineMasterLookup({shopId}:{shopId:string}){
             {recordDate(m.referenceUpdatedAt)&&<small>{bn?'রেকর্ড পরিবর্তন':'Record updated'}: {recordDate(m.referenceUpdatedAt)}</small>}
             <small>{bn?'ব্যাচের MRP বা বর্তমান বাজারমূল্যের নিশ্চয়তা নয়।':'Not a verified batch MRP or current market price.'}</small>
           </div>}
-          {m.source==='BDMEDDATA'&&<small>{bn?'BDMedData — নিবন্ধন, প্যাক ও বর্তমান MRP স্বাধীনভাবে যাচাই করুন।':'BDMedData — independently verify registration, pack and current MRP.'}</small>}
+          {m.source==='BDMEDDATA'&&<><small>{bn?'BDMedData — নিবন্ধন, প্যাক ও বর্তমান MRP স্বাধীনভাবে যাচাই করুন।':'BDMedData — independently verify registration, pack and current MRP.'}</small>{m.id&&<DgdaReferenceReview key={shopId+'|'+m.id} shopId={shopId} medicineId={m.id} bn={bn}/>}</>}
           {m.source==='SHOP_EVIDENCE'&&<><small>{bn?'মালিকের দেওয়া প্রাথমিক প্রমাণ — স্বাধীনভাবে যাচাইকৃত নয়।':'Owner-attested primary evidence — not independently verified.'}</small>{m.registrationNo&&<small>DAR: {m.registrationNo}</small>}{m.evidenceReference&&<small>{bn?'প্রমাণ নম্বর':'Evidence reference'}: {m.evidenceReference}</small>}</>}
           {m.source==='SHOP_EVIDENCE'&&m.id&&typeof m.revisionNo==='number'&&m.genericName&&m.strength&&m.dosageForm&&m.manufacturer&&m.packSize&&m.evidenceKind&&m.evidenceReference&&<>
             <details><summary>{bn?'মূল্য ও প্রমাণ সংশোধন':'Revise price and evidence'}</summary>
