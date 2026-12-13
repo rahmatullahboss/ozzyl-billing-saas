@@ -46,7 +46,7 @@ try{
  assert.equal(pgHash,pg.Config.Labels['com.docker.compose.config-hash'],'POSTGRES_COMPOSE_HASH_MISMATCH');
  // Existing owner migration service supplies its own scoped DB environment. Mount only reviewed code and exact dataset read-only.
  const invoke=(m,h)=>{
-  const args=[...base,'run','--rm','--no-deps','--no-build','-T',
+  const args=[...base,'run','--rm','--no-deps','--pull','never','-T',
    '-e','OZZYL_BDMEDDATA_CC0_OWNER_APPROVED=yes','-e','OZZYL_BDMEDDATA_CC0_OWNER_DECISION='+CC0_OWNER_DECISION,
    '-v',root+'/scripts/import-bdmeddata-v5-owner-cc0.mjs:/app/ops04/scripts/import-bdmeddata-v5-owner-cc0.mjs:ro',
    '-v',root+'/src/pharmacy:/app/ops04/src/pharmacy:ro',
