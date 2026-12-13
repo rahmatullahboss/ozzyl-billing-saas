@@ -44,7 +44,7 @@ try{
  const target=phase==='apply'?overlay:tmp;assert.ok(!existsSync(target));writeFileSync(target,yaml,{flag:'wx',mode:0o600});
  const current=JSON.parse(docker(...base,'--profile','setup','config','--format','json'));
  const expected=structuredClone(current);expected.services.app.image=newImage;expected.services.migrate.image=newImage;
- const cfg=JSON.parse(docker(...base,'-f',target,'--profile','setup','config','--format','json'));same(cfg,expected,'UNRELATED_COMPOSE_DIFF');same(cfg.services.app.environment,live,'COMPOSE_ENV_DRIFT');
+ const cfg=JSON.parse(docker(...base,'-f',target,'--profile','setup','config','--format','json'));same(cfg,expected,'UNRELATED_COMPOSE_DIFF');same({...envMap(next.Config.Env??[]),...cfg.services.app.environment},live,'COMPOSE_ENV_DRIFT');
  if(phase==='preflight'){console.log(JSON.stringify({status:'DGDA_REVIEW_PREFLIGHT_PASS',source,schema:beforeLedger.length,productionChanged:false}));}
  else{
   step='activate';assert.equal(inspect('ozzyl-billing-app-1').Id,app.Id);assert.equal(inspect('ozzyl-billing-postgres-1').Id,pg.Id);attempted=true;
