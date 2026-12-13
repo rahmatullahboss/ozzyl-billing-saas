@@ -10,4 +10,10 @@ Actual local evidence:
 - Chromium mocked-HTTP fixture at 360px 2/2 PASS (day save, weekly readback, leave/attendance review, tenant switch).
 - TypeScript exit 0.
 - Existing Leave API rerun PASS at 304 canonical receipts, SQL317 historical fixture now forward-compatible with later migration suffix. Prior live Leave release unaffected.
-- SQL318 number is local candidate until final refreshed Main admission. New independent roster-only login and sealed secret must be provisioned before coordinated schema/image release. No production data or credentials changed in this worktree. No live deployment claimed.
+- SQL318 number is local candidate until final refreshed Main admission. New independent roster-only login and sealed secret must be provisioned before coordinated schema/image release. No production data or credentials changed in this worktree. No live deployment claimed in the preceding local phase.
+
+## Production release — LIVE VERIFIED
+- Exact-source guarded preflight PASS on pcare; paired R2 DB/media restore marker 2026-12-13T03:25:01.491Z. Web/API build PASS, release image hashes and Compose scope verified. Source 43dc0083f13f1a84e528fc30ba6f79c2ee4bc257 merged non-force to Main.
+- Guarded apply exit 0, HR318_LIVE_VERIFIED. Schema 303→304, dedicated roster-only LOGIN and sealed credential provisioned, writer read-only probe PASS, anonymous HTTP GET and PUT rejected 401; image ozzyl-billing:hr-roster-318-20261213 healthy, no rollback required, existing credentials and PostgreSQL container unchanged.
+- Independent read-only confirmation: ledger 304, final 318_hr_duty_roster.sql; two active independent HR logins; generic app/Leave writer roster INSERT denied; roster writer Leave UPDATE denied. Both app HR DSNs configured; owner secret absent. Roster revisions count remains zero; no synthetic production roster mutations. Browser fixture used mocked HTTP; authenticated real merchant acceptance is owner-side.
+- Retain active evidence-bearing branch/worktree; no destructive cleanup. Payroll, leave entitlement/balance and account deletion lifecycle remain distinct scopes.
