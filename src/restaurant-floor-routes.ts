@@ -3,6 +3,7 @@ import {ZodError} from 'zod';
 import {actorFromRequest, shopActor, type ShopActor} from './auth.js';
 import {restaurantShopParams, restaurantFloorParams, restaurantTableParams, floorCreateSchema, floorUpdateSchema, tableCreateSchema, tableUpdateSchema} from './restaurant-floor-schema.js';
 import {RestaurantFloorError, listFloorsWithTables, createFloor, updateFloor, createTable, updateTable} from './restaurant-floor-repository.js';
+import {requireRestaurantScaffoldEnabled} from './restaurant-scaffold-access.js';
 
 async function requireRestaurantMember(request:FastifyRequest, shopId:string, ownerOnly=false):Promise<ShopActor>{
   const actor = await actorFromRequest(request);
@@ -10,6 +11,7 @@ async function requireRestaurantMember(request:FastifyRequest, shopId:string, ow
   const member = await shopActor(request, shopId);
   if (!member || (ownerOnly && member.role !== 'OWNER'))
     throw new RestaurantFloorError(403,'FORBIDDEN','এই দোকানে অনুমতি নেই');
+  await requireRestaurantScaffoldEnabled(request,member);
   return member;
 }
 async function guarded(reply:FastifyReply, run:()=>Promise<unknown>){
