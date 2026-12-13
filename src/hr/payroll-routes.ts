@@ -2,6 +2,7 @@ import type {FastifyInstance,FastifyRequest,FastifyReply} from 'fastify';
 import {z,ZodError} from 'zod';
 import {actorFromRequest,shopActor,activeSubscription,cookieName,sessionTokenHash} from '../auth.js';
 import {readPayroll,savePayroll} from './payroll-repository.js';
+import {readPayrollExpense,linkPayrollExpense,payPayrollExpense} from './payroll-expense-repository.js';
 const params=z.strictObject({shopId:z.string().uuid()});
 async function actor(request:FastifyRequest,shopId:string,write:boolean){
  if(!await actorFromRequest(request))throw Object.assign(Error('NOT_AUTHENTICATED'),{statusCode:401,code:'NOT_AUTHENTICATED'});
@@ -12,11 +13,14 @@ async function guarded(reply:FastifyReply,run:()=>Promise<unknown>){
  reply.header('cache-control','no-store');
  try{return await run();}catch(e){if(e instanceof ZodError)return reply.code(422).send({code:'VALIDATION_ERROR'});
  const err=e as {code?:string;statusCode?:number};
- if(err?.code==='23505'||err?.code==='23514')return reply.code(409).send({code:'PAYROLL_REVISION_CONFLICT'});
- if(err?.statusCode&&[401,403,404,409,503].includes(err.statusCode))return reply.code(err.statusCode).send({code:err.code});throw e;}
+ if(err?.code==='23505'||err?.code==='23514'||err?.code==='23503')return reply.code(409).send({code:'PAYROLL_EVIDENCE_CONFLICT'});
+ if(err?.statusCode&&[401,403,404,409,422,503].includes(err.statusCode))return reply.code(err.statusCode).send({code:err.code});throw e;}
 }
 export function registerHrPayrollRoutes(app:FastifyInstance){
  const path='/api/shops/:shopId/hr/payroll';
+ app.get(path+'/expense',(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readPayrollExpense(await actor(request,shopId,false),request.query);}));
+ app.put(path+'/expense',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return linkPayrollExpense(await actor(request,shopId,true),request.body);}));
+ app.put(path+'/expense/payment',{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return payPayrollExpense(await actor(request,shopId,true),request.body);}));
  app.get(path,(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return readPayroll(await actor(request,shopId,false),request.query);}));
  for(const approve of [false,true])app.put(path+(approve?'/approve':''),{config:{rateLimit:{max:30,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{const {shopId}=params.parse(request.params);return savePayroll(await actor(request,shopId,true),request.body,approve);}));
 }
