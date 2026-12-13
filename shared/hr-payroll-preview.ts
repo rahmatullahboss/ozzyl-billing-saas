@@ -59,9 +59,12 @@ export type ClassifiedPayrollInput = Omit<PayrollPreviewInput,'deductionsMinor'>
   taxWithholdingMinor:number;
   statutoryDeductionMinor:number;
   advanceRecoveryMinor:number;
+  employerContributionMinor?:number;
 }>;
 export function buildClassifiedPayrollPreview(input:ClassifiedPayrollInput) {
   const {otherDeductionsMinor,taxWithholdingMinor,statutoryDeductionMinor,advanceRecoveryMinor}=input;
+  const employer=input.employerContributionMinor??0;
+  if(!Number.isSafeInteger(employer)||employer<0||employer>MAX_PAYROLL_COMPONENT_MINOR||input.employerContributionMinor===0)throw new RangeError('INVALID_EMPLOYER_CONTRIBUTION');
   const components=[otherDeductionsMinor,taxWithholdingMinor,statutoryDeductionMinor,advanceRecoveryMinor];
   for(const amount of components){
     if(!Number.isSafeInteger(amount)||amount<0||amount>MAX_PAYROLL_COMPONENT_MINOR)
@@ -72,15 +75,16 @@ export function buildClassifiedPayrollPreview(input:ClassifiedPayrollInput) {
   const preview=buildPayrollPreview({period:input.period,baseSalaryMinor:input.baseSalaryMinor,
     additionalEarningsMinor:input.additionalEarningsMinor,deductionsMinor:Number(total)});
   return {...preview,otherDeductionsMinor,taxWithholdingMinor,statutoryDeductionMinor,advanceRecoveryMinor,
+    ...(employer>0?{employerContributionMinor:employer}:{}),employerCostMinor:preview.grossMinor-otherDeductionsMinor+employer,
     statutoryCertified:false as const,advanceBalanceVerified:false as const};
 }
 
-export type PayrollDeductionBreakdown=Pick<ClassifiedPayrollInput,'otherDeductionsMinor'|'taxWithholdingMinor'|'statutoryDeductionMinor'|'advanceRecoveryMinor'>;
+export type PayrollDeductionBreakdown=Pick<ClassifiedPayrollInput,'otherDeductionsMinor'|'taxWithholdingMinor'|'statutoryDeductionMinor'|'advanceRecoveryMinor'|'employerContributionMinor'>;
 export const payrollDeductionKeys=['otherDeductionsMinor','taxWithholdingMinor','statutoryDeductionMinor','advanceRecoveryMinor'] as const;
 export function samePayrollDeductionBreakdown(a:PayrollDeductionBreakdown|null|undefined,b:PayrollDeductionBreakdown|null|undefined):boolean{
  if(a==null||b==null)return a==null&&b==null;
- return payrollDeductionKeys.every(k=>a[k]===b[k]);
+ return payrollDeductionKeys.every(k=>a[k]===b[k])&&a.employerContributionMinor===b.employerContributionMinor;
 }
 export function hasPayrollLiabilityDeduction(d:PayrollDeductionBreakdown|null|undefined):boolean{
- return !!d&&(d.taxWithholdingMinor>0||d.statutoryDeductionMinor>0||d.advanceRecoveryMinor>0);
+ return !!d&&(d.taxWithholdingMinor>0||d.statutoryDeductionMinor>0||d.advanceRecoveryMinor>0||(d.employerContributionMinor??0)>0);
 }

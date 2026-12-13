@@ -162,11 +162,11 @@ try{
  const issued=await fpost(a1);assert.equal((await snap()).json().balances.advanceMinor,'50000');
  assert.equal((await freview(a1)).statusCode,409);
  assert.equal((await fconfirm({...issued.payload,reason:'Different evidence'})).statusCode,409);
- const fd={...draft,employeeId:ef.id,requestId:randomUUID(),baseSalaryMinor:1000000,additionalEarningsMinor:0,deductionsMinor:60000,deductionBreakdown:{otherDeductionsMinor:10000,taxWithholdingMinor:20000,statutoryDeductionMinor:10000,advanceRecoveryMinor:20000}};
+ const fd={...draft,employeeId:ef.id,requestId:randomUUID(),baseSalaryMinor:1000000,additionalEarningsMinor:0,deductionsMinor:60000,deductionBreakdown:{otherDeductionsMinor:10000,taxWithholdingMinor:20000,statutoryDeductionMinor:10000,advanceRecoveryMinor:20000,employerContributionMinor:8000}};
  const fdr=await save(fd);assert.equal(fdr.statusCode,200,fdr.body);
- const fa=await save({...approve,employeeId:ef.id,expectedRevision:1,requestId:randomUUID()},true);assert.equal(fa.statusCode,200,fa.body);const pid=fa.json().id;
+ const fa=await save({...approve,employeeId:ef.id,expectedRevision:1,requestId:randomUUID()},true);assert.equal(fa.statusCode,200,fa.body);assert.equal(fa.json().deductionBreakdown.employerContributionMinor,8000);assert.equal(fa.json().netMinor,940000);const pid=fa.json().id;
  const accru=fcmd('ACCRUAL',{payrollId:pid,effectiveDay:'2026-12-02'});
- const accrued=await fpost(accru);assert.equal(accrued.review.amountMinor,'990000');assert.equal(accrued.review.lines.length,5);
+ const accrued=await fpost(accru);assert.equal(accrued.review.amountMinor,'998000');assert.equal(accrued.review.lines.length,5);
  assert.equal((await snap(pid)).json().balances.advanceMinor,'30000');
  assert.equal((await freview(accru)).statusCode,409);
  const corr={employeeId:ef.id,period:'2026-12',approvedId:pid,expectedRevision:2,requestId:randomUUID(),reason:'Cannot correct posted payroll',confirmedUnlinked:true};
@@ -175,10 +175,11 @@ try{
  assert.equal((await freview({...pay,amountMinor:940001})).statusCode,409);
  const paid=await fpost(pay);assert.equal((await snap(pid)).json().balances.salaryPaidMinor,'940000');
  const tax=await fpost(fcmd('TAX_REMIT',{payrollId:pid,effectiveDay:'2026-12-04',amountMinor:20000,method:'MANUAL_BANK',reference:'HR-TAX-001'}));
- const stat=await fpost(fcmd('STAT_REMIT',{payrollId:pid,effectiveDay:'2026-12-05',amountMinor:10000,method:'MANUAL_BANK',reference:'HR-STAT-001'}));
+ assert.equal((await freview(fcmd('STAT_REMIT',{payrollId:pid,effectiveDay:'2026-12-05',amountMinor:18001,method:'MANUAL_BANK',reference:'HR-STAT-TOO-MUCH'}))).statusCode,409);
+ const stat=await fpost(fcmd('STAT_REMIT',{payrollId:pid,effectiveDay:'2026-12-05',amountMinor:18000,method:'MANUAL_BANK',reference:'HR-STAT-001'}));
  const report=async(from,to)=>{const r=await app.inject({method:'GET',url:url+'/finance-report?from='+from+'&to='+to,headers});assert.equal(r.statusCode,200,r.body);return r.json();};
- const initialReport=await report('2026-12-01','2026-12-05');assert.equal(initialReport.combinedExpenseMinor,'990000');assert.equal(initialReport.combinedRecordedOutflowMinor,'1020000');assert.deepEqual(initialReport.recordedOutflowByMethod,{CASH:'50000',MANUAL_BANK:'970000'});
- assert.equal((await snap(pid)).json().balances.taxRemittedMinor,'20000');assert.equal((await snap(pid)).json().balances.statRemittedMinor,'10000');
+ const initialReport=await report('2026-12-01','2026-12-05');assert.equal(initialReport.combinedExpenseMinor,'998000');assert.equal(initialReport.combinedRecordedOutflowMinor,'1028000');assert.deepEqual(initialReport.recordedOutflowByMethod,{CASH:'50000',MANUAL_BANK:'978000'});
+ assert.equal((await snap(pid)).json().balances.taxRemittedMinor,'20000');assert.equal((await snap(pid)).json().balances.statRemittedMinor,'18000');
  assert.equal((await freview(fcmd('REVERSE',{payrollId:pid,originalEventId:accrued.ack.eventId,effectiveDay:'2026-12-06'}))).statusCode,409);
  assert.equal((await freview(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-REFUND-BLOCK'}))).statusCode,409);
  for(const [posted,ref] of [[paid,'HR-SAL-RETURN'],[tax,'HR-TAX-RETURN'],[stat,'HR-STAT-RETURN']])await fpost(fcmd('REVERSE',{payrollId:pid,originalEventId:posted.ack.eventId,effectiveDay:'2026-12-06',method:'MANUAL_BANK',reference:ref}));
@@ -186,7 +187,7 @@ try{
  const after=(await snap(pid)).json();assert.equal(after.balances.accrualId,null);assert.equal(after.balances.salaryPaidMinor,'0');assert.equal(after.balances.taxRemittedMinor,'0');assert.equal(after.balances.statRemittedMinor,'0');assert.equal(after.balances.advanceMinor,'50000');
  await fpost(fcmd('REVERSE',{originalEventId:issued.ack.eventId,effectiveDay:'2026-12-06',method:'CASH',reference:'HR-ADV-RETURN'}),false);
  assert.equal((await snap(pid)).json().balances.advanceMinor,'0');
- const reversalReport=await report('2026-12-06','2026-12-06');assert.equal(reversalReport.combinedExpenseMinor,'-990000');assert.equal(reversalReport.combinedRecordedOutflowMinor,'-1020000');assert.deepEqual(reversalReport.recordedOutflowByMethod,{CASH:'-50000',MANUAL_BANK:'-970000'});
+ const reversalReport=await report('2026-12-06','2026-12-06');assert.equal(reversalReport.combinedExpenseMinor,'-998000');assert.equal(reversalReport.combinedRecordedOutflowMinor,'-1028000');assert.deepEqual(reversalReport.recordedOutflowByMethod,{CASH:'-50000',MANUAL_BANK:'-978000'});
  const fullReport=await report('2026-12-01','2026-12-06');assert.equal(fullReport.combinedExpenseMinor,'0');assert.equal(fullReport.combinedRecordedOutflowMinor,'0');
  const repaired=await app.inject({method:'PUT',url:url+'/correction',headers,payload:corr});assert.equal(repaired.statusCode,200,repaired.body);
  const led=(await client.query("SELECT count(*)::int AS n, count(*) FILTER(WHERE j.debit_minor=j.credit_minor)::int AS balanced FROM hr_classified_finance_events e JOIN gl_journal_entries j ON j.shop_id=e.shop_id AND j.id=e.journal_id WHERE e.shop_id=$1",[shop])).rows[0];assert.deepEqual(led,{n:10,balanced:10});

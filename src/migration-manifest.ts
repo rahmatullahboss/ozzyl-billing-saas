@@ -326,7 +326,8 @@ export const MIGRATION_FILES=[
   '334_hr_finance_period_reporting.sql',
   '335_hr_linked_payroll_correction.sql',
   '336_hr_finance_operating_report_access.sql',
-  '337_hr_finance_cashflow_event_export.sql'
+  '337_hr_finance_cashflow_event_export.sql',
+  '338_hr_employer_contribution.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

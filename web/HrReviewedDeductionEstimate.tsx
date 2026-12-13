@@ -13,7 +13,7 @@ const fields=[
 ] as const;
 type Key=typeof fields[number][0];
 const empty=()=>Object.fromEntries(fields.map(([k])=>[k,''])) as Record<Key,string>;
-export function HrReviewedDeductionEstimate({onApply}:{onApply:(tax:number,statutory:number)=>void}){
+export function HrReviewedDeductionEstimate({onApply}:{onApply:(tax:number,statutory:number,employer:number)=>void}){
  const [open,setOpen]=useState(false),[values,setValues]=useState(empty),[reviewed,setReviewed]=useState(false);
  let result:ReturnType<typeof estimateReviewedDeductions>|null=null;
  try{
@@ -23,11 +23,11 @@ export function HrReviewedDeductionEstimate({onApply}:{onApply:(tax:number,statu
  return <div>
  <button type="button" onClick={()=>{setOpen(v=>!v);setReviewed(false);}}>Reviewed deduction estimate</button>
  {open&&<div role="group" aria-label="Reviewed deduction estimate">
- <p>Use independently reviewed annual employment income, annual tax and applicable scheme rates. Enter zero explicitly where not applicable. Estimates do not establish legal liability or remittance. Employer contribution is informational only and never deducted from staff pay.</p>
+ <p>Use independently reviewed annual employment income, annual tax and applicable scheme rates. Enter zero explicitly where not applicable. Estimates do not establish legal liability or remittance. Employer contribution is separate employer cost; never deducted from staff pay. It is saved only when you save and approve the draft.</p>
  {fields.map(([k,label])=><label key={k}>{label}<input inputMode="decimal" value={values[k]} onChange={e=>{setReviewed(false);setValues(v=>({...v,[k]:e.target.value}));}}/></label>)}
  {result?<><p>Estimated employee tax: ৳{formatPayrollTaka(result.taxWithholdingMinor)} · Employee contribution: ৳{formatPayrollTaka(result.statutoryDeductionMinor)} · Employer contribution (not posted): ৳{formatPayrollTaka(result.employerContributionMinor)} · Excess withholding (not refunded): ৳{formatPayrollTaka(result.excessWithholdingMinor)}</p>
  <label><input type="checkbox" checked={reviewed} onChange={e=>setReviewed(e.target.checked)}/> I reviewed income-year figures, previous withholding and scheme applicability.</label>
- <button type="button" disabled={!reviewed} onClick={()=>{onApply(result!.taxWithholdingMinor,result!.statutoryDeductionMinor);setReviewed(false);setOpen(false);}}>Use reviewed estimate in draft</button></>:<p>Complete valid reviewed inputs to calculate.</p>}
+ <button type="button" disabled={!reviewed} onClick={()=>{onApply(result!.taxWithholdingMinor,result!.statutoryDeductionMinor,result!.employerContributionMinor);setReviewed(false);setOpen(false);}}>Use reviewed estimate in draft</button></>:<p>Complete valid reviewed inputs to calculate.</p>}
  </div>}
  </div>;
 }

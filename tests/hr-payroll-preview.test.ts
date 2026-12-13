@@ -71,3 +71,5 @@ test('explicit zero classified amounts do not invent a legal obligation or balan
  const p=buildClassifiedPayrollPreview({...classified,otherDeductionsMinor:0,taxWithholdingMinor:0,statutoryDeductionMinor:0,advanceRecoveryMinor:0});
  assert.equal(p.estimatedNetMinor,1150000);assert.equal(p.statutoryCertified,false);
 });
+
+ test('employer contribution changes cost but never employee net',()=>{const input={period:'2026-12',baseSalaryMinor:100000,additionalEarningsMinor:0,otherDeductionsMinor:0,taxWithholdingMinor:0,statutoryDeductionMinor:8000,advanceRecoveryMinor:0,employerContributionMinor:8000};const p=buildClassifiedPayrollPreview(input);assert.equal(p.estimatedNetMinor,92000);assert.equal(p.deductionsMinor,8000);assert.equal(p.employerCostMinor,108000);assert.throws(()=>buildClassifiedPayrollPreview({...input,employerContributionMinor:-1}));});
