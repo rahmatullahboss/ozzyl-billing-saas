@@ -10,6 +10,10 @@ type Receipt={batchId:string;exactReplay:boolean;verifiedStockPosted:boolean;
  glPosted:boolean;verifiedCostMinor:string;journalReceiptDigest:string;
  checkoutUnlocked:false;};
 type Capability={postingAvailable:boolean};
+type Progress={ticketId:string;kotIngredientEvidenceSha256:string;
+ portions:Array<{ticketItemId:string;menuName:string;originalPortions:number;
+ preparedPortions:number;remainingPortions:number}>;
+ fullyPrepared:boolean;glSourceReconciled:true;previewOnly:true;};
 const BASE='/api/shops/';
 async function request<T>(url:string,init:RequestInit={}):Promise<T>{
  const response=await fetch(url,{...init,credentials:'same-origin',cache:'no-store',
@@ -33,6 +37,7 @@ export function RestaurantPreparedControls({shopId,dispatch,sourceLocationId,onU
  const complete=dispatch.snapshot.ingredientEvidence?.plan.complete===true
   &&dispatch.snapshot.ingredientEvidence.plan.missingItems.length===0;
  const [capability,setCapability]=useState<Capability|null>(null);
+ const [progress,setProgress]=useState<Progress|null>(null);
  const [readyError,setReadyError]=useState('');
  const [portions,setPortions]=useState<Record<string,string>>({});
  const [busy,setBusy]=useState(false),[pending,setPending]=useState(false);
@@ -43,26 +48,47 @@ export function RestaurantPreparedControls({shopId,dispatch,sourceLocationId,onU
  const url=BASE+encodeURIComponent(shopId)+'/restaurant';
  useEffect(()=>{
   let active=true;const controller=new AbortController();
-  setCapability(null);setReadyError('');setResult(null);setError('');setStatus('');
+  setCapability(null);setProgress(null);setReadyError('');setResult(null);setError('');setStatus('');
   setPending(false);pendingRequest.current=null;pendingWaste.current=null;
-  setPortions(Object.fromEntries(recipes.map(r=>[r.ticketItemId,String(r.portions)])));
-  void request<Capability>(url+'/prepared-capability',{signal:controller.signal}).then(c=>{
-   if(active)setCapability({postingAvailable:c.postingAvailable===true});
-  }).catch(()=>{if(active){setCapability({postingAvailable:false});setReadyError('Posting permission যাচাই হয়নি। Refresh করুন।')}});
+  setPortions({});
+  void Promise.all([
+   request<Capability>(url+'/prepared-capability',{signal:controller.signal}),
+   request<Progress>(url+'/tickets/'+encodeURIComponent(dispatch.ticketId)+'/prepared-progress',{signal:controller.signal})
+  ]).then(([cap,source])=>{
+   if(!active)return;
+   if(source.ticketId!==dispatch.ticketId||source.previewOnly!==true||
+      source.glSourceReconciled!==true||
+      source.kotIngredientEvidenceSha256!==dispatch.snapshot.ingredientEvidence?.sha256||
+      !Array.isArray(source.portions)||source.portions.length!==recipes.length||
+      source.portions.some(p=>{
+       const r=recipes.find(v=>v.ticketItemId===p.ticketItemId);
+       return !r||!Number.isSafeInteger(p.preparedPortions)||p.preparedPortions<0||
+        !Number.isSafeInteger(p.remainingPortions)||p.remainingPortions<0||
+        p.originalPortions!==r.portions||
+        p.preparedPortions+p.remainingPortions!==p.originalPortions;
+      }))throw Error('RESTAURANT_PREPARED_PROGRESS_UNVERIFIED');
+   setProgress(source);
+   setPortions(Object.fromEntries(source.portions.map(p=>[p.ticketItemId,
+    String(p.remainingPortions)])));
+   setCapability({postingAvailable:cap.postingAvailable===true});
+  }).catch(()=>{if(active){setCapability({postingAvailable:false});
+    setReadyError('Original KOT Portion/GL history যাচাই হয়নি। Refresh করুন।')}});
   return()=>{active=false;controller.abort()};
  },[url,dispatch.id,sourceLocationId]);
  const available=capability?.postingAvailable===true&&complete&&
-  dispatch.ticketStatus==='SENT_TO_KITCHEN'&&Boolean(sourceLocationId);
+  progress?.fullyPrepared===false&&dispatch.ticketStatus==='SENT_TO_KITCHEN'
+  &&Boolean(sourceLocationId);
  const wasteAvailable=capability?.postingAvailable===true&&
   ['SENT_TO_KITCHEN','READY','SERVED','BILL_REQUESTED'].includes(dispatch.ticketStatus??'');
  const runPrepared=async()=>{
   if(!available||busy||result)return;
   let payload=pendingRequest.current;
   if(!payload){
-   const items=recipes.map(r=>({ticketItemId:r.ticketItemId,portions:Number(portions[r.ticketItemId])}));
+   const remaining=progress!.portions.filter(p=>p.remainingPortions>0);
+   const items=remaining.map(p=>({ticketItemId:p.ticketItemId,portions:Number(portions[p.ticketItemId])}));
    if(!items.length||items.some((x,i)=>!Number.isSafeInteger(x.portions)||
-      x.portions<1||x.portions>recipes[i].portions)){
-    setError('প্রতিটি খাবারের রান্না হওয়া portion ১ থেকে KOT-এর মোট পরিমাণের মধ্যে দিন।');return;
+      x.portions<1||x.portions>remaining[i].remainingPortions)){
+    setError('প্রতিটি খাবারের নতুন রান্না হওয়া Portion ১ থেকে বাকি পরিমাণের মধ্যে দিন।');return;
    }
    if(!window.confirm('এই পরিমাণ খাবার সত্যিই রান্না হয়েছে? Confirm করলে উপকরণ স্থায়ীভাবে Stock থেকে কমবে এবং GL-এ খরচ লেখা হবে। Undo করে কাঁচা উপকরণ ফেরত আসবে না।'))return;
    const key=randomKey();if(!key){setError('নিরাপদ Request ID তৈরি হয়নি।');return;}
@@ -120,12 +146,15 @@ export function RestaurantPreparedControls({shopId,dispatch,sourceLocationId,onU
   {capability?.postingAvailable&&<>
    {!complete&&<p role="alert">KOT-এ Recipe অসম্পূর্ণ; Stock কাটার অনুমতি নেই।</p>}
    {!sourceLocationId&&<p role="alert">Source Location নির্বাচন করুন।</p>}
-   {recipes.map(r=><label key={r.ticketItemId}>{r.menuName} · Recipe v{r.recipeVersion} (KOT {r.portions})
-    <input aria-label={'Prepared portions '+r.menuName} type="number" min={1} max={r.portions} step={1}
-     value={portions[r.ticketItemId]??String(r.portions)}
-     disabled={busy||pending||Boolean(result)}
-     onChange={e=>setPortions(prev=>({...prev,[r.ticketItemId]:e.target.value}))}/>
-   </label>)}
+   {progress?.fullyPrepared&&<p role="status">এই KOT-এর সব Portion ইতিমধ্যে Verified Stock/GL-এ প্রস্তুত হয়েছে।</p>}
+   {progress?.portions.map(p=><label key={p.ticketItemId}>
+     {p.menuName} · KOT {p.originalPortions} · Prepared {p.preparedPortions} · Remaining {p.remainingPortions}
+     <input aria-label={'Additional prepared portions '+p.menuName} type="number"
+      min={p.remainingPortions>0?1:0} max={p.remainingPortions} step={1}
+      value={portions[p.ticketItemId]??String(p.remainingPortions)}
+      disabled={busy||pending||Boolean(result)||p.remainingPortions===0}
+      onChange={e=>setPortions(prev=>({...prev,[p.ticketItemId]:e.target.value}))}/>
+    </label>)}
    <div className="restaurant-ticket-actions">
     <button type="button" disabled={!available||busy||Boolean(result)}
      onClick={()=>void runPrepared()}>{busy?'যাচাই হচ্ছে…':pending?'Same Request Retry':'Confirm Actual Prepared & Post GL'}</button>
