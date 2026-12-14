@@ -136,7 +136,7 @@ INSERT INTO restaurant_recipe_components VALUES('${shop}','${menu}',1,'${ingredi
  if(anchor206<0||begin206<0||end206<0)throw new Error('Historical SQL206 trigger patch not found');
  pg(predecessor206.slice(begin206,end206+('END $patch$;').length));
  checks++;console.log('PASS real historical COGS SQL202+SQL206 function installed');
- for(let i=0;i<3;i++{const r=pg(migration[i]);if(r.status!==0)throw new Error('migration '+(343+i)+': '+r.stderr);checks++;console.log('PASS SQL'+(343+i)+' apply');}
+ for(let i=0;i<3;i++){const r=pg(migration[i]);if(r.status!==0)throw new Error('migration '+(343+i)+': '+r.stderr);checks++;console.log('PASS SQL'+(343+i)+' apply');}
  // Exact historical SQL202/206 function now patched by SQL344. No test
  // replacement: PG trigger executes the actual existing COGS calculation.
  pg(`
