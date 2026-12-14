@@ -85,6 +85,12 @@ BEGIN
  WHERE shop_id=p_shop AND id=p_batch;
  IF NOT FOUND OR v_batch.prepared_by<>p_actor
  THEN RAISE EXCEPTION 'RESTAURANT_GL_PREP_SOURCE_MISSING' USING ERRCODE='23514'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.restaurant_preparation_portions p
+      WHERE p.shop_id=p_shop AND p.batch_id=p_batch
+        AND p.ticket_id=v_batch.ticket_id
+        AND p.newly_prepared_portions BETWEEN 1 AND p.original_kot_portions)
+ THEN RAISE EXCEPTION 'RESTAURANT_GL_PREP_PORTIONS_MISSING'
+  USING ERRCODE='23514'; END IF;
  v_day:=(v_batch.recorded_at AT TIME ZONE 'Asia/Dhaka')::date;
  IF v_day<>(transaction_timestamp() AT TIME ZONE 'Asia/Dhaka')::date
  THEN RAISE EXCEPTION 'RESTAURANT_GL_BACKDATED_BATCH_DENIED' USING ERRCODE='23514'; END IF;
