@@ -63,7 +63,7 @@ export async function prepareRestaurantBillLinkTx(tx:PoolClient,actor:Restaurant
     fail('RESTAURANT_CATALOG_PRICE_CHANGED','মেনুর বর্তমান মূল্য পরিবর্তিত হয়েছে, আবার যাচাই করুন');
   }
  }
-  await assertRestaurantRecipeSaleSafeTx(tx,actor.shopId,productIds);
+  await assertRestaurantRecipeSaleSafeTx(tx,actor.shopId,productIds,source.ticketId);
  const snapshot=createHash('sha256').update(JSON.stringify({
   shopId:actor.shopId,ticketId:source.ticketId,version:source.expectedVersion,
   items:items.rows.map(x=>({id:x.id,productId:x.product_id,name:x.name_snapshot,qty:x.qty,status:x.status})),
