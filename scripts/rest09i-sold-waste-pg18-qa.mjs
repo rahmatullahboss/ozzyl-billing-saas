@@ -260,6 +260,8 @@ GRANT SELECT,INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_
 
  // Canonical invoice and ticket link are created in the SAME transaction;
  // SQL347 checks their xmin identity before accepting FOOD_SOLD.
+ pg(`INSERT INTO public.restaurant_ingredient_posting_authority(shop_id,enabled,approved_at,approved_by)
+ VALUES('${shop}',true,now(),'${actor}');`);
  const invoice='00000000-0000-4000-8000-000000000021';
  ok('original bill transaction classifies cooked portion SOLD atomically',
    `SET app.shop_id='${shop}';
@@ -280,9 +282,7 @@ GRANT SELECT,INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_
    `SELECT count(*) FROM public.stock_movements WHERE shop_id='${shop}';`,'1');
  const wasteTicket='00000000-0000-4000-8000-000000000022';
  pg(`INSERT INTO public.restaurant_tickets(shop_id,id,version,status)
-   VALUES('${shop}','${wasteTicket}',2,'SENT_TO_KITCHEN');
- INSERT INTO public.restaurant_ingredient_posting_authority(shop_id,enabled,approved_at,approved_by)
- VALUES('${shop}',true,now(),'${actor}');`);
+   VALUES('${shop}','${wasteTicket}',2,'SENT_TO_KITCHEN');`);
  const cancel=(key='restaurant_waste_key_0001',reason='Cooked food rejected and wasted')=>
    `SET app.shop_id='${shop}';SELECT exact_replay::text||':'||wasted_cost_minor::text
    FROM public.restaurant_cancel_prepared_food_as_waste(
