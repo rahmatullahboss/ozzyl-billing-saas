@@ -16,6 +16,21 @@ GRANT EXECUTE ON FUNCTION public.g17_chart_owner_authorized(uuid) TO ozzyl_resta
 GRANT EXECUTE ON FUNCTION public.g17_post_full_immediate_refund_engine(uuid,uuid)
  TO ozzyl_restaurant_refund_poster;
 
+CREATE TABLE public.restaurant_prepared_refund_authority(
+ shop_id uuid PRIMARY KEY REFERENCES public.shops(id) ON DELETE RESTRICT,
+ enabled boolean NOT NULL DEFAULT false,
+ approved_at timestamptz,
+ approved_by uuid REFERENCES public.users(id),
+ CHECK(NOT enabled OR (approved_at IS NOT NULL AND approved_by IS NOT NULL))
+);
+ALTER TABLE public.restaurant_prepared_refund_authority ENABLE ROW LEVEL SECURITY;
+ALTER TABLE public.restaurant_prepared_refund_authority FORCE ROW LEVEL SECURITY;
+CREATE POLICY restaurant_refund_authority_view ON public.restaurant_prepared_refund_authority
+ FOR SELECT TO ozzyl_restaurant_refund_poster
+ USING(shop_id=nullif(current_setting('app.shop_id',true),'')::uuid);
+REVOKE ALL ON public.restaurant_prepared_refund_authority FROM PUBLIC,ozzyl_app;
+GRANT SELECT ON public.restaurant_prepared_refund_authority TO ozzyl_restaurant_refund_poster;
+
 CREATE TABLE public.restaurant_prepared_refund_receipts(
  shop_id uuid NOT NULL,
  invoice_id uuid NOT NULL,
@@ -126,6 +141,9 @@ BEGIN
    AND m.role='OWNER' AND m.active=true AND m.invite_revoked_at IS NULL LIMIT 1;
  IF NOT FOUND OR NOT public.g17_chart_owner_authorized(p_shop)
  THEN RAISE EXCEPTION 'RESTAURANT_REFUND_OWNER_SESSION_REQUIRED' USING ERRCODE='42501'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.restaurant_prepared_refund_authority a
+     WHERE a.shop_id=p_shop AND a.enabled)
+ THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_REFUND_RELEASE_DISABLED' USING ERRCODE='42501'; END IF;
  -- Invoice is the serialization point for same-key replay and all refund races.
  SELECT * INTO v_inv FROM public.invoices
  WHERE shop_id=p_shop AND id=p_invoice FOR UPDATE;
