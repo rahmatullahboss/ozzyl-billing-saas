@@ -367,6 +367,43 @@ BEGIN
      OR jsonb_typeof(v_cost.source_evidence)<>'array'
      OR jsonb_array_length(v_cost.source_evidence) NOT BETWEEN 1 AND 500
   THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_COGS_POSTING_UNVERIFIED' USING ERRCODE='23514'; END IF;
+  -- The immutable source evidence array is independently reconciled to the
+  -- approved opening or exact original purchase receipt/PO/movement. No
+  -- unknown/unrecognized provenance token can be accepted as verified cost.
+  IF EXISTS(
+    SELECT 1 FROM jsonb_array_elements(v_cost.source_evidence) source(value)
+    WHERE NOT COALESCE(
+      (source.value->>'kind'='APPROVED_OPENING' AND EXISTS(
+        SELECT 1 FROM public.cogs_opening_evidence o
+        WHERE o.shop_id=p_shop AND o.product_id=v_need.product_id
+          AND o.id::text=source.value->>'referenceId'
+          AND o.recorded_at::text=source.value->>'sourceVersion'))
+      OR
+      (source.value->>'kind'='VERIFIED_RECEIPT' AND EXISTS(
+        SELECT 1 FROM public.cogs_stock_events orig
+        JOIN public.purchase_receipt_lines pr ON pr.shop_id=orig.shop_id
+          AND pr.id=orig.source_purchase_receipt_line_id AND pr.product_id=orig.product_id
+        JOIN public.purchase_order_lines pol ON pol.shop_id=pr.shop_id
+          AND pol.id=pr.purchase_order_line_id AND pol.purchase_order_id=pr.order_id
+          AND pol.product_id=pr.product_id
+        JOIN public.stock_movements sm ON sm.shop_id=orig.shop_id
+          AND sm.id=orig.stock_movement_id AND sm.kind='PURCHASE'
+          AND sm.product_id=orig.product_id AND sm.purchase_receipt_line_id=pr.id
+        WHERE orig.shop_id=p_shop AND orig.product_id=v_need.product_id
+          AND orig.kind='PURCHASE' AND pr.id::text=source.value->>'referenceId'
+          AND orig.valuation_version::text=source.value->>'sourceVersion'
+          AND orig.valuation_version>=2 AND orig.cost_minor IS NULL
+          AND orig.unknown_reason='NON_SALE_PURCHASE_ASSET'
+          AND orig.physical_base=sm.delta_pieces
+          AND orig.on_hand_before=sm.before_pieces
+          AND orig.on_hand_after=sm.after_pieces
+          AND sm.delta_pieces=pr.received_base_units
+          AND sm.before_pieces=pr.stock_before AND sm.after_pieces=pr.stock_after
+          AND pr.received_pack_quantity*pol.base_units_per_pack=pr.received_base_units
+          AND pr.received_cost_minor=round(pr.received_pack_quantity*pol.unit_cost_minor)
+          AND orig.asset_after-orig.asset_before=pr.received_cost_minor)),false)
+  ) THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_ORIGINAL_PROVENANCE_CONFLICT'
+    USING ERRCODE='23514'; END IF;
   v_cost_sha:=encode(sha256(convert_to(v_cost.source_evidence::text,'UTF8')),'hex');
   INSERT INTO public.restaurant_preparation_ingredients
     (shop_id,batch_id,product_id,source_location_id,unit_code,consumed_base_units,
