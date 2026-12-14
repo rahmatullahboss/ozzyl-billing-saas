@@ -84,11 +84,14 @@ INSERT INTO public.shops VALUES('${shop}');
 INSERT INTO public.users VALUES('${actor}');
 GRANT USAGE ON SCHEMA public TO ozzyl_app,ozzyl_g16_bill_poster;
 `);
- // Reproduce the actual historical 202 COGS trigger followed by the exact
- // 206 surgical mutation BEFORE introducing REST09. No old 055 rewrite.
- pg(between(source[3],'CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()','\\nEND $;'));
+ // Reproduce original SQL202 source and exact SQL206 mutation.
+ pg(between(source[3],'CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()','\nEND $$;'));
  const historic206=source[4],anchor=historic206.indexOf("SELECT pg_get_functiondef('public.cogs_record_stock_movement()");
- const ps=historic206.lastIndexOf('DO $patchif(r.status!==0)throw new Error('migration '+(343+i)+' failed: '+r.stderr);pass++;console.log('PASS migration '+(343+i)+' syntax + grants');}
+ const ps=historic206.lastIndexOf('DO $patch$',anchor),pe=historic206.indexOf('END $patch$;',anchor);
+ if(anchor<0||ps<0||pe<0)throw new Error('SQL206 COGS patch missing');
+ pg(historic206.slice(ps,pe+('END $patch$;').length));
+ pass++;console.log('PASS original SQL202 + SQL206 predecessor source installed');
+ for(let i=0;i<3;i++){const r=pg(source[i]);if(r.status!==0)throw new Error('migration '+(343+i)+' failed: '+r.stderr);pass++;console.log('PASS migration '+(343+i)+' syntax + grants');}
  ok('original 202 transfer-loss and supplier-retain branches preserved',`SELECT position('G16 approved transfer loss' IN pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0 AND position('pharmacy_g16_held_relocations' IN pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0;`,'t');
  ok('predecessor branch preserved',`SELECT position('pharmacy_g16_held_relocations' IN pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0;`,'t');
  ok('full original receipt/PO cost verifier restricted',`SELECT NOT has_function_privilege('ozzyl_app','public.restaurant_ingredient_source_verified(uuid,uuid)','EXECUTE');`,'t');
