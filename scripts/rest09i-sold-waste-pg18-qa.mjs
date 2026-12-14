@@ -101,6 +101,7 @@ GRANT EXECUTE ON FUNCTION public.g16_assert_actor(uuid,uuid,text,text,boolean)
 GRANT INSERT ON public.invoices,public.restaurant_ticket_bill_links TO ozzyl_app;
 GRANT UPDATE(status,version) ON public.restaurant_tickets TO ozzyl_app;
 GRANT SELECT ON public.restaurant_tickets,public.invoices,public.restaurant_ticket_bill_links TO ozzyl_app;
+GRANT SELECT,UPDATE(status) ON public.invoices TO ozzyl_g16_bill_poster;
 
 ALTER TABLE public.gl_journal_entries ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.gl_journal_entries FORCE ROW LEVEL SECURITY;
