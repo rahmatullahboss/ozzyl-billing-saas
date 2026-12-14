@@ -162,7 +162,7 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     if(member.role!=='OWNER')
      throw new RestaurantTicketError(403,'RESTAURANT_FOOD_COST_OWNER_ONLY',
       'Food Cost ও Waste হিসাব শুধু Owner দেখতে পারবেন');
-    const {month}=z.object({month:z.string().regex(/^20\\d{2}-(?:0[1-9]|1[0-2])$/)})
+    const {month}=z.object({month:z.string().regex(/^20[0-9]{2}-(?:0[1-9]|1[0-2])$/)})
       .strict().parse((request as any).query);
     return readRestaurantFoodCostMonth(shopId,month);
    }));
