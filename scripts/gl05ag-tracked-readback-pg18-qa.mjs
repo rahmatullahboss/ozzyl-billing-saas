@@ -93,6 +93,60 @@ try{
  assert.equal(none.invoiceReceiptDigest,null);
  assert.equal(none.cogsReceiptDigest,null);
  assert.equal((await owner.query('SELECT count(*)::integer AS n FROM public.gl_journal_entries')).rows[0].n,0);
+
+ // Synthetic, privileged QA-only tracked pair; no merchant transaction is created.
+ // Readback must reject half-pairs and unaudited pairs, then accept exact receipts.
+ const accts=[
+  [randomUUID(),'AR-01','Accounts Receivable','ASSET'],
+  [randomUUID(),'REV-01','Sales Revenue','REVENUE'],
+  [randomUUID(),'COGS-01','COGS Expense','EXPENSE'],
+  [randomUUID(),'STOCK-01','Inventory Asset','ASSET']
+ ];
+ for(const [id,code,name,kind] of accts)await owner.query(
+  "INSERT INTO public.gl_chart_accounts(shop_id,id,code,name,kind,revision,created_by) VALUES($1,$2,$3,$4,$5,1,$6)",
+  [shop,id,code,name,kind,user]);
+ await owner.query("INSERT INTO public.gl_fiscal_policies(shop_id,fiscal_year_start_month,configured_by) VALUES($1,7,$2)",[shop,user]);
+ await owner.query("INSERT INTO public.gl_accounting_periods(shop_id,period_start,status,revision,last_request_id,changed_by) VALUES($1,'2026-12-01','OPEN',1,$2,$3)",[shop,randomUUID(),user]);
+ const line=(lineId,account,side,value)=>({lineId,accountId:accts[account][0],accountRevision:'1',side,amountMinor:String(value)});
+ const kinds=['TRACKED_INVOICE_ISSUED','TRACKED_SALE_COGS_VERIFIED'];
+ const amounts=[1000,125],digests=['a'.repeat(64),'b'.repeat(64)];
+ const lines=[
+  [line('receivable',0,'DEBIT',1000),line('revenue',1,'CREDIT',1000)],
+  [line('original-cogs-expense',2,'DEBIT',125),line('inventory-cost-outflow',3,'CREDIT',125)]
+ ];
+ const journals=[];
+ for(let i=0;i<2;i++){
+  const id=randomUUID();
+  const saved=await owner.query(
+   "INSERT INTO public.gl_journal_entries(shop_id,id,effective_day,source_kind,source_id,source_digest,fiscal_revision,mapping_revision,reverses_id,lines,debit_minor,credit_minor,receipt_digest) VALUES($1,$2,'2026-12-01',$3,$4,$5,1,NULL,NULL,$6,$7,$7,$8) RETURNING receipt_digest",
+   [shop,id,kinds[i],inv,digests[i],JSON.stringify(lines[i]),amounts[i],'0'.repeat(64)]);
+  assert.match(saved.rows[0].receipt_digest,/^[0-9a-f]{64}$/);
+  journals.push(id);
+  const partial=await check(shop,ownerToken);
+  assert.equal(partial.status,'INCOMPLETE_OR_SOURCE_CONFLICT','HALF_OR_UNAUDITED_PAIR_REJECTED');
+  assert.equal(partial.postedOriginalCogsMinor,null,'NO_UNAUDITED_POSTED_AMOUNT');
+ }
+ for(let i=0;i<2;i++)await owner.query(
+  "INSERT INTO public.gl_journal_source_audit(shop_id,journal_id,source_kind,source_id,source_digest,actor_id) VALUES($1,$2,$3,$4,$5,$6)",
+  [shop,journals[i],kinds[i],inv,digests[i],user]);
+ const exact=await check(shop,ownerToken);
+ assert.equal(exact.status,'PAIRED_POSTED_RECEIPTS_MATCHED','REAL_SQL_RECEIPT_PARITY');
+ assert.equal(exact.postedOriginalCogsMinor,'125');
+ assert.match(exact.invoiceReceiptDigest,/^[a-f0-9]{64}$/);
+ assert.match(exact.cogsReceiptDigest,/^[a-f0-9]{64}$/);
+ assert.equal(exact.canPostJournal,false,'READBACK_NEVER_POSTS');
+ assert.equal(exact.historicalPhysicalSourceRecomputed,false);
+ await assert.rejects(owner.query("UPDATE public.gl_journal_entries SET source_digest=$1 WHERE shop_id=$2 AND id=$3",
+  ['f'.repeat(64),shop,journals[0]]),e=>e.code==='23514','JOURNAL_IMMUTABILITY_REQUIRED');
+ await assert.rejects(owner.query("UPDATE public.gl_journal_source_audit SET source_digest=$1 WHERE shop_id=$2 AND journal_id=$3",
+  ['f'.repeat(64),shop,journals[0]]),e=>e.code==='23514','AUDIT_IMMUTABILITY_REQUIRED');
+ await app.query('BEGIN');
+ try{
+  await app.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+  await app.query("SELECT set_config('app.g17_bearer_token',$1,true)",[ownerToken]);
+  await assert.rejects(app.query("SELECT count(*) FROM public.gl_journal_entries"),e=>e.code==='42501','APP_JOURNAL_SELECT_DENIED');
+ }finally{await app.query('ROLLBACK')}
+
  await owner.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,user]);
  await assert.rejects(check(shop,ownerToken),e=>e.code==='42501','REVOKED_OWNER_DENIED');
  const checkSql=(await owner.query("SELECT count(*)::text AS n FROM public.schema_migrations")).rows[0].n;
@@ -100,7 +154,8 @@ try{
  console.log(JSON.stringify({status:'GL05AG_326_PG18_REPLAY_ROLE_RLS_TENANT_READBACK_PASS',
   schema:326,ownerNoTracked:'NO_TRACKED_JOURNALS',anonymousDenied:true,
   cashierDenied:true,crossShopDenied:true,revokedOwnerDenied:true,
-  appDirectJournalSelect:false,appJournalInsert:false,postingEnabled:false,productionChanged:false}));
+  syntheticPairedReceiptsVerified:true,halfPairRejected:true,immutableJournalAndAudit:true,
+   appDirectJournalSelect:false,appJournalInsert:false,postingEnabled:false,productionChanged:false}));
 }finally{
  await app?.end().catch(()=>{});
  await owner?.end().catch(()=>{});
