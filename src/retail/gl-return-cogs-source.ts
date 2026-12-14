@@ -259,12 +259,29 @@ export function assessReturnCogsSource(source:ReturnSource){
   originalTotal+=cost;
   if(originalTotal>MAX)blockers.add('ORIGINAL_COST_OVERFLOW');
  }
- const booked=source.original;
- const bookedCost=parse(booked?.cogsDebitMinor);
- if(!booked?.cogsJournalId||booked.cogsSourceKind!=='SALE_COGS_VERIFIED'||
-  booked.cogsSourceId!==source.invoiceId||booked.cogsAuditCount!=='1'||
-  bookedCost===null||bookedCost===0n||
-  booked.cogsCreditMinor!==booked.cogsDebitMinor||
+ // GL05AJ: a tracked order's booked cost belongs to its own signed paired
+ // Invoice+COGS journals (SQL340), never the legacy immediate COGS reader.
+ // This is a read-only cost-source candidate, NOT journal posting admission.
+ const booked=source.original,tracked=source.invoiceTrackedOrder===true;
+ const trackedPair=source.trackedJournal;
+ const bookedCost=tracked?parse(trackedPair?.postedOriginalCogsMinor):
+  parse(booked?.cogsDebitMinor);
+ const bookedVerified=tracked?(
+   !booked?.cogsJournalId&&
+   trackedPair?.status==='PAIRED_POSTED_RECEIPTS_MATCHED'&&
+   trackedPair.blockers.length===0&&
+   /^[0-9a-f]{64}$/.test(trackedPair.invoiceReceiptDigest??'')&&
+   /^[0-9a-f]{64}$/.test(trackedPair.cogsReceiptDigest??'')&&
+   trackedPair.invoiceId===source.invoiceId&&
+   trackedPair.canPostJournal===false&&
+   trackedPair.refundOrReturnReconciled===false&&
+   trackedPair.inventoryAssetBalanceReconciled===false
+  ):(
+   !!booked?.cogsJournalId&&booked.cogsSourceKind==='SALE_COGS_VERIFIED'&&
+   booked.cogsSourceId===source.invoiceId&&booked.cogsAuditCount==='1'&&
+   booked.cogsCreditMinor===booked.cogsDebitMinor
+  );
+ if(!bookedVerified||bookedCost===null||bookedCost===0n||
   bookedCost!==originalTotal||sales.size!==source.saleEvents.length)
   blockers.add('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED');
  const aggregate=new Map<string,{returned:bigint;cost:bigint;original:bigint;sold:bigint}>();
