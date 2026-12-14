@@ -60,7 +60,7 @@ export function assessRestaurantRefundSource(source:RestaurantRefundSourceRow){
   blockers.push('PREPARED_STOCK_COST_GL_OR_SOLD_SOURCE_INCOMPLETE');
  // Existing Retail/G16 refund physically expects SALE->RETURN pairs.
  // Always block its use for prepared food regardless of apparent source parity.
- blockers.push('CERTIFIED_NONRESTOCK_CASH_AND_GL_REFUND_WRITER_MISSING');
+ blockers.push('INDEPENDENT_RECORDED_REFUND_AUTHORITY_REQUIRED');
  return {
   invoiceId:i.invoice_id,ticketId:i.ticket_id,
   invoiceStatus:i.invoice_status,ticketStatus:i.ticket_status,
