@@ -92,6 +92,7 @@ CREATE TRIGGER restaurant_refund_sources_immutable BEFORE UPDATE OR DELETE ON pu
 -- Narrow source-only permissions. No stock_movements/location_stock/valuation
 -- UPDATE/INSERT granted to this role. Existing engine owns its GL writes.
 GRANT SELECT ON public.shops,public.memberships,public.sessions,
+ public.invoice_order_returns,public.invoice_order_partial_returns,
  public.invoices,public.invoice_payments,public.refund_records,
  public.restaurant_ticket_bill_links,public.restaurant_tickets,
  public.restaurant_preparation_batches,public.restaurant_preparation_dispositions,
@@ -139,7 +140,10 @@ BEGIN
  JOIN public.memberships m ON m.user_id=s.user_id AND m.shop_id=p_shop
  WHERE s.token_hash=p_session_hash AND s.user_id=p_actor AND s.expires_at>clock_timestamp()
    AND m.role='OWNER' AND m.active=true AND m.invite_revoked_at IS NULL LIMIT 1;
- IF NOT FOUND OR NOT public.g17_chart_owner_authorized(p_shop)
+ IF NOT FOUND OR encode(sha256(convert_to(
+    NULLIF(current_setting('app.g17_bearer_token',true),''),'UTF8')),'hex')
+     IS DISTINCT FROM p_session_hash
+    OR NOT public.g17_chart_owner_authorized(p_shop)
  THEN RAISE EXCEPTION 'RESTAURANT_REFUND_OWNER_SESSION_REQUIRED' USING ERRCODE='42501'; END IF;
  IF NOT EXISTS(SELECT 1 FROM public.restaurant_prepared_refund_authority a
      WHERE a.shop_id=p_shop AND a.enabled)
@@ -160,9 +164,27 @@ BEGIN
  SELECT * INTO v_previous FROM public.restaurant_prepared_refund_receipts
  WHERE shop_id=p_shop AND invoice_id=p_invoice;
  IF FOUND THEN
+  -- Never return a stale historical receipt based only on a matching
+  -- request-key/total: verify exact original payment IDs, amounts and method.
+  SELECT jsonb_agg(jsonb_build_array(p.id::text,p.amount_minor::text,p.method)
+    ORDER BY p.id) INTO v_source FROM public.invoice_payments p
+    WHERE p.shop_id=p_shop AND p.invoice_id=p_invoice;
+  v_source_digest:=encode(sha256(convert_to(v_source::text,'UTF8')),'hex');
   IF v_previous.request_key<>p_request_key OR v_previous.request_digest<>v_digest
     OR v_inv.status<>'REFUNDED' OR v_previous.recorded_by<>p_actor
     OR v_previous.total_minor<>p_expected_total
+    OR v_source IS NULL
+    OR v_previous.source_payment_digest IS DISTINCT FROM v_source_digest
+    OR (SELECT count(*) FROM public.restaurant_prepared_refund_payment_sources x
+         WHERE x.shop_id=p_shop AND x.refund_id=v_previous.refund_id)
+       IS DISTINCT FROM
+       (SELECT count(*) FROM public.invoice_payments p
+         WHERE p.shop_id=p_shop AND p.invoice_id=p_invoice)
+    OR EXISTS(SELECT 1 FROM public.restaurant_prepared_refund_payment_sources x
+      LEFT JOIN public.invoice_payments p ON p.shop_id=x.shop_id
+        AND p.id=x.payment_id AND p.invoice_id=p_invoice
+      WHERE x.shop_id=p_shop AND x.refund_id=v_previous.refund_id
+        AND (p.id IS NULL OR p.amount_minor IS DISTINCT FROM x.amount_minor))
     OR NOT EXISTS(SELECT 1 FROM public.refund_records r WHERE r.shop_id=p_shop
       AND r.id=v_previous.refund_id AND r.invoice_id=p_invoice AND r.amount_minor=p_expected_total
       AND r.method=p_method AND r.reason=p_reason AND r.reference IS NOT DISTINCT FROM p_reference)
@@ -175,6 +197,12 @@ BEGIN
     OR (SELECT COALESCE(SUM(a.amount_minor),0) FROM public.restaurant_prepared_refund_payment_sources a
       WHERE a.shop_id=p_shop AND a.refund_id=v_previous.refund_id)<>p_expected_total
   THEN RAISE EXCEPTION 'RESTAURANT_REFUND_REPLAY_CONFLICT' USING ERRCODE='23514'; END IF;
+  SELECT * INTO v_gl FROM public.g17_post_full_immediate_refund_engine(
+    p_shop,v_previous.refund_id);
+  IF NOT FOUND OR v_gl.exact_replay IS DISTINCT FROM true
+    OR v_gl.invoice_reversal_id IS DISTINCT FROM v_previous.invoice_reversal_id
+    OR v_gl.recorded_refund_id IS DISTINCT FROM v_previous.recorded_refund_gl_id
+  THEN RAISE EXCEPTION 'RESTAURANT_REFUND_REPLAY_GL_DRIFT' USING ERRCODE='40001'; END IF;
   RETURN QUERY SELECT v_previous.refund_id,v_previous.invoice_reversal_id,
     v_previous.recorded_refund_gl_id,true,true,false;
   RETURN;
