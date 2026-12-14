@@ -9,7 +9,7 @@ import type {PartialDocumentMoneyReview} from './gl-partial-return-document-mone
 
 const UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const HASH=/^[a-f0-9]{64}$/;
-const MINOR=/^(0|[1-9][0-9]*)$/;
+const MINOR=/^(0|[1-9][0-9]{0,15})$/;
 const MAX=9007199254740991n,BOUND=500;
 const minor=(value:unknown):bigint|null=>{
  if(typeof value!=='string'||!MINOR.test(value))return null;

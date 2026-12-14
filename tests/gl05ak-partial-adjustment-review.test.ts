@@ -76,8 +76,8 @@ test('GL05AK exact original 100 is fully restored in two documents, no posting a
  assert.equal(p.canPostJournal,false);
 });
 test('GL05AK shuffled document order stays deterministic',()=>{
- const m=money();m.documents=[...m.documents].reverse();
- assert.deepEqual(check(source(),cost(),m).lines,check().lines);
+ const m=money();const shuffled={...m,documents:[...m.documents].reverse()};
+ assert.deepEqual(check(source(),cost(),shuffled).lines,check().lines);
 });
 test('GL05AK forged paired receipt, legacy, missing or half pair are rejected',()=>{
  const scenarios=[
