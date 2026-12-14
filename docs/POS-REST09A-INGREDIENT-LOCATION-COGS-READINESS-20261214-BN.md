@@ -31,4 +31,13 @@
 3. Handle real wastage and cancellation: ingredients already cooked stay consumed; reclassify cost to waste/variance rather than restocking. Restock only after real physical recovery of safe ingredients with separately verified source and quantity. Financial refunds/partial credit must reconcile through the original refund ledger without a duplicate write.
 4. Concurrency, restart/replay, shortage rollback and multi-shop isolation need PG18 tests before lifting the REST08 mapped-recipe checkout block. Physical printer/Android UAT also remains open.
 
-**Production:** Read-only capability only, enabled by exact audited server overlay after local PASS; **actual automatic ingredient deduction is not implemented**.
+**Production:** Read-only capability only. **Actual automatic ingredient deduction is not implemented.**
+
+## Production release verified — 2026-12-14 (REST-09A)
+
+- **Reviewed Main source** `dfbbd7189bacf0a9a4acde9c92fb09dbbca305a1`; exact healthy image `ozzyl-billing:rest09a-ingredient-readiness-20261214`, `/api/ready` returned `{"ok":true}`.
+- Release preflight `REST09A_READINESS_PREFLIGHT_PASS`, apply `REST09A_READINESS_LIVE_VERIFIED`, `envExact:true`, `postgresUnchanged:true`, `financialRowsUnchanged:true`, `rollbackRequired:false`.
+- First preflight rejected **before attempting Production activation** due to release script previous/new image identity inversion; corrected source committed and rebuilt, subsequent preflight/apply successful. No production runtime mutation in the rejected preflight.
+- App-only overlay enables `OZZYL_RESTAURANT_INGREDIENT_READINESS_ENABLED=true`; historical SQL340–342 / 328 migration hashes untouched. Original PostgreSQL container preserved.
+- Anonymous workspace, Restaurant and both new Owner-cost endpoints HTTP401. Original 32,777 BDMedData medicine references intact; **0 Restaurant Owner opt-ins, 0 published Recipes, 0 Kitchen KOT records and 0 queued Tickets**. No merchant financial or stock posting, no synthetic live shop activation.
+- Owner-only cost estimate remains `canPost=false`; Recipe-based original `/bills` path remains fail-closed pending restricted consumption/GL/refund implementation.
