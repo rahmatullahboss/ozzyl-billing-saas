@@ -31,6 +31,13 @@ CREATE TRIGGER restaurant_waste_commands_immutable BEFORE UPDATE OR DELETE
 
 GRANT SELECT,INSERT ON public.restaurant_preparation_dispositions TO ozzyl_g16_bill_poster;
 GRANT SELECT ON public.restaurant_ticket_bill_links TO ozzyl_g16_bill_poster;
+-- Classifiers need to see previously posted GL receipts even when the
+-- original Kitchen bill is completed by a Cashier, or Owner records waste
+-- without a GL GUC. The no-login definer is still session/shop-checked.
+CREATE POLICY restaurant_preparation_classification_link_read
+ ON public.restaurant_preparation_journal_links FOR SELECT TO ozzyl_g16_bill_poster
+ USING(shop_id=nullif(current_setting('app.shop_id',true),'')::uuid);
+
 GRANT UPDATE(status,version,closed_by,closed_at,updated_at)
  ON public.restaurant_tickets TO ozzyl_g16_bill_poster;
 GRANT INSERT ON public.audit_events TO ozzyl_g16_bill_poster;
