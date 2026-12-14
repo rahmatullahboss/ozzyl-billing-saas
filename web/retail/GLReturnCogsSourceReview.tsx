@@ -168,7 +168,7 @@ function validPartialMoney(p:PartialDocumentMoneyReview,c?:PartialDocumentCostRe
   c.provisionalRestoredCostMinor===p.physicalCostTotalMinor;
 }
 
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function money(minor:string|null){
  if(minor===null||!/^(0|[1-9]\d*)$/.test(minor))return 'যাচাই হয়নি';
  const n=BigInt(minor);
