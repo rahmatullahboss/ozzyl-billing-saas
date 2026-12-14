@@ -83,3 +83,38 @@ export async function confirmRestaurantPreparedIngredients(
    foodWasteClassified:false,checkoutUnlocked:false};
  });
 }
+
+export type RestaurantWasteInput={
+ expectedVersion:number;requestKey:string;reason:string;
+};
+/** Owner-only explicit KOT disposal. Cooked ingredients remain consumed;
+ * recorded Food Cost remains an expense and is classified as wastage.
+ * No physical reverse/return, no customer refund is performed here.
+ */
+export async function cancelRestaurantPreparedFoodAsWaste(
+ actor:Actor,ticketId:string,input:RestaurantWasteInput,rawSessionToken:string
+){
+ if(!restaurantPreparedWriterEnabled())
+  fail('RESTAURANT_FOOD_WASTE_DISABLED','Kitchen food-waste disposal চালু নেই',503);
+ if(actor.role!=='OWNER')
+  fail('RESTAURANT_FOOD_WASTE_OWNER_ONLY','শুধু Owner খাবার নষ্টের হিসাব অনুমোদন করতে পারবেন',403);
+ if(!rawSessionToken||sessionTokenHash(rawSessionToken)!==actor.sessionHash)
+  fail('RESTAURANT_FOOD_WASTE_SESSION_INVALID','Owner Session যাচাই হয়নি',403);
+ return scopedTx(actor.shopId,async tx=>{
+  await authorizeWrite(tx,actor);
+  await requireRestaurantTransactionalActivation(tx,actor,true);
+  const r=await tx.query<{ticket_id:string;exact_replay:boolean;
+    wasted_batches:number;wasted_cost_minor:string}>(`
+    SELECT ticket_id,exact_replay,wasted_batches,wasted_cost_minor::text
+    FROM public.restaurant_cancel_prepared_food_as_waste(
+      $1::uuid,$2::uuid,$3::uuid,$4::text,$5::bigint,$6::text,$7::text)`,
+    [actor.shopId,ticketId,actor.id,actor.sessionHash,input.expectedVersion,
+      input.requestKey,input.reason.trim()]);
+  if(!r.rows[0])
+   fail('RESTAURANT_WASTE_RECEIPT_MISSING','নষ্ট খাবারের মূল হিসাব পাওয়া যায়নি');
+  return {ticketId:r.rows[0].ticket_id,exactReplay:r.rows[0].exact_replay,
+    wastedBatches:r.rows[0].wasted_batches,
+    retainedFoodCostMinor:r.rows[0].wasted_cost_minor,
+    returnedRawIngredients:false,refundRecorded:false,glCostReversed:false};
+ });
+}
