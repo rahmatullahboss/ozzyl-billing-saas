@@ -16,6 +16,61 @@ CREATE POLICY restaurant_ingredient_posting_shop ON public.restaurant_ingredient
 REVOKE ALL ON public.restaurant_ingredient_posting_authority FROM PUBLIC,ozzyl_app;
 GRANT SELECT ON public.restaurant_ingredient_posting_authority TO ozzyl_app,ozzyl_g16_bill_poster;
 
+-- Explicit read-only source validation mirrors original COGS eligibility.
+-- A nonempty source array or unknown_base=0 alone is NOT evidence of
+-- historically valid original purchase price/quantity/receipt linkage.
+GRANT SELECT ON public.purchase_receipt_lines,public.purchase_order_lines,
+ public.product_pack_allocations,public.product_bundle_components
+ TO ozzyl_g16_bill_poster;
+CREATE FUNCTION public.restaurant_ingredient_source_verified(p_shop uuid,p_product uuid)
+RETURNS boolean LANGUAGE sql STABLE SECURITY INVOKER SET search_path=pg_catalog,public AS $proof$
+ SELECT
+ (EXISTS(SELECT 1 FROM public.cogs_opening_evidence o
+    WHERE o.shop_id=p_shop AND o.product_id=p_product)
+  OR EXISTS(SELECT 1 FROM public.cogs_stock_events e
+    JOIN public.purchase_receipt_lines pr ON pr.shop_id=e.shop_id
+      AND pr.id=e.source_purchase_receipt_line_id AND pr.product_id=e.product_id
+    JOIN public.purchase_order_lines pol ON pol.shop_id=pr.shop_id
+      AND pol.id=pr.purchase_order_line_id AND pol.purchase_order_id=pr.order_id
+      AND pol.product_id=pr.product_id
+      AND pr.received_pack_quantity*pol.base_units_per_pack=pr.received_base_units
+      AND pr.received_cost_minor=round(pr.received_pack_quantity*pol.unit_cost_minor)
+    JOIN public.stock_movements m ON m.shop_id=e.shop_id
+      AND m.id=e.stock_movement_id AND m.product_id=e.product_id
+      AND m.purchase_receipt_line_id=pr.id AND m.kind='PURCHASE'
+      AND m.delta_pieces=pr.received_base_units
+      AND m.before_pieces=pr.stock_before AND m.after_pieces=pr.stock_after
+    WHERE e.shop_id=p_shop AND e.product_id=p_product AND e.kind='PURCHASE'
+      AND e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces
+      AND e.on_hand_after=m.after_pieces AND e.valuation_version>=2
+      AND e.cost_minor IS NULL AND e.unknown_reason='NON_SALE_PURCHASE_ASSET'
+      AND e.asset_after-e.asset_before=pr.received_cost_minor))
+ AND NOT EXISTS(
+   SELECT 1 FROM public.cogs_stock_events e
+   WHERE e.shop_id=p_shop AND e.product_id=p_product AND e.kind='PURCHASE'
+    AND NOT EXISTS(
+      SELECT 1 FROM public.purchase_receipt_lines pr
+      JOIN public.purchase_order_lines pol ON pol.shop_id=pr.shop_id
+        AND pol.id=pr.purchase_order_line_id AND pol.purchase_order_id=pr.order_id
+        AND pol.product_id=pr.product_id
+        AND pr.received_pack_quantity*pol.base_units_per_pack=pr.received_base_units
+        AND pr.received_cost_minor=round(pr.received_pack_quantity*pol.unit_cost_minor)
+      JOIN public.stock_movements m ON m.shop_id=e.shop_id
+        AND m.id=e.stock_movement_id AND m.product_id=e.product_id
+        AND m.purchase_receipt_line_id=pr.id AND m.kind='PURCHASE'
+        AND m.delta_pieces=pr.received_base_units AND m.before_pieces=pr.stock_before
+        AND m.after_pieces=pr.stock_after
+      WHERE pr.shop_id=e.shop_id AND pr.product_id=e.product_id
+        AND pr.id=e.source_purchase_receipt_line_id
+        AND e.physical_base=m.delta_pieces AND e.on_hand_before=m.before_pieces
+        AND e.on_hand_after=m.after_pieces AND e.valuation_version>=2
+        AND e.cost_minor IS NULL AND e.unknown_reason='NON_SALE_PURCHASE_ASSET'
+        AND e.asset_after-e.asset_before=pr.received_cost_minor))
+$proof$;
+REVOKE ALL ON FUNCTION public.restaurant_ingredient_source_verified(uuid,uuid) FROM PUBLIC,ozzyl_app;
+GRANT EXECUTE ON FUNCTION public.restaurant_ingredient_source_verified(uuid,uuid)
+ TO ozzyl_g16_bill_poster;
+
 CREATE FUNCTION public.restaurant_post_prepared_ingredients(
  p_shop uuid,p_ticket uuid,p_location uuid,p_actor uuid,p_session_hash text,
  p_epoch bigint,p_request_key text,p_items jsonb
@@ -172,7 +227,13 @@ BEGIN
   IF NOT FOUND OR v_product.active IS DISTINCT FROM true OR v_product.track_stock IS DISTINCT FROM true
      OR v_product.unit_code IS DISTINCT FROM v_need.unit_code
      OR EXISTS(SELECT 1 FROM public.pharmacy_product_controls pc
-        WHERE pc.shop_id=p_shop AND pc.product_id=v_need.product_id AND pc.enabled)
+        WHERE pc.shop_id=p_shop AND pc.product_id=v_need.product_id)
+     OR EXISTS(SELECT 1 FROM public.catalog_product_variants cv
+        WHERE cv.shop_id=p_shop AND cv.product_id=v_need.product_id)
+     OR EXISTS(SELECT 1 FROM public.product_pack_allocations pa
+        WHERE pa.shop_id=p_shop AND pa.product_id=v_need.product_id)
+     OR EXISTS(SELECT 1 FROM public.product_bundle_components bc
+        WHERE bc.shop_id=p_shop AND bc.product_id=v_need.product_id)
   THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_PRODUCT_INELIGIBLE' USING ERRCODE='23514'; END IF;
   SELECT physical_base,reserved_base,revision INTO v_location
     FROM public.location_stock WHERE shop_id=p_shop AND location_id=p_location
@@ -195,10 +256,7 @@ BEGIN
     WHERE shop_id=p_shop AND product_id=v_need.product_id FOR UPDATE;
   IF NOT FOUND OR v_val.on_hand_base<>v_product.stock_on_hand OR v_val.unknown_base<>0
     OR v_val.known_asset_minor IS NULL OR v_val.on_hand_base<=0
-    OR NOT EXISTS(SELECT 1 FROM public.cogs_opening_evidence o
-       WHERE o.shop_id=p_shop AND o.product_id=v_need.product_id)
-       AND NOT EXISTS(SELECT 1 FROM public.cogs_stock_events e
-        WHERE e.shop_id=p_shop AND e.product_id=v_need.product_id AND e.kind='PURCHASE')
+    OR NOT public.restaurant_ingredient_source_verified(p_shop,v_need.product_id)
   THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_ORIGINAL_COST_UNVERIFIED' USING ERRCODE='23514'; END IF;
   v_cost_minor:=floor((2::numeric*v_val.known_asset_minor*v_required+v_val.on_hand_base)
       /(2::numeric*v_val.on_hand_base))::bigint;
