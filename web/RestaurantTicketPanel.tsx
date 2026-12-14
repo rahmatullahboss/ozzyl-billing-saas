@@ -2,6 +2,7 @@ import React,{useCallback,useEffect,useRef,useState} from 'react';
 import type {KitchenDispatch} from './kitchen-kot-canvas.js';
 import {KitchenKotPrinter} from './KitchenKotPrinter.js';
 import {RestaurantPreparedControls} from './RestaurantPreparedControls.js';
+import {RestaurantRefundReadinessPanel} from './RestaurantRefundReadinessPanel.js';
 import {baseUnitsToQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import './restaurant-owner-settings.css';
 import './restaurant-operations.css';
@@ -220,6 +221,9 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
     </div>)}
     {!details.items.length&&<p>আইটেম এখনো যোগ হয়নি।</p>}
    </div>
+   {owner&&details.ticket.status==='BILLED'&&
+    <RestaurantRefundReadinessPanel key={details.ticket.id}
+     shopId={shopId} ticketId={details.ticket.id}/>}
    {!ticketClosed&&<div className="restaurant-ticket-create">
     <label>খাবারের নাম<input maxLength={160} value={itemName} onChange={e=>setItemName(e.target.value)} placeholder="খাবারের নাম"/></label>
     <label>পরিমাণ<input type="number" min={1} max={100000} value={itemQty} onChange={e=>setItemQty(e.target.value)}/></label>
