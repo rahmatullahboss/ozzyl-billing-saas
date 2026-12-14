@@ -37,6 +37,7 @@ import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
 import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
 import {prepareRestaurantBillLinkTx,finishRestaurantBillLinkTx} from './restaurant-bill-link.js';
 import {assertRestaurantRecipeSaleSafeTx} from './restaurant-recipe-sale-guard.js';
+import {attestG16PreparedRestaurantMenuTx} from './restaurant-g16-prepared-checkout.js';
 import {registerHrEmployeeRoutes} from './hr/employee-routes.js';
 import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import {registerHrLeaveRoutes} from './hr/leave-routes.js';
@@ -1906,7 +1907,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // This original checkout is the only financial authority. Block any
       // published Restaurant recipe item here, including sales submitted
       // without Restaurant Ticket linkage (no bypass via ordinary POS).
-      await assertRestaurantRecipeSaleSafeTx(tx,shopId,effectiveLines.map(l=>l.productId));
+      const restaurantRecipePrepared=await assertRestaurantRecipeSaleSafeTx(
+        tx,shopId,effectiveLines.map(l=>l.productId),restaurantLinked?.ticketId);
       const scaleVerified=await Promise.all(effectiveLines.map(line=>
         validateScaleInvoiceLineTx(tx,shopId,line)));
       const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shopId,actor.id,effectiveLines);
@@ -2081,9 +2083,17 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
               price.listUnitPriceMinor,price.appliedUnitPriceMinor]);
         }
       }
-      const g16Context=await maybePostG16ImmediateSaleTx(tx,shopId,actor,
-        request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):null,
-        billId,body.sourceLocationId,stockLines);
+      // Only an original, fully prepared and GL-backed Restaurant Ticket can
+      // bypass the PCS invoice-line stock writer for untracked Menu Products.
+      // Its raw ingredients were already consumed at Kitchen PREPARED; do not
+      // fabricate Menu Product SALE or debit those ingredients a second time.
+      const checkoutSessionHash=request.cookies[cookieName]
+        ?sessionTokenHash(request.cookies[cookieName]!):null;
+      const g16Context=restaurantRecipePrepared&&restaurantLinked
+        ?await attestG16PreparedRestaurantMenuTx(tx,shopId,actor,checkoutSessionHash,
+          billId,body.sourceLocationId,g16Source,restaurantLinked.ticketId,stockLines)
+        :await maybePostG16ImmediateSaleTx(tx,shopId,actor,checkoutSessionHash,
+          billId,body.sourceLocationId,stockLines);
       if(!g16Context)
         await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
       await allocateCanonicalInvoiceSerials(tx,shopId,actor.id,stockLines,false,new Date(inv.rows[0].created_at),g16Context);
