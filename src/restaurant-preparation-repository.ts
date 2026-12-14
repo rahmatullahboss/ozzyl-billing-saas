@@ -17,6 +17,19 @@ export type PrepareRestaurantInput={
 export const restaurantPreparedWriterEnabled=()=>restaurantIngredientReadinessEnabled()&&
  process.env.OZZYL_RESTAURANT_PREPARED_WRITER_ENABLED==='true';
 
+/** A read-only Owner presentation hint; never posting authority. The SQL
+ * definer rechecks this authority and every original source inside its TX.
+ * This function intentionally reports false if platform release is OFF. */
+export async function readRestaurantPreparedCapability(shopId:string){
+ if(!restaurantPreparedWriterEnabled())return {postingAvailable:false};
+ return scopedTx(shopId,async tx=>{
+  const result=await tx.query<{enabled:boolean}>(`
+   SELECT enabled FROM restaurant_ingredient_posting_authority WHERE shop_id=$1`,
+   [shopId]);
+  return {postingAvailable:result.rows[0]?.enabled===true};
+ });
+}
+
 const fail=(code:string,message:string,status=409):never=>{
  throw new RestaurantTicketError(status,code,message);
 };
