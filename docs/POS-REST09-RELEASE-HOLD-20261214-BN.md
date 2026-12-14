@@ -40,6 +40,15 @@ Check counts overlap; **do not sum them as unique end-to-end validations**. Isol
 - Synthetic GL and Waste regressions rerun after SQL346 modification: 32/32, 34/34, 25/25 and 50/50 PASS. Backend TS syntax checks 4/4, flag-off billing guard 4/4 and fail-closed refund source guard 3/3 PASS.
 - **Not yet complete:** authenticated HTTP E2E, current-code full TypeScript/Web/Android build, real multi-user browser tests, payment-linked non-restocking Refund/Void recording, audited waste-specific account classification, final UAT. No Production access/mutations.
 
+## REST-09K/L Owner UI and final source-reconciliation work
+
+- Added original Restaurant invoice Refund Readiness read-only service and Owner screen. It compares canonical linked invoice status/paid amount, recorded collection, correction/refund/return counts, prepared source, GL batch links and immutable FOOD_SOLD classification; **never permits automatic Refund, Retail return or raw ingredient restock**.
+- Added Owner monthly Preparation Food Cost / Food Waste report. Preparation-month original COGS is recorded **once** at PREPARED. SOLD/WASTE/Unclassified are exclusive subdivisions of that original GL expense; Waste is **not** a second expense or a synthetic journal.
+- Added canonical Original KOT Prepared Progress view: reads cumulative portions, missing GL batches, remaining portion quantities; the Owner UI no longer defaults to reposting every KOT portion on a partial batch retry. SQL definer remains the sole stock authority.
+- Added **15/15 pure source reconciliation tests PASS** in an isolated scratch runner. Read-model queries executed on a fully migrated disposable PG18 (333/333 schema, real SQL202/206 COGS and GL257 journal), returning the exact 400-minor FOOD_WASTE subset. Full tested source parity still needs local gate attestation.
+- **Important release host finding:** the repository's `scripts/require-local-qa-host.mjs` rejected the connected `/data/pos` remote environment with `LOCAL_ONLY_QA_HOST_REQUIRED`. Authorized `pcare` machine is currently **offline**. All remote/disposable results are **exploratory technical evidence**, not the repository's final local-`pcare` acceptance. They must be reproduced on `pcare` before Main or Production.
+- Owner UI, authenticated HTTP, full project TS build and Browser QA are still **NOT RUN on approved pcare**. No Production endpoint or stock authority has been enabled.
+
 ## Must pass before Main/Production
 
 - [ ] Rebase candidate against verified Main and check no other POS/GL/Pharmacy protected migration or trigger changes have intervened.
