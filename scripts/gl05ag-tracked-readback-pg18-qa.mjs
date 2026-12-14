@@ -1,0 +1,107 @@
+/** GL05AG: disposable PG18 canonical migration, readback auth/tenancy and no posting. */
+import assert from 'node:assert/strict';
+import {randomBytes,randomUUID,createHash} from 'node:crypto';
+import {readFileSync} from 'node:fs';
+import {execFileSync} from 'node:child_process';
+import {setTimeout as sleep} from 'node:timers/promises';
+import pg from 'pg';
+if(process.env.NODE_ENV==='production'||process.env.CI||process.env.GITHUB_ACTIONS||process.env.CODESPACES)
+ throw Error('GL05AG_LOCAL_ONLY');
+for(const key of ['DATABASE_URL','DATABASE_OWNER_URL','PGHOST','PGPORT','PGDATABASE',
+ 'HR_PAYROLL_DATABASE_URL','DEALER_DATABASE_URL'])
+ if(process.env[key])throw Error('EXTERNAL_DATABASE_TARGET_FORBIDDEN_'+key);
+const name='gl05ag-'+randomBytes(5).toString('hex'),db='ozzyl_billing';
+const pass=randomBytes(24).toString('hex'),appPass=randomBytes(24).toString('hex');
+let started=false,owner,app;
+const docker=(args,timeout=30000)=>execFileSync('docker',args,{encoding:'utf8',
+ timeout,stdio:['ignore','pipe','pipe'],maxBuffer:4e6}).trim();
+try{
+ docker(['run','--rm','-d','--pull=never','--name',name,'--publish','127.0.0.1::5432',
+  '-e','POSTGRES_DB='+db,'-e','POSTGRES_PASSWORD='+pass,'postgres:18']);
+ started=true;
+ const port=/^127\.0\.0\.1:(\d+)$/.exec(docker(['port',name,'5432/tcp']))?.[1];
+ assert.ok(port,'ISOLATED_PORT_REQUIRED');
+ const ownerUrl='postgres://postgres:'+pass+'@127.0.0.1:'+port+'/'+db;
+ const appUrl='postgres://ozzyl_app:'+appPass+'@127.0.0.1:'+port+'/'+db;
+ for(let i=0;i<90;i++){
+  const c=new pg.Client({connectionString:ownerUrl,connectionTimeoutMillis:1000});
+  try{await c.connect();owner=c;break;}
+  catch{await c.end().catch(()=>{});await sleep(200);}
+ }
+ assert.ok(owner,'ISOLATED_POSTGRES_UNAVAILABLE');
+ assert.match((await owner.query('SHOW server_version_num')).rows[0].server_version_num,/^18/);
+ assert.equal((await owner.query("SELECT to_regclass('public.schema_migrations') AS source")).rows[0].source,null);
+ await owner.query('CREATE ROLE ozzyl_owner LOGIN NOSUPERUSER NOBYPASSRLS');
+ Object.assign(process.env,{NODE_ENV:'test',DATABASE_OWNER_URL:ownerUrl,DATABASE_URL:appUrl,
+  DATABASE_APP_PASSWORD:appPass,DATABASE_APP_POOL_MAX:'2'});
+ const {migrate}=await import('../src/migrate.ts');
+ const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
+ const migration='340_gl_tracked_original_journal_readback.sql';
+ assert.equal(MIGRATION_FILES.at(-1),migration);
+ await migrate();await migrate();
+ const ledger=await owner.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename');
+ assert.equal(ledger.rows.length,326,'326_CANONICAL_MIGRATIONS_REQUIRED');
+ assert.deepEqual(ledger.rows.map(r=>r.filename),[...MIGRATION_FILES].sort(),'MIGRATION_LEDGER_NAMES');
+ const checksum=createHash('sha256').update(readFileSync(new URL('../sql/'+migration,import.meta.url))).digest('hex');
+ assert.equal(ledger.rows.at(-1).checksum,checksum);
+ const acl=(await owner.query(\`SELECT
+ has_function_privilege('ozzyl_app','public.g17_tracked_original_journal_readback(uuid,uuid)','EXECUTE') AS app_exec,
+ has_function_privilege('PUBLIC','public.g17_tracked_original_journal_readback(uuid,uuid)','EXECUTE') AS public_exec,
+ has_table_privilege('ozzyl_app','public.gl_journal_entries','SELECT') AS app_select,
+ has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT') AS app_insert,
+ p.prosecdef, p.provolatile,p.proconfig
+ FROM pg_proc p
+ WHERE p.oid='public.g17_tracked_original_journal_readback(uuid,uuid)'::regprocedure\`)).rows[0];
+ assert.deepEqual({appExec:acl.app_exec,publicExec:acl.public_exec,
+  appSelect:acl.app_select,appInsert:acl.app_insert,securityDefiner:acl.prosecdef,
+  stability:acl.provolatile,config:acl.proconfig}, {
+  appExec:true,publicExec:false,appSelect:false,appInsert:false,
+  securityDefiner:true,stability:'s',config:['search_path=pg_catalog, public']});
+ const shop=randomUUID(),other=randomUUID(),user=randomUUID(),cashier=randomUUID(),inv=randomUUID();
+ const tag=randomBytes(4).toString('hex');
+ const ownerToken=randomBytes(32).toString('hex'),cashierToken=randomBytes(32).toString('hex');
+ for(const [id,label,token] of [[user,'owner',ownerToken],[cashier,'cashier',cashierToken]]){
+  await owner.query("INSERT INTO users(id,email,display_name,password_hash,email_verified_at) VALUES($1,$2,$3,'qa',now())",
+   [id,'gl05ag-'+label+'-'+tag+'@example.invalid',label]);
+  await owner.query("INSERT INTO sessions(token_hash,user_id,expires_at) VALUES($1,$2,now()+interval '1 day')",
+   [createHash('sha256').update(token).digest('hex'),id]);
+ }
+ for(const [id,label] of [[shop,'a'],[other,'b']]){
+  await owner.query("INSERT INTO shops(id,slug,name,owner_user_id,active_until) VALUES($1,$2,'QA Shop',$3,now()+interval '20 days')",
+   [id,'gl05ag-'+label+'-'+tag,user]);
+ }
+ await owner.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[shop,user]);
+ await owner.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,cashier]);
+ app=new pg.Client({connectionString:appUrl,connectionTimeoutMillis:2500});await app.connect();
+ const {loadTrackedJournalReadbackTx}=await import('../src/retail/gl-tracked-original-journal-readback.ts');
+ async function check(sid,token){
+  await app.query('BEGIN');
+  try{
+   await app.query("SELECT set_config('app.g17_bearer_token',$1,true)",[token]);
+   const r=await loadTrackedJournalReadbackTx(app,sid,inv);
+   await app.query('ROLLBACK');return r;
+  }catch(e){await app.query('ROLLBACK');throw e;}
+ }
+ for(const [sid,tok] of [[shop,''],[shop,cashierToken],[other,ownerToken],[shop,'invalid']]){
+  await assert.rejects(check(sid,tok),e=>e.code==='42501','DENY_'+sid);
+ }
+ const none=await check(shop,ownerToken);
+ assert.equal(none.status,'NO_TRACKED_JOURNALS');
+ assert.equal(none.canPostJournal,false);
+ assert.equal(none.postedOriginalCogsMinor,null);
+ assert.equal(none.invoiceReceiptDigest,null);
+ assert.equal(none.cogsReceiptDigest,null);
+ assert.equal((await owner.query('SELECT count(*)::integer AS n FROM public.gl_journal_entries')).rows[0].n,0);
+ await owner.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,user]);
+ await assert.rejects(check(shop,ownerToken),e=>e.code==='42501','REVOKED_OWNER_DENIED');
+ const checkSql=(await owner.query("SELECT count(*)::text AS n FROM public.schema_migrations")).rows[0].n;
+ assert.equal(checkSql,'326');
+ console.log(JSON.stringify({status:'GL05AG_326_PG18_REPLAY_ROLE_RLS_TENANT_READBACK_PASS',
+  schema:326,ownerNoTracked:'NO_TRACKED_JOURNALS',anonymousDenied:true,
+  cashierDenied:true,crossShopDenied:true,revokedOwnerDenied:true,
+  appDirectJournalSelect:false,appJournalInsert:false,postingEnabled:false,productionChanged:false}));
+}finally{
+ await app?.end().catch(()=>{});
+ await owner?.end().catch(()=>{});
+ if(started)try{docker(['rm','-f',name],15000)}catch{}
+}
