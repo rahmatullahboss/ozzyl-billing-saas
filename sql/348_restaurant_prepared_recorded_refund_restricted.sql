@@ -245,7 +245,7 @@ BEGIN
  FOR v_payment IN SELECT p.id,p.amount_minor,p.method,p.received_by,p.received_at,p.received_on,
    p.collected_branch_id,p.g16_correction_source_payment_id,p.g16_correction_paired_payment_id
   FROM public.invoice_payments p WHERE p.shop_id=p_shop AND p.invoice_id=p_invoice
-  ORDER BY p.id FOR SHARE
+  ORDER BY p.id
  LOOP
   v_count:=v_count+1;
   IF v_count>50 OR v_payment.amount_minor<=0 OR
