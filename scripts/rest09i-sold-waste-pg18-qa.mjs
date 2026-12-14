@@ -306,6 +306,12 @@ GRANT SELECT,INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_
  // Positive WASTE case: fully sourced raw-ingredient cost is retained as an
  // expense, the original immutable GL receipt is preserved and NO raw stock
  // moves back to inventory. This differs from the zero-prepared KOT above.
+ // The earlier negative-test intentionally clears GL mapping; restore the
+ // original approved synthetic mapping before exercising a positive batch.
+ pg(`UPDATE public.gl_payment_mapping_revisions SET slots=jsonb_build_object(
+   'COGS_EXPENSE',jsonb_build_object('accountId','${expense}','accountRevision','1'),
+   'INVENTORY_ASSET',jsonb_build_object('accountId','${asset}','accountRevision','1'))
+ WHERE shop_id='${shop}';`);
  const preparedWasteTicket='00000000-0000-4000-8000-000000000030';
  const preparedWasteItem='00000000-0000-4000-8000-000000000031';
  const preparedWasteDispatch='00000000-0000-4000-8000-000000000032';
