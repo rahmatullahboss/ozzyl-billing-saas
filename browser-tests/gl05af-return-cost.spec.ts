@@ -197,7 +197,7 @@ test('GL05AN mobile renders recorded due separately from unsettled tax and GL',a
  const m={mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY',
   status:'DOCUMENT_SOURCE_MATCHED_UNSETTLED',originalTrackedPairMatched:true,
   independentRefundSettlementVerified:false,receivableOffsetVerified:false,
-  inventoryAssetBalanceReconciled:false,sourceLockedJournalVerified:false,canPostJournal:false,
+  inventoryAssetReconciled:false,sourceLockedJournalVerified:false,canPostJournal:false,
   recordedCreditTotalMinor:'400',recordedRefundTotalMinor:'0',
   physicalCostTotalMinor:doc.allocatedCostMinor,remainingCreditUnprovenMinor:'400',
   documents:[{documentId:doc.documentId,physicalCostMinor:doc.allocatedCostMinor,
@@ -216,11 +216,11 @@ test('GL05AN mobile renders recorded due separately from unsettled tax and GL',a
   chartAccountMappingVerified:false,accountingPeriodOpenVerified:false,
   inventoryAssetReconciled:false,originalAndReturnSourceLocked:false,canPostJournal:false};
  const financial={mode:'GL05AN_RECORDED_TAX_AR_CANDIDATE_NOT_POSTED',
-  status:'RECORDED_DUE_CANDIDATE_UNPOSTED',taxStatus:'ZERO_TAX_ORIGINAL_MATCHED',
+  status:'RECORDED_DUE_CANDIDATE_UNPOSTED',taxStatus:'SOURCE_REQUIRES_PRIVILEGED_READBACK',
   invoiceTotalMinor:'800',invoicePaidMinor:'200',documentCreditMinor:'400',
   recordedRefundMinor:'0',remainingRecordedInvoiceMinor:'400',
   remainingRecordedPaymentMinor:'200',remainingRecordedDueMinor:'200',
-  originalTaxMinor:'0',taxAllocationMinor:null,receivableJournalVerified:false,
+  originalTaxMinor:null,taxAllocationMinor:null,receivableJournalVerified:false,
   independentRefundSettlementVerified:false,taxAdjustmentPosted:false,
   canPostJournal:false,blockers:[]};
  await mount(page,{...r,partialDocumentMoneyReview:m,partialAdjustmentReview:a,
@@ -230,7 +230,7 @@ test('GL05AN mobile renders recorded due separately from unsettled tax and GL',a
  await expect(panel).toContainText('Candidate remaining due ৳2.00');
  await expect(panel).toContainText('Remaining invoice ৳4.00');
  await expect(panel).toContainText('Net recorded payment ৳2.00');
- await expect(panel).toContainText('ZERO_TAX_ORIGINAL_MATCHED');
+ await expect(panel).toContainText('SOURCE_REQUIRES_PRIVILEGED_READBACK');
  await expect(panel).toContainText('Posting: OFF');
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
   document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
