@@ -65,7 +65,7 @@ CREATE TABLE public.purchase_order_lines(shop_id uuid,id uuid,purchase_order_id 
 CREATE TABLE public.product_pack_allocations(shop_id uuid,product_id uuid);
 CREATE TABLE public.product_bundle_components(shop_id uuid,product_id uuid);
 
-CREATE TABLE public.cogs_opening_evidence(shop_id uuid,id uuid);
+CREATE TABLE public.cogs_opening_evidence(shop_id uuid,id uuid,product_id uuid);
 CREATE TABLE public.pharmacy_product_controls(shop_id uuid,id uuid);
 CREATE TABLE public.restaurant_recipe_versions(shop_id uuid,id uuid);
 CREATE TABLE public.restaurant_recipe_components(shop_id uuid,id uuid);
