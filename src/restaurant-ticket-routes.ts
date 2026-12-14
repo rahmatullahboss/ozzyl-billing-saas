@@ -9,6 +9,7 @@ import {restaurantRecipeEnabled,listRestaurantRecipes,getRestaurantRecipe,publis
 import {restaurantRecipePublishInput,restaurantRecipeMenuParams} from './restaurant-recipe-schema.js';
 import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
 import {restaurantIngredientReadinessEnabled,listRestaurantIngredientLocations,previewKotIngredientLocationReadiness} from './restaurant-ingredient-readiness.js';
+import {confirmRestaurantPreparedIngredients} from './restaurant-preparation-repository.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -138,6 +139,24 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
       throw new RestaurantTicketError(503,'RECIPE_READINESS_DISABLED','Restaurant Ingredient Readiness চালু নেই');
     return previewKotIngredientLocationReadiness(shopId,ticketId,sourceLocationId);
   }));
+  // Restricted, double-flagged Owner confirmation. Posting never unlocks
+  // checkout until Finance/GL, wastage and refund integration are verified.
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/prepared',
+    {config:{rateLimit:{max:10,timeWindow:'1 minute'}}},
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+      const member=await requireMember(request,shopId);
+      if(member.role!=='OWNER')throw new RestaurantTicketError(403,'RESTAURANT_PREPARED_OWNER_ONLY','Owner অনুমতি প্রয়োজন');
+      const input=z.object({
+        sourceLocationId:z.string().uuid(),
+        requestKey:z.string().regex(/^[A-Za-z0-9_-]{16,100}$/),
+        items:z.array(z.object({
+          ticketItemId:z.string().uuid(),
+          portions:z.number().int().min(1).max(100000)
+        }).strict()).min(1).max(100)
+      }).strict().parse((request as any).body);
+      return confirmRestaurantPreparedIngredients(restaurantMutationActor(request,member),ticketId,input);
+    }));
   app.get('/api/shops/:shopId/restaurant/kitchen-queue',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
     await requireMember(request,shopId);
