@@ -63,18 +63,7 @@ try{
  const seed=`
 CREATE ROLE ozzyl_app LOGIN;CREATE ROLE ozzyl_g16_bill_poster NOLOGIN;
 GRANT USAGE ON SCHEMA public TO ozzyl_app,ozzyl_g16_bill_poster;
-ALTER TABLE gl_journal_entries ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gl_journal_entries FORCE ROW LEVEL SECURITY;
-ALTER TABLE gl_journal_source_audit ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gl_journal_source_audit FORCE ROW LEVEL SECURITY;
-ALTER TABLE gl_chart_accounts ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gl_chart_accounts FORCE ROW LEVEL SECURITY;
-ALTER TABLE gl_fiscal_policies ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gl_fiscal_policies FORCE ROW LEVEL SECURITY;
-ALTER TABLE gl_payment_mapping_revisions ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gl_payment_mapping_revisions FORCE ROW LEVEL SECURITY;
-ALTER TABLE gl_accounting_periods ENABLE ROW LEVEL SECURITY;
-ALTER TABLE gl_accounting_periods FORCE ROW LEVEL SECURITY;
+
 
 CREATE TABLE shops(id uuid PRIMARY KEY);CREATE TABLE users(id uuid PRIMARY KEY);
 CREATE TABLE restaurant_tickets(shop_id uuid,id uuid,status text,version bigint,PRIMARY KEY(shop_id,id));
@@ -149,6 +138,18 @@ BEGIN
  -- pharmacy_g16_held_relocations preserved by surgical patch
  RETURN NEW;
 END $$;
+ALTER TABLE gl_journal_entries ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gl_journal_entries FORCE ROW LEVEL SECURITY;
+ALTER TABLE gl_journal_source_audit ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gl_journal_source_audit FORCE ROW LEVEL SECURITY;
+ALTER TABLE gl_chart_accounts ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gl_chart_accounts FORCE ROW LEVEL SECURITY;
+ALTER TABLE gl_fiscal_policies ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gl_fiscal_policies FORCE ROW LEVEL SECURITY;
+ALTER TABLE gl_payment_mapping_revisions ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gl_payment_mapping_revisions FORCE ROW LEVEL SECURITY;
+ALTER TABLE gl_accounting_periods ENABLE ROW LEVEL SECURITY;
+ALTER TABLE gl_accounting_periods FORCE ROW LEVEL SECURITY;
 INSERT INTO shops VALUES('${shop}');INSERT INTO users VALUES('${actor}');
 INSERT INTO restaurant_tickets VALUES('${shop}','${ticket}','SENT_TO_KITCHEN',2);
 INSERT INTO restaurant_ticket_items VALUES('${shop}','${item}','${ticket}','${menu}',2,'SENT_TO_KITCHEN');
