@@ -155,6 +155,8 @@ try{
  // GL05AI — only source-document money, no financial GL or physical posting in this QA.
  const {partialDocumentMoneyReadbackSql}=await import('../src/retail/gl-partial-return-document-money-sql.ts');
  const customerInvoice=randomUUID(),invoiceLine=randomUUID(),partialDoc=randomUUID(),refundId=randomUUID();
+ await owner.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+ await owner.query("SELECT set_config('app.g17_bearer_token',$1,false)",[ownerToken]);
  await owner.query("INSERT INTO public.invoices(id,shop_id,invoice_no,cashier_user_id,status,total_minor,paid_minor,tracked_order,discount_minor) VALUES($1,$2,1,$3,'POSTED',800,800,true,0)",
   [customerInvoice,shop,user]);
  await owner.query("INSERT INTO public.invoice_lines(id,shop_id,invoice_id,line_no,description,quantity,unit_price_minor,total_minor) VALUES($1,$2,$3,1,'PG18 QA credit',1,800,800)",
