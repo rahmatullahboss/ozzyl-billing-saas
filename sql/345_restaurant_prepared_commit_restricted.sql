@@ -108,9 +108,12 @@ BEGIN
   THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_PORTION_INVALID' USING ERRCODE='23514'; END IF;
   v_item_id:=(v_item->>'ticketItemId')::uuid;
   v_portions:=(v_item->>'portions')::bigint;
-  SELECT count(*),min(value) INTO v_count,v_recipe
+  SELECT count(*) INTO v_count
     FROM jsonb_array_elements(v_source->'recipes') AS t(value)
     WHERE value->>'ticketItemId'=v_item_id::text;
+  SELECT value INTO v_recipe
+    FROM jsonb_array_elements(v_source->'recipes') AS t(value)
+    WHERE value->>'ticketItemId'=v_item_id::text LIMIT 1;
   IF v_count<>1 OR v_recipe IS NULL
   THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_RECIPE_NOT_FOUND' USING ERRCODE='23514'; END IF;
   v_max:=(v_recipe->>'portions')::bigint;
