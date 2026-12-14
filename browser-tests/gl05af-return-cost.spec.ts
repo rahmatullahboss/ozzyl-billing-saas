@@ -74,3 +74,49 @@ test('invalid posting grant in API payload is rejected by strict UI response pro
  await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
  await expect(page.getByText('Partial Return — Document-wise Cost Ceiling (unposted)')).toHaveCount(0);
 });
+
+
+test('GL05AI mobile Owner separately sees physically proven cost and recorded money, never settlement',async({page})=>{
+ const r=report();
+ const d=r.partialDocumentCostReview.documents[0];
+ expect(r.partialDocumentCostReview.status).toBe('PHYSICAL_COST_CANDIDATE_UNCERTIFIED');
+ const view={...r,partialDocumentMoneyReview:{
+  mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY',status:'DOCUMENT_SOURCE_MATCHED_UNSETTLED',
+  originalTrackedPairMatched:true,independentRefundSettlementVerified:false,
+  receivableOffsetVerified:false,inventoryAssetReconciled:false,
+  sourceLockedJournalVerified:false,canPostJournal:false,
+  recordedCreditTotalMinor:'800',recordedRefundTotalMinor:'200',
+  physicalCostTotalMinor:d.allocatedCostMinor,remainingCreditUnprovenMinor:'600',
+  documents:[{documentId:d.documentId,physicalCostMinor:d.allocatedCostMinor,
+   restockedPieces:d.restockedPieces,recordedCreditMinor:'800',
+   recordedRefundMinor:'200',creditLessRecordedRefundMinor:'600',
+   refundRecordId:randomUUID(),refundMethod:'CASH'}],blockers:[]}};
+ await mount(page,view as unknown as ReturnType<typeof report>);
+ await page.getByText('Partial Return — Document Credit and Recorded Refund (unsettled)').click();
+ const panel=page.getByRole('group',{name:'partial document money source review'});
+ await expect(panel).toContainText('DOCUMENT_SOURCE_MATCHED_UNSETTLED');
+ await expect(panel).toContainText('Credit ৳8.00');
+ await expect(panel).toContainText('Recorded refund ৳2.00');
+ await expect(panel).toContainText('Physical cost ৳0.50');
+ await expect(panel).toContainText('Difference ৳6.00');
+ await expect(panel).toContainText('Posting: OFF');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+  document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
+test('GL05AI tampered recorded money or posting grant is discarded by strict Owner UI',async({page})=>{
+ const r=report();const d=r.partialDocumentCostReview.documents[0];
+ const invalid={...r,partialDocumentMoneyReview:{
+  mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY',status:'DOCUMENT_SOURCE_MATCHED_UNSETTLED',
+  originalTrackedPairMatched:true,independentRefundSettlementVerified:false,
+  receivableOffsetVerified:false,inventoryAssetReconciled:false,
+  sourceLockedJournalVerified:false,canPostJournal:false,
+  recordedCreditTotalMinor:'800',recordedRefundTotalMinor:'200',
+  physicalCostTotalMinor:d.allocatedCostMinor,remainingCreditUnprovenMinor:'600',
+  documents:[{documentId:d.documentId,physicalCostMinor:d.allocatedCostMinor,
+   restockedPieces:d.restockedPieces,recordedCreditMinor:'800',
+   recordedRefundMinor:'250',creditLessRecordedRefundMinor:'600',
+   refundRecordId:randomUUID(),refundMethod:'CASH'}],blockers:[]}};
+ await mount(page,invalid as unknown as ReturnType<typeof report>);
+ await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
+ await expect(page.getByText('Partial Return — Document Credit and Recorded Refund (unsettled)')).toHaveCount(0);
+});
