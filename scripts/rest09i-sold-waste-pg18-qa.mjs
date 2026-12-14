@@ -261,44 +261,44 @@ GRANT SELECT,INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_
  // SQL347 checks their xmin identity before accepting FOOD_SOLD.
  const invoice='00000000-0000-4000-8000-000000000021';
  ok('original bill transaction classifies cooked portion SOLD atomically',
-   \`SET app.shop_id='\${shop}';
+   `SET app.shop_id='${shop}';
    BEGIN;
    INSERT INTO public.invoices(shop_id,id,status,cashier_user_id)
-     VALUES('\${shop}','\${invoice}','POSTED','\${actor}');
+     VALUES('${shop}','${invoice}','POSTED','${actor}');
    INSERT INTO public.restaurant_ticket_bill_links(shop_id,ticket_id,invoice_id,linked_by)
-     VALUES('\${shop}','\${ticket}','\${invoice}','\${actor}');
+     VALUES('${shop}','${ticket}','${invoice}','${actor}');
    UPDATE public.restaurant_tickets SET status='BILLED'
-    WHERE shop_id='\${shop}' AND id='\${ticket}';
+    WHERE shop_id='${shop}' AND id='${ticket}';
    SELECT public.restaurant_classify_prepared_food_sold(
-    '\${shop}','\${ticket}','\${invoice}','\${actor}',repeat('c',64),'OWNER');
-   COMMIT;\`,'1','ozzyl_app');
+    '${shop}','${ticket}','${invoice}','${actor}',repeat('c',64),'OWNER');
+   COMMIT;`,'1','ozzyl_app');
  ok('original prepared batch has SOLD disposition and invoice link',
-   \`SELECT disposition||':'||related_invoice_id::text FROM public.restaurant_preparation_dispositions
-     WHERE shop_id='\${shop}' AND batch_id='\${goodBatch}';\`,'FOOD_SOLD:'+invoice);
+   `SELECT disposition||':'||related_invoice_id::text FROM public.restaurant_preparation_dispositions
+     WHERE shop_id='${shop}' AND batch_id='${goodBatch}';`,'FOOD_SOLD:'+invoice);
  ok('classification does not restore raw ingredient movement',
-   \`SELECT count(*) FROM public.stock_movements WHERE shop_id='\${shop}';\`,'1');
+   `SELECT count(*) FROM public.stock_movements WHERE shop_id='${shop}';`,'1');
  const wasteTicket='00000000-0000-4000-8000-000000000022';
- pg(\`INSERT INTO public.restaurant_tickets(shop_id,id,version,status)
-   VALUES('\${shop}','\${wasteTicket}',2,'SENT_TO_KITCHEN');
+ pg(`INSERT INTO public.restaurant_tickets(shop_id,id,version,status)
+   VALUES('${shop}','${wasteTicket}',2,'SENT_TO_KITCHEN');
  INSERT INTO public.restaurant_ingredient_posting_authority(shop_id,enabled,approved_at,approved_by)
- VALUES('\${shop}',true,now(),'\${actor}');\`);
+ VALUES('${shop}',true,now(),'${actor}');`);
  const cancel=(key='restaurant_waste_key_0001',reason='Cooked food rejected and wasted')=>
-   \`SET app.shop_id='\${shop}';SELECT exact_replay::text||':'||wasted_cost_minor::text
+   `SET app.shop_id='${shop}';SELECT exact_replay::text||':'||wasted_cost_minor::text
    FROM public.restaurant_cancel_prepared_food_as_waste(
-    '\${shop}','\${wasteTicket}','\${actor}',repeat('c',64),2,
-    '\${key}','\${reason}');\`;
+    '${shop}','${wasteTicket}','${actor}',repeat('c',64),2,
+    '${key}','${reason}');`;
  ok('unprepared KOT cancellation records no invented raw cost',cancel(),'false:0','ozzyl_app');
- ok('waste cancellation marks ticket CANCELLED',\`SELECT status FROM public.restaurant_tickets
-   WHERE shop_id='\${shop}' AND id='\${wasteTicket}';\`,'CANCELLED');
+ ok('waste cancellation marks ticket CANCELLED',`SELECT status FROM public.restaurant_tickets
+   WHERE shop_id='${shop}' AND id='${wasteTicket}';`,'CANCELLED');
  ok('same waste request replay exactly once',cancel(),'true:0','ozzyl_app');
  denied('same waste key changed reason denied',cancel('restaurant_waste_key_0001','Different reason this time'),
    'RESTAURANT_FOOD_WASTE_REPLAY_DRIFT','ozzyl_app');
  denied('new waste key after cancellation denied',cancel('restaurant_waste_key_0002'),
    'RESTAURANT_FOOD_WASTE_STATE_OR_BILL_CONFLICT','ozzyl_app');
- ok('waste command persisted only once',\`SELECT count(*) FROM public.restaurant_preparation_waste_commands
-    WHERE shop_id='\${shop}' AND ticket_id='\${wasteTicket}';\`,'1');
+ ok('waste command persisted only once',`SELECT count(*) FROM public.restaurant_preparation_waste_commands
+    WHERE shop_id='${shop}' AND ticket_id='${wasteTicket}';`,'1');
  ok('no raw ingredients restocked by food waste cancellation',
-   \`SELECT count(*) FROM public.stock_movements WHERE shop_id='\${shop}';\`,'1');
+   `SELECT count(*) FROM public.stock_movements WHERE shop_id='${shop}';`,'1');
 
  console.log('REST09I_SOLD_WASTE_TRANSACTION_PASS '+pass+'/'+pass);
 }catch(e){console.error('REST09I_SOLD_WASTE_TRANSACTION_FAIL',String(e));process.exitCode=1;}
