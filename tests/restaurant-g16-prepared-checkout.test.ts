@@ -76,7 +76,7 @@ test('foreign or inactive location and missing GL batch fail closed',async()=>{
 test('duplicate invoice lines and mismatched payment source fail closed',async()=>{
  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
  await rejectCode(run({},[lines[0],lines[0]]),/INVOICE_LINE_IDENTITY_INVALID/);
- await rejectCode(run({},lines,undefined),/SOURCE_REQUIRED/);
+ await rejectCode(run({},lines,''),/SOURCE_REQUIRED/);
  await rejectCode(run({},lines,location,{branchId:branch,sourceLocationId:'other'}),/SOURCE_REQUIRED/);
 });
 test('G16 authority not active or ticket not ready fails',async()=>{
