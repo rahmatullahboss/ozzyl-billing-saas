@@ -44,10 +44,22 @@ export async function confirmRestaurantPreparedIngredients(
   const saved=dispatch.rows[0]?.snapshot_json as {ingredientEvidence?:unknown}|undefined;
   if(!saved?.ingredientEvidence)fail('RESTAURANT_PREPARED_KOT_SOURCE_MISSING','মূল KOT Recipe evidence পাওয়া যায়নি');
   verifyKotEvidence(saved.ingredientEvidence);
+  // For exact request-key replay exclude that already committed batch from
+  // the planner's cumulative sum. The SQL definer still validates the
+  // immutable fingerprint, every movement, cost digest and original actor.
+  // Without this exclusion a fully prepared KOT falsely fails before the
+  // database's exact-once receipt can be returned.
+  const prior=await tx.query<{id:string}>(`
+    SELECT id FROM restaurant_preparation_batches
+    WHERE shop_id=$1 AND ticket_id=$2 AND request_key=$3`,
+    [actor.shopId,ticketId,input.requestKey]);
   const previous=await tx.query<{ticket_item_id:string;portions:string}>(`
-    SELECT ticket_item_id,sum(newly_prepared_portions)::text AS portions
-    FROM restaurant_preparation_portions WHERE shop_id=$1 AND ticket_id=$2
-    GROUP BY ticket_item_id`,[actor.shopId,ticketId]);
+    SELECT p.ticket_item_id,sum(p.newly_prepared_portions)::text AS portions
+    FROM restaurant_preparation_portions p
+    WHERE p.shop_id=$1 AND p.ticket_id=$2
+      AND ($3::uuid IS NULL OR p.batch_id<>$3::uuid)
+    GROUP BY p.ticket_item_id`,
+    [actor.shopId,ticketId,prior.rows[0]?.id??null]);
   const sorted=[...input.items].sort((a,b)=>a.ticketItemId.localeCompare(b.ticketItemId));
   const plan=planKotPreparedPortions(saved.ingredientEvidence,
     previous.rows.map(x=>({ticketItemId:x.ticket_item_id,portions:Number(x.portions)})),sorted);
