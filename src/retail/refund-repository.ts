@@ -5,6 +5,7 @@ import {g11CouponAwareInvoiceTx,g11CompensateCouponInvoiceTx} from '../g11-coupo
 import {compensateLoyaltyInvoiceTx} from '../g11-loyalty-repository.js';
 import {MAX_PIECES} from '../stock.js';
 import {g16RuntimeEnabled} from '../branch/g16-immediate-sale.js';
+import {hasPreparedRestaurantFoodSourceTx} from '../restaurant-prepared-financial-guard.js';
 import {g16OriginalPostingBranchTx} from '../branch/g16-finance-original-posting.js';
 import type {G16Principal} from '../branch/g16-common.js';
 import {sealedPackSalesEnabled} from '../commerce/serial-pack-sales.js';
@@ -162,6 +163,13 @@ export async function performFullRefundTx(
     if(invoice.status!=='POSTED')
       fail(409,invoice.status==='VOIDED'?'INVOICE_VOIDED':'INVOICE_ALREADY_REFUNDED',
         'এই বিল আর রিফান্ডযোগ্য নয়');
+    // Prepared menu uses raw ingredient OUT + separate original GL257 COGS.
+    // Existing G16 full refund mandates physical SALE/RETURN for every
+    // invoice line, which would be false for cooked food. Fail before any
+    // refund_records, cash or stock mutation; do not fake raw restocking.
+    if(await hasPreparedRestaurantFoodSourceTx(tx,actor.shopId,invoiceId))
+      fail(409,'RESTAURANT_PREPARED_REFUND_REQUIRES_NONRESTOCK_SOURCE',
+        'রান্না হওয়া খাবারের জন্য verified non-restock Refund Accounting প্রস্তুত না থাকায় রিফান্ড আটকে দেওয়া হয়েছে');
     const total=safeMinor(invoice.total_minor),paid=safeMinor(invoice.paid_minor);
     if(!total||paid!==total)
       fail(409,'FULLY_PAID_REQUIRED','শুধু সম্পূর্ণ পরিশোধিত বিক্রির পূর্ণ রিফান্ড করা যাবে');
