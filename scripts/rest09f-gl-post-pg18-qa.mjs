@@ -79,7 +79,7 @@ CREATE TABLE public.gl_journal_source_audit(shop_id uuid,journal_id uuid,source_
 CREATE TABLE public.gl_chart_accounts(shop_id uuid,id uuid,code text,name text,kind text,active boolean,revision bigint);
 CREATE TABLE public.gl_fiscal_policies(shop_id uuid,revision bigint);
 CREATE TABLE public.gl_payment_mapping_revisions(shop_id uuid,revision bigint,slots jsonb);
-CREATE TABLE public.gl_accounting_periods(shop_id uuid,period_start date,status text);
+CREATE TABLE public.gl_accounting_periods(shop_id uuid,period_start date,status text,revision bigint);
 CREATE FUNCTION public.g17_chart_owner_authorized(p_shop uuid) RETURNS boolean LANGUAGE sql AS 'SELECT nullif(current_setting(''app.g17_bearer_token'',true),'''')=''[REDACTED_SECRET]'' AND p_shop=nullif(current_setting(''app.shop_id'',true),'''')::uuid';
 CREATE FUNCTION public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean) RETURNS boolean LANGUAGE sql AS 'SELECT true';
 CREATE FUNCTION public.cogs_record_stock_movement() RETURNS trigger LANGUAGE plpgsql AS $$
