@@ -37,7 +37,8 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN delivered_quantity numeric`);
  await db.query('GRANT SELECT ON invoice_lines TO ozzyl_app');
   await db.query(await readFile(new URL('./fixtures/gl05-return-review-schema.sql',import.meta.url),'utf8'));
-  assert.equal(MIGRATION_FILES.at(-1),'276_gl_cogs_reversal_journal_readback_readonly.sql');
+  assert.ok(MIGRATION_FILES.includes('340_gl_tracked_original_journal_readback.sql'),
+  'Canonical SQL340 tracked readback must be registered before GL05AD candidate QA');
  for(let n=252;n<=273;n++){
   const file=MIGRATION_FILES.find(f=>Number(f.slice(0,3))===n);
   assert.ok(file,'Missing migration '+n);
@@ -54,7 +55,7 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
   import.meta.url),'utf8'));
  // GL05AE remains outside canonical manifest: separated tracked-read-only function.
  await db.query(await readFile(new URL(
-  '../ops/finance-candidates/gl05ae-tracked-original-journal-readback.candidate.sql',
+  '../sql/340_gl_tracked_original_journal_readback.sql',
   import.meta.url),'utf8'));
  const permits=await db.query(`SELECT
   has_function_privilege('ozzyl_app','public.g17_tracked_original_source_snapshot(uuid,uuid)','EXECUTE') guard,
