@@ -173,7 +173,7 @@ INSERT INTO restaurant_ingredient_posting_authority(shop_id,enabled,approved_at,
  denied('same idempotency key altered quantity rejected',runPrep(rkey,1),'RESTAURANT_PREPARED_REPLAY_DRIFT');
  const simulator=pg("SELECT pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure);").stdout;
  pg(`CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()
- RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RETURN NEW; END $;`);
+ RETURNS trigger LANGUAGE plpgsql AS $rest09noop$ BEGIN RETURN NEW; END $rest09noop$;`);
  denied('missing COGS sidecar causes atomic failure',
    more('prep_ticket2_test_01',1),'RESTAURANT_PREPARED_COGS_POSTING_UNVERIFIED');
  ok('COGS failure rolls back stock',`SELECT stock_on_hand FROM catalog_products WHERE shop_id='${shop}' AND id='${ingredient}';`,'300');
