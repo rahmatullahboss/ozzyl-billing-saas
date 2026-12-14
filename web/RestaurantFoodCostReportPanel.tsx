@@ -2,11 +2,11 @@ import React,{useState} from 'react';
 type CostMonth={
  month:string;preparedBatches:number;glLinkedBatches:number;
  totalOriginalPreparedCostMinor:string;foodSoldCostMinor:string;
- foodWasteCostMinor:string;unclassifiedPreparedCostMinor:string;
- soldBatches:number;wasteBatches:number;unclassifiedBatches:number;
+ foodWasteCostMinor:string;foodRefundedCostMinor:string;unclassifiedPreparedCostMinor:string;
+ soldBatches:number;wasteBatches:number;refundedBatches:number;unclassifiedBatches:number;
  missingJournalBatches:number;complete:boolean;
  expenseRecognition:'PREPARED_ORIGINAL_GL_COST_ONLY';
- wasteCostIsSubsetOfOriginalExpense:true;additionalWasteExpensePosted:false;
+ wasteCostIsSubsetOfOriginalExpense:true;refundedCostIsSubsetOfOriginalExpense:true;additionalWasteExpensePosted:false;
  rawIngredientRestocked:false;revenueOrNetProfitNotCalculated:true;snapshotOnly:true;
 };
 function dhakaMonth(){
@@ -31,6 +31,7 @@ export function RestaurantFoodCostReportPanel({shopId}:{shopId:string}){
    if(!response.ok)throw Error('RESTAURANT_COST_HTTP_'+response.status);
    const item=data as CostMonth|null;
    if(!item||item.month!==month||item.wasteCostIsSubsetOfOriginalExpense!==true||
+    item.refundedCostIsSubsetOfOriginalExpense!==true||
     item.additionalWasteExpensePosted!==false||item.rawIngredientRestocked!==false||
     item.expenseRecognition!=='PREPARED_ORIGINAL_GL_COST_ONLY')
     throw Error('RESTAURANT_COST_SOURCE_UNVERIFIED');
@@ -57,11 +58,12 @@ export function RestaurantFoodCostReportPanel({shopId}:{shopId:string}){
      <tr><th>Total Prepared Cost</th><td>{result.totalOriginalPreparedCostMinor} minor units</td></tr>
      <tr><th>Food Sold Cost</th><td>{result.foodSoldCostMinor} minor units ({result.soldBatches} batch)</td></tr>
      <tr><th>Food Waste Cost</th><td>{result.foodWasteCostMinor} minor units ({result.wasteBatches} batch)</td></tr>
+    <tr><th>Customer Refunded Food Cost</th><td>{result.foodRefundedCostMinor} minor units ({result.refundedBatches} batch)</td></tr>
      <tr><th>Pending Classification</th><td>{result.unclassifiedPreparedCostMinor} minor units ({result.unclassifiedBatches} batch)</td></tr>
      <tr><th>Source Batches</th><td>{result.preparedBatches} total, {result.glLinkedBatches} GL-linked</td></tr>
     </tbody></table>
     {!result.complete&&<p role="alert">Missing GL receipt: {result.missingJournalBatches} batch। হিসাব Final নয়।</p>}
-    <p>Waste উপরের Total Prepared Cost-এর অংশ; এটি নতুন Expense বা Stock deduction নয়। Revenue, Net Profit, Tax কিংবা Refund টাকা এই রিপোর্টে গণনা করা হয়নি।</p>
+    <p>Waste ও Customer Refunded Cost—দুটিই original Prepared Cost-এর অংশ। Refund করা খাবারের COGS আবার খরচ করা হয় না, raw Stock ফেরত আসে না। Revenue Reversal, Net Profit, Tax কিংবা Cash Settlement এই Preparation-month রিপোর্টে গণনা করা হয়নি। পরের মাসে Refund হলে পুরোনো মাসের শ্রেণিবিভাগ হালনাগাদ দেখা যাবে।</p>
    </div>}
  </section>;
 }
