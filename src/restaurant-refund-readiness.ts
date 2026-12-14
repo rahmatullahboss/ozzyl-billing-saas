@@ -46,7 +46,7 @@ export function assessRestaurantRefundSource(source:RestaurantRefundSourceRow){
  if(i.invoice_status!=='POSTED'||i.ticket_status!=='BILLED')
   blockers.push('ORIGINAL_RESTAURANT_INVOICE_NOT_POSTED');
  if(i.tracked_order!==false)blockers.push('TRACKED_CREDIT_OR_DELIVERY_UNSUPPORTED');
- if(total===null||total<=0n||paid!==total||collected!==total||paymentCount===null||paymentCount<1||paymentCount>100)
+ if(total===null||total<=0n||paid!==total||collected!==total||paymentCount===null||paymentCount<1||paymentCount>50)
   blockers.push('ORIGINAL_PAYMENT_COVERAGE_UNVERIFIED');
  if(sourceMismatch===null||sourceMismatch!==0)
   blockers.push('ORIGINAL_PAYMENT_CUSTODY_UNVERIFIED');
