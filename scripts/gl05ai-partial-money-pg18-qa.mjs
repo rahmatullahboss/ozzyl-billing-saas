@@ -39,6 +39,21 @@ try{
  const migration='340_gl_tracked_original_journal_readback.sql';
  assert.ok(MIGRATION_FILES.includes(migration),'SQL340_READBACK_REMAINS_REGISTERED');
  await migrate();await migrate();
+ if(process.env.GL05AL_LOCAL_QA==='YES'){
+  const candidate=readFileSync(new URL('../sql/candidates/gl05al_partial_original_source_lock_UNNUMBERED.sql',import.meta.url),'utf8');
+  await owner.query(candidate);
+  await owner.query(readFileSync(new URL('../sql/candidates/gl05am_partial_cogs_post_private_UNNUMBERED.sql',import.meta.url),'utf8'));
+  for(const name of ['g17_tracked_original_source_snapshot_mode(uuid,uuid,boolean)',
+    'g17_lock_partial_original_pair(uuid,uuid)','g17_lock_partial_return_physical_source(uuid,uuid,uuid)',
+    'g17_post_tracked_partial_cogs_engine(uuid,uuid,uuid)']){
+   const acl=(await owner.query(`SELECT
+    has_function_privilege('ozzyl_app',$1,'EXECUTE') AS app_exec,
+    NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x WHERE x.grantee=0) AS no_public
+    FROM pg_proc p WHERE p.oid=$1::regprocedure`,['public.'+name])).rows[0];
+   assert.deepEqual(acl,{app_exec:false,no_public:true});
+  }
+  console.log('GL05AL_CANONICAL_PG18_SCHEMA_AND_ACL_PASS');
+ }
  const ledger=await owner.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename');
  assert.equal(ledger.rows.length,MIGRATION_FILES.length,'CANONICAL_MIGRATIONS_REQUIRED');
  assert.deepEqual(ledger.rows.map(r=>r.filename),[...MIGRATION_FILES].sort(),'MIGRATION_LEDGER_NAMES');
