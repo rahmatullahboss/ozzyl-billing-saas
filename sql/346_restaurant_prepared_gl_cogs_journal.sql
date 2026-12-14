@@ -67,11 +67,20 @@ CREATE POLICY restaurant_prepared_mapping_read ON public.gl_payment_mapping_revi
  FOR SELECT TO ozzyl_g16_bill_poster USING(public.g17_chart_owner_authorized(shop_id));
 CREATE POLICY restaurant_prepared_period_read ON public.gl_accounting_periods
  FOR SELECT TO ozzyl_g16_bill_poster USING(public.g17_chart_owner_authorized(shop_id));
+-- Existing GL260 period guard performs SELECT ... FOR SHARE on the active
+-- month under a restricted prepared journal writer. PostgreSQL requires
+-- a matching UPDATE policy and column privilege for the row lock even
+-- though the function does not modify the period.
+CREATE POLICY restaurant_prepared_period_share ON public.gl_accounting_periods
+ FOR UPDATE TO ozzyl_g16_bill_poster
+ USING(public.g17_chart_owner_authorized(shop_id))
+ WITH CHECK(public.g17_chart_owner_authorized(shop_id));
 GRANT SELECT ON public.gl_chart_accounts,public.gl_fiscal_policies,public.gl_payment_mapping_revisions,
  public.gl_accounting_periods TO ozzyl_g16_bill_poster;
 -- FOR SHARE in the original GL257 journal validation function takes row-level
 -- update privilege; grant narrow no-login column privilege, never to app.
 GRANT UPDATE(revision) ON public.gl_chart_accounts,public.gl_fiscal_policies TO ozzyl_g16_bill_poster;
+GRANT UPDATE(revision) ON public.gl_accounting_periods TO ozzyl_g16_bill_poster;
 
 CREATE FUNCTION public.restaurant_post_prepared_cogs_journal(
  p_shop uuid,p_batch uuid,p_actor uuid
