@@ -21,4 +21,4 @@
 3. Exact shortages, location/batch FEFO, warehouse transfers, producer waste, partial refund and entire Bill void/reversal, concurrency and multi-tenant conservation.
 4. Only then lift the fail-closed Recipe Bill guard. Physical thermal printer/Android APK and merchant UAT still separately open.
 
-**Release status:** Pending guarded image-only deployment; report live only from verified receipt.
+**Release status:** Initial guarded image-only attempt held at LIVE_ENV_DRIFT (post-apply verifier compared the old REST07 flag instead of the new REST08 flag) and automatically restored the prior healthy REST07 application image. The canonical migration replay was no-op (schema remains 325), zero Recipe records, no Stock/Invoice effects. Corrected post-apply env comparison and distinct resume overlay prepared; a new preflight and apply receipt is required before calling REST08 live.

@@ -12,7 +12,7 @@ const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),phase=process.a
 const oldImage='ozzyl-billing:rest07-recipe-preview-20261214',newImage='ozzyl-billing:rest08-kot-recipe-evidence-20261214';
 const parent='8d5186e7790390b0404a24720a2982e62b1c2d30';
 const envFile='/data/pos/ozzyl-billing-production/.env.production';
-const overlay='/data/pos/ozzyl-billing-production/compose.rest08-kot-recipe-evidence-20261214.yml';
+const overlay='/data/pos/ozzyl-billing-production/compose.rest08-kot-recipe-evidence-resume-20261214.yml';
 const tmp='/tmp/ozzyl-rest08-'+process.pid+'.yml';
 let env=process.env,base,attempted=false,step='source';
 const run=(cmd,args,timeout=60000)=>execFileSync(cmd,args,{cwd:root,env,encoding:'utf8',stdio:['ignore','pipe','pipe'],timeout,maxBuffer:24e6}).trim();
@@ -84,7 +84,8 @@ try{
  const current=JSON.parse(docker(...base,'--profile','setup','config','--format','json'));
  const expected=structuredClone(current);expected.services.app.image=newImage;expected.services.migrate.image=newImage;expected.services.app.environment.OZZYL_RESTAURANT_KOT_RECIPE_EVIDENCE_ENABLED='true';
  const cfg=JSON.parse(docker(...base,'-f',target,'--profile','setup','config','--format','json'));
- same(cfg,expected,'UNRELATED_COMPOSE_DIFF');same({...envMap(next.Config.Env??[]),...cfg.services.app.environment},{...live,OZZYL_RESTAURANT_KOT_RECIPE_EVIDENCE_ENABLED:'true'},'COMPOSE_ENV_DRIFT');
+ const expectedEnv={...live,OZZYL_RESTAURANT_KOT_RECIPE_EVIDENCE_ENABLED:'true'};
+  same(cfg,expected,'UNRELATED_COMPOSE_DIFF');same({...envMap(next.Config.Env??[]),...cfg.services.app.environment},expectedEnv,'COMPOSE_ENV_DRIFT');
  if(phase==='preflight')console.log(JSON.stringify({status:'REST08_KOT_RECIPE_PREFLIGHT_PASS',source,liveParent:parent,schema:beforeLedger.length,productionChanged:false}));
  else{
   step='migrate';assert.equal(inspect('ozzyl-billing-postgres-1').Id,pg.Id);
@@ -102,7 +103,7 @@ try{
   docker(...base,'-f',target,'up','-d','--no-deps','--no-build','--pull','never','app');
   assert.ok(await ready(newImage),'APP_NOT_READY');
   const deployed=inspect('ozzyl-billing-app-1');
-  same(envMap(deployed.Config.Env),{...live,OZZYL_RESTAURANT_RECIPE_ENABLED:'true'},'LIVE_ENV_DRIFT');
+  same(envMap(deployed.Config.Env),expectedEnv,'LIVE_ENV_DRIFT');
   for(const k of ['Privileged','ReadonlyRootfs','Init','CapDrop','SecurityOpt','RestartPolicy','PortBindings','NetworkMode','Tmpfs'])
    same(deployed.HostConfig[k],app.HostConfig[k],'LIVE_HOST_DRIFT_'+k);
   same(deployed.Mounts.map(x=>[x.Source,x.Destination,x.RW]),app.Mounts.map(x=>[x.Source,x.Destination,x.RW]),'LIVE_MOUNT_DRIFT');
