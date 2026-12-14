@@ -15,6 +15,7 @@ import {returnRecordedRefundChannelsSql} from './gl-return-refund-channels.js';
 import {classifyReturnJournalReadback,type ReturnJournalReadback} from './gl-return-journal-readback.js';
 import {loadTrackedOriginalSourceTx,type TrackedOriginalAssessment} from './gl-tracked-original-source.js';
 import {loadTrackedJournalReadbackTx,type TrackedJournalAssessment} from './gl-tracked-original-journal-readback.js';
+import {assessPartialDocumentCostReview} from './gl-partial-return-document-cost.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -393,6 +394,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   cashShiftCloseSourceMatched,cashShiftCloseStatus,
   costAllocationMode:'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY' as const,
   costAllocations:ready?costAllocations:[],
+  partialDocumentCostReview:assessPartialDocumentCostReview(source,costAllocations,partialVerified),
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,

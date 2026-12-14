@@ -19,7 +19,18 @@ type TrackedJournal={
  historicalPhysicalSourceRecomputed:false;refundOrReturnReconciled:false;
  inventoryAssetBalanceReconciled:false;canPostJournal:false;
 };
+type PartialDocumentCostReview={
+ mode:'GL05AF_PARTIAL_DOCUMENT_COST_REVIEW_ONLY';
+ status:'NOT_APPLICABLE'|'BLOCKED'|'PHYSICAL_COST_CANDIDATE_UNCERTIFIED';
+ originalBookedCogsMinor:string|null;provisionalRestoredCostMinor:string|null;
+ remainingOriginalCogsMinor:string|null;
+ documents:readonly {documentId:string;restockedPieces:string;allocatedCostMinor:string;
+  physicalMovementCount:string;firstRestockedAt:string}[];
+ blockers:readonly string[];requiresNewLockedPostingEvidence:true;
+ independentSettlementVerified:false;inventoryAssetBalanceReconciled:false;canPostJournal:false;
+};
 type Report={
+ partialDocumentCostReview?:PartialDocumentCostReview;
  mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
  status:'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED';
  adjustmentScope:'INVOICE_UNVERIFIED'|'DOCUMENT_SCOPE_UNVERIFIED'|
@@ -191,6 +202,31 @@ function valid(r:Report,id:string){
    [a.returnedPieces,a.costMinor,a.cumulativeReturnedPieces,
     a.cumulativeRestoredCostMinor,a.remainingPieces,
     a.remainingUnrestoredCostMinor].every(n=>/^(0|[1-9][0-9]{0,15})$/.test(n)))&&
+  (!r.partialDocumentCostReview||(
+   r.partialDocumentCostReview.mode==='GL05AF_PARTIAL_DOCUMENT_COST_REVIEW_ONLY'&&
+   ['NOT_APPLICABLE','BLOCKED','PHYSICAL_COST_CANDIDATE_UNCERTIFIED'].includes(r.partialDocumentCostReview.status)&&
+   r.partialDocumentCostReview.canPostJournal===false&&
+   r.partialDocumentCostReview.requiresNewLockedPostingEvidence===true&&
+   r.partialDocumentCostReview.independentSettlementVerified===false&&
+   r.partialDocumentCostReview.inventoryAssetBalanceReconciled===false&&
+   Array.isArray(r.partialDocumentCostReview.blockers)&&
+   r.partialDocumentCostReview.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
+   Array.isArray(r.partialDocumentCostReview.documents)&&r.partialDocumentCostReview.documents.length<=500&&
+   (r.partialDocumentCostReview.status==='PHYSICAL_COST_CANDIDATE_UNCERTIFIED'?
+     r.partialDocumentCostReview.blockers.length===0&&
+     [r.partialDocumentCostReview.originalBookedCogsMinor,
+      r.partialDocumentCostReview.provisionalRestoredCostMinor,
+      r.partialDocumentCostReview.remainingOriginalCogsMinor].every(v=>typeof v==='string'&&/^(0|[1-9][0-9]*)$/.test(v))&&
+     r.partialDocumentCostReview.documents.length>0&&
+     r.partialDocumentCostReview.documents.every(x=>uuid.test(x.documentId)&&
+      /^(0|[1-9][0-9]*)$/.test(x.restockedPieces)&&
+      /^(0|[1-9][0-9]*)$/.test(x.allocatedCostMinor)&&
+      /^(0|[1-9][0-9]*)$/.test(x.physicalMovementCount)&&
+      /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{6}Z$/.test(x.firstRestockedAt)):
+     r.partialDocumentCostReview.documents.length===0&&
+     r.partialDocumentCostReview.originalBookedCogsMinor===null&&
+     r.partialDocumentCostReview.provisionalRestoredCostMinor===null&&
+     r.partialDocumentCostReview.remainingOriginalCogsMinor===null)))&&
   r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
   Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
   (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
@@ -304,6 +340,24 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      Invalid snapshot: {report.cashShiftCloseSource.invalidShiftCount}</p>}
     <p className="g17-fiscal-note">Internal drawer witness is not external bank/mobile settlement,
      independent cash-count verification, or bank transfer confirmation.</p>
+    {report.partialDocumentCostReview&&report.partialDocumentCostReview.status!=='NOT_APPLICABLE'&&
+     <details aria-label="partial document cost ceiling review">
+      <summary>Partial Return — Document-wise Cost Ceiling (unposted)</summary>
+      <p>Cost review: {report.partialDocumentCostReview.status} ·
+       Original booked COGS: {money(report.partialDocumentCostReview.originalBookedCogsMinor)} ·
+       Cumulative physical COGS: {money(report.partialDocumentCostReview.provisionalRestoredCostMinor)} ·
+       Remaining original cost: {money(report.partialDocumentCostReview.remainingOriginalCogsMinor)}</p>
+      {report.partialDocumentCostReview.documents.length>0&&<ol>
+       {report.partialDocumentCostReview.documents.map(d=><li key={d.documentId}>
+        Document {d.documentId.slice(0,8)} · {d.restockedPieces} pieces ·
+        Cost {money(d.allocatedCostMinor)} · {d.physicalMovementCount} physical movements
+       </li>)}
+      </ol>}
+      {!!report.partialDocumentCostReview.blockers.length&&
+       <p>Blocked: {report.partialDocumentCostReview.blockers.join(', ')}</p>}
+      <p className="g17-fiscal-note">এটি কোনো refund payment, posted adjustment, independently verified
+       settlement, Inventory Asset balance বা journal posting অনুমোদন নয়।</p>
+     </details>}
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
     {report.costAllocations.length>0&&
