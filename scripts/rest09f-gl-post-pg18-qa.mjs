@@ -73,7 +73,7 @@ CREATE TABLE public.restaurant_recipe_components(shop_id uuid,id uuid);
 CREATE TABLE public.invoices(shop_id uuid,id uuid,PRIMARY KEY(shop_id,id));
 CREATE TABLE public.gl_journal_entries(shop_id uuid,id uuid,effective_day date,source_kind text,source_id text,
  source_digest text,fiscal_revision bigint,mapping_revision bigint,reverses_id uuid,lines jsonb,
- debit_minor bigint,credit_minor bigint,receipt_digest text,PRIMARY KEY(shop_id,id));
+ debit_minor bigint,credit_minor bigint,receipt_digest text,recorded_at timestamptz,PRIMARY KEY(shop_id,id));
 CREATE TABLE public.gl_journal_source_audit(shop_id uuid,journal_id uuid,source_kind text,
  source_id text,source_digest text,actor_id uuid);
 CREATE TABLE public.gl_chart_accounts(shop_id uuid,id uuid,code text,name text,kind text,active boolean,revision bigint);
