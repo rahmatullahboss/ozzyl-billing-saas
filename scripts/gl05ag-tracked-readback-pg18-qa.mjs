@@ -77,6 +77,7 @@ try{
  async function check(sid,token){
   await app.query('BEGIN');
   try{
+   await app.query("SELECT set_config('app.shop_id',$1,true)",[sid]);
    await app.query("SELECT set_config('app.g17_bearer_token',$1,true)",[token]);
    const r=await loadTrackedJournalReadbackTx(app,sid,inv);
    await app.query('ROLLBACK');return r;
