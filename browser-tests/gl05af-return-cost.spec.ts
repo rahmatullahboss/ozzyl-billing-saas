@@ -63,7 +63,7 @@ test('Owner sees distinct partial document cost while overall ledger posting rem
  await expect(detail).toContainText('PHYSICAL_COST_CANDIDATE_UNCERTIFIED');
  await expect(detail).toContainText('৳0.50');
  await expect(detail).toContainText('৳1.00');
- await expect(detail).toContainText('Journal');
+ await expect(detail).toContainText('journal posting');
  await expect(page.getByText('Journal Posting: OFF').last()).toBeVisible();
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
@@ -71,6 +71,6 @@ test('invalid posting grant in API payload is rejected by strict UI response pro
  const r=report();
  const tampered={...r,partialDocumentCostReview:{...r.partialDocumentCostReview,canPostJournal:true}};
  await mount(page,tampered as unknown as ReturnType<typeof report>);
- await expect(page.getByRole('alert')).toContainText('প্রমাণ');
+ await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
  await expect(page.getByText('Partial Return — Document-wise Cost Ceiling (unposted)')).toHaveCount(0);
 });
