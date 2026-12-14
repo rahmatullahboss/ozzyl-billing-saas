@@ -18,6 +18,7 @@ const label:Record<string,string>={
  ORIGINAL_RESTAURANT_INVOICE_NOT_POSTED:'মূল Invoice/Ticket এখন Posted/Billed অবস্থায় নেই।',
  TRACKED_CREDIT_OR_DELIVERY_UNSUPPORTED:'বাকি/ডেলিভারির অর্থ ও স্টক হিসাব আলাদা যাচাই প্রয়োজন।',
  ORIGINAL_PAYMENT_COVERAGE_UNVERIFIED:'বিলের সম্পূর্ণ টাকা ও Original Payment মেলেনি।',
+ ORIGINAL_PAYMENT_CUSTODY_UNVERIFIED:'Original Payment-এর Cashier, Branch বা সময়ের প্রমাণ মেলেনি।',
  PAYMENT_CORRECTION_REQUIRES_SPECIALIST:'Payment Correction থাকায় বিশেষ reconciliation প্রয়োজন।',
  RETURN_OR_REFUND_ALREADY_EXISTS:'আগে Return বা Refund রেকর্ড হয়েছে।',
  PREPARED_STOCK_COST_GL_OR_SOLD_SOURCE_INCOMPLETE:'Prepared Batch, Stock Cost, GL ও FOOD_SOLD source মেলেনি।',
