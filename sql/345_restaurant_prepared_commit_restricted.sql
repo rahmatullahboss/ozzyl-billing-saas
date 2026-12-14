@@ -140,8 +140,8 @@ BEGIN
   -- Full exact-source replay: a single good line is insufficient if another
   -- source movement, value or provenance digest has drifted.
   IF v_prior.batch_fingerprint<>v_fingerprint
-    OR NOT EXISTS(SELECT 1 FROM public.restaurant_preparation_ingredients
-      WHERE shop_id=p_shop AND batch_id=v_prior.id)
+    OR NOT EXISTS(SELECT 1 FROM public.restaurant_preparation_ingredients source_line
+      WHERE source_line.shop_id=p_shop AND source_line.batch_id=v_prior.id)
     OR EXISTS(
       SELECT 1 FROM public.restaurant_preparation_ingredients i
       LEFT JOIN public.stock_movements m ON m.shop_id=i.shop_id AND m.id=i.stock_movement_id
