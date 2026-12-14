@@ -3,29 +3,37 @@
  * No product return or raw-ingredient restocking occurs in this control.
  */
 import React,{useRef,useState} from 'react';
-
-type RefundMethod='CASH'|'MANUAL_BANK'|'MANUAL_MOBILE';
-type Payload={expectedTotalMinor:number;method:RefundMethod;reason:string;reference:string|null};
-type Pending={idempotencyKey:string;payload:Payload};
+import {readRecordedRefundPending,saveRecordedRefundPending,clearRecordedRefundPending,
+ type RecordedRefundMethod,type RecordedRefundPending,type RefundPendingRead}
+ from './restaurant-recorded-refund-retry.js';
 type Receipt={
  invoiceId:string;refundId:string;invoiceReversalJournalId:string;
  recordedRefundJournalId:string;exactReplay:boolean;recordedOnly:true;
  rawIngredientRestored:false;externalBankOrCashSettlementConfirmed:false;
- refundMethod:RefundMethod;recordedRefundAmountMinor:string;
+ refundMethod:RecordedRefundMethod;recordedRefundAmountMinor:string;
 };
 export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotalMinor,onRecorded}:{
  shopId:string;invoiceId:string;originalTotalMinor:string;onRecorded?:()=>void
 }){
- const [method,setMethod]=useState<RefundMethod>('CASH');
- const [reason,setReason]=useState(''),[reference,setReference]=useState('');
- const [busy,setBusy]=useState(false),[error,setError]=useState(''),[receipt,setReceipt]=useState<Receipt|null>(null);
- const [needsRetry,setNeedsRetry]=useState(false);
- const pending=useRef<Pending|null>(null);
+ const [restored]=useState<RefundPendingRead>(()=>{
+  try{return readRecordedRefundPending(window.sessionStorage,shopId,invoiceId,originalTotalMinor)}
+  catch{return {kind:'invalid'}};
+ });
+ const blocked=restored.kind==='invalid';
+ const previous=restored.kind==='pending'?restored.pending:null;
+ const [method,setMethod]=useState<RecordedRefundMethod>(previous?.payload.method??'CASH');
+ const [reason,setReason]=useState(previous?.payload.reason??'');
+ const [reference,setReference]=useState(previous?.payload.reference??'');
+ const [busy,setBusy]=useState(false),[error,setError]=useState(
+  blocked?'আগের Refund Request নিরাপদে পড়া যাচ্ছে না। নতুন Request পাঠাবেন না; মূল Invoice ও GL যাচাই করুন।':'');
+ const [receipt,setReceipt]=useState<Receipt|null>(null);
+ const [needsRetry,setNeedsRetry]=useState(restored.kind==='pending');
+ const pending=useRef<RecordedRefundPending|null>(previous);
  const amount=Number(originalTotalMinor);
  const validAmount=/^[1-9][0-9]{0,15}$/.test(originalTotalMinor)
   &&Number.isSafeInteger(amount)&&amount<=9007199254740991;
  async function submit(){
-  if(busy||receipt||!validAmount)return;
+  if(busy||receipt||blocked||!validAmount)return;
   let draft=pending.current;
   if(!draft){
    const trimmedReason=reason.trim(),trimmedRef=reference.trim();
@@ -37,8 +45,15 @@ export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotal
    draft={idempotencyKey:token,payload:{
      expectedTotalMinor:amount,method,reason:trimmedReason,
      reference:trimmedRef||null}};
-   pending.current=draft;setNeedsRetry(true);
   }
+  // Persist before posting: after navigation or a lost response, the same
+  // request key AND exact original payload must be reused. Never overwrite a
+  // conflicting pending refund or silently fall back to a new money request.
+  let persisted=false;
+  try{persisted=saveRecordedRefundPending(window.sessionStorage,shopId,invoiceId,draft)}
+  catch{/* Browser storage unavailable => fail closed. */}
+  if(!persisted){setError('Refund Retry সুরক্ষিতভাবে সংরক্ষণ হয়নি। নতুন Refund পাঠানো বন্ধ আছে; Browser Storage যাচাই করুন।');return;}
+  pending.current=draft;setNeedsRetry(true);
   setBusy(true);setError('');
   try{
    const response=await fetch('/api/shops/'+encodeURIComponent(shopId)+'/restaurant/bills/'
@@ -61,6 +76,7 @@ export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotal
      ||!value.refundId||!value.invoiceReversalJournalId||!value.recordedRefundJournalId)
     throw Error('RESTAURANT_REFUND_RECEIPT_UNVERIFIED');
    setReceipt(value);pending.current=null;setNeedsRetry(false);
+   try{clearRecordedRefundPending(window.sessionStorage,shopId,invoiceId)}catch{}
    onRecorded?.();
   }catch(e){
    // Do not invent a second key after an unknown network/commit outcome.
@@ -83,25 +99,26 @@ export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotal
    <>
     <p>Full Original Amount: <strong>{originalTotalMinor} minor units</strong>। Partial refund অনুমোদিত নয়।</p>
     <label>Refund Recording Method
-     <select value={method} disabled={busy||needsRetry} onChange={e=>setMethod(e.target.value as RefundMethod)}>
+     <select value={method} disabled={busy||needsRetry||blocked} onChange={e=>setMethod(e.target.value as RecordedRefundMethod)}>
       <option value="CASH">Cash (Recorded only)</option>
       <option value="MANUAL_BANK">Manual Bank (Recorded only)</option>
       <option value="MANUAL_MOBILE">Manual Mobile (Recorded only)</option>
      </select>
     </label>
     <label>কারণ (বাধ্যতামূলক)
-     <textarea rows={2} value={reason} disabled={busy||needsRetry} maxLength={300}
+     <textarea rows={2} value={reason} disabled={busy||needsRetry||blocked} maxLength={300}
        onChange={e=>setReason(e.target.value)}/>
     </label>
     <label>Reference (ঐচ্ছিক)
-     <input value={reference} disabled={busy||needsRetry} maxLength={120}
+     <input value={reference} disabled={busy||needsRetry||blocked} maxLength={120}
       onChange={e=>setReference(e.target.value)}/>
     </label>
-    <button type="button" disabled={!validAmount||busy}
+    <button type="button" disabled={!validAmount||busy||blocked}
       onClick={()=>void submit()}>{busy?'Recording যাচাই হচ্ছে…':
         needsRetry?'Retry same Recorded Refund request':'Confirm original full Recorded Refund'}</button>
    </>
   }
+  {needsRetry&&!receipt&&<p role="status">আগের একই Refund Request ID ও তথ্য সংরক্ষিত আছে। নতুন Request তৈরি না করে Retry করুন।</p>}
   {error&&<p role="alert">{error}</p>}
  </section>;
 }
