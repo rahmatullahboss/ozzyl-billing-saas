@@ -1,0 +1,68 @@
+/** REST09E: owner-only PREPARED acknowledgment, not a billing unlock.
+ * This service is disabled until BOTH HTTP and privileged DB authorities
+ * explicitly enable it. Every source and physical movement is one scoped TX.
+ */
+import {scopedTx} from './db.js';
+import {authorizeWrite,RestaurantTicketError,type Actor} from './restaurant-ticket-repository.js';
+import {requireRestaurantTransactionalActivation} from './restaurant-transactional-access.js';
+import {restaurantIngredientReadinessEnabled} from './restaurant-ingredient-readiness.js';
+import {verifyKotEvidence} from './restaurant-kot-ingredient-evidence.js';
+import {planKotPreparedPortions} from './restaurant-kot-consumption-plan.js';
+
+export type PrepareRestaurantInput={
+ sourceLocationId:string;requestKey:string;
+ items:Array<{ticketItemId:string;portions:number}>;
+};
+export const restaurantPreparedWriterEnabled=()=>restaurantIngredientReadinessEnabled()&&
+ process.env.OZZYL_RESTAURANT_PREPARED_WRITER_ENABLED==='true';
+
+const fail=(code:string,message:string,status=409):never=>{
+ throw new RestaurantTicketError(status,code,message);
+};
+export async function confirmRestaurantPreparedIngredients(
+ actor:Actor,ticketId:string,input:PrepareRestaurantInput
+){
+ if(!restaurantPreparedWriterEnabled())fail('RESTAURANT_PREPARED_WRITER_DISABLED','Kitchen Stock posting এখনো সক্রিয় নয়',503);
+ if(actor.role!=='OWNER')fail('RESTAURANT_PREPARED_OWNER_ONLY','শুধু Owner রান্না হওয়া Stock নিশ্চিত করতে পারবেন',403);
+ return scopedTx(actor.shopId,async tx=>{
+  await authorizeWrite(tx,actor);
+  await requireRestaurantTransactionalActivation(tx,actor,true);
+  // Hold the ticket row lock across prior-portions read, source checks and
+  // restricted SQL mutation. Never trust client-provided previous counts.
+  const ticket=await tx.query<{status:string}>(`
+    SELECT status FROM restaurant_tickets WHERE shop_id=$1 AND id=$2 FOR UPDATE`,[actor.shopId,ticketId]);
+  if(!ticket.rows[0])fail('RESTAURANT_PREPARED_TICKET_NOT_FOUND','Restaurant Ticket পাওয়া যায়নি',404);
+  const dispatch=await tx.query<{snapshot_json:unknown}>(`
+    SELECT snapshot_json FROM restaurant_kitchen_dispatches WHERE shop_id=$1 AND ticket_id=$2`,
+    [actor.shopId,ticketId]);
+  const saved=dispatch.rows[0]?.snapshot_json as {ingredientEvidence?:unknown}|undefined;
+  if(!saved?.ingredientEvidence)fail('RESTAURANT_PREPARED_KOT_SOURCE_MISSING','মূল KOT Recipe evidence পাওয়া যায়নি');
+  verifyKotEvidence(saved.ingredientEvidence);
+  const previous=await tx.query<{ticket_item_id:string;portions:string}>(`
+    SELECT ticket_item_id,sum(newly_prepared_portions)::text AS portions
+    FROM restaurant_preparation_portions WHERE shop_id=$1 AND ticket_id=$2
+    GROUP BY ticket_item_id`,[actor.shopId,ticketId]);
+  const sorted=[...input.items].sort((a,b)=>a.ticketItemId.localeCompare(b.ticketItemId));
+  const plan=planKotPreparedPortions(saved.ingredientEvidence,
+    previous.rows.map(x=>({ticketItemId:x.ticket_item_id,portions:Number(x.portions)})),sorted);
+  // The pure planner has no posting authority. The SQL definer rechecks KOT,
+  // actor/session, location, epoch, cumulative count and original cost itself.
+  const authority=await tx.query<{epoch:string;mode:string}>(`
+    SELECT epoch::text,mode FROM g16_shop_authority WHERE shop_id=$1`,[actor.shopId]);
+  const current=authority.rows[0];
+  if(current?.mode!=='ACTIVE')fail('RESTAURANT_PREPARED_G16_REQUIRED','G16 Location Stock সক্রিয় নয়');
+  const r=await tx.query<{batch_id:string;exact_replay:boolean;total_verified_cost_minor:string}>(`
+    SELECT batch_id,exact_replay,total_verified_cost_minor::text
+    FROM public.restaurant_post_prepared_ingredients(
+      $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::bigint,$7::text,$8::jsonb)`,
+    [actor.shopId,ticketId,input.sourceLocationId,actor.id,actor.sessionHash,
+     current.epoch,input.requestKey,JSON.stringify(sorted)]);
+  if(!r.rows[0])fail('RESTAURANT_PREPARED_NO_RECEIPT','Stock posting receipt পাওয়া যায়নি');
+  return {batchId:r.rows[0].batch_id,exactReplay:r.rows[0].exact_replay,
+   ingredientEvidenceSha256:plan.kotIngredientEvidenceSha256,
+   consumedBaseUnits:plan.ingredients,
+   verifiedStockPosted:true,verifiedPhysicalCostRecorded:true,
+   verifiedCostMinor:r.rows[0].total_verified_cost_minor,
+   glPosted:false,foodWasteClassified:false,checkoutUnlocked:false};
+ });
+}
