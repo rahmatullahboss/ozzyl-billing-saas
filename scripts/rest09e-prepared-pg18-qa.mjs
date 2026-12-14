@@ -95,7 +95,7 @@ CREATE FUNCTION restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean)
 GRANT EXECUTE ON FUNCTION g16_assert_actor(uuid,uuid,text,text,boolean),
  g16_lock_active_branch(uuid,uuid,uuid,text) TO ozzyl_g16_bill_poster;
 GRANT SELECT ON g16_shop_authority,inventory_locations,location_stock,line_location_reservations,
- branch_transfer_lines,catalog_products,cogs_product_valuations,location_stock_events,stock_movements TO ozzyl_g16_bill_poster;
+ branch_transfer_lines,catalog_products,cogs_product_valuations,location_stock_events,stock_movements,catalog_product_variants TO ozzyl_g16_bill_poster;
 GRANT UPDATE(epoch) ON g16_shop_authority TO ozzyl_g16_bill_poster;
 GRANT UPDATE(revision) ON inventory_locations TO ozzyl_g16_bill_poster;
 GRANT UPDATE(stock_on_hand,updated_at) ON catalog_products TO ozzyl_g16_bill_poster;
