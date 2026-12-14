@@ -7,6 +7,7 @@ import {createHash} from 'node:crypto';
 import {HttpError} from './http-error.js';
 import {requireRestaurantTransactionalActivation,type RestaurantTxActor} from './restaurant-transactional-access.js';
 import {restaurantDeploymentReady} from './restaurant-setting-repository.js';
+import {assertRestaurantRecipeSaleSafeTx} from './restaurant-recipe-sale-guard.js';
 
 type RestaurantSource={ticketId:string;expectedVersion:number;confirmedPricing:true};
 type CheckoutLine={
@@ -62,6 +63,7 @@ export async function prepareRestaurantBillLinkTx(tx:PoolClient,actor:Restaurant
     fail('RESTAURANT_CATALOG_PRICE_CHANGED','মেনুর বর্তমান মূল্য পরিবর্তিত হয়েছে, আবার যাচাই করুন');
   }
  }
+  await assertRestaurantRecipeSaleSafeTx(tx,actor.shopId,productIds);
  const snapshot=createHash('sha256').update(JSON.stringify({
   shopId:actor.shopId,ticketId:source.ticketId,version:source.expectedVersion,
   items:items.rows.map(x=>({id:x.id,productId:x.product_id,name:x.name_snapshot,qty:x.qty,status:x.status})),

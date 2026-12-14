@@ -243,6 +243,25 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
      </tbody></table>
      <p>Physical print must be checked. No payment/recipe stock posted.</p>
     </article>
+    {kitchenPreview.snapshot.ingredientEvidence&&
+     <section className="restaurant-kot-ingredient-evidence" aria-label="Saved KOT Ingredient Evidence">
+      <h4>Kitchen Recipe Evidence · {kitchenPreview.snapshot.ingredientEvidence.plan.complete?'Recipe mapped':'অসম্পূর্ণ Recipe'}</h4>
+      <p>Queue পাঠানোর সময়কার Recipe Version ও প্রয়োজনীয় ingredient সংরক্ষিত। এটি Stock Deduction, Cost Posting বা প্রকৃত রান্নার প্রমাণ নয়।</p>
+      <p>Evidence: {kitchenPreview.snapshot.ingredientEvidence.sha256.slice(0,16)}…</p>
+      {kitchenPreview.snapshot.ingredientEvidence.plan.recipes.map(r=><p key={r.ticketItemId}>
+       {r.menuName} × {r.portions} — Recipe v{r.recipeVersion}
+      </p>)}
+      {kitchenPreview.snapshot.ingredientEvidence.plan.missingItems.length>0&&<div role="alert">
+       Recipe নেই/অপরীক্ষিত: {kitchenPreview.snapshot.ingredientEvidence.plan.missingItems
+         .map(x=>x.menuName+' ('+x.reason+')').join(', ')}
+      </div>}
+      <table><thead><tr><th>Ingredient</th><th>অনুমিত চাহিদা</th></tr></thead>
+       <tbody>{kitchenPreview.snapshot.ingredientEvidence.plan.ingredientTotals.map(x=><tr key={x.productId}>
+        <td>{x.ingredientName}</td>
+        <td>{formatRecipeBase(x.requiredBaseUnits,x.unitCode)}</td>
+       </tr>)}</tbody></table>
+      <p>Stock/COGS: Not posted · Location: Not verified</p>
+     </section>}
     <KitchenKotPrinter key={kitchenPreview.id} dispatch={kitchenPreview}/>
    </section>}
    {kot&&<div className="restaurant-kot-wrap">

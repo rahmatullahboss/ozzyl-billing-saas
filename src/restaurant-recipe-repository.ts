@@ -23,6 +23,10 @@ export async function publishRestaurantRecipe(actor:RestaurantActor,input:Recipe
   fail(422,'RECIPE_DUPLICATE_OR_SELF','একই উপকরণ দুইবার বা খাবার নিজেই উপকরণ হতে পারে না');
  return scopedTx(actor.shopId,async tx=>{
   await authorizeOwnerWrite(tx,actor);
+  // Exclusive shop recipe-publication fence pairs with shared fence on all
+  // canonical checkout / KOT evidence reads. Existing concurrent cashiers
+  // may still post in parallel; publish waits until those reads finish.
+  await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('restaurant-recipe-shop:'||$1::text,0))",[actor.shopId]);
   // SERIALIZE initial publication too (when current row does not exist).
   await tx.query("SELECT pg_advisory_xact_lock(hashtextextended('restaurant-recipe:'||$1::text||':'||$2::text,0))",
    [actor.shopId,input.menuProductId]);

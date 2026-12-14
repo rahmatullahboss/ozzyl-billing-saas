@@ -12,7 +12,13 @@ test('REST06 committed Kitchen Queue, snapshot print, reload recovery and no dup
  const nextSnapshot=()=>{
   const snapshot={kind:'RESTAURANT_KOT_QUEUED',ticket:{id:ticketId,no:91,version:2,note:ticket.note},
    table:{id:tableId,name:'T8',floor:'Ground'},
-   items:[{id:itemId,productId:null,name:item.nameSnapshot,quantity:item.qty,note:item.note}]};
+   items:[{id:itemId,productId:null,name:item.nameSnapshot,quantity:item.qty,note:item.note}],
+    ingredientEvidence:{sha256:'b'.repeat(64),plan:{
+     kind:'RESTAURANT_KOT_INGREDIENT_PLAN',version:1,recipes:[],
+     missingItems:[{ticketItemId:itemId,menuName:item.nameSnapshot,reason:'NO_CATALOG_LINK'}],
+     ingredientTotals:[],complete:false,stockPosted:false,cogsPosted:false,locationVerified:false
+    }}
+   };
   return {id:'6ddddddd-dddd-4ddd-8ddd-dddddddddddd',ticketId,ticketVersion:2,
    requestKey:'rest06-browser-queue-00001',snapshotSha256:'a'.repeat(64),
    queuedAt:'2026-12-13T08:00:00.000Z',snapshot,ticketStatus:'SENT_TO_KITCHEN',replayed:false};
@@ -72,6 +78,10 @@ test('REST06 committed Kitchen Queue, snapshot print, reload recovery and no dup
  await expect(panel.getByRole('heading',{name:'KITCHEN ORDER TICKET — QUEUED'})).toBeVisible();
  await expect(panel.getByRole('region',{name:'Persisted kitchen order ticket'})).toContainText('No sesame');
  await expect(panel.getByRole('button',{name:'Saved KOT প্রিন্ট / PDF'})).toBeVisible();
+ const recipeEvidence=panel.getByRole('region',{name:'Saved KOT Ingredient Evidence'});
+ await expect(recipeEvidence).toContainText('অসম্পূর্ণ Recipe');
+ await expect(recipeEvidence).toContainText('Stock/COGS: Not posted');
+ await expect(recipeEvidence).toContainText('NO_CATALOG_LINK');
  await expect(panel.getByRole('heading',{name:'Kitchen Queue · 1টি KOT'})).toBeVisible();
  await expect(panel.getByRole('button',{name:'খাবার প্রস্তুত'})).toBeVisible();
  await expect(panel.getByRole('button',{name:'আইটেম বাদ দিন'})).toHaveCount(0);

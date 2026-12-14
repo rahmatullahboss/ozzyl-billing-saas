@@ -638,6 +638,95 @@ try{
      has_table_privilege('ozzyl_app','restaurant_recipe_components','UPDATE,DELETE') AS component_rewrite,
      has_column_privilege('ozzyl_app','restaurant_recipe_current','recipe_version','UPDATE') AS can_publish`)).rows[0];
   assert.deepEqual(scopeAcl,{version_rewrite:false,component_rewrite:false,can_publish:true});
+  // REST08: bind immutable published Recipe version to the *actual* KOT
+  // in the same queued state transition. Never post ingredient stock/COGS.
+  process.env.OZZYL_RESTAURANT_KOT_RECIPE_EVIDENCE_ENABLED='true';
+  const capturedTicket=await app.inject({method:'GET',url:restBase+'/tickets/'+recipeTicket.id,
+    headers:h(cashierTok)});
+  const capturedVersion=capturedTicket.json().ticket.version;
+  const claimKey='rest08-kot-claim-'+randomBytes(12).toString('hex');
+  const capture=await app.inject({method:'POST',url:restBase+'/tickets/'+recipeTicket.id+'/kitchen-dispatch',
+    headers:h(cashierTok),payload:{expectedVersion:capturedVersion,requestKey:claimKey}});
+  assert.equal(capture.statusCode,200,capture.body);
+  const proof=capture.json().snapshot.ingredientEvidence;
+  assert.equal(proof?.plan.kind,'RESTAURANT_KOT_INGREDIENT_PLAN');
+  assert.equal(proof.plan.version,1);
+  assert.equal(proof.plan.complete,true);
+  assert.equal(proof.plan.stockPosted,false);
+  assert.equal(proof.plan.cogsPosted,false);
+  assert.equal(proof.plan.locationVerified,false);
+  assert.deepEqual(proof.plan.missingItems,[]);
+  assert.equal(proof.plan.recipes.length,1);
+  assert.equal(proof.plan.recipes[0].recipeVersion,3);
+  assert.equal(proof.plan.recipes[0].recipeSha256,raceSuccess.snapshotSha256);
+  assert.equal(proof.plan.ingredientTotals.find(x=>x.productId===ingredientRice).requiredBaseUnits,
+    String(Number(raceSuccess.components[0].baseUnitsPerPortion)*2));
+  const sameClaim=await app.inject({method:'POST',url:restBase+'/tickets/'+recipeTicket.id+'/kitchen-dispatch',
+    headers:h(cashierTok),payload:{expectedVersion:capturedVersion,requestKey:claimKey}});
+  assert.equal(sameClaim.statusCode,200,sameClaim.body);
+  assert.equal(sameClaim.json().replayed,true);
+  assert.deepEqual(sameClaim.json().snapshot.ingredientEvidence,proof);
+  const nextRevision=await app.inject({method:'POST',url:restRecipe,headers:h(ownerTok),
+   payload:{...recipeInput,expectedRevision:3,components:[{ingredientProductId:ingredientRice,quantity:'0.300'}]}});
+  assert.equal(nextRevision.statusCode,200,nextRevision.body);
+  assert.equal(nextRevision.json().version,4);
+  const historic=await app.inject({method:'GET',url:restBase+'/tickets/'+recipeTicket.id+'/kitchen-dispatch',
+    headers:h(ownerTok)});
+  assert.equal(historic.statusCode,200,historic.body);
+  assert.equal(historic.json().snapshot.ingredientEvidence.plan.recipes[0].recipeVersion,3);
+  assert.deepEqual(historic.json().snapshot.ingredientEvidence,proof);
+  // A menu without Recipe must remain marked explicitly as incomplete.
+  const missingTicketResponse=await app.inject({method:'POST',url:restBase+'/tickets',
+   headers:h(cashierTok),payload:{tableId:table}});
+  assert.equal(missingTicketResponse.statusCode,200,missingTicketResponse.body);
+  const missingTicketId=missingTicketResponse.json().id;
+  const unlinkedItem=await app.inject({method:'POST',url:restBase+'/tickets/'+missingTicketId+'/items',
+   headers:h(cashierTok),payload:{nameSnapshot:'Chef special',qty:1}});
+  assert.equal(unlinkedItem.statusCode,200,unlinkedItem.body);
+  const missingTicketVersion=(await app.inject({method:'GET',url:restBase+'/tickets/'+missingTicketId,
+   headers:h(cashierTok)})).json().ticket.version;
+  const missed=await app.inject({method:'POST',url:restBase+'/tickets/'+missingTicketId+'/kitchen-dispatch',
+   headers:h(cashierTok),payload:{expectedVersion:missingTicketVersion,requestKey:'rest08-missing-'+randomBytes(12).toString('hex')}});
+  assert.equal(missed.statusCode,200,missed.body);
+  assert.equal(missed.json().snapshot.ingredientEvidence.plan.complete,false);
+  assert.equal(missed.json().snapshot.ingredientEvidence.plan.missingItems[0].reason,'NO_CATALOG_LINK');
+  assert.deepEqual(missed.json().snapshot.ingredientEvidence.plan.ingredientTotals,[]);
+  // No Recipe stock writer is certified yet: linked /bills must fail
+  // before any original Invoice/Payment/Stock mutation.
+  for(const status of ['READY','SERVED','BILL_REQUESTED']){
+    const moved=await app.inject({method:'POST',url:restBase+'/tickets/'+recipeTicket.id+'/status',
+      headers:h(cashierTok),payload:{status}});
+    assert.equal(moved.statusCode,200,moved.body);
+  }
+  const readyVersion=(await app.inject({method:'GET',url:restBase+'/tickets/'+recipeTicket.id,
+    headers:h(cashierTok)})).json().ticket.version;
+  const beforeBlockedInvoice=(await invoices()).rows[0].n;
+  const blockedRecipeBill=await checkout({
+   ...body,restaurantTicket:{ticketId:recipeTicket.id,expectedVersion:readyVersion,confirmedPricing:true}
+  },'rest08-ingredient-block-'+randomBytes(12).toString('hex'));
+  assert.equal(blockedRecipeBill.statusCode,409,blockedRecipeBill.body);
+  assert.equal(blockedRecipeBill.json().code,'RESTAURANT_INGREDIENT_POSTING_NOT_READY');
+  // Attempt to bypass Restaurant Ticket and send mapped menu directly via
+  // the standard original /bills path must fail with the same safety error.
+  const directBypass=await checkout({
+   customer:null,lines:[{description:'Tea',quantity:'2',unitPriceMinor:5000,productId:product}],
+   payments:[{method:'CASH',amountMinor:10000}]
+  },'rest08-direct-bypass-'+randomBytes(12).toString('hex'));
+  assert.equal(directBypass.statusCode,409,directBypass.body);
+  assert.equal(directBypass.json().code,'RESTAURANT_INGREDIENT_POSTING_NOT_READY');
+  assert.equal((await invoices()).rows[0].n,beforeBlockedInvoice);
+  assert.equal((await client.query('SELECT count(*)::int n FROM stock_movements WHERE shop_id=$1',
+    [shopA])).rows[0].n,existingStockMovements);
+  // Synthetic privileged corruption must be surfaced as evidence drift,
+  // rather than returning fabricated ingredient certainty.
+  await client.query(`UPDATE restaurant_kitchen_dispatches
+    SET snapshot_json=jsonb_set(snapshot_json,'{ingredientEvidence,plan,complete}','false'::jsonb)
+    WHERE shop_id=$1 AND ticket_id=$2`,[shopA,recipeTicket.id]);
+  const corrupt=await app.inject({method:'GET',url:restBase+'/tickets/'+recipeTicket.id+'/kitchen-dispatch',
+   headers:h(ownerTok)});
+  assert.equal(corrupt.statusCode,409,corrupt.body);
+  assert.equal(corrupt.json().code,'KOT_INGREDIENT_EVIDENCE_DRIFT');
+  console.log('REST08_KOT_VERSION_PIN_REPLAY_MISSING_RECIPE_TAMPER_AND_BILL_FAIL_CLOSED_PASS');
   console.log('REST07_OWNER_VERSIONED_RECIPE_EXACT_BASE_UNITS_TENANT_REPLAY_PREVIEW_NO_STOCK_PASS');
   console.log('REST06_KITCHEN_QUEUE_SINGLE_SNAPSHOT_CONCURRENT_REPLAY_TENANT_STATUS_FREEZE_PASS');
   console.log('REST05_CANONICAL_BILL_SINGLE_WRITER_REPLAY_DUPLICATE_TENANT_PRICE_VERSION_PASS');

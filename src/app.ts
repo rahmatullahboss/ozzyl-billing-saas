@@ -36,6 +36,7 @@ import {registerRestaurantSettingRoutes} from './restaurant-setting-routes.js';
 import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
 import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
 import {prepareRestaurantBillLinkTx,finishRestaurantBillLinkTx} from './restaurant-bill-link.js';
+import {assertRestaurantRecipeSaleSafeTx} from './restaurant-recipe-sale-guard.js';
 import {registerHrEmployeeRoutes} from './hr/employee-routes.js';
 import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import {registerHrLeaveRoutes} from './hr/leave-routes.js';
@@ -1902,6 +1903,10 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // The browser's price is only a stale-quote check, never the charged authority.
       const expansion=await expandMixedBundleCheckoutTx(tx,actor,body.lines);
       const effectiveLines=expansion.lines;
+      // This original checkout is the only financial authority. Block any
+      // published Restaurant recipe item here, including sales submitted
+      // without Restaurant Ticket linkage (no bypass via ordinary POS).
+      await assertRestaurantRecipeSaleSafeTx(tx,shopId,effectiveLines.map(l=>l.productId));
       const scaleVerified=await Promise.all(effectiveLines.map(line=>
         validateScaleInvoiceLineTx(tx,shopId,line)));
       const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shopId,actor.id,effectiveLines);

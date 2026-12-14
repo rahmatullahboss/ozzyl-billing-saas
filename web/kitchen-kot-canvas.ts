@@ -2,11 +2,13 @@
  * Reuses the original BLE / Android Classic / USB ESC/POS canvas transport.
  * Does not claim physical paper acknowledgement and never posts a bill/stock.
  */
+import type {KotIngredientEvidenceEnvelope} from '../src/restaurant-kot-ingredient-evidence.js';
 export type KitchenSnapshot={
  kind:'RESTAURANT_KOT_QUEUED';
  ticket:{id:string;no:number;version:number;note:string|null};
  table:{id:string;name:string;floor:string};
  items:Array<{id:string;productId:string|null;name:string;quantity:number;note:string|null}>;
+ ingredientEvidence?:KotIngredientEvidenceEnvelope;
 };
 export type KitchenDispatch={
  id:string;ticketId:string;ticketVersion:number;requestKey:string;

@@ -2,18 +2,22 @@ import {createHash} from 'node:crypto';
 import {scopedTx} from './db.js';
 import {authorizeWrite,RestaurantTicketError,type Actor} from './restaurant-ticket-repository.js';
 import {restaurantKitchenEnabled} from './restaurant-kitchen-feature.js';
+import {createKotIngredientEvidenceTx,verifyKotEvidence,type KotIngredientEvidenceEnvelope} from './restaurant-kot-ingredient-evidence.js';
 
 const fail=(status:number,code:string,message:string):never=>{throw new RestaurantTicketError(status,code,message)};
 export type KitchenSnapshot={
   kind:'RESTAURANT_KOT_QUEUED';ticket:{id:string;no:number;version:number;note:string|null};
   table:{id:string;name:string;floor:string};
-  items:Array<{id:string;productId:string|null;name:string;quantity:number;note:string|null}>
+  items:Array<{id:string;productId:string|null;name:string;quantity:number;note:string|null}>;
+  ingredientEvidence?:KotIngredientEvidenceEnvelope
 };
 function record(r:Record<string,unknown>){
+ const snapshot=r.snapshot_json as KitchenSnapshot;
+ if(snapshot?.ingredientEvidence)verifyKotEvidence(snapshot.ingredientEvidence);
  return {id:String(r.id),ticketId:String(r.ticket_id),ticketVersion:Number(r.ticket_version),
    snapshotSha256:String(r.snapshot_sha256),requestKey:String(r.request_key),
    queuedAt:new Date(String(r.queued_at)).toISOString(),
-   snapshot:r.snapshot_json as KitchenSnapshot,
+   snapshot,
    ...(r.ticket_status?{ticketStatus:String(r.ticket_status)}:{})};
 }
 export async function queueRestaurantKitchenTicket(actor:Actor,ticketId:string,expectedVersion:number,requestKey:string){
@@ -45,12 +49,14 @@ export async function queueRestaurantKitchenTicket(actor:Actor,ticketId:string,e
    "SELECT id,product_id,name_snapshot,qty,note FROM restaurant_ticket_items WHERE shop_id=$1 AND ticket_id=$2 AND status<>'VOIDED' ORDER BY created_at,id LIMIT 101",
    [actor.shopId,ticketId]);
   if(items.rows.length<1||items.rows.length>100)fail(409,'KITCHEN_ITEMS_INVALID','Kitchen KOT-এ ১–১০০টি সক্রিয় আইটেম থাকতে হবে');
+  const ingredientEvidence=await createKotIngredientEvidenceTx(tx,actor.shopId,items.rows);
   const snapshot:KitchenSnapshot={
    kind:'RESTAURANT_KOT_QUEUED',
    ticket:{id:ticketId,no:Number(ticket.ticket_no),version:expectedVersion,note:ticket.note??null},
    table:{id:String(ticket.table_id),name:String(ticket.table_name),floor:String(ticket.floor_name)},
    items:items.rows.map(r=>({id:String(r.id),productId:r.product_id===null?null:String(r.product_id),
-    name:String(r.name_snapshot),quantity:Number(r.qty),note:r.note===null?null:String(r.note)}))
+    name:String(r.name_snapshot),quantity:Number(r.qty),note:r.note===null?null:String(r.note)})),
+   ...(ingredientEvidence?{ingredientEvidence}:{})
   };
   const snapshotSha256=createHash('sha256').update(JSON.stringify(snapshot)).digest('hex');
   const update=await tx.query(

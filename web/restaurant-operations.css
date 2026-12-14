@@ -27,6 +27,12 @@
 .restaurant-kot-print{width:min(100%,350px);border:1px dashed var(--border,#cbd5e1);border-radius:6px;padding:12px;background:white;color:#111;box-sizing:border-box}
 .restaurant-kot-print h2{font-size:15px}.restaurant-kot-print p{font-size:11px}.restaurant-kot-print table{border-collapse:collapse;width:100%;font-size:12px}.restaurant-kot-print th,.restaurant-kot-print td{padding:5px;border-bottom:1px solid #ddd;text-align:left;word-break:break-word}
 
+.restaurant-kot-ingredient-evidence{display:grid;gap:6px;padding:10px;border:1px solid var(--border,#cbd5e1);border-radius:10px}
+.restaurant-kot-ingredient-evidence h4,.restaurant-kot-ingredient-evidence p{margin:0}
+.restaurant-kot-ingredient-evidence p{font-size:12px}
+.restaurant-kot-ingredient-evidence table{width:100%;font-size:12px;border-collapse:collapse}
+.restaurant-kot-ingredient-evidence th,.restaurant-kot-ingredient-evidence td{padding:6px;text-align:left;border-bottom:1px solid var(--border,#cbd5e1)}
+@media print{.restaurant-kot-ingredient-evidence{display:none!important}}
 .restaurant-kitchen-queue{display:grid;gap:8px;padding:12px;border:1px solid var(--border,#cbd5e1);border-radius:10px;min-width:0}
 .restaurant-kitchen-queue h3{margin:0;font-size:15px}
 .restaurant-kitchen-queue p,.restaurant-kot-printer p{margin:0;font-size:12px;line-height:1.5}
