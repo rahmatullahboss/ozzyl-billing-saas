@@ -153,50 +153,50 @@ GRANT INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_g16_bil
  expense='00000000-0000-4000-8000-000000000016',
  asset='00000000-0000-4000-8000-000000000017',
  goodBatch='00000000-0000-4000-8000-000000000018';
- pg(\`
- INSERT INTO public.restaurant_tickets(shop_id,id) VALUES('\${shop}','\${ticket}');
- INSERT INTO public.restaurant_ticket_items(shop_id,id) VALUES('\${shop}','\${item}');
- INSERT INTO public.restaurant_kitchen_dispatches(shop_id,id) VALUES('\${shop}','\${dispatch}');
- INSERT INTO public.inventory_locations(shop_id,id) VALUES('\${shop}','\${location}');
- INSERT INTO public.location_stock(shop_id,location_id,product_id) VALUES('\${shop}','\${location}','\${product}');
+ pg(`
+ INSERT INTO public.restaurant_tickets(shop_id,id) VALUES('${shop}','${ticket}');
+ INSERT INTO public.restaurant_ticket_items(shop_id,id) VALUES('${shop}','${item}');
+ INSERT INTO public.restaurant_kitchen_dispatches(shop_id,id) VALUES('${shop}','${dispatch}');
+ INSERT INTO public.inventory_locations(shop_id,id) VALUES('${shop}','${location}');
+ INSERT INTO public.location_stock(shop_id,location_id,product_id) VALUES('${shop}','${location}','${product}');
  INSERT INTO public.gl_chart_accounts(shop_id,id,code,name,kind,active,revision) VALUES
-   ('\${shop}','\${expense}','FOOD.COGS','Food Cost','EXPENSE',true,1),
-   ('\${shop}','\${asset}','RAW.ASSET','Raw Ingredient','ASSET',true,1);
- INSERT INTO public.gl_fiscal_policies(shop_id,revision) VALUES('\${shop}',1);
+   ('${shop}','${expense}','FOOD.COGS','Food Cost','EXPENSE',true,1),
+   ('${shop}','${asset}','RAW.ASSET','Raw Ingredient','ASSET',true,1);
+ INSERT INTO public.gl_fiscal_policies(shop_id,revision) VALUES('${shop}',1);
  INSERT INTO public.gl_payment_mapping_revisions(shop_id,revision,slots)
- VALUES('\${shop}',1,jsonb_build_object(
-   'COGS_EXPENSE',jsonb_build_object('accountId','\${expense}','accountRevision','1'),
-   'INVENTORY_ASSET',jsonb_build_object('accountId','\${asset}','accountRevision','1')
+ VALUES('${shop}',1,jsonb_build_object(
+   'COGS_EXPENSE',jsonb_build_object('accountId','${expense}','accountRevision','1'),
+   'INVENTORY_ASSET',jsonb_build_object('accountId','${asset}','accountRevision','1')
  ));
- \`);
- pg(\`
+ `);
+ pg(`
  CREATE FUNCTION public.qa_rest_insert_preparation(p_batch uuid)
  RETURNS uuid LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $qa_insert$
  DECLARE v_move uuid:=gen_random_uuid();v_cost uuid:=gen_random_uuid();
  BEGIN
   INSERT INTO public.stock_movements(shop_id,id,kind,reason,product_id,
     delta_pieces,before_pieces,after_pieces,location_id,actor_user_id)
-  VALUES('\${shop}',v_move,'OUT','prepared validated ingredient','\${product}',
-    -100,500,400,'\${location}','\${actor}');
+  VALUES('${shop}',v_move,'OUT','prepared validated ingredient','${product}',
+    -100,500,400,'${location}','${actor}');
   INSERT INTO public.cogs_stock_events(shop_id,id,product_id,kind,stock_movement_id,
     physical_base,on_hand_before,on_hand_after,valuation_version,cost_minor,unknown_reason,
     asset_before,asset_after,source_evidence)
-  VALUES('\${shop}',v_cost,'\${product}','OUT',v_move,-100,500,400,2,400,NULL,
+  VALUES('${shop}',v_cost,'${product}','OUT',v_move,-100,500,400,2,400,NULL,
     1000,600,'[{"kind":"APPROVED_OPENING","referenceId":"qa-opening"}]'::jsonb);
   INSERT INTO public.restaurant_preparation_batches(shop_id,id,ticket_id,kitchen_dispatch_id,
    source_location_id,request_key,original_kot_sha256,ingredient_evidence_sha256,
    batch_fingerprint,prepared_by)
-  VALUES('\${shop}',p_batch,'\${ticket}','\${dispatch}','\${location}',
-   'prep_qa_key_0123456789',repeat('a',64),repeat('b',64),repeat('c',64),'\${actor}');
+  VALUES('${shop}',p_batch,'${ticket}','${dispatch}','${location}',
+   'prep_qa_key_0123456789',repeat('a',64),repeat('b',64),repeat('c',64),'${actor}');
   INSERT INTO public.restaurant_preparation_portions(shop_id,batch_id,ticket_id,ticket_item_id,
    newly_prepared_portions,original_kot_portions,original_recipe_sha256)
-  VALUES('\${shop}',p_batch,'\${ticket}','\${item}',1,1,repeat('d',64));
+  VALUES('${shop}',p_batch,'${ticket}','${item}',1,1,repeat('d',64));
   INSERT INTO public.restaurant_preparation_ingredients(shop_id,batch_id,product_id,
    source_location_id,unit_code,consumed_base_units,stock_movement_id,cogs_stock_event_id,
    verified_cost_minor,original_cost_source_digest)
-  VALUES('\${shop}',p_batch,'\${product}','\${location}','G',100,v_move,v_cost,400,
+  VALUES('${shop}',p_batch,'${product}','${location}','G',100,v_move,v_cost,400,
    (SELECT encode(sha256(convert_to(source_evidence::text,'UTF8')),'hex')
-     FROM public.cogs_stock_events WHERE shop_id='\${shop}' AND id=v_cost));
+     FROM public.cogs_stock_events WHERE shop_id='${shop}' AND id=v_cost));
   RETURN p_batch;
  END $qa_insert$;
  ALTER FUNCTION public.qa_rest_insert_preparation(uuid) OWNER TO ozzyl_g16_bill_poster;
@@ -206,47 +206,47 @@ GRANT INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_g16_bil
  RETURNS text LANGUAGE plpgsql SECURITY DEFINER SET search_path=pg_catalog,public AS $qa_readback$
  DECLARE v record;
  BEGIN
-  SELECT * INTO v FROM public.restaurant_post_prepared_cogs_journal('\${shop}',p_batch,'\${actor}');
+  SELECT * INTO v FROM public.restaurant_post_prepared_cogs_journal('${shop}',p_batch,'${actor}');
   RETURN v.exact_replay::text||':'||v.receipt_digest;
  END $qa_readback$;
  ALTER FUNCTION public.qa_rest_readback(uuid) OWNER TO ozzyl_g16_bill_poster;
  REVOKE ALL ON FUNCTION public.qa_rest_readback(uuid) FROM PUBLIC;
  GRANT EXECUTE ON FUNCTION public.qa_rest_readback(uuid) TO ozzyl_app;
- \`);
- const runAuthorized=(batch=goodBatch,token='[REDACTED_SECRET]')=>\`SET app.shop_id='\${shop}';SET app.g17_bearer_token='\${token}';SELECT public.qa_rest_insert_preparation('\${batch}'::uuid);\`;
+ `);
+ const runAuthorized=(batch=goodBatch,token='[REDACTED_SECRET]')=>`SET app.shop_id='${shop}';SET app.g17_bearer_token='${token}';SELECT public.qa_rest_insert_preparation('${batch}'::uuid);`;
  ok('original GL257 validator posts preparation journal on COMMIT',runAuthorized(),goodBatch,'ozzyl_app');
  ok('real GL257 journal debit/credit equal verified cost',
-   \`SELECT debit_minor::text||':'||credit_minor::text FROM public.gl_journal_entries
-     WHERE shop_id='\${shop}' AND source_kind='RESTAURANT_PREPARED_COGS';\`,'400:400');
+   `SELECT debit_minor::text||':'||credit_minor::text FROM public.gl_journal_entries
+     WHERE shop_id='${shop}' AND source_kind='RESTAURANT_PREPARED_COGS';`,'400:400');
  ok('GL257 receipt not placeholder and source locked',
-   \`SELECT length(receipt_digest)=64 AND receipt_digest<>repeat('0',64)
-      FROM public.gl_journal_entries WHERE shop_id='\${shop}';\`,'t');
+   `SELECT length(receipt_digest)=64 AND receipt_digest<>repeat('0',64)
+      FROM public.gl_journal_entries WHERE shop_id='${shop}';`,'t');
  ok('GL source audit inserted in exact same original commit',
-   \`SELECT count(*) FROM public.gl_journal_source_audit a JOIN public.gl_journal_entries j
+   `SELECT count(*) FROM public.gl_journal_source_audit a JOIN public.gl_journal_entries j
      ON j.shop_id=a.shop_id AND j.id=a.journal_id
-     WHERE a.shop_id='\${shop}' AND a.source_kind='RESTAURANT_PREPARED_COGS'
-       AND a.source_digest=j.source_digest;\`,'1');
+     WHERE a.shop_id='${shop}' AND a.source_kind='RESTAURANT_PREPARED_COGS'
+       AND a.source_digest=j.source_digest;`,'1');
  ok('GL immutable receipt joined to preparation cost evidence',
-   \`SELECT count(*) FROM public.restaurant_preparation_journal_links l
+   `SELECT count(*) FROM public.restaurant_preparation_journal_links l
       JOIN public.gl_journal_entries j ON j.shop_id=l.shop_id AND j.id=l.journal_id
-      WHERE l.shop_id='\${shop}' AND l.amount_minor=400 AND
-        l.receipt_digest=j.receipt_digest AND l.source_digest=j.source_digest;\`,'1');
+      WHERE l.shop_id='${shop}' AND l.amount_minor=400 AND
+        l.receipt_digest=j.receipt_digest AND l.source_digest=j.source_digest;`,'1');
  ok('same GL source replay returns exact previously posted receipt',
-   \`SET app.shop_id='\${shop}';SET app.g17_bearer_token='[REDACTED_SECRET]';
-     SELECT split_part(public.qa_rest_readback('\${goodBatch}'),':',1);\`,'true','ozzyl_app');
+   `SET app.shop_id='${shop}';SET app.g17_bearer_token='[REDACTED_SECRET]';
+     SELECT split_part(public.qa_rest_readback('${goodBatch}'),':',1);`,'true','ozzyl_app');
  ok('journal posting never duplicates on replay',
-    \`SELECT count(*) FROM public.gl_journal_entries WHERE shop_id='\${shop}';\`,'1');
+    `SELECT count(*) FROM public.gl_journal_entries WHERE shop_id='${shop}';`,'1');
  denied('invalid bearer prevents even deferred source commit',
    runAuthorized('00000000-0000-4000-8000-000000000019','[INVALID_SECRET]'),
    'RESTAURANT_PREPARED_GL_AUTH_MISSING','ozzyl_app');
  ok('failed GL auth rolls back preparation source batch',
-   \`SELECT count(*) FROM public.restaurant_preparation_batches WHERE shop_id='\${shop}';\`,'1');
- pg(\`UPDATE public.gl_payment_mapping_revisions SET slots='{}'::jsonb WHERE shop_id='\${shop}';\`);
+   `SELECT count(*) FROM public.restaurant_preparation_batches WHERE shop_id='${shop}';`,'1');
+ pg(`UPDATE public.gl_payment_mapping_revisions SET slots='{}'::jsonb WHERE shop_id='${shop}';`);
  denied('missing GL account mapping rolls back prepared source',
    runAuthorized('00000000-0000-4000-8000-000000000020'),
    'RESTAURANT_GL_ACCOUNT_MAPPING_STALE','ozzyl_app');
  ok('missing mapping still leaves one physical source',
-   \`SELECT count(*) FROM public.restaurant_preparation_ba​tches WHERE shop_id='\${shop}';\`.replace('ba​tches','batches'),'1');
+   `SELECT count(*) FROM public.restaurant_preparation_ba​tches WHERE shop_id='${shop}';`.replace('ba​tches','batches'),'1');
 
  console.log('REST09F_GL_ORIGINAL_STORAGE_PASS '+pass+'/'+pass);
 }catch(e){console.error('REST09F_GL_ORIGINAL_STORAGE_FAIL',String(e));process.exitCode=1;}
