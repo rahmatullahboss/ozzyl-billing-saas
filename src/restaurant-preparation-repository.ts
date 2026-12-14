@@ -109,6 +109,50 @@ export async function confirmRestaurantPreparedIngredients(
  });
 }
 
+/** Read-only KOT preparation progress; the original signed KOT is the
+ * quantity authority. Owner UI can show remaining quantities, not guess
+ * from a prior local state. SQL poster still rechecks everything under locks.
+ */
+export async function readRestaurantPreparationProgress(shopId:string,ticketId:string){
+ return scopedTx(shopId,async tx=>{
+  const kot=await tx.query<{snapshot_json:unknown}>(`
+   SELECT snapshot_json FROM restaurant_kitchen_dispatches
+   WHERE shop_id=$1 AND ticket_id=$2`,[shopId,ticketId]);
+  const data=kot.rows[0]?.snapshot_json as {ingredientEvidence?:unknown}|undefined;
+  if(!data?.ingredientEvidence)
+   fail('RESTAURANT_PREPARED_KOT_SOURCE_MISSING','মূল KOT Recipe evidence পাওয়া যায়নি',404);
+  const {plan,sha256}=verifyKotEvidence(data!.ingredientEvidence);
+  if(!plan.complete||plan.missingItems.length||plan.recipes.length<1)
+   fail('RESTAURANT_PREPARED_KOT_INCOMPLETE','KOT Recipe সম্পূর্ণ নয়');
+  const previous=await tx.query<{ticket_item_id:string;prepared:string;missing_gl:string}>(`
+   SELECT p.ticket_item_id,sum(p.newly_prepared_portions)::text AS prepared,
+     count(*) FILTER(WHERE j.batch_id IS NULL)::text AS missing_gl
+   FROM restaurant_preparation_portions p
+   JOIN restaurant_preparation_batches b
+    ON b.shop_id=p.shop_id AND b.id=p.batch_id
+   LEFT JOIN restaurant_preparation_journal_links j
+    ON j.shop_id=b.shop_id AND j.batch_id=b.id
+   WHERE p.shop_id=$1 AND p.ticket_id=$2
+   GROUP BY p.ticket_item_id`,[shopId,ticketId]);
+  const prepared=new Map(previous.rows.map(row=>[row.ticket_item_id,row]));
+  const original=new Set(plan.recipes.map(r=>r.ticketItemId));
+  if(previous.rows.some(row=>!original.has(row.ticket_item_id)))
+   fail('RESTAURANT_PREPARED_PORTION_HISTORY_DRIFT','KOT Portion history মূল Recipe-এর সঙ্গে মেলেনি');
+  const portions=plan.recipes.map(r=>{
+   const previousRow=prepared.get(r.ticketItemId);
+   const n=previousRow?Number(previousRow.prepared):0;
+   if(!Number.isSafeInteger(n)||n<0||n>r.portions||
+      (previousRow&&previousRow.missing_gl!=='0'))
+    fail('RESTAURANT_PREPARED_PORTION_HISTORY_DRIFT','KOT Portion/GL history মেলেনি');
+   return {ticketItemId:r.ticketItemId,menuName:r.menuName,
+    originalPortions:r.portions,preparedPortions:n,remainingPortions:r.portions-n};
+  });
+  return {ticketId,kotIngredientEvidenceSha256:sha256,
+   portions,fullyPrepared:portions.every(r=>r.remainingPortions===0),
+   glSourceReconciled:true as const,previewOnly:true as const};
+ },{isolation:'REPEATABLE READ',readOnly:true});
+}
+
 export type RestaurantWasteInput={
  expectedVersion:number;requestKey:string;reason:string;
 };
