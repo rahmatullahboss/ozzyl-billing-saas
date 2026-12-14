@@ -20,7 +20,7 @@ function run(args,input,allowError=false){
  const r=spawnSync('docker',args,{input,encoding:'utf8',maxBuffer:64*1024*1024,timeout:115000});
  if(r.error||(!allowError&&r.status!==0)){
   throw Error('Docker/psql '+args.slice(0,3).join(' ')+' failed: '+
-    (r.error?.message??r.stderr??r.stdout).slice(-6000));
+    [r.error?.message,r.stderr?.slice(-6000),r.stdout?.slice(-1800)].filter(Boolean).join(' :: '));
  }
  return r;
 }
@@ -68,6 +68,7 @@ try{
  `;
  const scripts=pieces.map(({filename,sql,checksum},i)=>
    `-- REST09 SOURCE ORDER ${i+1} ${filename}
+   \\echo REST09_MIGRATION_APPLY ${i+1} ${filename}
    ${sql}
    INSERT INTO public.schema_migrations(filename,checksum) VALUES(
     '${filename.replaceAll("'","''")}','${checksum}');
