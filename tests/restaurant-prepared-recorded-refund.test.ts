@@ -8,7 +8,7 @@ const originalFlag=process.env.OZZYL_RESTAURANT_PREPARED_REFUND_ENABLED;
 const shop='00000000-0000-4000-8000-000000000001',
  invoice='00000000-0000-4000-8000-000000000002',
  actor='00000000-0000-4000-8000-000000000003',
- token='test-token-not-a-secret',
+ token='[REDACTED_SECRET]',
  key='rest09_refund_qa_key_001';
 const request={expectedTotalMinor:6000,method:'CASH' as const,
  reason:'Original Restaurant meal was refunded',reference:null};
