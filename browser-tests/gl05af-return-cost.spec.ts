@@ -190,3 +190,63 @@ test('GL05AK forged GL direction amount or posting privilege is rejected by Owne
  await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
  await expect(page.getByText('Partial Return — Journal Direction (not posted)')).toHaveCount(0);
 });
+
+
+test('GL05AN mobile renders recorded due separately from unsettled tax and GL',async({page})=>{
+ const r=report(),doc=r.partialDocumentCostReview.documents[0];
+ const m={mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY',
+  status:'DOCUMENT_SOURCE_MATCHED_UNSETTLED',originalTrackedPairMatched:true,
+  independentRefundSettlementVerified:false,receivableOffsetVerified:false,
+  inventoryAssetBalanceReconciled:false,sourceLockedJournalVerified:false,canPostJournal:false,
+  recordedCreditTotalMinor:'400',recordedRefundTotalMinor:'0',
+  physicalCostTotalMinor:doc.allocatedCostMinor,remainingCreditUnprovenMinor:'400',
+  documents:[{documentId:doc.documentId,physicalCostMinor:doc.allocatedCostMinor,
+   restockedPieces:doc.restockedPieces,recordedCreditMinor:'400',
+   recordedRefundMinor:'0',creditLessRecordedRefundMinor:'400',
+   refundRecordId:null,refundMethod:null}],blockers:[]};
+ const a={mode:'GL05AK_PARTIAL_RETURN_JOURNAL_DIRECTION_UNPOSTED',
+  status:'DOCUMENT_WITNESS_MATCHED_NOT_AUTHORIZED',invoiceId:invoice,
+  originalBookedCogsMinor:'100',physicalAssetDebitMinor:doc.allocatedCostMinor,
+  cogsExpenseCreditMinor:doc.allocatedCostMinor,
+  documentedCreditMinor:'400',recordedRefundMinor:'0',unprovenCreditRemainderMinor:'400',
+  lines:[{documentId:doc.documentId,restockedPieces:doc.restockedPieces,
+   inventoryAssetDebitMinor:doc.allocatedCostMinor,cogsExpenseCreditMinor:doc.allocatedCostMinor,
+   documentedCreditMinor:'400',recordedRefundMinor:'0',creditLessRecordedRefundMinor:'400'}],
+  blockers:[],independentSettlementVerified:false,receivableAndTaxSplitVerified:false,
+  chartAccountMappingVerified:false,accountingPeriodOpenVerified:false,
+  inventoryAssetReconciled:false,originalAndReturnSourceLocked:false,canPostJournal:false};
+ const financial={mode:'GL05AN_RECORDED_TAX_AR_CANDIDATE_NOT_POSTED',
+  status:'RECORDED_DUE_CANDIDATE_UNPOSTED',taxStatus:'ZERO_TAX_ORIGINAL_MATCHED',
+  invoiceTotalMinor:'800',invoicePaidMinor:'200',documentCreditMinor:'400',
+  recordedRefundMinor:'0',remainingRecordedInvoiceMinor:'400',
+  remainingRecordedPaymentMinor:'200',remainingRecordedDueMinor:'200',
+  originalTaxMinor:'0',taxAllocationMinor:null,receivableJournalVerified:false,
+  independentRefundSettlementVerified:false,taxAdjustmentPosted:false,
+  canPostJournal:false,blockers:[]};
+ await mount(page,{...r,partialDocumentMoneyReview:m,partialAdjustmentReview:a,
+  partialTaxReceivableReview:financial} as unknown as ReturnType<typeof report>);
+ await page.getByText('Partial Return — Tax & Remaining Due (read-only)').click();
+ const panel=page.getByRole('group',{name:'partial return tax and receivable review'});
+ await expect(panel).toContainText('Candidate remaining due ৳2.00');
+ await expect(panel).toContainText('Remaining invoice ৳4.00');
+ await expect(panel).toContainText('Net recorded payment ৳2.00');
+ await expect(panel).toContainText('ZERO_TAX_ORIGINAL_MATCHED');
+ await expect(panel).toContainText('Posting: OFF');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+  document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
+test('GL05AN forged due or posting grant is rejected before display',async({page})=>{
+ const r=report();
+ const forged={...r,partialTaxReceivableReview:{
+  mode:'GL05AN_RECORDED_TAX_AR_CANDIDATE_NOT_POSTED',
+  status:'RECORDED_DUE_CANDIDATE_UNPOSTED',taxStatus:'ZERO_TAX_ORIGINAL_MATCHED',
+  invoiceTotalMinor:'800',invoicePaidMinor:'200',documentCreditMinor:'400',
+  recordedRefundMinor:'0',remainingRecordedInvoiceMinor:'400',
+  remainingRecordedPaymentMinor:'200',remainingRecordedDueMinor:'201',
+  originalTaxMinor:'0',taxAllocationMinor:null,receivableJournalVerified:false,
+  independentRefundSettlementVerified:false,taxAdjustmentPosted:false,
+  canPostJournal:true,blockers:[]}};
+ await mount(page,forged as unknown as ReturnType<typeof report>);
+ await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
+ await expect(page.getByText('Partial Return — Tax & Remaining Due (read-only)')).toHaveCount(0);
+});

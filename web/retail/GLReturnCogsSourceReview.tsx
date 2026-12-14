@@ -46,8 +46,21 @@ type PartialAdjustment={
  inventoryAssetReconciled:false;originalAndReturnSourceLocked:false;
  canPostJournal:false;
 };
+type PartialTaxReceivableReview={
+ mode:'GL05AN_RECORDED_TAX_AR_CANDIDATE_NOT_POSTED';
+ status:'NOT_APPLICABLE'|'BLOCKED'|'RECORDED_DUE_CANDIDATE_UNPOSTED';
+ taxStatus:'UNVERIFIED'|'SOURCE_REQUIRES_PRIVILEGED_READBACK'|'SNAPSHOT_ABSENT'|'ZERO_TAX_ORIGINAL_MATCHED'|'ORIGINAL_TAX_MATCHED_SPLIT_UNALLOCATED';
+ invoiceTotalMinor:string|null;invoicePaidMinor:string|null;
+ documentCreditMinor:string|null;recordedRefundMinor:string|null;
+ remainingRecordedInvoiceMinor:string|null;remainingRecordedPaymentMinor:string|null;
+ remainingRecordedDueMinor:string|null;originalTaxMinor:string|null;
+ taxAllocationMinor:null;receivableJournalVerified:false;
+ independentRefundSettlementVerified:false;taxAdjustmentPosted:false;
+ canPostJournal:false;blockers:readonly string[];
+};
 type Report={
  partialAdjustmentReview?:PartialAdjustment;
+ partialTaxReceivableReview?:PartialTaxReceivableReview;
  partialDocumentCostReview?:PartialDocumentCostReview;
  partialDocumentMoneyReview?:PartialDocumentMoneyReview;
  mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
@@ -248,6 +261,41 @@ function validPartialAdjustment(p:PartialAdjustment,r:Report){
   totalCredit-totalRefund===BigInt(p.unprovenCreditRemainderMinor!);
 }
 
+function validPartialTaxReceivable(p:PartialTaxReceivableReview,r:Report){
+ const amounts=[p.invoiceTotalMinor,p.invoicePaidMinor,p.documentCreditMinor,
+  p.recordedRefundMinor,p.remainingRecordedInvoiceMinor,
+  p.remainingRecordedPaymentMinor,p.remainingRecordedDueMinor];
+ const flags=p.mode==='GL05AN_RECORDED_TAX_AR_CANDIDATE_NOT_POSTED'&&
+  p.taxAllocationMinor===null&&p.canPostJournal===false&&
+  p.receivableJournalVerified===false&&p.independentRefundSettlementVerified===false&&
+  p.taxAdjustmentPosted===false&&
+  ['NOT_APPLICABLE','BLOCKED','RECORDED_DUE_CANDIDATE_UNPOSTED'].includes(p.status)&&
+  ['UNVERIFIED','SOURCE_REQUIRES_PRIVILEGED_READBACK','SNAPSHOT_ABSENT','ZERO_TAX_ORIGINAL_MATCHED',
+   'ORIGINAL_TAX_MATCHED_SPLIT_UNALLOCATED'].includes(p.taxStatus)&&
+  Array.isArray(p.blockers)&&p.blockers.length<=40&&
+  p.blockers.every(x=>typeof x==='string'&&x.length<=100);
+ if(!flags)return false;
+ if(p.status!=='RECORDED_DUE_CANDIDATE_UNPOSTED')
+  return p.taxStatus==='UNVERIFIED'&&amounts.every(v=>v===null)&&
+   p.originalTaxMinor===null&&
+   (p.status==='NOT_APPLICABLE'?p.blockers.length===0:p.blockers.length>0);
+ if(p.blockers.length!==0||!amounts.every(moneySafe)||
+   !r.partialDocumentMoneyReview||r.partialDocumentMoneyReview.status!=='DOCUMENT_SOURCE_MATCHED_UNSETTLED'||
+   !r.partialAdjustmentReview||r.partialAdjustmentReview.status!=='DOCUMENT_WITNESS_MATCHED_NOT_AUTHORIZED'||
+   p.documentCreditMinor!==r.partialDocumentMoneyReview.recordedCreditTotalMinor||
+   p.recordedRefundMinor!==r.partialDocumentMoneyReview.recordedRefundTotalMinor||
+   p.taxStatus==='UNVERIFIED')return false;
+ const [total,paid,credit,refund,remaining,received,due]=amounts.map(x=>BigInt(x!));
+ if(total<=0n||paid>total||credit<=0n||credit>total||
+  refund>paid||refund>credit||remaining!==total-credit||
+  received!==paid-refund||due!==remaining-received||due<0n)return false;
+ if(p.taxStatus==='SNAPSHOT_ABSENT'||p.taxStatus==='SOURCE_REQUIRES_PRIVILEGED_READBACK')
+  return p.originalTaxMinor===null;
+ if(!moneySafe(p.originalTaxMinor)||BigInt(p.originalTaxMinor!)>total)return false;
+ return p.taxStatus==='ZERO_TAX_ORIGINAL_MATCHED'?
+  p.originalTaxMinor==='0':BigInt(p.originalTaxMinor!)>0n;
+}
+
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function money(minor:string|null){
  if(minor===null||!/^(0|[1-9]\d*)$/.test(minor))return 'যাচাই হয়নি';
@@ -374,6 +422,7 @@ function valid(r:Report,id:string){
   (!r.partialDocumentMoneyReview||validPartialMoney(
    r.partialDocumentMoneyReview,r.partialDocumentCostReview))&&
   (!r.partialAdjustmentReview||validPartialAdjustment(r.partialAdjustmentReview,r))&&
+   (!r.partialTaxReceivableReview||validPartialTaxReceivable(r.partialTaxReceivableReview,r))&&
   r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
   Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
   (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
@@ -551,7 +600,27 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
        Receivable offset, external settlement, account mapping, open period,
        stock ledger reconciliation ও source locks প্রমাণিত নয়। Posting: OFF.</p>
      </details>}
-    <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
+    {report.partialTaxReceivableReview&&report.partialTaxReceivableReview.status!=='NOT_APPLICABLE'&&
+      <details aria-label="partial return tax and receivable review">
+       <summary>Partial Return — Tax &amp; Remaining Due (read-only)</summary>
+       <p>Financial source: {report.partialTaxReceivableReview.status} ·
+        Original invoice {money(report.partialTaxReceivableReview.invoiceTotalMinor)} ·
+        Original paid {money(report.partialTaxReceivableReview.invoicePaidMinor)}</p>
+       <p>Recorded credit {money(report.partialTaxReceivableReview.documentCreditMinor)} ·
+        Recorded refund (not settled) {money(report.partialTaxReceivableReview.recordedRefundMinor)}</p>
+       <p>Remaining invoice {money(report.partialTaxReceivableReview.remainingRecordedInvoiceMinor)} ·
+        Net recorded payment {money(report.partialTaxReceivableReview.remainingRecordedPaymentMinor)} ·
+        Candidate remaining due {money(report.partialTaxReceivableReview.remainingRecordedDueMinor)}</p>
+       <p>Original tax evidence: {report.partialTaxReceivableReview.taxStatus} ·
+        Original tax {money(report.partialTaxReceivableReview.originalTaxMinor)}</p>
+       {!!report.partialTaxReceivableReview.blockers.length&&
+        <p>Blocked: {report.partialTaxReceivableReview.blockers.join(', ')}</p>}
+       <p className="g17-fiscal-note">এটি কেবল original tax ও recorded credit থেকে সম্ভাব্য due হিসাব।
+        Return-এর tax allocation, Accounts Receivable journal adjustment, independent
+        Cash/Bank/Mobile settlement কিংবা GL reconciliation সম্পন্ন হয়েছে—এমন প্রমাণ নয়।
+        Posting: OFF.</p>
+      </details>}
+     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
     {report.costAllocations.length>0&&
      <details aria-label="cumulative return cost breakdown">
