@@ -3,7 +3,10 @@
  * is certified. Original ingredient stock is never refundable as raw stock.
  */
 import React,{useEffect,useState} from 'react';
+import {RestaurantRecordedRefundControls} from './RestaurantRecordedRefundControls.js';
 
+type RefundCapability={recordingAvailable:boolean;recordedOnly:true;
+ rawIngredientRestored:false;externalSettlementPerformed:false;};
 type Readiness={
  invoiceId:string;ticketId:string;invoiceStatus:string;ticketStatus:string;
  originalTotalMinor:string;recordedPaidMinor:string;preparedCostMinor:string;
@@ -25,10 +28,11 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
  shopId:string;ticketId:string
 }){
  const [source,setSource]=useState<Readiness|null>(null);
+ const [refundCapability,setRefundCapability]=useState<RefundCapability|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
- useEffect(()=>{setSource(null);setError('');setBusy(false)},[shopId,ticketId]);
+ useEffect(()=>{setSource(null);setRefundCapability(null);setError('');setBusy(false)},[shopId,ticketId]);
  const load=async()=>{
-  if(busy)return;setBusy(true);setError('');setSource(null);
+  if(busy)return;setBusy(true);setError('');setSource(null);setRefundCapability(null);
   try{
    const url='/api/shops/'+encodeURIComponent(shopId)+'/restaurant/tickets/'
     +encodeURIComponent(ticketId)+'/refund-readiness';
@@ -42,6 +46,22 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
       !Array.isArray(data.blockers)||data.blockers.length===0)
     throw Error('UNTRUSTED_REFUND_SOURCE');
    setSource(data);
+   // The original reconciliation is always read-only. The *separate* owner
+   // capability is guarded by an HTTP flag plus SQL348 default-OFF authority.
+   if(data.sourceReadyForManualReview===true){
+    try{
+     const capabilityResponse=await fetch('/api/shops/'+encodeURIComponent(shopId)+
+       '/restaurant/refund-capability',{credentials:'same-origin',cache:'no-store',
+        redirect:'error',headers:{Accept:'application/json','x-ozzyl-client':'1'}});
+     const candidate:unknown=await capabilityResponse.json().catch(()=>null);
+     const capability=candidate as RefundCapability|null;
+     if(capabilityResponse.ok&&capability&&capability.recordedOnly===true&&
+       capability.rawIngredientRestored===false&&
+       capability.externalSettlementPerformed===false){
+      setRefundCapability(capability);
+     }
+    }catch{/* Unavailable capability means no mutation control. */}
+   }
   }catch(e){setError('Refund source যাচাই হয়নি ('+(e as Error).message+'). Refresh করে পুনরায় দেখুন।')}
   finally{setBusy(false)}
  };
@@ -64,7 +84,11 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
    </tbody></table>
    <strong>{source.sourceReadyForManualReview?'মূল Source পর্যালোচনার উপযোগী':'মূল হিসাব অসম্পূর্ণ'}</strong>
    <ul>{source.blockers.map(code=><li key={code}>{label[code]??code}</li>)}</ul>
-   <p>নতুন Refund কিংবা raw Stock Return এ পৃষ্ঠা থেকে সম্ভব নয়। একবার Refund request দেওয়া থাকলে পুনরায় টাকা ফেরতের নির্দেশ দেবেন না।</p>
+   {source.sourceReadyForManualReview&&refundCapability?.recordingAvailable===true?
+     <RestaurantRecordedRefundControls shopId={shopId} invoiceId={source.invoiceId}
+       originalTotalMinor={source.originalTotalMinor}/>:
+     <p>Recorded Refund Posting বর্তমানে Release-gated। Original Owner approval ও source evidence ছাড়া চালু হবে না।</p>}
+   <p>এখানে প্রকৃত Cash/Bank payment পাঠানো হয় না; Original Cost থেকে raw Stock ফেরত আসে না।</p>
   </div>}
  </section>;
 }
