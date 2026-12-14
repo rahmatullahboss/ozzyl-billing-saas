@@ -48,12 +48,15 @@ async function run(o:Record<string,any>={},incoming=lines,locationId:string|unde
    locationId,financeSource,ticket,incoming);
  return {result,calls};
 }
+const rejectCode=(promise:Promise<unknown>,expected:RegExp)=>
+ assert.rejects(promise,(error:unknown)=>Boolean(error&&typeof error==='object'&&
+  'code' in error&&expected.test(String((error as {code:unknown}).code))));
 const old=process.env.OZZYL_G16_RUNTIME_ENABLED;
 after(()=>{if(old===undefined)delete process.env.OZZYL_G16_RUNTIME_ENABLED;
  else process.env.OZZYL_G16_RUNTIME_ENABLED=old;});
 test('G16 runtime OFF denies prepared payment-origin attestation',async()=>{
  delete process.env.OZZYL_G16_RUNTIME_ENABLED;
- await assert.rejects(run(),/RESTAURANT_G16_SOURCE_REQUIRED/);
+ await rejectCode(run(),/RESTAURANT_G16_SOURCE_REQUIRED/);
 });
 test('fully prepared untracked Menu lines attest canonical origin without posting stock',async()=>{
  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
@@ -65,33 +68,33 @@ test('fully prepared untracked Menu lines attest canonical origin without postin
 });
 test('foreign or inactive location and missing GL batch fail closed',async()=>{
  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
- await assert.rejects(run({activeBranch:undefined}),/LOCATION_OR_BRANCH_CHANGED/);
- await assert.rejects(run({activeBranch:'other'}),/LOCATION_OR_BRANCH_CHANGED/);
- await assert.rejects(run({prepLocations:[{id:'a',source_location_id:location,missing_gl:'1'}]}),/PREP_LOCATION_OR_GL_UNVERIFIED/);
- await assert.rejects(run({prepLocations:[]}),/PREP_LOCATION_OR_GL_UNVERIFIED/);
+ await rejectCode(run({activeBranch:undefined}),/LOCATION_OR_BRANCH_CHANGED/);
+ await rejectCode(run({activeBranch:'other'}),/LOCATION_OR_BRANCH_CHANGED/);
+ await rejectCode(run({prepLocations:[{id:'a',source_location_id:location,missing_gl:'1'}]}),/PREP_LOCATION_OR_GL_UNVERIFIED/);
+ await rejectCode(run({prepLocations:[]}),/PREP_LOCATION_OR_GL_UNVERIFIED/);
 });
 test('duplicate invoice lines and mismatched payment source fail closed',async()=>{
  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
- await assert.rejects(run({},[lines[0],lines[0]]),/INVOICE_LINE_IDENTITY_INVALID/);
- await assert.rejects(run({},lines,undefined),/SOURCE_REQUIRED/);
- await assert.rejects(run({},lines,location,{branchId:branch,sourceLocationId:'other'}),/SOURCE_REQUIRED/);
+ await rejectCode(run({},[lines[0],lines[0]]),/INVOICE_LINE_IDENTITY_INVALID/);
+ await rejectCode(run({},lines,undefined),/SOURCE_REQUIRED/);
+ await rejectCode(run({},lines,location,{branchId:branch,sourceLocationId:'other'}),/SOURCE_REQUIRED/);
 });
 test('G16 authority not active or ticket not ready fails',async()=>{
  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
- await assert.rejects(run({mode:'SHADOW'}),/ACTIVE_REQUIRED/);
- await assert.rejects(run({ticketStatus:'OPEN'}),/TICKET_NOT_READY/);
+ await rejectCode(run({mode:'SHADOW'}),/ACTIVE_REQUIRED/);
+ await rejectCode(run({ticketStatus:'OPEN'}),/TICKET_NOT_READY/);
 });
 test('tracked menu, serial, stale transaction, wrong actor and source cannot pass',async()=>{
  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
- await assert.rejects(run({postedLines:[{...row(line1,menu1),track_stock:true},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
- await assert.rejects(run({postedLines:[{...row(line1,menu1),serial_profile:true},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
- await assert.rejects(run({postedLines:[{...row(line1,menu1),line_xid:'40'},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
- await assert.rejects(run({postedLines:[{...row(line1,menu1),cashier_user_id:'other'},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
- await assert.rejects(run({postedLines:[{...row(line1,menu1),issue_branch_id:'other'},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
- await assert.rejects(run({postedLines:[{...row(line1,menu1),product_id:menu2},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
+ await rejectCode(run({postedLines:[{...row(line1,menu1),track_stock:true},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
+ await rejectCode(run({postedLines:[{...row(line1,menu1),serial_profile:true},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
+ await rejectCode(run({postedLines:[{...row(line1,menu1),line_xid:'40'},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
+ await rejectCode(run({postedLines:[{...row(line1,menu1),cashier_user_id:'other'},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
+ await rejectCode(run({postedLines:[{...row(line1,menu1),issue_branch_id:'other'},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
+ await rejectCode(run({postedLines:[{...row(line1,menu1),product_id:menu2},row(line2,menu2)]}),/MENU_INVOICE_DRIFT/);
 });
 test('pre-existing Menu Stock movement or missing invoice line fails',async()=>{
  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
- await assert.rejects(run({stockMovementCount:'1'}),/DOUBLE_DEDUCTION_DENIED/);
- await assert.rejects(run({postedLines:[row(line1,menu1)]}),/INVOICE_SCOPE_INVALID/);
+ await rejectCode(run({stockMovementCount:'1'}),/DOUBLE_DEDUCTION_DENIED/);
+ await rejectCode(run({postedLines:[row(line1,menu1)]}),/INVOICE_SCOPE_INVALID/);
 });
