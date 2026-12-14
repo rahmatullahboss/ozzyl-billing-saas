@@ -91,15 +91,28 @@ try{
   'public.restaurant_preparation_intents'::regclass,
   'public.restaurant_preparation_dispositions'::regclass,
   'public.restaurant_preparation_journal_links'::regclass,
-  'public.restaurant_preparation_waste_commands'::regclass)
-  AND relrowsecurity AND relforcerowsecurity;`;
+  'public.restaurant_preparation_waste_commands'::regclass,
+  'public.restaurant_prepared_refund_authority'::regclass,
+  'public.restaurant_prepared_refund_receipts'::regclass,
+  'public.restaurant_prepared_refund_payment_sources'::regclass)
+  AND relrowsecurity AND relforcerowsecurity;
+ SELECT (SELECT rolcanlogin=false AND rolsuper=false AND rolbypassrls=false
+   FROM pg_roles WHERE rolname='ozzyl_restaurant_refund_poster')
+   AND NOT has_function_privilege('ozzyl_app',
+     'public.g17_post_full_immediate_refund_engine(uuid,uuid)','EXECUTE')
+   AND NOT has_table_privilege('ozzyl_app',
+     'public.restaurant_prepared_refund_receipts','INSERT')
+   AND NOT has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT')
+   AND NOT has_table_privilege('ozzyl_app',
+     'public.restaurant_prepared_refund_authority','UPDATE') AS restricted;`;
  const q=run(['exec','-i',name,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1',
      '-U','postgres','-d','postgres'],check);
  const results=q.stdout.trim().split(/\s+/);
- if(results[0]!=='t'||Number(results[1])!==pieces.length||results[2]!=='7')
+ if(results[0]!=='t'||Number(results[1])!==pieces.length||results[2]!=='10'||results[3]!=='t')
   throw Error('REST09_FULL_PG18_LEDGER_INVALID '+JSON.stringify(results));
  console.log('REST09_FULL_PG18_MIGRATIONS_PASS '+JSON.stringify({
-  applied:pieces.length,recorded:Number(results[1]),tenantForcedRlsTables:Number(results[2])
+  applied:pieces.length,recorded:Number(results[1]),tenantForcedRlsTables:Number(results[2]),
+  restrictedRefundPrivileges:results[3]==='t'
  }));
  // Optional isolated QA scenario: run *only after* full migration has
  // committed in this disposable networkless container. Never Production.
