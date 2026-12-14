@@ -112,7 +112,7 @@ CREATE TABLE gl_chart_accounts(shop_id uuid,id uuid,code text,name text,kind tex
  active boolean,revision bigint);
 CREATE TABLE gl_fiscal_policies(shop_id uuid,revision bigint);
 CREATE TABLE gl_payment_mapping_revisions(shop_id uuid,revision bigint,slots jsonb);
-CREATE TABLE gl_accounting_periods(shop_id uuid,period_start date,status text);
+CREATE TABLE gl_accounting_periods(shop_id uuid,period_start date,status text,revision bigint);
 CREATE FUNCTION g17_chart_owner_authorized(p_shop uuid) RETURNS boolean
  LANGUAGE sql AS 'SELECT nullif(current_setting(''app.g17_bearer_token'',true),'''')=''[REDACTED_SECRET]'' AND p_shop=nullif(current_setting(''app.shop_id'',true),'''')::uuid';
 
