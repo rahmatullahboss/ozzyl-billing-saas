@@ -9,8 +9,8 @@ import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {MIGRATION_FILES} from '../src/migration-manifest.ts';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),phase=process.argv[2];
-const oldImage='ozzyl-billing:rest09a-ingredient-readiness-20261214',
- newImage='ozzyl-billing:biz01-signup-focus-20261214',
+const oldImage='ozzyl-billing:biz01-signup-focus-20261214',
+ newImage='ozzyl-billing:rest09a-ingredient-readiness-20261214',
  parent='336ceec472eb138844f186635886066f65808aad';
 const envFile='/data/pos/ozzyl-billing-production/.env.production',
  overlay='/data/pos/ozzyl-billing-production/compose.rest09a-ingredient-readiness-20261214.yml',
