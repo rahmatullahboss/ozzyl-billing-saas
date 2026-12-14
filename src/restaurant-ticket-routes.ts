@@ -10,6 +10,7 @@ import {restaurantRecipePublishInput,restaurantRecipeMenuParams} from './restaur
 import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
 import {restaurantIngredientReadinessEnabled,listRestaurantIngredientLocations,previewKotIngredientLocationReadiness} from './restaurant-ingredient-readiness.js';
 import {readRestaurantPreparedCapability,confirmRestaurantPreparedIngredients,cancelRestaurantPreparedFoodAsWaste} from './restaurant-preparation-repository.js';
+import {readRestaurantRefundSource} from './restaurant-refund-readiness.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -149,6 +150,19 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
         throw new RestaurantTicketError(403,'RESTAURANT_PREPARED_OWNER_ONLY','Owner অনুমতি প্রয়োজন');
       return readRestaurantPreparedCapability(shopId);
     }));
+  // REST-09K: Owner-only read-only money/ingredient invoice reconciliation;
+  // it NEVER authorizes Retail/G16 stock return, refund or bank outflow.
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/refund-readiness',
+   {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},
+   (request,reply)=>guarded(reply,async()=>{
+    reply.header('cache-control','private, no-store');
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    const member=await requireMember(request,shopId);
+    if(member.role!=='OWNER')
+     throw new RestaurantTicketError(403,'RESTAURANT_REFUND_OWNER_ONLY',
+      'Restaurant অর্থ ও GL Source শুধু Owner দেখতে পারবেন');
+    return readRestaurantRefundSource(shopId,ticketId);
+   }));
   // Restricted, double-flagged Owner confirmation. Posting never unlocks
   // checkout until Finance/GL, wastage and refund integration are verified.
   app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/prepared',
