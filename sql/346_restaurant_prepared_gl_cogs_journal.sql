@@ -53,6 +53,16 @@ CREATE POLICY restaurant_prepared_chart_read ON public.gl_chart_accounts
  FOR SELECT TO ozzyl_g16_bill_poster USING(public.g17_chart_owner_authorized(shop_id));
 CREATE POLICY restaurant_prepared_fiscal_read ON public.gl_fiscal_policies
  FOR SELECT TO ozzyl_g16_bill_poster USING(public.g17_chart_owner_authorized(shop_id));
+-- GL257 journal validator uses SELECT ... FOR SHARE; under FORCE RLS this
+-- also requires a narrowly scoped UPDATE policy, even though no UPDATE runs.
+CREATE POLICY restaurant_prepared_chart_share ON public.gl_chart_accounts
+ FOR UPDATE TO ozzyl_g16_bill_poster
+ USING(public.g17_chart_owner_authorized(shop_id))
+ WITH CHECK(public.g17_chart_owner_authorized(shop_id));
+CREATE POLICY restaurant_prepared_fiscal_share ON public.gl_fiscal_policies
+ FOR UPDATE TO ozzyl_g16_bill_poster
+ USING(public.g17_chart_owner_authorized(shop_id))
+ WITH CHECK(public.g17_chart_owner_authorized(shop_id));
 CREATE POLICY restaurant_prepared_mapping_read ON public.gl_payment_mapping_revisions
  FOR SELECT TO ozzyl_g16_bill_poster USING(public.g17_chart_owner_authorized(shop_id));
 CREATE POLICY restaurant_prepared_period_read ON public.gl_accounting_periods
