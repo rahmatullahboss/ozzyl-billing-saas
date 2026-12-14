@@ -5,14 +5,16 @@
  */
 import type {PoolClient} from 'pg';
 import {HttpError} from './http-error.js';
-import {restaurantRecipeEnabled} from './restaurant-recipe-repository.js';
 import {assertPreparedRestaurantBillingProofTx} from './restaurant-prepared-billing-proof.js';
 type Tx=Pick<PoolClient,'query'>;
 
 export async function assertRestaurantRecipeSaleSafeTx(
  tx:Tx,shopId:string,productIds:readonly (string|null|undefined)[],sourceTicketId?:string|null
 ):Promise<boolean>{
- if(!restaurantRecipeEnabled())return false;
+ // Safety must apply to every stored published Recipe even if the Owner
+ // temporarily disables Recipe editing or the Restaurant UI feature flag.
+ // A feature toggle is NOT permission to sell already Recipe-mapped stock
+ // without its original prepared-ingredient physical and GL evidence.
  const ids=[...new Set(productIds.filter((x):x is string=>typeof x==='string'&&!!x))].sort();
  if(!ids.length)return false;
  // All checkouts take a SHARED shop fence; an Owner recipe publication
