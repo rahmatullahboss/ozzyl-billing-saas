@@ -257,3 +257,39 @@ BEGIN
  THEN RAISE EXCEPTION 'REST09_REFUND_REAL_G16_GL_STOCK_EXACT_ONCE_INVARIANT_FAILED'; END IF;
 END $totals$;
 \echo REST09_FULL_PG18_RECORDED_REFUND_GL_AND_NONRESTOCK_PASS
+
+\echo REST09_REFUND_TENANT_AND_ROLE_NEGATIVE
+\connect postgres ozzyl_app
+SELECT set_config('app.shop_id','00000000-0000-4000-8000-000000000001',false);
+SELECT set_config('app.g17_bearer_token',repeat('r',48),false);
+DO $tenant$
+BEGIN
+ PERFORM public.restaurant_record_full_prepared_refund(
+ '00000000-0000-4000-8000-000000000099'::uuid,
+ '00000000-0000-4000-8000-000000000025'::uuid,
+ '00000000-0000-4000-8000-000000000002'::uuid,
+ encode(sha256(convert_to(repeat('r',48),'UTF8')),'hex'),
+ 'rest09_wrong_shop_refund_0001',1000,'CASH',
+ 'Foreign shop must never create refund',NULL);
+ RAISE EXCEPTION 'REST09_FOREIGN_TENANT_UNEXPECTEDLY_ACCEPTED';
+EXCEPTION WHEN SQLSTATE '42501' THEN
+ IF SQLERRM<>'RESTAURANT_REFUND_INPUT_OR_PRINCIPAL_INVALID'
+ THEN RAISE; END IF;
+END $tenant$;
+DO $app_dml$
+BEGIN
+ INSERT INTO public.restaurant_prepared_refund_receipts(shop_id,invoice_id,ticket_id,
+ refund_id,request_key,request_digest,original_issue_id,invoice_reversal_id,
+ recorded_refund_gl_id,source_payment_digest,total_minor,recorded_by)
+ VALUES('00000000-0000-4000-8000-000000000001',
+ '00000000-0000-4000-8000-000000000025','00000000-0000-4000-8000-000000000009',
+ '00000000-0000-4000-8000-000000000030','rest09_forced_insert_000001',
+ repeat('a',64),'00000000-0000-4000-8000-000000000031',
+ '00000000-0000-4000-8000-000000000032','00000000-0000-4000-8000-000000000033',
+ repeat('b',64),1000,'00000000-0000-4000-8000-000000000002');
+ RAISE EXCEPTION 'REST09_APP_DIRECT_INSERT_UNEXPECTEDLY_ALLOWED';
+EXCEPTION WHEN SQLSTATE '42501' THEN
+ IF SQLERRM NOT LIKE 'permission denied for table restaurant_prepared_refund_receipts%'
+ THEN RAISE; END IF;
+END $app_dml$;
+\echo REST09_REFUND_TENANT_AND_DIRECT_DML_DENIED
