@@ -17,6 +17,7 @@ import {loadTrackedOriginalSourceTx,type TrackedOriginalAssessment} from './gl-t
 import {loadTrackedJournalReadbackTx,type TrackedJournalAssessment} from './gl-tracked-original-journal-readback.js';
 import {assessPartialDocumentCostReview} from './gl-partial-return-document-cost.js';
 import {assessPartialDocumentMoneyReview,type PartialDocumentMoneySourceRow} from './gl-partial-return-document-money.js';
+import {assessPartialAdjustmentReview} from './gl-partial-return-adjustment-review.js';
 import {partialDocumentMoneyReadbackSql} from './gl-partial-return-document-money-sql.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
@@ -394,6 +395,11 @@ export function assessReturnCogsSource(source:ReturnSource){
   'NO_LEGACY_PHYSICAL_RETURN' as const;
  const ready=blockers.size===0;
  const partialCostReview=assessPartialDocumentCostReview(source,costAllocations,partialVerified);
+ const partialMoneyReview=assessPartialDocumentMoneyReview(
+  source,partialCostReview,source.partialDocumentMoneyRows??null,
+  source.partialDocumentMoneyOverflow===true);
+ const partialAdjustmentReview=assessPartialAdjustmentReview(
+  source,partialCostReview,partialMoneyReview);
  return {mode:'RETURN_COGS_SOURCE_REVIEW_ONLY' as const,
   status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
   adjustmentScope,journalReadbackStatus,
@@ -417,9 +423,8 @@ export function assessReturnCogsSource(source:ReturnSource){
   costAllocationMode:'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY' as const,
   costAllocations:ready?costAllocations:[],
   partialDocumentCostReview:partialCostReview,
-  partialDocumentMoneyReview:assessPartialDocumentMoneyReview(
-   source,partialCostReview,source.partialDocumentMoneyRows??null,
-   source.partialDocumentMoneyOverflow===true),
+  partialDocumentMoneyReview:partialMoneyReview,
+  partialAdjustmentReview,
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
