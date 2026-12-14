@@ -30,15 +30,25 @@
 
 Check counts overlap; **do not sum them as unique end-to-end validations**. Isolated tests use temporary `docker run --network none postgres:18-alpine` containers, removed afterward. No live merchant data or Production schema modified.
 
+## New authentic PostgreSQL18 reconciliation (2026-12-14)
+
+- **333/333 manifest SQL applied successfully** to disposable `postgres:18-alpine --network none`. Exact git blob SHA1 matched **333/333** historical + forward SQL paths after SQL346 period lock permission fix.
+- The complete schema's **actual historical COGS202/206 trigger** posted 200 ingredient G base units (on-hand 500 → 300), recognized 400 minor original cost, and committed one GL257 audited 400 debit/400 credit journal. Repeat request returned original receipt without extra stock/GL.
+- Owner KOT cancellation classified the prepared batch as `FOOD_WASTE`; original 400-minor expense stayed and no raw stock was restored.
+- Second new KOT with deliberately empty GL mapping failed on the real GL commit and rolled back stock, valuation, preparation source and journal, preserving 300 physical on-hand and the one prior GL receipt.
+- Discovered and corrected SQL346's original GL260 `SELECT ... FOR SHARE` restricted-period permission mismatch. After adding narrow Owner-checked UPDATE policy and UPDATE(revision) privilege to the no-login poster, the full authentic chain passed.
+- Synthetic GL and Waste regressions rerun after SQL346 modification: 32/32, 34/34, 25/25 and 50/50 PASS. Backend TS syntax checks 4/4, flag-off billing guard 4/4 and fail-closed refund source guard 3/3 PASS.
+- **Not yet complete:** authenticated HTTP E2E, current-code full TypeScript/Web/Android build, real multi-user browser tests, payment-linked non-restocking Refund/Void recording, audited waste-specific account classification, final UAT. No Production access/mutations.
+
 ## Must pass before Main/Production
 
 - [ ] Rebase candidate against verified Main and check no other POS/GL/Pharmacy protected migration or trigger changes have intervened.
-- [ ] Run the **full ordered 347-migration PostgreSQL 18 database**, not merely synthetic schema fixtures; execute the **real historical SQL202/206 COGS trigger in actual prepared stock posting**. Prior partial-schema attempt failed due to absent historic cross-module tables, not because a complete run succeeded.
+- [x] **Full PostgreSQL 18 ordered migration chain:** 333 manifest entries through numbered SQL347; SQL source Git blob parity 333/333 against GitHub candidate. Real SQL202+206 original COGS trigger posted 200 G base units from 500, original source cost 400 minor, GL257 journal debit/credit 400, exact replay, FOOD_WASTE retained COGS without raw-stock restore. Original account mapping omission rejected a second KOT and atomically rolled back all physical, COGS and GL rows. [Exact-source scenario](../scripts/qa/rest09-full-real-cogs-gl-waste-pg18.sql). This is an isolated PG18 real-source **SQL** acceptance, not authenticated browser/production acceptance.
 - [ ] Run project-wide API TypeScript, Web/Android TypeScript, production build, auth/HTTP E2E, Owner/Cashier browser regression and targeted Review Approval/AGENTS governance.
 - [ ] Verify two-tenant RLS, unauthorized call, simultaneous partial KOTs, concurrent invoice+preparation+refund, shortage rollback, arbitrary crafted SQL input, payment allocation and account/fiscal close.
 - [ ] Build certified **non-restocking Restaurant Refund/Void cash/GL reconciliation** with original invoice/payment source and legal/money policy; current endpoints deliberately block prepared-food refund/void to prevent false raw stock receipt.
 - [ ] Decide whether Food Wastage needs dedicated expense account/reporting rather than present retained COGS+FOOD_WASTE disposition. Add audited GL reclassification only with approved chart mapping and exact journal lineage; never auto-recover consumed ingredients.
-- [ ] Complete merchant-facing location/prepare/retry/reversal UX, irreversible confirmation, receipt/reporting and conflict messaging.
+- [ ] Complete merchant-facing Owner UI browser acceptance and reporting (the Owner-only PREPARED and WASTE controls and read-only capability API are now implemented in candidate behind both default-OFF flags; unit/browser behavior and recovery UX still need full TypeScript/browser testing).
 - [ ] After all acceptance gates pass: reviewed Main merge, database backup/restore gate, migration/app version compatibility, protected deployment and post-deploy smoke. Only then consider flag and merchant opt-in activation.
 
 **Release:** HOLD. Keep `OZZYL_RESTAURANT_PREPARED_WRITER_ENABLED` and `OZZYL_RESTAURANT_PREPARED_BILLING_ENABLED` **OFF**. Keep `restaurant_ingredient_posting_authority.enabled=false` for every shop. Existing REST08 recipe Billing Guard must remain enforced. Do **not** call this candidate Production Live or claim full Refund/Void support.
