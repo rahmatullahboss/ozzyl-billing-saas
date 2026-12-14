@@ -6,6 +6,7 @@ const valid=():RestaurantRefundSourceRow=>({
  invoice:{ticket_id:'ticket-1',invoice_id:'invoice-1',invoice_status:'POSTED',
   ticket_status:'BILLED',total_minor:'6000',paid_minor:'6000',tracked_order:false},
  money:{payment_minor:'6000',payment_count:'1',corrected_payment_count:'0',
+  unverified_payment_origin_count:'0',
   refund_minor:'0',refund_count:'0',return_count:'0',partial_return_count:'0'},
  prepared:{batch_count:'2',gl_link_count:'2',classified_count:'2',
   sold_count:'2',mismatch_count:'0',prepared_cost_minor:'2400',gl_cost_minor:'2400'}
@@ -66,5 +67,14 @@ test('no prepared batch is NOT proof that raw restaurant ingredients should be r
  x.prepared.gl_link_count='0';x.prepared.sold_count='0';x.prepared.classified_count='0';
  const result=assessRestaurantRefundSource(x);
  assert.ok(result.blockers.includes('PREPARED_STOCK_COST_GL_OR_SOLD_SOURCE_INCOMPLETE'));
+ assert.equal(result.canRestoreRawIngredients,false);
+});
+
+test('original payment collected by wrong branch or cashier cannot pass refund readiness',()=>{
+ const x=valid();x.money.unverified_payment_origin_count='1';
+ const result=assessRestaurantRefundSource(x);
+ assert.ok(result.blockers.includes('ORIGINAL_PAYMENT_CUSTODY_UNVERIFIED'));
+ assert.equal(result.sourceReadyForManualReview,false);
+ assert.equal(result.canRecordRefund,false);
  assert.equal(result.canRestoreRawIngredients,false);
 });
