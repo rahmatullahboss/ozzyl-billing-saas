@@ -301,3 +301,134 @@ ALTER FUNCTION public.restaurant_record_full_prepared_refund(uuid,uuid,uuid,text
  OWNER TO ozzyl_restaurant_refund_poster;
 GRANT EXECUTE ON FUNCTION public.restaurant_record_full_prepared_refund(uuid,uuid,uuid,text,text,bigint,text,text,text)
  TO ozzyl_app;
+GRANT SELECT ON public.g11_coupon_redemptions TO ozzyl_restaurant_refund_poster;
+GRANT SELECT ON public.g11_points_events TO ozzyl_restaurant_refund_poster;
+
+-- REST-09M G16 source-aware deferred finality: a cooked-food recorded
+-- refund NEVER fabricates immediate Retail REFUND stock events.
+-- Original G16/serial/damaged return logic remains byte-for-byte intact
+-- after an exact, narrowly guarded early return for SQL348 receipts only.
+GRANT SELECT ON public.stock_movements,public.invoice_lines,
+ public.g16_immediate_refund_lines TO ozzyl_restaurant_refund_poster;
+CREATE FUNCTION public.restaurant_prepared_refund_nonrestock_proven(p_shop uuid,p_refund uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path=pg_catalog,public AS $restaurant_nonrestock$
+DECLARE v_receipt record;v_payments record;v_batch_count integer;v_sold_count integer;
+BEGIN
+ IF session_user<>'ozzyl_app' OR p_shop IS NULL OR
+    p_shop IS DISTINCT FROM nullif(current_setting('app.shop_id',true),'')::uuid
+ THEN RETURN false; END IF;
+ SELECT rr.*,r.actor_user_id,r.method,r.reason,r.reference,
+  r.amount_minor AS source_amount,r.recorded_only,r.original_cashier_user_id,
+  r.refund_branch_id,r.invoice_id AS original_invoice_id,
+  i.total_minor AS invoice_total,i.cashier_user_id AS invoice_cashier,
+  i.issue_branch_id,i.status AS invoice_status
+ INTO v_receipt
+ FROM public.restaurant_prepared_refund_receipts rr
+ JOIN public.refund_records r ON r.shop_id=rr.shop_id AND r.id=rr.refund_id
+ JOIN public.invoices i ON i.shop_id=rr.shop_id AND i.id=rr.invoice_id
+ WHERE rr.shop_id=p_shop AND rr.refund_id=p_refund
+   AND rr.xmin::text=pg_current_xact_id()::text;
+ IF NOT FOUND OR v_receipt.actor_user_id IS DISTINCT FROM v_receipt.recorded_by
+    OR v_receipt.original_invoice_id IS DISTINCT FROM v_receipt.invoice_id
+    OR v_receipt.invoice_status<>'REFUNDED'
+    OR v_receipt.original_cashier_user_id IS DISTINCT FROM v_receipt.invoice_cashier
+    OR v_receipt.refund_branch_id IS DISTINCT FROM v_receipt.issue_branch_id
+    OR v_receipt.source_amount IS DISTINCT FROM v_receipt.total_minor
+    OR v_receipt.invoice_total IS DISTINCT FROM v_receipt.total_minor
+    OR v_receipt.recorded_only IS DISTINCT FROM true
+    OR NOT EXISTS(SELECT 1 FROM public.restaurant_prepared_refund_authority a
+       WHERE a.shop_id=p_shop AND a.enabled)
+ THEN RETURN false; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.restaurant_ticket_bill_links l
+   JOIN public.restaurant_tickets t ON t.shop_id=l.shop_id AND t.id=l.ticket_id
+   WHERE l.shop_id=p_shop AND l.invoice_id=v_receipt.invoice_id
+     AND l.ticket_id=v_receipt.ticket_id AND t.status='BILLED')
+    OR EXISTS(SELECT 1 FROM public.g16_immediate_refund_lines l
+      WHERE l.shop_id=p_shop AND l.refund_id=p_refund)
+    OR EXISTS(
+      SELECT 1 FROM public.stock_movements m
+      JOIN public.invoice_lines l ON l.shop_id=m.shop_id AND l.id=m.invoice_line_id
+      WHERE m.shop_id=p_shop AND l.invoice_id=v_receipt.invoice_id
+        AND m.kind IN ('REFUND','VOID'))
+ THEN RETURN false; END IF;
+ SELECT count(*) INTO v_batch_count FROM public.restaurant_preparation_batches b
+  WHERE b.shop_id=p_shop AND b.ticket_id=v_receipt.ticket_id;
+ SELECT count(*) INTO v_sold_count FROM public.restaurant_preparation_batches b
+ JOIN public.restaurant_preparation_dispositions d ON d.shop_id=b.shop_id AND d.batch_id=b.id
+ JOIN public.restaurant_preparation_journal_links l ON l.shop_id=b.shop_id AND l.batch_id=b.id
+ WHERE b.shop_id=p_shop AND b.ticket_id=v_receipt.ticket_id
+   AND d.disposition='FOOD_SOLD' AND d.related_invoice_id=v_receipt.invoice_id
+   AND l.amount_minor=(SELECT COALESCE(sum(i.verified_cost_minor),0)
+      FROM public.restaurant_preparation_ingredients i
+      WHERE i.shop_id=b.shop_id AND i.batch_id=b.id);
+ IF v_batch_count NOT BETWEEN 1 AND 200 OR v_sold_count<>v_batch_count
+ THEN RETURN false; END IF;
+ SELECT count(*) AS count_all,count(a.payment_id) AS allocated,
+  COALESCE(sum(p.amount_minor),0) AS paid,
+  COALESCE(sum(a.amount_minor),0) AS allocated_total,
+  encode(sha256(convert_to(COALESCE(jsonb_agg(
+   jsonb_build_array(p.id::text,p.amount_minor::text,p.method)
+   ORDER BY p.id),'[]'::jsonb)::text,'UTF8')),'hex') AS evidence_digest
+ INTO v_payments
+ FROM public.invoice_payments p
+ LEFT JOIN public.restaurant_prepared_refund_payment_sources a
+   ON a.shop_id=p.shop_id AND a.payment_id=p.id AND a.refund_id=p_refund
+ WHERE p.shop_id=p_shop AND p.invoice_id=v_receipt.invoice_id;
+ IF v_payments.count_all NOT BETWEEN 1 AND 50
+   OR v_payments.allocated<>v_payments.count_all
+   OR v_payments.paid<>v_receipt.total_minor
+   OR v_payments.allocated_total<>v_payments.paid
+   OR v_payments.evidence_digest<>v_receipt.source_payment_digest
+   OR EXISTS(SELECT 1 FROM public.restaurant_prepared_refund_payment_sources a
+     LEFT JOIN public.invoice_payments p ON p.shop_id=a.shop_id AND p.id=a.payment_id
+     WHERE a.shop_id=p_shop AND a.refund_id=p_refund
+     AND (p.id IS NULL OR p.invoice_id IS DISTINCT FROM v_receipt.invoice_id
+       OR p.amount_minor IS DISTINCT FROM a.amount_minor))
+ THEN RETURN false; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.gl_journal_entries j
+    WHERE j.shop_id=p_shop AND j.id=v_receipt.original_issue_id
+      AND j.source_kind='INVOICE_ISSUED' AND j.source_id=v_receipt.invoice_id::text)
+   OR NOT EXISTS(SELECT 1 FROM public.gl_journal_entries j
+    JOIN public.gl_journal_source_audit a ON a.shop_id=j.shop_id AND a.journal_id=j.id
+    WHERE j.shop_id=p_shop AND j.id=v_receipt.invoice_reversal_id
+      AND j.source_kind='JOURNAL_REVERSAL' AND j.reverses_id=v_receipt.original_issue_id
+      AND a.source_kind='JOURNAL_REVERSAL' AND a.source_digest=j.source_digest)
+   OR NOT EXISTS(SELECT 1 FROM public.gl_journal_entries j
+    JOIN public.gl_journal_source_audit a ON a.shop_id=j.shop_id AND a.journal_id=j.id
+    WHERE j.shop_id=p_shop AND j.id=v_receipt.recorded_refund_gl_id
+      AND j.source_kind='REFUND_RECORDED' AND j.source_id=p_refund::text
+      AND a.source_kind='REFUND_RECORDED' AND a.source_digest=j.source_digest)
+ THEN RETURN false; END IF;
+ RETURN true;
+END $restaurant_nonrestock$;
+ALTER FUNCTION public.restaurant_prepared_refund_nonrestock_proven(uuid,uuid)
+ OWNER TO ozzyl_restaurant_refund_poster;
+REVOKE ALL ON FUNCTION public.restaurant_prepared_refund_nonrestock_proven(uuid,uuid)
+ FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.restaurant_prepared_refund_nonrestock_proven(uuid,uuid)
+ TO ozzyl_app;
+
+-- Protected G16 patch: never drop/disable its deferrable constraint trigger.
+DO $surgical$
+DECLARE original_sql text;patched_sql text;needle text:=E'\nBEGIN\n';
+BEGIN
+ SELECT pg_get_functiondef('public.g16_immediate_refund_complete()'::regprocedure)
+ INTO original_sql;
+ IF original_sql IS NULL OR
+    position('G16_IMMEDIATE_REFUND_INCOMPLETE' IN original_sql)=0 OR
+    position('g16_immediate_refund_lines' IN original_sql)=0 OR
+    position('damaged_serial_keys' IN original_sql)=0 OR
+    position('RETURN_NONSTOCK' IN original_sql)=0 OR
+    position('restaurant_prepared_refund_nonrestock_proven' IN original_sql)>0 OR
+    (length(original_sql)-length(replace(original_sql,needle,'')))/length(needle)<>1
+ THEN RAISE EXCEPTION 'REST09_G16_HISTORICAL_TRIGGER_PATCH_UNSAFE'
+    USING ERRCODE='23514'; END IF;
+ patched_sql:=replace(original_sql,needle,
+   E'\nBEGIN\n IF public.restaurant_prepared_refund_nonrestock_proven(NEW.shop_id,NEW.id) THEN RETURN NULL; END IF;\n');
+ EXECUTE patched_sql;
+ IF position('restaurant_prepared_refund_nonrestock_proven' IN
+     pg_get_functiondef('public.g16_immediate_refund_complete()'::regprocedure))=0
+ THEN RAISE EXCEPTION 'REST09_G16_HISTORICAL_TRIGGER_PATCH_MISSING'
+    USING ERRCODE='23514'; END IF;
+END $surgical$;
