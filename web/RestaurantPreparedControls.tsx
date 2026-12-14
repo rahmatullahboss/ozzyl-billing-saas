@@ -53,6 +53,8 @@ export function RestaurantPreparedControls({shopId,dispatch,sourceLocationId,onU
  },[url,dispatch.id,sourceLocationId]);
  const available=capability?.postingAvailable===true&&complete&&
   dispatch.ticketStatus==='SENT_TO_KITCHEN'&&Boolean(sourceLocationId);
+ const wasteAvailable=capability?.postingAvailable===true&&
+  ['SENT_TO_KITCHEN','READY','SERVED','BILL_REQUESTED'].includes(dispatch.ticketStatus??'');
  const runPrepared=async()=>{
   if(!available||busy||result)return;
   let payload=pendingRequest.current;
@@ -82,7 +84,7 @@ export function RestaurantPreparedControls({shopId,dispatch,sourceLocationId,onU
   }finally{setBusy(false)}
  };
  const runWaste=async()=>{
-  if(!available||busy||pendingRequest.current||result?.checkoutUnlocked!==false)return;
+  if(!wasteAvailable||busy||pendingRequest.current)return;
   let draft=pendingWaste.current;
   if(!draft){
    const reason=window.prompt('রান্না করা খাবার কেন বাতিল/নষ্ট হয়েছে? (কমপক্ষে ৫ অক্ষর)')?.trim();
@@ -127,8 +129,8 @@ export function RestaurantPreparedControls({shopId,dispatch,sourceLocationId,onU
    <div className="restaurant-ticket-actions">
     <button type="button" disabled={!available||busy||Boolean(result)}
      onClick={()=>void runPrepared()}>{busy?'যাচাই হচ্ছে…':pending?'Same Request Retry':'Confirm Actual Prepared & Post GL'}</button>
-    {result&&<button type="button" className="btn-secondary" disabled={busy}
-     onClick={()=>void runWaste()}>{pendingWaste.current?'Retry Same Food Waste':'Cancel Cooked Food as Waste'}</button>}
+    {wasteAvailable&&<button type="button" className="btn-secondary" disabled={busy||Boolean(pendingRequest.current)}
+     onClick={()=>void runWaste()}>{pendingWaste.current?'Retry Same Food Waste':'Cancel KOT / Cooked Food as Waste'}</button>}
    </div>
    <p>Prepared Food Waste অর্থ ফেরত নয়। Customer Refund/Void আলাদা protected workflow, যা বর্তমানে অবমুক্ত নয়।</p>
   </>}
