@@ -99,6 +99,11 @@ GRANT SELECT ON public.shops,public.memberships,public.sessions,
  public.restaurant_preparation_journal_links,public.restaurant_preparation_ingredients,
  public.gl_journal_entries,public.gl_journal_source_audit,
  public.g16_shop_authority,public.branches TO ozzyl_restaurant_refund_poster;
+CREATE POLICY restaurant_refund_prepared_gl_source_read
+ ON public.restaurant_preparation_journal_links
+ FOR SELECT TO ozzyl_restaurant_refund_poster
+ USING(shop_id=nullif(current_setting('app.shop_id',true),'')::uuid
+  AND public.g17_chart_owner_authorized(shop_id));
 GRANT INSERT ON public.refund_records,public.audit_events TO ozzyl_restaurant_refund_poster;
 GRANT UPDATE(status) ON public.invoices TO ozzyl_restaurant_refund_poster;
 CREATE POLICY restaurant_refund_gl_read ON public.gl_journal_entries
