@@ -1,6 +1,6 @@
 import type {FastifyInstance, FastifyReply, FastifyRequest} from 'fastify';
 import {z,ZodError} from 'zod';
-import {actorFromRequest, shopActor} from './auth.js';
+import {actorFromRequest, shopActor,cookieName} from './auth.js';
 import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketItemAddSchema,ticketStatusSchema,ticketItemUpdateSchema,kitchenDispatchInput} from './restaurant-ticket-schema.js';
 import {requireRestaurantScaffoldEnabled,restaurantMutationActor} from './restaurant-scaffold-access.js';
 import {restaurantBillLinkDeploymentEnabled} from './restaurant-bill-link.js';
@@ -155,7 +155,7 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
           portions:z.number().int().min(1).max(100000)
         }).strict()).min(1).max(100)
       }).strict().parse((request as any).body);
-      return confirmRestaurantPreparedIngredients(restaurantMutationActor(request,member),ticketId,input);
+      return confirmRestaurantPreparedIngredients(restaurantMutationActor(request,member),ticketId,input,request.cookies?.[cookieName]??'');
     }));
   app.get('/api/shops/:shopId/restaurant/kitchen-queue',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
