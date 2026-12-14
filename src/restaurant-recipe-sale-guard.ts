@@ -21,12 +21,15 @@ export async function assertRestaurantRecipeSaleSafeTx(
  await tx.query("SELECT pg_advisory_xact_lock_shared(hashtextextended('restaurant-recipe-shop:'||$1::text,0))",[shopId]);
  const mapped=await tx.query<{menu_product_id:string}>(`
   SELECT menu_product_id FROM restaurant_recipe_current
-  WHERE shop_id=$1 AND menu_product_id=ANY($2::uuid[]) LIMIT 1`,[shopId,ids]);
+  WHERE shop_id=$1 AND menu_product_id=ANY($2::uuid[]) ORDER BY menu_product_id LIMIT 51`,[shopId,ids]);
  if(!mapped.rowCount)return false;
  // Normal Retail/POS checkout is still NEVER allowed to claim KOT physical
  // ingredient stock without a trusted Restaurant ticket.
  if(!sourceTicketId)throw new HttpError(409,'RESTAURANT_INGREDIENT_POSTING_NOT_READY',
   'Recipe দেওয়া খাবারের জন্য নিরাপদ Restaurant Ticket ও Stock/GL receipt প্রয়োজন');
- await assertPreparedRestaurantBillingProofTx(tx,shopId,sourceTicketId,ids);
+ // Non-recipe ticket items are not ingredient-backed and must not be
+ // confused with the immutable Recipe KOT scope.
+ await assertPreparedRestaurantBillingProofTx(tx,shopId,sourceTicketId,
+   mapped.rows.map(row=>row.menu_product_id));
  return true;
 }
