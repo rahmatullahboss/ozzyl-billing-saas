@@ -44,5 +44,5 @@ try{
  writeFileSync(file,Buffer.concat([Buffer.from('OZZYLB1!'),iv,cipher.update(raw),cipher.final(),cipher.getAuthTag()]),{mode:0o600});
  const r=spawnSync(process.execPath,['scripts/pilot-restore-check.mjs',file],{env:{...process.env,BILLING_BACKUP_KEY_B64:key.toString('base64')},encoding:'utf8',timeout:100000,maxBuffer:2*1024*1024});
  assert.equal(r.status,0,r.stderr?.slice(0,2000));assert.match(r.stdout,/RESTORE PASS/);assert.deepEqual(readOpeningRestoreProof(r.stdout),expected);
- console.log(JSON.stringify({status:'GL04_ENCRYPTED_ARCHIVE_PG18_RESTORE_PASS',...expected,negativeAclRlsTriggerReferenceAssertion:5,productionChanged:false}));
+ console.log(JSON.stringify({...expected,result:'GL04_ENCRYPTED_ARCHIVE_PG18_RESTORE_PASS',negativeAclRlsTriggerReferenceAssertion:5,productionChanged:false}));
 }finally{await client?.end().catch(()=>{});if(started)try{docker(['rm','-f',tag]);}catch{}rmSync(dir,{recursive:true,force:true});}
