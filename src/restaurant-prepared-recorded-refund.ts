@@ -50,7 +50,7 @@ export async function recordRestaurantPreparedFullRefund(
    exactReplay:receipt.exact_replay===true,
    recordedOnly:true as const,rawIngredientRestored:false as const,
    externalBankOrCashSettlementConfirmed:false as const,
-   refundMethod:input.method,refundedAmountMinor:String(input.expectedTotalMinor)
+   refundMethod:input.method,recordedRefundAmountMinor:String(input.expectedTotalMinor)
   };
  });}
  catch(error){
