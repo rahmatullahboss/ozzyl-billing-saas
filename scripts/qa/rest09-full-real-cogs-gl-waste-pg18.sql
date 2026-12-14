@@ -149,3 +149,64 @@ BEGIN
 END $assert$;
 \echo REST09_FULL_PG18_REAL_COGS_GL_WASTE_EXACT_ONCE_PASS
 
+-- Real-stack negative case: a newer empty GL mapping must fail *during*
+-- PREPARED; genuine stock and derived WAC must roll back with the journal.
+INSERT INTO restaurant_tickets(shop_id,id,table_id,ticket_no,status,opened_by)
+ VALUES(:'shop','00000000-0000-4000-8000-000000000016',:'tableid',2,
+ 'SENT_TO_KITCHEN',:'actor');
+INSERT INTO restaurant_ticket_items(shop_id,id,ticket_id,product_id,name_snapshot,qty,status,created_by)
+ VALUES(:'shop','00000000-0000-4000-8000-000000000017',
+ '00000000-0000-4000-8000-000000000016',:'menu','QA cooked food',1,
+ 'SENT_TO_KITCHEN',:'actor');
+INSERT INTO restaurant_kitchen_dispatches(shop_id,id,ticket_id,ticket_version,request_key,snapshot_sha256,snapshot_json,submitted_by)
+ VALUES(:'shop','00000000-0000-4000-8000-000000000018',
+ '00000000-0000-4000-8000-000000000016',1,'rest09_disposable_kot_0002',
+ repeat('e',64),
+ jsonb_build_object('ingredientEvidence',jsonb_build_object('sha256',repeat('d',64),
+ 'plan',jsonb_build_object('kind','RESTAURANT_KOT_INGREDIENT_PLAN','version',1,
+ 'complete',true,'stockPosted',false,'cogsPosted',false,'missingItems','[]'::jsonb,
+ 'recipes',jsonb_build_array(jsonb_build_object(
+  'ticketItemId','00000000-0000-4000-8000-000000000017',
+  'menuProductId',:'menu','portions',1,'recipeVersion',1,'recipeSha256',repeat('b',64),
+  'components',jsonb_build_array(jsonb_build_object(
+    'ingredientProductId',:'rice','unitCode','G',
+    'perPortionBaseUnits','100','requiredBaseUnits','100')))),
+ 'ingredientTotals',jsonb_build_array(jsonb_build_object(
+   'productId',:'rice','unitCode','G','requiredBaseUnits','100'))))),:'actor');
+INSERT INTO gl_payment_mapping_revisions(shop_id,revision,request_id,slots,configured_by)
+ VALUES(:'shop',2,'00000000-0000-4000-8000-000000000019','{}'::jsonb,:'actor');
+\connect postgres ozzyl_app
+SELECT set_config('app.shop_id',:'shop',false);
+SELECT set_config('app.g17_bearer_token',repeat('r',48),false);
+\set ON_ERROR_STOP off
+BEGIN;
+SELECT batch_id FROM public.restaurant_post_prepared_ingredients(
+ '00000000-0000-4000-8000-000000000001'::uuid,
+ '00000000-0000-4000-8000-000000000016'::uuid,
+ '00000000-0000-4000-8000-000000000004'::uuid,
+ '00000000-0000-4000-8000-000000000002'::uuid,
+ encode(sha256(convert_to(repeat('r',48),'UTF8')),'hex'),
+ 1,'rest09_real_missing_mapping_0001',
+ '[{"ticketItemId":"00000000-0000-4000-8000-000000000017","portions":1}]'::jsonb);
+SET CONSTRAINTS restaurant_prepared_cogs_journal_deferred IMMEDIATE;
+\set rest09_negative_sqlstate :SQLSTATE
+ROLLBACK;
+\set ON_ERROR_STOP on
+SELECT CASE WHEN :'rest09_negative_sqlstate'='40001' THEN
+ 'REST09_REAL_GL_MAPPING_DENIED_CORRECTLY' ELSE
+ (1/0)::text END;
+\connect postgres postgres
+DO $rollback$
+DECLARE shop uuid:='00000000-0000-4000-8000-000000000001';
+ prod uuid:='00000000-0000-4000-8000-000000000005';
+BEGIN
+ IF (SELECT stock_on_hand FROM catalog_products WHERE shop_id=shop AND id=prod)<>300
+ OR (SELECT physical_base FROM location_stock WHERE shop_id=shop AND product_id=prod)<>300
+ OR (SELECT known_asset_minor FROM cogs_product_valuations WHERE shop_id=shop AND product_id=prod)<>600
+ OR (SELECT count(*) FROM restaurant_preparation_batches WHERE shop_id=shop)<>1
+ OR (SELECT count(*) FROM stock_movements WHERE shop_id=shop AND product_id=prod AND kind='OUT')<>1
+ OR (SELECT count(*) FROM gl_journal_entries WHERE shop_id=shop
+      AND source_kind='RESTAURANT_PREPARED_COGS')<>1
+ THEN RAISE EXCEPTION 'REST09_FULL_REAL_GL_MAPPING_ROLLBACK_FAILED'; END IF;
+END $rollback$;
+\echo REST09_FULL_PG18_REAL_SOURCE_GL_FAILURE_ATOMIC_ROLLBACK_PASS
