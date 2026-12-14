@@ -50,7 +50,7 @@ test('released Owner call uses only the restricted source function with signed t
  assert.equal(receipt.recordedOnly,true);
  assert.equal(receipt.rawIngredientRestored,false);
  assert.equal(receipt.externalBankOrCashSettlementConfirmed,false);
- assert.equal(receipt.refundedAmountMinor,'6000');
+ assert.equal(receipt.recordedRefundAmountMinor,'6000');
  assert.ok(calls.every(c=>!/INSERT INTO stock_movements|UPDATE location_stock/i.test(c.sql)));
 });
 test('confirmed same-key SQL replay reports replay and no raw inventory restoration',async()=>{
