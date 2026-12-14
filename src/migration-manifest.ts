@@ -329,7 +329,9 @@ export const MIGRATION_FILES=[
   '337_hr_finance_cashflow_event_export.sql',
   '338_hr_employer_contribution.sql',
   '339_restaurant_recipe_preview_mapping.sql',
-  '340_gl_tracked_original_journal_readback.sql'
+  '340_gl_tracked_original_journal_readback.sql',
+  '341_gl_tracked_original_source_guard.sql',
+  '342_gl_tracked_original_pair_writer_private.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
