@@ -19,7 +19,7 @@ try{
   '-e','POSTGRES_PASSWORD='+rootPass,'postgres:18']);started=true;
  let ready=false;
  for(let i=0;i<90;i++){
-  const r=spawnSync('docker',['exec',dbName,'pg_isready','-U','postgres','-d','postgres'],
+  const r=spawnSync('docker',['exec',dbName,'pg_isready','-h','127.0.0.1','-U','postgres','-d','postgres'],
    {encoding:'utf8',timeout:2500});
   if(r.status===0){ready=true;break;}
   await sleep(200);

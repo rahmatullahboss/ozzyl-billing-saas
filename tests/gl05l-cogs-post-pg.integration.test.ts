@@ -57,6 +57,18 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await db.query(await readFile(new URL(
   '../sql/340_gl_tracked_original_journal_readback.sql',
   import.meta.url),'utf8'));
+ // Current GL05AI readback needs the exact production document money columns.
+ await db.query("ALTER TABLE invoice_order_partial_returns ADD COLUMN IF NOT EXISTS recorded_only boolean NOT NULL DEFAULT true");
+ await db.query("ALTER TABLE invoice_order_partial_return_lines ADD COLUMN IF NOT EXISTS credit_minor bigint, ADD COLUMN IF NOT EXISTS quantity numeric, ADD COLUMN IF NOT EXISTS released_pieces bigint");
+ await db.query("ALTER TABLE invoice_order_partial_returns ADD COLUMN IF NOT EXISTS actor_user_id uuid");
+ if(process.env.GL05AL_LOCAL_QA==='YES'){
+  await db.query(await readFile(new URL('../sql/candidates/gl05al_partial_original_source_lock_UNNUMBERED.sql',import.meta.url),'utf8'));
+  const acl=await db.query(`SELECT
+   has_function_privilege('ozzyl_app','public.g17_lock_partial_original_pair(uuid,uuid)','EXECUTE') locked,
+   has_function_privilege('ozzyl_app','public.g17_tracked_original_source_snapshot_mode(uuid,uuid,boolean)','EXECUTE') mode,
+   has_function_privilege('ozzyl_app','public.g17_lock_partial_return_physical_source(uuid,uuid,uuid)','EXECUTE') physical`);
+  assert.deepEqual(acl.rows[0],{locked:false,mode:false,physical:false});
+ }
  const permits=await db.query(`SELECT
   has_function_privilege('ozzyl_app','public.g17_tracked_original_source_snapshot(uuid,uuid)','EXECUTE') guard,
   has_function_privilege('ozzyl_app','public.g17_post_tracked_invoice_engine(uuid,uuid)','EXECUTE') invoice,
@@ -405,6 +417,73 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await db.query('DELETE FROM refund_records WHERE id=$1',[phantomRefund]);
  await assert.rejects(db.query("UPDATE gl_journal_entries SET debit_minor=90 WHERE shop_id=$1 AND source_kind='TRACKED_SALE_COGS_VERIFIED' AND source_id=$2",[shop,trackInvoice]),{code:'23514'});
  assert.equal((await db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice])).rows[0].exact_replay,true);
+ if(process.env.GL05AL_LOCAL_QA==='YES'){
+  const locked=()=>db!.query('SELECT * FROM g17_lock_partial_original_pair($1,$2)',[shop,trackInvoice]);
+  // A stored pair without actual partial documents cannot admit this path.
+  await assert.rejects(locked(),{code:'23514'});
+  await db.query('BEGIN');
+  try{
+   const partialDoc=randomUUID(),returnMove=randomUUID();
+   await db.query("INSERT INTO invoice_order_partial_returns(id,shop_id,invoice_id,credit_minor,refund_minor,recorded_at,actor_user_id) VALUES($1,$2,$3,400,0,'2020-05-04T06:00:00Z',$4)",[partialDoc,shop,trackInvoice,actor]);
+   await db.query("INSERT INTO invoice_order_partial_return_lines(shop_id,invoice_id,partial_return_id,invoice_line_id,restocked_pieces,received_quantity,unhanded_quantity,credit_minor,inspected,restockable,quantity,released_pieces) VALUES($1,$2,$3,$4,1,1,0,400,true,true,1,0)",[shop,trackInvoice,partialDoc,trackLine]);
+   await db.query("INSERT INTO stock_movements(id,shop_id,product_id,invoice_line_id,order_partial_return_id,location_id,actor_user_id,kind,before_pieces,after_pieces,delta_pieces,created_at) VALUES($1,$2,$3,$4,$5,$6,$7,'RETURN',6,7,1,'2020-05-04T06:00:01Z')",[returnMove,shop,product,trackLine,partialDoc,trackLocation,actor]);
+   const source=(await locked()).rows[0];
+   assert.equal(source.original_cost_minor,'80');
+   assert.equal(source.invoice_journal_id,trackedPair.rows[0].invoice_journal_id);
+   assert.equal(source.cogs_journal_id,trackedPair.rows[0].cogs_journal_id);
+   assert.equal(source.invoice_source_digest,issuePost.rows[0].source_digest);
+   assert.equal(source.cogs_source_digest,costPost.rows[0].source_digest);
+   assert.deepEqual((await locked()).rows[0],source);
+   const returnEvent=randomUUID();
+   await db.query("INSERT INTO cogs_stock_events(id,shop_id,product_id,stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,asset_before,asset_after,unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence) SELECT $1,$2,$3,$4,'RETURN',$5,'2020-05-04T06:00:01Z',2,6,7,1,140,180,0,0,40,NULL,source_evidence FROM cogs_stock_events WHERE id=$6",[returnEvent,shop,product,returnMove,trackLine,trackEvent]);
+   const locEvent=randomUUID();
+   await db.query("INSERT INTO location_stock_events(id,shop_id,product_id,source_kind,source_id,location_id,actor_user_id,before_physical_base,delta_physical_base,after_physical_base,before_reserved_base,delta_reserved_base,after_reserved_base) VALUES($1,$2,$3,'RETURN',$4,$5,$6,6,1,7,0,0,0)",[locEvent,shop,product,returnMove,trackLocation,actor]);
+   const physicalSource=()=>db!.query('SELECT * FROM g17_lock_partial_return_physical_source($1,$2,$3)',[shop,trackInvoice,partialDoc]);
+   const exactPhysical=(await physicalSource()).rows[0];
+   assert.equal(exactPhysical.restored_cost_minor,'40');
+   assert.equal(exactPhysical.restocked_pieces,'1');
+   assert.equal(exactPhysical.original_cogs_journal_id,source.cogs_journal_id);
+   assert.match(exactPhysical.source_digest,/^[a-f0-9]{64}$/);
+   assert.deepEqual((await physicalSource()).rows[0],exactPhysical);
+   await db.query('SAVEPOINT cost_forgery');
+   await db.query("UPDATE cogs_stock_events SET cost_minor=41,asset_after=181 WHERE id=$1",[returnEvent]);
+   await assert.rejects(physicalSource(),{code:'23514',message:'G17_PARTIAL_PHYSICAL_ROUNDING_CONFLICT'});
+   await db.query('ROLLBACK TO SAVEPOINT cost_forgery');
+   await db.query('SAVEPOINT location_forgery');
+   await db.query("UPDATE location_stock_events SET delta_reserved_base=1 WHERE id=$1",[locEvent]);
+   await assert.rejects(physicalSource(),{code:'23514',message:'G17_PARTIAL_PHYSICAL_WITNESS_CONFLICT'});
+   await db.query('ROLLBACK TO SAVEPOINT location_forgery');
+   await db.query('SAVEPOINT missing_cost');
+   await db.query("DELETE FROM cogs_stock_events WHERE id=$1",[returnEvent]);
+   await assert.rejects(physicalSource(),{code:'23514'});
+   await db.query('ROLLBACK TO SAVEPOINT missing_cost');
+   assert.deepEqual((await physicalSource()).rows[0],exactPhysical);
+   // The original writer must still reject all corrected invoices.
+   await db.query('SAVEPOINT original_reject');
+   await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
+   await db.query('ROLLBACK TO SAVEPOINT original_reject');
+   // The locked source refuses a changed, otherwise structurally valid proof.
+   await db.query('SAVEPOINT source_tamper');
+   await db.query('UPDATE cogs_stock_events SET valuation_version=4 WHERE id=$1',[trackEvent]);
+   await assert.rejects(locked(),{code:'40001'});
+   await db.query('ROLLBACK TO SAVEPOINT source_tamper');
+   await db.query('SAVEPOINT orphan_return');
+   await db.query('UPDATE stock_movements SET order_partial_return_id=$2 WHERE id=$1',[returnMove,randomUUID()]);
+   await assert.rejects(locked(),{code:'23514'});
+   await db.query('ROLLBACK TO SAVEPOINT orphan_return');
+   await db.query('SAVEPOINT foreign_scope');
+   await assert.rejects(db.query('SELECT * FROM g17_lock_partial_original_pair($1,$2)',[other,trackInvoice]),{code:'42501'});
+   await db.query('ROLLBACK TO SAVEPOINT foreign_scope');
+   const competing=new pg.Client({connectionString:owner.toString()});await competing.connect();
+   try{
+    await competing.query("SELECT set_config('app.shop_id',$1,false),set_config('app.g17_bearer_token',$2,false)",[shop,token]);
+    await assert.rejects(competing.query('SELECT * FROM g17_lock_partial_original_pair($1,$2)',[shop,trackInvoice]),{code:'40001'});
+    await assert.rejects(competing.query('SELECT id FROM invoices WHERE shop_id=$1 AND id=$2 FOR UPDATE NOWAIT',[shop,trackInvoice]),{code:'55P03'});
+   }finally{await competing.end();}
+   assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n,2);
+  }finally{await db.query('ROLLBACK');}
+  console.log('GL05AL_LOCKED_ORIGINAL_DIGEST_PAIR_PASS');
+ }
  const trackedRead=()=>loadReturnCogsSourceTx(db as unknown as PoolClient,shop,trackInvoice);
  const exactTracked=await trackedRead();
  assert.equal(exactTracked.trackedOriginal?.status,'PHYSICAL_SOURCE_CANDIDATE_UNCERTIFIED',
@@ -418,7 +497,9 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  assert.equal(exactTracked.trackedJournal?.historicalPhysicalSourceRecomputed,false);
  assert.equal(exactTracked.trackedJournal?.canPostJournal,false);
  assert.equal(exactTracked.status,'BLOCKED');
- assert.ok(exactTracked.blockers.includes('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED'));
+ // GL05AJ recognizes exact tracked original pair; no return still blocks posting.
+ assert.ok(!exactTracked.blockers.includes('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED'));
+ assert.equal(exactTracked.canPostJournal,false);
  await assert.rejects(db.query('SELECT * FROM g17_post_verified_cogs_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
  await db.query("UPDATE location_stock_events SET delta_reserved_base=-1 WHERE shop_id=$1 AND source_kind='HANDOVER' AND source_id=$2",[shop,trackHandoverLine]);
  const forgedLocation=await trackedRead();
