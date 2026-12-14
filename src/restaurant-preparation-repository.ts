@@ -3,6 +3,7 @@
  * explicitly enable it. Every source and physical movement is one scoped TX.
  */
 import {scopedTx} from './db.js';
+import {sessionTokenHash} from './auth.js';
 import {authorizeWrite,RestaurantTicketError,type Actor} from './restaurant-ticket-repository.js';
 import {requireRestaurantTransactionalActivation} from './restaurant-transactional-access.js';
 import {restaurantIngredientReadinessEnabled} from './restaurant-ingredient-readiness.js';
@@ -20,13 +21,18 @@ const fail=(code:string,message:string,status=409):never=>{
  throw new RestaurantTicketError(status,code,message);
 };
 export async function confirmRestaurantPreparedIngredients(
- actor:Actor,ticketId:string,input:PrepareRestaurantInput
+ actor:Actor,ticketId:string,input:PrepareRestaurantInput,rawSessionToken:string
 ){
  if(!restaurantPreparedWriterEnabled())fail('RESTAURANT_PREPARED_WRITER_DISABLED','Kitchen Stock posting এখনো সক্রিয় নয়',503);
  if(actor.role!=='OWNER')fail('RESTAURANT_PREPARED_OWNER_ONLY','শুধু Owner রান্না হওয়া Stock নিশ্চিত করতে পারবেন',403);
+ if(!rawSessionToken||sessionTokenHash(rawSessionToken)!==actor.sessionHash)
+  fail('RESTAURANT_PREPARED_SESSION_MISMATCH','Owner Session যাচাই হয়নি',403);
  return scopedTx(actor.shopId,async tx=>{
   await authorizeWrite(tx,actor);
   await requireRestaurantTransactionalActivation(tx,actor,true);
+  // Original signed Owner bearer is transaction-local, never persisted in a
+  // journal/source row. Required by existing GL257 forced owner RLS.
+  await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[rawSessionToken]);
   // Hold the ticket row lock across prior-portions read, source checks and
   // restricted SQL mutation. Never trust client-provided previous counts.
   const ticket=await tx.query<{status:string}>(`
@@ -58,11 +64,22 @@ export async function confirmRestaurantPreparedIngredients(
     [actor.shopId,ticketId,input.sourceLocationId,actor.id,actor.sessionHash,
      current.epoch,input.requestKey,JSON.stringify(sorted)]);
   if(!r.rows[0])fail('RESTAURANT_PREPARED_NO_RECEIPT','Stock posting receipt পাওয়া যায়নি');
+  // Force the SQL346 DEFERRABLE GL source receipt in this SAME transaction.
+  // If account mapping, source or journal validation fails, stock rolls back.
+  await tx.query('SET CONSTRAINTS restaurant_prepared_cogs_journal_deferred IMMEDIATE');
+  const linked=await tx.query<{journal_id:string;amount_minor:string;receipt_digest:string}>(`
+    SELECT journal_id,amount_minor::text,receipt_digest
+    FROM restaurant_preparation_journal_links WHERE shop_id=$1 AND batch_id=$2`,
+    [actor.shopId,r.rows[0].batch_id]);
+  const journal=linked.rows[0];
+  if(!journal||journal.amount_minor!==r.rows[0].total_verified_cost_minor)
+    fail('RESTAURANT_PREPARED_GL_UNVERIFIED','মূল Stock খরচের GL Journal মেলেনি');
   return {batchId:r.rows[0].batch_id,exactReplay:r.rows[0].exact_replay,
    ingredientEvidenceSha256:plan.kotIngredientEvidenceSha256,
    consumedBaseUnits:plan.ingredients,
    verifiedStockPosted:true,verifiedPhysicalCostRecorded:true,
    verifiedCostMinor:r.rows[0].total_verified_cost_minor,
-   glPosted:false,foodWasteClassified:false,checkoutUnlocked:false};
+   glPosted:true,journalId:journal.journal_id,journalReceiptDigest:journal.receipt_digest,
+   foodWasteClassified:false,checkoutUnlocked:false};
  });
 }
