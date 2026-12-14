@@ -137,9 +137,9 @@ BEGIN
  v_sha:=encode(sha256(convert_to(
    jsonb_build_array('RESTAURANT_WASTE_V1',p_shop::text,p_ticket::text,
      p_actor::text,p_expected_version::text,p_request_key,p_reason)::text,'UTF8')),'hex');
- SELECT expected_version,reason_sha256,actor_user_id,waste_cost_minor,prepared_batches
- INTO v_prior FROM public.restaurant_preparation_waste_commands
- WHERE shop_id=p_shop AND ticket_id=p_ticket AND request_key=p_request_key;
+ SELECT w.expected_version,w.reason_sha256,w.actor_user_id,w.waste_cost_minor,w.prepared_batches
+ INTO v_prior FROM public.restaurant_preparation_waste_commands w
+ WHERE w.shop_id=p_shop AND w.ticket_id=p_ticket AND w.request_key=p_request_key;
  IF FOUND THEN
   IF v_prior.expected_version<>p_expected_version OR
     v_prior.reason_sha256<>v_sha OR v_prior.actor_user_id<>p_actor OR
@@ -157,8 +157,8 @@ BEGIN
  FROM public.restaurant_preparation_batches b
  JOIN public.restaurant_preparation_journal_links l ON l.shop_id=b.shop_id AND l.batch_id=b.id
  WHERE b.shop_id=p_shop AND b.ticket_id=p_ticket;
- SELECT count(*)::integer INTO v_batches FROM public.restaurant_preparation_batches
- WHERE shop_id=p_shop AND ticket_id=p_ticket;
+ SELECT count(*)::integer INTO v_batches FROM public.restaurant_preparation_batches b
+ WHERE b.shop_id=p_shop AND b.ticket_id=p_ticket;
  IF v_batches>200 OR v_batches<>v_linked OR v_cost>9007199254740991
    OR EXISTS(SELECT 1 FROM public.restaurant_preparation_dispositions d
       JOIN public.restaurant_preparation_batches b ON b.shop_id=d.shop_id AND b.id=d.batch_id
