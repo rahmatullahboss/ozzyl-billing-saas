@@ -6,6 +6,7 @@ import {createHash} from 'node:crypto';
 import {join,basename,resolve} from 'node:path';
 import {tmpdir} from 'node:os';
 import {safeBackupFailureCategory} from './a13-backup-executor-policy.mjs';
+import {OPENING_RESTORE_MARKER,readOpeningRestoreProof} from './gl04-opening-restore-proof.mjs';
 
 const root=process.cwd();
 const bucket='ozzyl-billing-backups';
@@ -48,6 +49,7 @@ try{
   const result=run(process.execPath,['--env-file='+envFile,'scripts/pilot-restore-check.mjs',downloaded],
     180000,'DISPOSABLE_PG18_RESTORE_VERIFY');
   if(!result.includes('RESTORE PASS'))throw new Error('Offsite restored data failed integrity gate');
+  const opening=readOpeningRestoreProof(result);
   if(process.env.BILLING_MEDIA_HOST_DIR){
     const mediaOutput=run(process.execPath,['scripts/backup-media-offsite.mjs'],
       180000,'PRIVATE_MEDIA_R2_VERIFY');
@@ -83,9 +85,11 @@ try{
       mediaMetadataReferences:media.activeMetadataReferences,
       independentDbAndMediaRestorePass:true
     }));
+    console.log(OPENING_RESTORE_MARKER+JSON.stringify({...opening,archiveAt:parsedDb[1].replace(/T(\d\d)-(\d\d)-(\d\d)\./,'T$1:$2:$3.')}));
   }else{
     console.log('OFFSITE BACKUP PASS',filename,'bytes',source.length,
       'R2 download checksum MATCH; PostgreSQL RESTORE PASS; media not configured');
+    console.log(OPENING_RESTORE_MARKER+JSON.stringify(opening));
   }
 }finally{
   await rm(tmp,{recursive:true,force:true});

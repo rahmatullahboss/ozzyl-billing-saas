@@ -4,6 +4,7 @@
 import {randomBytes,createDecipheriv} from 'node:crypto';
 import {readFile,stat} from 'node:fs/promises';
 import {spawnSync} from 'node:child_process';
+import {OPENING_RESTORE_MARKER,verifyOpeningRestore} from './gl04-opening-restore-proof.mjs';
 
 const filename=process.argv[2];
 if(!filename||!filename.endsWith('.pgc.gcm'))throw new Error('Provide encrypted .pgc.gcm backup path');
@@ -180,6 +181,8 @@ try{
       )::text`]);
     if(acl!=='t'&&acl!=='true')throw Error('064 restored auth/consent privilege integrity failed');
   }
+  const opening=verifyOpeningRestore(q=>run(['exec',name,'psql','-X','-qAt','-U','ozzyl_owner','-d','ozzyl_billing','-v','ON_ERROR_STOP=1','-c',q]));
+  console.log(OPENING_RESTORE_MARKER+JSON.stringify(opening));
   console.log('RESTORE PASS in fresh network-isolated PostgreSQL 18:',integrity,'RLS '+expectedRls+'/'+expectedRls,expenseIntegrity,'app-grants PASS');
 }finally{
   if(created){
