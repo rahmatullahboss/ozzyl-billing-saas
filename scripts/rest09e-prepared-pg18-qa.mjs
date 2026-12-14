@@ -173,6 +173,16 @@ INSERT INTO restaurant_ingredient_posting_authority(shop_id,enabled,approved_at,
  '${key}'::text,'[{"ticketItemId":"${twoItem}","portions":${qty}}]'::jsonb);`;
  denied('same idempotency key altered quantity rejected',runPrep(rkey,1),'RESTAURANT_PREPARED_REPLAY_DRIFT');
  const simulator=pg("SELECT pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure);").stdout;
+ const forged=simulator.replaceAll(opening,UUID(999));
+ if(forged===simulator)throw new Error('Cost provenance test fixture drift');
+ pg(forged);
+ denied('forged opening reference fails with atomic rollback',more('prep_ticket2_forged_01',1),
+  'RESTAURANT_PREPARED_ORIGINAL_PROVENANCE_CONFLICT');
+ ok('forged source cannot reduce physical stock',
+   `SELECT stock_on_hand FROM catalog_products WHERE shop_id='${shop}' AND id='${ingredient}';`,'300');
+ ok('forged source cannot commit a batch',
+   `SELECT count(*) FROM restaurant_preparation_batches WHERE shop_id='${shop}';`,'1');
+ pg(simulator);
  pg(`CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()
  RETURNS trigger LANGUAGE plpgsql AS $rest09noop$ BEGIN RETURN NEW; END $rest09noop$;`);
  denied('missing COGS sidecar causes atomic failure',
