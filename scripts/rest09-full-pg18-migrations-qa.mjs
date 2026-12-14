@@ -104,7 +104,20 @@ try{
      'public.restaurant_prepared_refund_receipts','INSERT')
    AND NOT has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT')
    AND NOT has_table_privilege('ozzyl_app',
-     'public.restaurant_prepared_refund_authority','UPDATE') AS restricted;`;
+     'public.restaurant_prepared_refund_authority','UPDATE')
+   AND NOT has_table_privilege('ozzyl_app',
+     'public.restaurant_prepared_refund_payment_sources','INSERT')
+   AND NOT has_table_privilege('ozzyl_restaurant_refund_poster',
+     'public.stock_movements','INSERT')
+   AND NOT has_table_privilege('ozzyl_restaurant_refund_poster',
+     'public.location_stock','UPDATE')
+   AND NOT has_table_privilege('ozzyl_restaurant_refund_poster',
+     'public.cogs_stock_events','INSERT')
+   AND has_function_privilege('ozzyl_restaurant_refund_poster',
+     'public.g17_post_full_immediate_refund_engine(uuid,uuid)','EXECUTE')
+   AND has_function_privilege('ozzyl_app',
+     'public.restaurant_record_full_prepared_refund(uuid,uuid,uuid,text,text,bigint,text,text,text)','EXECUTE')
+     AS restricted;`;
  const q=run(['exec','-i',name,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1',
      '-U','postgres','-d','postgres'],check);
  const results=q.stdout.trim().split(/\s+/);
