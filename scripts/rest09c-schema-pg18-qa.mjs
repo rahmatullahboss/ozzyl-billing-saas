@@ -42,7 +42,7 @@ const batchSql=(shop=t1,ticket=ticket1,key=q)=>`INSERT INTO public.restaurant_pr
 VALUES('${shop}','${batch}','${ticket}','${dispatch}','${location}','${key}','${k}','${k}','${k}','${user}');`;
 try{
  docker(['run','-d','--rm','--network','none','--name',container,
-   '-e','POSTGRES_PASSWORD=rest09c-disposable-only',
+   '-e','POSTGRES_HOST_AUTH_METHOD=trust',
    'postgres:18-alpine']);
  started=true;
  let ready=false;
