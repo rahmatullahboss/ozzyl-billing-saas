@@ -31,9 +31,12 @@ function denied(label,sql,match,role='postgres'){
 const shop='00000000-0000-4000-8000-000000000001',actor='00000000-0000-4000-8000-000000000002';
 try{
  run(['run','-d','--rm','--network','none','--name',n,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18-alpine']);started=true;
- let ready=false;for(let i=0;i<100;i++){
-  if(run(['exec',n,'pg_isready','-U','postgres'],{failOk:true}).status===0){ready=true;break;}
-  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,100);
+ let ready=false,consecutive=0;for(let i=0;i<100;i++){
+  if(run(['exec',n,'pg_isready','-U','postgres'],{failOk:true}).status===0)consecutive++;
+  else consecutive=0;
+  if(consecutive>=8){ready=true;break;}
+  // Official entrypoint briefly starts and stops an initialization server.
+  Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,200);
  }
  if(!ready)throw new Error('PG18 not ready');
  ok('PG18 engine','SHOW server_version_num;','180006');
