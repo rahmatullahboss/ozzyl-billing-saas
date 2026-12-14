@@ -78,3 +78,15 @@ test('original payment collected by wrong branch or cashier cannot pass refund r
  assert.equal(result.canRecordRefund,false);
  assert.equal(result.canRestoreRawIngredients,false);
 });
+
+test('SQL348 original payment allocation limit matches Owner preview: 50 accepted, 51 blocked',()=>{
+ const within=valid();within.money.payment_count='50';
+ const allowed=assessRestaurantRefundSource(within);
+ assert.equal(allowed.sourceReadyForManualReview,true);
+ const overflow=valid();overflow.money.payment_count='51';
+ const blocked=assessRestaurantRefundSource(overflow);
+ assert.equal(blocked.sourceReadyForManualReview,false);
+ assert.ok(blocked.blockers.includes('ORIGINAL_PAYMENT_COVERAGE_UNVERIFIED'));
+ assert.equal(blocked.canRecordRefund,false);
+ assert.equal(blocked.canRestoreRawIngredients,false);
+});
