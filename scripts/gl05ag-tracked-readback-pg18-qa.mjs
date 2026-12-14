@@ -44,18 +44,18 @@ try{
  assert.deepEqual(ledger.rows.map(r=>r.filename),[...MIGRATION_FILES].sort(),'MIGRATION_LEDGER_NAMES');
  const checksum=createHash('sha256').update(readFileSync(new URL('../sql/'+migration,import.meta.url))).digest('hex');
  assert.equal(ledger.rows.at(-1).checksum,checksum);
- const acl=(await owner.query(\`SELECT
+ const acl=(await owner.query(`SELECT
  has_function_privilege('ozzyl_app','public.g17_tracked_original_journal_readback(uuid,uuid)','EXECUTE') AS app_exec,
- has_function_privilege('PUBLIC','public.g17_tracked_original_journal_readback(uuid,uuid)','EXECUTE') AS public_exec,
+ NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x WHERE x.grantee=0) AS public_restricted,
  has_table_privilege('ozzyl_app','public.gl_journal_entries','SELECT') AS app_select,
  has_table_privilege('ozzyl_app','public.gl_journal_entries','INSERT') AS app_insert,
  p.prosecdef, p.provolatile,p.proconfig
  FROM pg_proc p
- WHERE p.oid='public.g17_tracked_original_journal_readback(uuid,uuid)'::regprocedure\`)).rows[0];
- assert.deepEqual({appExec:acl.app_exec,publicExec:acl.public_exec,
+ WHERE p.oid='public.g17_tracked_original_journal_readback(uuid,uuid)'::regprocedure`)).rows[0];
+ assert.deepEqual({appExec:acl.app_exec,publicRestricted:acl.public_restricted,
   appSelect:acl.app_select,appInsert:acl.app_insert,securityDefiner:acl.prosecdef,
   stability:acl.provolatile,config:acl.proconfig}, {
-  appExec:true,publicExec:false,appSelect:false,appInsert:false,
+  appExec:true,publicRestricted:true,appSelect:false,appInsert:false,
   securityDefiner:true,stability:'s',config:['search_path=pg_catalog, public']});
  const shop=randomUUID(),other=randomUUID(),user=randomUUID(),cashier=randomUUID(),inv=randomUUID();
  const tag=randomBytes(4).toString('hex');
