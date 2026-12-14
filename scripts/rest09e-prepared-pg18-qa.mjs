@@ -156,6 +156,43 @@ INSERT INTO restaurant_ingredient_posting_authority(shop_id,enabled,approved_at,
  ok('same-key replay unchanged physical balance',`SELECT stock_on_hand FROM catalog_products WHERE shop_id='${shop}' AND id='${ingredient}';`,'300');
  denied('new-key duplicate consumption overflow',runPrep('prepared_request_0002'),'RESTAURANT_PREPARED_PORTION_OVERFLOW');
  ok('overflow has no new source batch',`SELECT count(*) FROM restaurant_preparation_batches WHERE shop_id='${shop}';`,'1');
+ const twoTicket=UUID(13),twoItem=UUID(14),twoDispatch=UUID(15);
+ const second=structuredClone(evidence);
+ second.ingredientEvidence.plan.recipes[0].ticketItemId=twoItem;
+ second.ingredientEvidence.plan.recipes[0].portions=3;
+ second.ingredientEvidence.plan.recipes[0].components[0].requiredBaseUnits='300';
+ second.ingredientEvidence.plan.ingredientTotals[0].requiredBaseUnits='300';
+ pg(`INSERT INTO restaurant_tickets VALUES('${shop}','${twoTicket}','SENT_TO_KITCHEN',2);
+ INSERT INTO restaurant_ticket_items VALUES('${shop}','${twoItem}','${twoTicket}','${menu}',3,'SENT_TO_KITCHEN');
+ INSERT INTO restaurant_kitchen_dispatches VALUES('${shop}','${twoDispatch}','${twoTicket}',1,repeat('e',64),
+ '${JSON.stringify(second).replaceAll("'","''")}'::jsonb);`);
+ const more=(key,qty)=>`SET app.shop_id='${shop}';SELECT exact_replay::text||':'||total_verified_cost_minor::text
+ FROM public.restaurant_post_prepared_ingredients(
+ '${shop}'::uuid,'${twoTicket}'::uuid,'${location}'::uuid,'${actor}'::uuid,repeat('c',64),1,
+ '${key}'::text,'[{"ticketItemId":"${twoItem}","portions":${qty}}]'::jsonb);`;
+ denied('same idempotency key altered quantity rejected',runPrep(rkey,1),'RESTAURANT_PREPARED_REPLAY_DRIFT');
+ const simulator=pg("SELECT pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure);").stdout;
+ pg(`CREATE OR REPLACE FUNCTION public.cogs_record_stock_movement()
+ RETURNS trigger LANGUAGE plpgsql AS $ BEGIN RETURN NEW; END $;`);
+ denied('missing COGS sidecar causes atomic failure',
+   more('prep_ticket2_test_01',1),'RESTAURANT_PREPARED_COGS_POSTING_UNVERIFIED');
+ ok('COGS failure rolls back stock',`SELECT stock_on_hand FROM catalog_products WHERE shop_id='${shop}' AND id='${ingredient}';`,'300');
+ ok('COGS failure rolls back batch',`SELECT count(*) FROM restaurant_preparation_batches WHERE shop_id='${shop}';`,'1');
+ pg(simulator);
+ ok('first partial prepared posting',more('prep_ticket2_live_01',1),'false:200','ozzyl_app');
+ ok('second partial prepared posting',more('prep_ticket2_live_02',2),'false:400','ozzyl_app');
+ ok('both partial batches aggregate to exact KOT count',`SELECT sum(newly_prepared_portions) FROM restaurant_preparation_portions
+   WHERE shop_id='${shop}' AND ticket_id='${twoTicket}';`,'3');
+ ok('partial consumption preserves total stock parity',`SELECT stock_on_hand::text||':'||physical_base::text
+  FROM catalog_products p JOIN location_stock s ON s.shop_id=p.shop_id AND s.product_id=p.id
+  WHERE p.shop_id='${shop}' AND p.id='${ingredient}';`,'0:0');
+ ok('partial cumulative cost exhausts approved asset exactly',`SELECT on_hand_base::text||':'||known_asset_minor::text
+   FROM cogs_product_valuations WHERE shop_id='${shop}' AND product_id='${ingredient}';`,'0:0');
+ ok('duplicate second partial replays without extra deduction',more('prep_ticket2_live_02',2),'true:400','ozzyl_app');
+ denied('third partial exceeds original KOT',more('prep_ticket2_live_03',1),'RESTAURANT_PREPARED_PORTION_OVERFLOW');
+ ok('no extra batch created on overflow',`SELECT count(*) FROM restaurant_preparation_batches WHERE shop_id='${shop}';`,'3');
+ pg(`UPDATE restaurant_ingredient_posting_authority SET enabled=false WHERE shop_id='${shop}';`);
+ denied('independent posting authority OFF blocks even replay',runPrep(),'RESTAURANT_PREPARED_POSTING_DISABLED');
  console.log('REST09E_ISOLATED_PREPARED_COMMIT_PASS '+checks+'/'+checks+' (SIMULATED COGS TRIGGER)');
 }catch(e){console.error('REST09E_ISOLATED_PREPARED_COMMIT_FAIL',String(e));process.exitCode=1;}
 finally{if(running)docker(['rm','-f',n],{failOk:true});}
