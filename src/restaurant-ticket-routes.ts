@@ -9,7 +9,7 @@ import {restaurantRecipeEnabled,listRestaurantRecipes,getRestaurantRecipe,publis
 import {restaurantRecipePublishInput,restaurantRecipeMenuParams} from './restaurant-recipe-schema.js';
 import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
 import {restaurantIngredientReadinessEnabled,listRestaurantIngredientLocations,previewKotIngredientLocationReadiness} from './restaurant-ingredient-readiness.js';
-import {readRestaurantPreparedCapability,confirmRestaurantPreparedIngredients,cancelRestaurantPreparedFoodAsWaste} from './restaurant-preparation-repository.js';
+import {readRestaurantPreparedCapability,readRestaurantPreparationProgress,confirmRestaurantPreparedIngredients,cancelRestaurantPreparedFoodAsWaste} from './restaurant-preparation-repository.js';
 import {readRestaurantRefundSource} from './restaurant-refund-readiness.js';
 import {readRestaurantFoodCostMonth} from './restaurant-food-cost-report.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
@@ -141,6 +141,17 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
       throw new RestaurantTicketError(503,'RECIPE_READINESS_DISABLED','Restaurant Ingredient Readiness চালু নেই');
     return previewKotIngredientLocationReadiness(shopId,ticketId,sourceLocationId);
   }));
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/prepared-progress',
+   {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},
+   (request,reply)=>guarded(reply,async()=>{
+    reply.header('cache-control','private, no-store');
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    const member=await requireMember(request,shopId);
+    if(member.role!=='OWNER')
+      throw new RestaurantTicketError(403,'RESTAURANT_PREPARED_OWNER_ONLY',
+       'Original KOT Stock হিসাব শুধু Owner দেখতে পারবেন');
+    return readRestaurantPreparationProgress(shopId,ticketId);
+   }));
   // Presentation hint only. Never authorizes the mutation itself.
   app.get('/api/shops/:shopId/restaurant/prepared-capability',
     {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},
