@@ -1,0 +1,2 @@
+import {defineConfig,devices} from '@playwright/test';
+export default defineConfig({testDir:'.',testMatch:'biz01-signup-focus.mock.spec.ts',timeout:60000,expect:{timeout:10000},workers:1,retries:0,reporter:[['list']],use:{baseURL:'http://127.0.0.1:5193',...devices['Desktop Chrome'],channel:'chrome',trace:'retain-on-failure',screenshot:'only-on-failure'},webServer:{command:'npm run dev:web -- --host 127.0.0.1 --port 5193',url:'http://127.0.0.1:5193/',timeout:45000,reuseExistingServer:false}});

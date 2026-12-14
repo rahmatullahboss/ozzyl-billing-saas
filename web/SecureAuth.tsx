@@ -4,6 +4,8 @@ import {GoogleIdentityButton} from './GoogleIdentityButton.js';
 import {CheckCircle2} from 'lucide-react';
 import {useLanguage,getStoredLanguage,translate} from './i18n.js';
 import {LanguageSwitcher} from './LanguageSwitcher.js';
+import {businessFocuses,businessFocusSchema,type BusinessFocus} from '../shared/business-focus-contract.js';
+import {businessFocusNames} from './retail/business-focus-names.js';
 
 type Mode='login'|'register'|'google-shop'|'forgot'|'pending'|'invite'|'reset'|'verifying';
 async function call(endpoint:string,body:unknown){
@@ -22,6 +24,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
   const [pendingKind,setPendingKind]=useState<'verify'|'reset'>('verify');
   const [email,setEmail]=useState(''),[password,setPassword]=useState(''),[repeat,setRepeat]=useState('');
   const [displayName,setName]=useState(''),[shopName,setShopName]=useState('');
+  const [businessFocus,setBusinessFocus]=useState<BusinessFocus>('GENERAL');
   const [token,setToken]=useState(''),[error,setError]=useState(''),[notice,setNotice]=useState(''),[busy,setBusy]=useState(false);
   useEffect(()=>{
     let active=true;
@@ -56,7 +59,7 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
     if(busy)return;
     setError('');setNotice('');setBusy(true);
     try{
-      const body={credential:assertion,...(mode==='register'&&shopName.trim()?{shopName:shopName.trim()}: {})};
+      const body={credential:assertion,...(mode==='register'&&shopName.trim()?{shopName:shopName.trim(),businessFocus}: {})};
       const result=await call('google',body);
       if(result.requiresVerification){setEmail(result.email);setPendingKind('verify');go('pending');}
       else await done();
@@ -77,11 +80,11 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
       if(mode==='login'){await call('login',{email,password});await done();}
       if(mode==='google-shop'){
         if(!googleAssertion)throw new Error(t('auth.noGoogle'));
-        const result=await call('google',{credential:googleAssertion,shopName});
+        const result=await call('google',{credential:googleAssertion,shopName,businessFocus});
         if(result.requiresVerification){setEmail(result.email);setPendingKind('verify');go('pending');}
         else await done();
       }
-      if(mode==='register'){await call('register',{email,password,displayName,shopName});setPendingKind('verify');go('pending');}
+      if(mode==='register'){await call('register',{email,password,displayName,shopName,businessFocus});setPendingKind('verify');go('pending');}
       if(mode==='forgot'){await call('password-reset/request',{email});setPendingKind('reset');go('pending');}
       if(mode==='invite'){await call('invitation/accept',{token,password});await done();}
       if(mode==='reset'){await call('password-reset/confirm',{token,password});go('login');setNotice(t('auth.passwordChanged'));}
@@ -115,6 +118,17 @@ export function SecureAuth({done}:{done:()=>Promise<void>}){
         {mode==='google-shop'&&<label>{t('app.authShopName')}<input required minLength={2} maxLength={100} value={shopName} onChange={e=>setShopName(e.target.value)}/></label>}
         {mode==='register'&&<><label>{t('common.name')}<input required value={displayName} onChange={e=>setName(e.target.value)}/></label>
           <label>{t('app.authShopName')}<input required value={shopName} onChange={e=>setShopName(e.target.value)}/></label></>}
+        {(mode==='register'||mode==='google-shop')&&<div className="auth-business-focus">
+          <label htmlFor="auth-business-focus">{language==='bn'?'দোকানের ধরন':'Business type'}</label>
+          <select id="auth-business-focus" name="businessFocus" value={businessFocus}
+            onChange={e=>setBusinessFocus(businessFocusSchema.parse(e.currentTarget.value))}
+            aria-describedby="auth-business-focus-help">
+            {businessFocuses.map(f=><option key={f} value={f}>{businessFocusNames[f][language==='bn'?0:1]}</option>)}
+          </select>
+          <small id="auth-business-focus-help">{language==='bn'
+            ?'মেনু ও সেটআপ গাইড সাজাতে ব্যবহৃত হবে। নতুন বিলিং, স্টক, ফার্মেসি বা কিচেনের অনুমতি চালু করবে না।'
+            :'Organizes menus and setup guidance only. It does not enable billing, stock, pharmacy or kitchen permissions.'}</small>
+        </div>}
         {!tokenMode&&mode!=='google-shop'&&<label>{t('common.email')}<input required type="email" value={email} onChange={e=>setEmail(e.target.value)}/></label>}
         {mode!=='forgot'&&mode!=='google-shop'&&<PasswordField key={'password-'+mode} id="account-password" label={t(tokenMode?'auth.newPassword':'auth.password')}
           minLength={tokenMode?10:8} value={password} onChange={setPassword}/>}
