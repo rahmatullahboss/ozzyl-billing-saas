@@ -335,7 +335,8 @@ export const MIGRATION_FILES=[
   '343_restaurant_preparation_source_evidence.sql',
   '344_restaurant_prepared_stock_source.sql',
   '345_restaurant_prepared_commit_restricted.sql',
-  '346_restaurant_prepared_gl_cogs_journal.sql'
+  '346_restaurant_prepared_gl_cogs_journal.sql',
+  '347_restaurant_prepared_disposition.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.
