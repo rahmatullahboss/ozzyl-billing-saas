@@ -31,7 +31,7 @@ try{
  if(start<0||end<0)throw Error('Current manifest declaration missing');
  const body=source.slice(start,end);
  const names=[...body.matchAll(/'([0-9]{3}_[^']+\.sql)'/g)].map(x=>x[1]);
- if(names.length<333||names.at(-1)!=='347_restaurant_prepared_disposition.sql'||
+ if(names.length<333||names.at(-1)!=='348_restaurant_prepared_recorded_refund_restricted.sql'||
     new Set(names).size!==names.length)throw Error('Unexpected or incomplete REST09 manifest');
  const pieces=[];
  for(const filename of names){
