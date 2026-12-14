@@ -105,7 +105,7 @@ ALTER TABLE public.gl_payment_mapping_revisions ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.gl_payment_mapping_revisions FORCE ROW LEVEL SECURITY;
 ALTER TABLE public.gl_accounting_periods ENABLE ROW LEVEL SECURITY;
 ALTER TABLE public.gl_accounting_periods FORCE ROW LEVEL SECURITY;
-GRANT INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_g16_bill_poster;
+GRANT SELECT,INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_g16_bill_poster;
 
 `);
  // Reproduce original SQL202 source and exact SQL206 mutation.
