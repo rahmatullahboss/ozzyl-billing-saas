@@ -12,6 +12,7 @@ import {restaurantIngredientReadinessEnabled,listRestaurantIngredientLocations,p
 import {readRestaurantPreparedCapability,readRestaurantPreparationProgress,confirmRestaurantPreparedIngredients,cancelRestaurantPreparedFoodAsWaste} from './restaurant-preparation-repository.js';
 import {readRestaurantRefundSource} from './restaurant-refund-readiness.js';
 import {readRestaurantFoodCostMonth} from './restaurant-food-cost-report.js';
+import {recordRestaurantPreparedFullRefund} from './restaurant-prepared-recorded-refund.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -176,6 +177,32 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const {month}=z.object({month:z.string().regex(/^20[0-9]{2}-(?:0[1-9]|1[0-2])$/)})
       .strict().parse((request as any).query);
     return readRestaurantFoodCostMonth(shopId,month);
+   }));
+  // REST-09M: Recorded FULL Restaurant refund only. NO external money sent,
+  // no cooked raw-stock restock. Independent HTTP+SQL release flags default OFF.
+  app.post('/api/shops/:shopId/restaurant/bills/:invoiceId/recorded-refund',
+   {config:{rateLimit:{max:8,timeWindow:'1 hour'}}},
+   (request,reply)=>guarded(reply,async()=>{
+    reply.header('cache-control','private, no-store');
+    const params=z.object({shopId:z.string().uuid(),invoiceId:z.string().uuid()})
+      .strict().parse((request as any).params);
+    const member=await requireMember(request,params.shopId);
+    if(member.role!=='OWNER')
+     throw new RestaurantTicketError(403,'RESTAURANT_REFUND_OWNER_ONLY',
+      'Restaurant Recorded Refund শুধু Owner করতে পারবেন');
+    const token=request.cookies?.[cookieName];
+    if(!token)throw new RestaurantTicketError(401,'NOT_AUTHENTICATED','লগইন করুন');
+    const key=z.string().regex(/^[A-Za-z0-9_-]{16,100}$/)
+      .parse(request.headers['idempotency-key']);
+    const body=z.object({
+      expectedTotalMinor:z.number().int().positive().max(9007199254740991),
+      method:z.enum(['CASH','MANUAL_BANK','MANUAL_MOBILE']),
+      reason:z.string().trim().min(4).max(300),
+      reference:z.string().trim().min(1).max(120).nullable().optional()
+    }).strict().parse((request as any).body);
+    const receipt=await recordRestaurantPreparedFullRefund(
+      params.shopId,params.invoiceId,member.id,token,key,body);
+    return reply.code(receipt.exactReplay?200:201).send(receipt);
    }));
   // REST-09K: Owner-only read-only money/ingredient invoice reconciliation;
   // it NEVER authorizes Retail/G16 stock return, refund or bank outflow.
