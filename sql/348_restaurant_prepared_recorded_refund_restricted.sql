@@ -160,7 +160,9 @@ BEGIN
  SELECT l.ticket_id,t.status AS ticket_status INTO v_ticket
  FROM public.restaurant_ticket_bill_links l
  JOIN public.restaurant_tickets t ON t.shop_id=l.shop_id AND t.id=l.ticket_id
- WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice FOR SHARE;
+ WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice;
+ -- Immutable ticket↔invoice link needs SELECT only. Do not grant UPDATE
+ -- solely for PostgreSQL FOR SHARE; invoice FOR UPDATE serializes refunds.
  IF NOT FOUND OR v_ticket.ticket_status<>'BILLED'
  THEN RAISE EXCEPTION 'RESTAURANT_REFUND_ORIGINAL_KOT_MISSING' USING ERRCODE='23514'; END IF;
  v_digest:=encode(sha256(convert_to(jsonb_build_array(
