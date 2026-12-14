@@ -432,3 +432,23 @@ BEGIN
  THEN RAISE EXCEPTION 'REST09_G16_HISTORICAL_TRIGGER_PATCH_MISSING'
     USING ERRCODE='23514'; END IF;
 END $surgical$;
+
+-- Read-only UI capability: only a verified Owner session can inspect the
+-- independently disabled refund authority. This function never records money.
+CREATE FUNCTION public.restaurant_prepared_refund_capability(p_shop uuid)
+RETURNS boolean LANGUAGE plpgsql STABLE SECURITY DEFINER
+SET search_path=pg_catalog,public AS $refund_capability$
+BEGIN
+ IF session_user<>'ozzyl_app' OR p_shop IS NULL
+    OR p_shop IS DISTINCT FROM nullif(current_setting('app.shop_id',true),'')::uuid
+    OR NOT public.g17_chart_owner_authorized(p_shop)
+ THEN RETURN false; END IF;
+ RETURN EXISTS(SELECT 1 FROM public.restaurant_prepared_refund_authority a
+   WHERE a.shop_id=p_shop AND a.enabled);
+END $refund_capability$;
+ALTER FUNCTION public.restaurant_prepared_refund_capability(uuid)
+ OWNER TO ozzyl_restaurant_refund_poster;
+REVOKE ALL ON FUNCTION public.restaurant_prepared_refund_capability(uuid)
+ FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION public.restaurant_prepared_refund_capability(uuid)
+ TO ozzyl_app;
