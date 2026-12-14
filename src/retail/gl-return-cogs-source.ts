@@ -18,6 +18,8 @@ import {loadTrackedJournalReadbackTx,type TrackedJournalAssessment} from './gl-t
 import {assessPartialDocumentCostReview} from './gl-partial-return-document-cost.js';
 import {assessPartialDocumentMoneyReview,type PartialDocumentMoneySourceRow} from './gl-partial-return-document-money.js';
 import {assessPartialAdjustmentReview} from './gl-partial-return-adjustment-review.js';
+import {assessPartialTaxReceivableReview,type InvoiceFinancialSource} from './gl-partial-tax-receivable-review.js';
+import {partialTaxReceivableSourceSql} from './gl-partial-tax-receivable-sql.js';
 import {partialDocumentMoneyReadbackSql} from './gl-partial-return-document-money-sql.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
@@ -92,6 +94,7 @@ export type ReturnSource={
  salesOverflow:boolean;returnsOverflow:boolean;
  partialDocumentMoneyRows?:readonly PartialDocumentMoneySourceRow[]|null;
  partialDocumentMoneyOverflow?:boolean;
+  invoiceFinancialSource?:InvoiceFinancialSource|null;
 };
 const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
  (2n*cost*quantity+sold)/(2n*sold);
@@ -400,6 +403,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   source.partialDocumentMoneyOverflow===true);
  const partialAdjustmentReview=assessPartialAdjustmentReview(
   source,partialCostReview,partialMoneyReview);
+ const partialTaxReceivableReview=assessPartialTaxReceivableReview(source,partialMoneyReview,partialAdjustmentReview);
  return {mode:'RETURN_COGS_SOURCE_REVIEW_ONLY' as const,
   status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
   adjustmentScope,journalReadbackStatus,
@@ -425,6 +429,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   partialDocumentCostReview:partialCostReview,
   partialDocumentMoneyReview:partialMoneyReview,
   partialAdjustmentReview,
+  partialTaxReceivableReview,
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
@@ -433,11 +438,13 @@ export function assessReturnCogsSource(source:ReturnSource){
  };
 }
 type Header={id:string;invoiceTrackedOrder:boolean|null;documentCount:string;
+ invoiceFinancialSource:InvoiceFinancialSource|null;
  partialPhysicalCoverage:PartialPhysicalCoverage|null;cashShiftCloseSource:CashShiftCloseSource|null;recordedRefundChannels:RecordedRefundChannels|null}&ReturnCoverage&RecordedRefundSource&CashPayoutSource;
 export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoiceId:string){
  if(!uuid.test(shopId)||!uuid.test(invoiceId))throw Error('GL05Q_INVALID_ID');
  const head=await tx.query<Header>(`SELECT i.id,i.tracked_order AS "invoiceTrackedOrder",
- ${returnRecordedRefundSourceSql},
+ ${partialTaxReceivableSourceSql},
+  ${returnRecordedRefundSourceSql},
  ${returnCashPayoutEvidenceSql},
  ${returnCashShiftCloseSourceSql},
  ${returnRecordedRefundChannelsSql},
@@ -463,7 +470,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  if(!head.rows[0])return assessReturnCogsSource({
   invoiceId,invoiceFound:false,invoiceTrackedOrder:null,journalEvidence:null,
   documentCount:'0',saleEvents:[],returns:[],
-  original:null,coverage:null,partialPhysicalCoverage:null,
+  original:null,coverage:null,partialPhysicalCoverage:null,invoiceFinancialSource:null,
   recordedRefundSource:null,cashPayoutSource:null,
   cashShiftCloseSource:null,recordedRefundChannels:null,
   salesOverflow:false,returnsOverflow:false});
@@ -598,5 +605,6 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   returns:refunds.rows.slice(0,500),salesOverflow:sales.rows.length>500,
   returnsOverflow:refunds.rows.length>500,
   partialDocumentMoneyRows:partialMoney.rows.slice(0,500),
-  partialDocumentMoneyOverflow:partialMoney.rows.length>500});
+  partialDocumentMoneyOverflow:partialMoney.rows.length>500,
+  invoiceFinancialSource:head.rows[0].invoiceFinancialSource});
 }
