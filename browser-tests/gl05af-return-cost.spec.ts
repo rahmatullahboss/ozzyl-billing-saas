@@ -185,8 +185,8 @@ test('GL05AK forged GL direction amount or posting privilege is rejected by Owne
   independentSettlementVerified:false,receivableAndTaxSplitVerified:false,
   chartAccountMappingVerified:false,accountingPeriodOpenVerified:false,
   inventoryAssetReconciled:false,originalAndReturnSourceLocked:false,canPostJournal:false};
- await mount(page,{...r,partialDocumentMoneyReview:m,partialAdjustmentReview:a}
-  as unknown as ReturnType<typeof report>);
+ await mount(page,{...r,partialDocumentMoneyReview:m,
+  partialAdjustmentReview:a} as unknown as ReturnType<typeof report>);
  await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
  await expect(page.getByText('Partial Return — Journal Direction (not posted)')).toHaveCount(0);
 });
