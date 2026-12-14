@@ -86,6 +86,8 @@ export function safeBackupFailureCategory(stderr){
   const s=typeof stderr==='string'?stderr:'';
   if(/role\s+(?:"[^"]+"|'[^']+')\s+does not exist/i.test(s))
     return 'PG_RESTORE_ACL_ROLE_MISSING';
+  if(/GL04_RESTORE_(?:SCHEMA_OR_ACL_INVALID|DOCUMENT_HASH_OR_REFERENCE_MISMATCH|OWNER_ASSERTION_MISMATCH|PROOF_[A-Z_]+|COUNT_INVALID|SCHEMA_INVALID)\b/.test(s))
+    return 'GL04_OPENING_EVIDENCE_RECOVERY_FAILED';
   if(/pg_restore:\s*error:/i.test(s))
     return 'PG_RESTORE_ERROR_UNCLASSIFIED';
   if(/permission denied|EACCES/i.test(s))
