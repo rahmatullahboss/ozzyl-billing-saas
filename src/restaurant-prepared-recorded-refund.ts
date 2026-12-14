@@ -10,6 +10,21 @@ import {sessionTokenHash} from './auth.js';
 export const restaurantPreparedRefundEnabled=()=>
  process.env.OZZYL_RESTAURANT_PREPARED_REFUND_ENABLED==='true';
 
+/** Presentation hint only. A true result is not posting authority:
+ * SQL348 rechecks original invoice/payment, session, DB switch and GL
+ * under the same invoice row lock for every recorded-refund request. */
+export async function readRestaurantPreparedRefundCapability(shopId:string,sessionToken:string){
+ const disabled={recordingAvailable:false as boolean,recordedOnly:true as const,
+  rawIngredientRestored:false as const,externalSettlementPerformed:false as const};
+ if(!restaurantPreparedRefundEnabled()||!sessionToken)return disabled;
+ return scopedTx(shopId,async tx=>{
+  await tx.query("SELECT set_config('app.g17_bearer_token',$1,true)",[sessionToken]);
+  const result=await tx.query<{enabled:boolean}>(`
+   SELECT public.restaurant_prepared_refund_capability($1::uuid) AS enabled`,[shopId]);
+  return {...disabled,recordingAvailable:result.rows[0]?.enabled===true};
+ },{isolation:'READ COMMITTED',readOnly:true});
+}
+
 export type RestaurantRecordedRefundInput={
  expectedTotalMinor:number;method:'CASH'|'MANUAL_BANK'|'MANUAL_MOBILE';
  reason:string;reference?:string|null
