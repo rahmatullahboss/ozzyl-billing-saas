@@ -155,6 +155,7 @@ BEGIN
           OR m.actor_user_id IS DISTINCT FROM p_actor
           OR cs.stock_movement_id IS DISTINCT FROM m.id
           OR cs.product_id IS DISTINCT FROM i.product_id
+          OR NOT public.restaurant_ingredient_source_verified(i.shop_id,i.product_id)
           OR cs.cost_minor IS DISTINCT FROM i.verified_cost_minor
           OR cs.unknown_reason IS NOT NULL
           OR cs.source_evidence IS NULL
