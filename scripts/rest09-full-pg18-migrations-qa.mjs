@@ -101,5 +101,21 @@ try{
  console.log('REST09_FULL_PG18_MIGRATIONS_PASS '+JSON.stringify({
   applied:pieces.length,recorded:Number(results[1]),tenantForcedRlsTables:Number(results[2])
  }));
+ // Optional isolated QA scenario: run *only after* full migration has
+ // committed in this disposable networkless container. Never Production.
+ if(process.argv[5]){
+  const scenario=readFileSync(resolve(process.argv[5]),'utf8');
+  if(!scenario.trim())throw Error('Empty verification scenario');
+  const tested=run(['exec','-i',name,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1',
+    '-U','postgres','-d','postgres'],scenario,true);
+  if(tested.status!==0){
+   throw Error('REST09_FULL_PG18_SCENARIO_FAILED '+JSON.stringify({
+    error:tested.error?.message??null,
+    stderr:tested.stderr?.slice(-6500),
+    lastOutput:tested.stdout?.slice(-3500)
+   }));
+  }
+  console.log('REST09_FULL_PG18_SCENARIO_PASS '+tested.stdout.slice(-12000));
+ }
 }catch(error){console.error('REST09_FULL_PG18_MIGRATIONS_FAIL '+String(error));process.exitCode=1;}
 finally{if(created)run(['rm','-f',name],undefined,true);}
