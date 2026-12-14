@@ -3,7 +3,7 @@
  * historical 202/206 source. Tests restricted writer mechanics, replay and
  * atomic rollback; full real COGS/GL integration remains separately required.
  */
-import {spawnSync} from 'node:child_process';
+import {spawnSync,spawn} from 'node:child_process';
 import {readFileSync} from 'node:fs';
 import {randomUUID} from 'node:crypto';
 const n='rest09e-commit-pg18-'+process.pid+'-'+randomUUID().slice(0,6);
@@ -27,6 +27,17 @@ function docker(args,{input,failOk=false}={}){
 }
 function pg(sql,role='postgres',failOk=false){
  return docker(['exec','-i',n,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1','-U',role,'-d','postgres'],{input:sql,failOk});
+}
+function pgConcurrent(sql,role='ozzyl_app'){
+ return new Promise((resolve,reject)=>{
+  const p=spawn('docker',['exec','-i',n,'psql','-X','-q','-A','-t','-v','ON_ERROR_STOP=1','-U',role,'-d','postgres']);
+  let stdout='',stderr='';
+  p.stdout.on('data',x=>stdout+=String(x));
+  p.stderr.on('data',x=>stderr+=String(x));
+  p.on('error',reject);
+  p.on('close',status=>resolve({status,stdout:stdout.trim(),stderr}));
+  p.stdin.end(sql);
+ });
 }
 function ok(name,sql,expected,role='postgres'){
  const r=pg(sql,role);
@@ -154,6 +165,10 @@ INSERT INTO restaurant_ingredient_posting_authority(shop_id,enabled,approved_at,
  ok('original valuation cost and quantity parity',`SELECT on_hand_base::text||':'||known_asset_minor::text FROM cogs_product_valuations WHERE shop_id='${shop}' AND product_id='${ingredient}';`,'300:600');
  ok('immutable source + movement + COGS all linked',`SELECT count(*) FROM restaurant_preparation_ingredients i JOIN stock_movements s ON s.shop_id=i.shop_id AND s.id=i.stock_movement_id JOIN cogs_stock_events c ON c.shop_id=i.shop_id AND c.id=i.cogs_stock_event_id WHERE i.shop_id='${shop}' AND i.verified_cost_minor=c.cost_minor AND s.delta_pieces=-i.consumed_base_units;`,'1');
  ok('same request replays with no new deduction',runPrep(),'true:400','ozzyl_app');
+ const sameKeyParallel=await Promise.all([pgConcurrent(runPrep()),pgConcurrent(runPrep())]);
+ if(sameKeyParallel.some(x=>x.status!==0||x.stdout!=='true:400'))
+  throw new Error('Concurrent same-key replay mismatch: '+JSON.stringify(sameKeyParallel));
+ checks++;console.log('PASS concurrent same-key requests return original receipt without new posting');
  ok('same-key replay unchanged physical balance',`SELECT stock_on_hand FROM catalog_products WHERE shop_id='${shop}' AND id='${ingredient}';`,'300');
  denied('new-key duplicate consumption overflow',runPrep('prepared_request_0002'),'RESTAURANT_PREPARED_PORTION_OVERFLOW');
  ok('overflow has no new source batch',`SELECT count(*) FROM restaurant_preparation_batches WHERE shop_id='${shop}';`,'1');
