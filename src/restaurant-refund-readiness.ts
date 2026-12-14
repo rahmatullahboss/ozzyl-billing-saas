@@ -12,6 +12,7 @@ type InvoiceRow={
 };
 type MoneyRow={
  payment_minor:string;payment_count:string;corrected_payment_count:string;
+ unverified_payment_origin_count:string;
  refund_minor:string;refund_count:string;return_count:string;partial_return_count:string;
 };
 type PreparedRow={
@@ -39,13 +40,16 @@ export function assessRestaurantRefundSource(source:RestaurantRefundSourceRow){
  const mismatch=count(p.mismatch_count);
  const cost=integer(p.prepared_cost_minor),journaled=integer(p.gl_cost_minor);
  const paymentCount=count(m.payment_count),corrected=count(m.corrected_payment_count);
+ const sourceMismatch=count(m.unverified_payment_origin_count);
  const refunds=count(m.refund_count),returns=count(m.return_count);
  const partial=count(m.partial_return_count);
  if(i.invoice_status!=='POSTED'||i.ticket_status!=='BILLED')
   blockers.push('ORIGINAL_RESTAURANT_INVOICE_NOT_POSTED');
  if(i.tracked_order!==false)blockers.push('TRACKED_CREDIT_OR_DELIVERY_UNSUPPORTED');
- if(total===null||total<=0n||paid!==total||collected!==total||paymentCount===null||paymentCount<1)
+ if(total===null||total<=0n||paid!==total||collected!==total||paymentCount===null||paymentCount<1||paymentCount>100)
   blockers.push('ORIGINAL_PAYMENT_COVERAGE_UNVERIFIED');
+ if(sourceMismatch===null||sourceMismatch!==0)
+  blockers.push('ORIGINAL_PAYMENT_CUSTODY_UNVERIFIED');
  if(corrected===null||corrected!==0)blockers.push('PAYMENT_CORRECTION_REQUIRES_SPECIALIST');
  if(refunds===null||alreadyRefunded===null||alreadyRefunded>0n||refunds>0||
     returns===null||returns>0||partial===null||partial>0)
@@ -97,6 +101,16 @@ export async function readRestaurantRefundSource(shopId:string,ticketId:string){
         AND (g16_correction_source_payment_id IS NOT NULL
           OR g16_correction_paired_payment_id IS NOT NULL))
       AS corrected_payment_count,
+    (SELECT COUNT(*)::text FROM invoice_payments p
+       JOIN invoices i ON i.shop_id=p.shop_id AND i.id=p.invoice_id
+       WHERE p.shop_id=$1 AND p.invoice_id=$2 AND
+        (p.collected_branch_id=i.issue_branch_id AND
+         p.received_by=i.cashier_user_id AND
+         p.received_at IS NOT NULL AND p.received_at>=i.created_at AND
+         p.received_at<=clock_timestamp() AND
+         p.received_on=(p.received_at AT TIME ZONE 'Asia/Dhaka')::date
+         AND p.method IN ('CASH','MANUAL_BANK','MANUAL_MOBILE')) IS NOT TRUE)
+      AS unverified_payment_origin_count,
     (SELECT COALESCE(SUM(amount_minor),0)::text FROM refund_records
       WHERE shop_id=$1 AND invoice_id=$2) AS refund_minor,
     (SELECT COUNT(*)::text FROM refund_records
