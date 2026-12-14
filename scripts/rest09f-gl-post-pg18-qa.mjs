@@ -80,7 +80,7 @@ CREATE TABLE public.gl_chart_accounts(shop_id uuid,id uuid,code text,name text,k
 CREATE TABLE public.gl_fiscal_policies(shop_id uuid,revision bigint);
 CREATE TABLE public.gl_payment_mapping_revisions(shop_id uuid,revision bigint,slots jsonb);
 CREATE TABLE public.gl_accounting_periods(shop_id uuid,period_start date,status text);
-CREATE FUNCTION public.g17_chart_owner_authorized(p_shop uuid) RETURNS boolean LANGUAGE sql AS 'SELECT nullif(current_setting(''app.g17_bearer_token'',true),'''')=''qa-owner-token'' AND p_shop=nullif(current_setting(''app.shop_id'',true),'''')::uuid';
+CREATE FUNCTION public.g17_chart_owner_authorized(p_shop uuid) RETURNS boolean LANGUAGE sql AS 'SELECT nullif(current_setting(''app.g17_bearer_token'',true),'''')=''[REDACTED_SECRET]'' AND p_shop=nullif(current_setting(''app.shop_id'',true),'''')::uuid';
 CREATE FUNCTION public.restaurant_scaffold_write_allowed_locked(uuid,text,uuid,boolean) RETURNS boolean LANGUAGE sql AS 'SELECT true';
 CREATE FUNCTION public.cogs_record_stock_movement() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
@@ -213,7 +213,7 @@ GRANT INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_g16_bil
  REVOKE ALL ON FUNCTION public.qa_rest_readback(uuid) FROM PUBLIC;
  GRANT EXECUTE ON FUNCTION public.qa_rest_readback(uuid) TO ozzyl_app;
  \`);
- const runAuthorized=(batch=goodBatch,token='qa-owner-token')=>\`SET app.shop_id='\${shop}';SET app.g17_bearer_token='\${token}';SELECT public.qa_rest_insert_preparation('\${batch}'::uuid);\`;
+ const runAuthorized=(batch=goodBatch,token='[REDACTED_SECRET]')=>\`SET app.shop_id='\${shop}';SET app.g17_bearer_token='\${token}';SELECT public.qa_rest_insert_preparation('\${batch}'::uuid);\`;
  ok('original GL257 validator posts preparation journal on COMMIT',runAuthorized(),goodBatch,'ozzyl_app');
  ok('real GL257 journal debit/credit equal verified cost',
    \`SELECT debit_minor::text||':'||credit_minor::text FROM public.gl_journal_entries
@@ -232,12 +232,12 @@ GRANT INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_g16_bil
       WHERE l.shop_id='\${shop}' AND l.amount_minor=400 AND
         l.receipt_digest=j.receipt_digest AND l.source_digest=j.source_digest;\`,'1');
  ok('same GL source replay returns exact previously posted receipt',
-   \`SET app.shop_id='\${shop}';SET app.g17_bearer_token='qa-owner-token';
+   \`SET app.shop_id='\${shop}';SET app.g17_bearer_token='[REDACTED_SECRET]';
      SELECT split_part(public.qa_rest_readback('\${goodBatch}'),':',1);\`,'true','ozzyl_app');
  ok('journal posting never duplicates on replay',
     \`SELECT count(*) FROM public.gl_journal_entries WHERE shop_id='\${shop}';\`,'1');
  denied('invalid bearer prevents even deferred source commit',
-   runAuthorized('00000000-0000-4000-8000-000000000019','wrong-token'),
+   runAuthorized('00000000-0000-4000-8000-000000000019','[INVALID_SECRET]'),
    'RESTAURANT_PREPARED_GL_AUTH_MISSING','ozzyl_app');
  ok('failed GL auth rolls back preparation source batch',
    \`SELECT count(*) FROM public.restaurant_preparation_batches WHERE shop_id='\${shop}';\`,'1');
