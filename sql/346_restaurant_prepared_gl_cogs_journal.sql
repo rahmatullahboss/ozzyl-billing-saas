@@ -176,12 +176,12 @@ BEGIN
   jsonb_build_object('lineId','restaurant-ingredient-asset','accountId',v_asset.id::text,
     'accountRevision',v_asset.revision::text,'side','CREDIT','amountMinor',v_cost::bigint::text)
  );
- INSERT INTO public.gl_journal_entries(shop_id,id,effective_day,source_kind,source_id,
+ INSERT INTO public.gl_journal_entries AS journal(shop_id,id,effective_day,source_kind,source_id,
   source_digest,fiscal_revision,mapping_revision,reverses_id,lines,
   debit_minor,credit_minor,receipt_digest)
  VALUES(p_shop,gen_random_uuid(),v_day,'RESTAURANT_PREPARED_COGS',p_batch::text,
   v_digest,v_fiscal.revision,v_mapping.revision,NULL,v_lines,1,1,repeat('0',64))
- RETURNING id,receipt_digest INTO v_created;
+ RETURNING journal.id,journal.receipt_digest INTO v_created;
  INSERT INTO public.gl_journal_source_audit(shop_id,journal_id,source_kind,
   source_id,source_digest,actor_id)
  VALUES(p_shop,v_created.id,'RESTAURANT_PREPARED_COGS',
