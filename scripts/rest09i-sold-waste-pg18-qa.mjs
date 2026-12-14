@@ -302,6 +302,56 @@ GRANT SELECT,INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_
  ok('no raw ingredients restocked by food waste cancellation',
    `SELECT count(*) FROM public.stock_movements WHERE shop_id='${shop}';`,'1');
 
+
+ // Positive WASTE case: fully sourced raw-ingredient cost is retained as an
+ // expense, the original immutable GL receipt is preserved and NO raw stock
+ // moves back to inventory. This differs from the zero-prepared KOT above.
+ const preparedWasteTicket='00000000-0000-4000-8000-000000000030';
+ const preparedWasteItem='00000000-0000-4000-8000-000000000031';
+ const preparedWasteDispatch='00000000-0000-4000-8000-000000000032';
+ const preparedWasteBatch='00000000-0000-4000-8000-000000000033';
+ pg(`INSERT INTO public.restaurant_tickets(shop_id,id,version,status)
+   VALUES('${shop}','${preparedWasteTicket}',2,'SENT_TO_KITCHEN');
+ INSERT INTO public.restaurant_ticket_items(shop_id,id)
+   VALUES('${shop}','${preparedWasteItem}');
+ INSERT INTO public.restaurant_kitchen_dispatches(shop_id,id)
+   VALUES('${shop}','${preparedWasteDispatch}');`);
+ const sourceFunc=pg("SELECT pg_get_functiondef('public.qa_rest_insert_preparation(uuid)'::regprocedure)").stdout;
+ if(!sourceFunc.includes('qa_rest_insert_preparation')||!sourceFunc.includes(ticket)||
+    !sourceFunc.includes(item)||!sourceFunc.includes(dispatch))
+   throw new Error('Prepared WASTE fixture source missing');
+ const wasteFunc=sourceFunc
+   .replaceAll('qa_rest_insert_preparation','qa_rest_insert_waste_preparation')
+   .replaceAll(ticket,preparedWasteTicket)
+   .replaceAll(item,preparedWasteItem)
+   .replaceAll(dispatch,preparedWasteDispatch);
+ pg(wasteFunc);
+ pg(`ALTER FUNCTION public.qa_rest_insert_waste_preparation(uuid) OWNER TO ozzyl_g16_bill_poster;
+ REVOKE ALL ON FUNCTION public.qa_rest_insert_waste_preparation(uuid) FROM PUBLIC;
+ GRANT EXECUTE ON FUNCTION public.qa_rest_insert_waste_preparation(uuid) TO ozzyl_app;`);
+ ok('fully prepared WASTE fixture has original stock+GL receipts',
+   `SET app.shop_id='${shop}';SET app.g17_bearer_token='[REDACTED_SECRET]';
+    SELECT public.qa_rest_insert_waste_preparation('${preparedWasteBatch}');`,
+   preparedWasteBatch,'ozzyl_app');
+ const beforeWasteStock=pg(`SELECT count(*) FROM public.stock_movements WHERE shop_id='${shop}';`).stdout.trim();
+ const beforeWasteJournal=pg(`SELECT count(*) FROM public.gl_journal_entries WHERE shop_id='${shop}';`).stdout.trim();
+ const cancelPrepared=`SET app.shop_id='${shop}';SELECT
+   exact_replay::text||':'||wasted_cost_minor::text FROM public.restaurant_cancel_prepared_food_as_waste(
+   '${shop}','${preparedWasteTicket}','${actor}',repeat('c',64),2,
+   'restaurant_prepared_waste_key_0001','Cooked batch discarded as unavoidable waste');`;
+ ok('prepared food WASTE retains the exact 400 minor original cost',cancelPrepared,'false:400','ozzyl_app');
+ ok('prepared WASTE disposition matches original batch',
+   `SELECT disposition||':'||COALESCE(related_invoice_id::text,'NONE')
+    FROM public.restaurant_preparation_dispositions WHERE shop_id='${shop}'
+      AND batch_id='${preparedWasteBatch}';`,'FOOD_WASTE:NONE');
+ ok('prepared waste does not restock any raw ingredient',
+   `SELECT count(*) FROM public.stock_movements WHERE shop_id='${shop}';`,beforeWasteStock);
+ ok('prepared waste does not reverse immutable original COGS journal',
+   `SELECT count(*) FROM public.gl_journal_entries WHERE shop_id='${shop}';`,beforeWasteJournal);
+ ok('prepared waste replay exactly once',cancelPrepared,'true:400','ozzyl_app');
+ denied('different waste key after prepared disposal fails closed',
+   cancelPrepared.replace('restaurant_prepared_waste_key_0001','restaurant_prepared_waste_key_0002'),
+   'RESTAURANT_FOOD_WASTE_STATE_OR_BILL_CONFLICT','ozzyl_app');
  console.log('REST09I_SOLD_WASTE_TRANSACTION_PASS '+pass+'/'+pass);
 }catch(e){console.error('REST09I_SOLD_WASTE_TRANSACTION_FAIL',String(e));process.exitCode=1;}
 finally{if(started)run(['rm','-f',n],{failOk:true});}
