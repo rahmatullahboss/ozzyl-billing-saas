@@ -87,7 +87,7 @@ CREATE TABLE product_bundle_components(shop_id uuid,product_id uuid);
 CREATE TABLE catalog_product_variants(shop_id uuid,product_id uuid);
 CREATE TABLE pharmacy_product_controls(shop_id uuid,product_id uuid);
 CREATE TABLE restaurant_recipe_versions(shop_id uuid,menu_product_id uuid,version integer,snapshot_sha256 text);
-CREATE TABLE restaurant_recipe_components(shop_id uuid,menu_product_id uuid);
+CREATE TABLE restaurant_recipe_components(shop_id uuid,menu_product_id uuid,recipe_version integer,ingredient_product_id uuid,unit_code text,base_units_per_portion bigint);
 CREATE TABLE invoices(shop_id uuid,id uuid,PRIMARY KEY(shop_id,id));
 CREATE FUNCTION g16_assert_actor(uuid,uuid,text,text,boolean) RETURNS boolean LANGUAGE sql AS 'SELECT true';
 CREATE FUNCTION g16_lock_active_branch(uuid,uuid,uuid,text) RETURNS boolean LANGUAGE sql AS 'SELECT true';
@@ -123,6 +123,7 @@ INSERT INTO location_stock VALUES('${shop}','${location}','${ingredient}',500,0,
 INSERT INTO cogs_product_valuations VALUES('${shop}','${ingredient}',500,0,1000,'G',2);
 INSERT INTO cogs_opening_evidence VALUES('${shop}','${opening}','${ingredient}',now());
 INSERT INTO restaurant_recipe_versions VALUES('${shop}','${menu}',1,repeat('b',64));
+INSERT INTO restaurant_recipe_components VALUES('${shop}','${menu}',1,'${ingredient}','G',100);
 `;
  pg(seed);
  for(let i=0;i<3;i++){const r=pg(migration[i]);if(r.status!==0)throw new Error('migration '+(343+i)+': '+r.stderr);checks++;console.log('PASS SQL'+(343+i)+' apply');}
