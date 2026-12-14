@@ -1,0 +1,11 @@
+# GL05AN — Production release HOLD, storage gate diagnosed
+
+**Source**: GL05AN main PR #159 merge `1518d0ba`; guarded release PR #160 merge `a8412f5f`; GL05AO acceptance PR #161 merge `896c8cc2`. No production runtime release in any of these PRs.
+
+**Local QA (pcare, December 14, 2026):** standard `npx --no-install playwright test --config browser-tests/gl05an-return-financial.config.ts`: **8/8 PASS**, after repairing the test fixture's `inventoryAssetReconciled` field and using `SOURCE_REQUIRES_PRIVILEGED_READBACK` (rather than falsely claiming tax proof). Targeted financial unit 6/6 PASS; exact PostgreSQL 18 GL05AH integration PASS; TypeScript and app production build PASS. No storage, finance or journal mutation from this QA.
+
+**Release gate:** `node scripts/storage-preflight.mjs` returned `LOW`: total 1416.32 GiB, minimum 5% and 20 GiB, free 68.29 GiB (4.82%) during latest read-only audit. Previous values were 69.98 GiB (4.94%), 69.35 GiB (4.89%); concurrent storage use can change this result. Fresh encrypted DB+media restore evidence PASS. Cached `node_modules` in our own QA worktrees and unused BuildKit cache were pruned, but the mount still remained below the safety threshold. Do **not** bypass the percentage check or delete production DB, WAL, backup, media, or other projects' active artifacts.
+
+**Operator diagnostics:** the prior guarded release script incorrectly reported `step=backup,reason=CHECK_FAILED` when the storage preflight failed. This follow-up sets `step=storage`, `reason=STORAGE_PREFLIGHT_FAILED`, preserving the exit-fail and zero-mutation behavior.
+
+**Status:** live `ozzyl-billing-app-1` remained image `ozzyl-billing:gl05ak-partial-adjustment-20261214`, healthy, source revision `17db38dc819810a420dafe40504b6805410d9105`. Main has advanced beyond the originally built GL05AN release image (label `a8412f5f`); before **any** release, operator must recover a sufficient genuine free-space margin, fetch latest Main, rebuild the exact source image, run all guarded release preflight requirements, and verify Production read-only runtime plus GL writes still denied. GL05AL/AM candidate SQL stays unregistered/not deployed; automatic posting OFF. No synthetic financial PASS claims.

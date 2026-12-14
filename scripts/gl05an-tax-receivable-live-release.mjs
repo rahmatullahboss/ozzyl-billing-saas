@@ -90,7 +90,9 @@ try{
  assert.equal(backup.status,'FRESH_DB_MEDIA_RESTORE_MARKER','RECOVERY_MARKER_REQUIRED');
  assert.ok(backup.privateMediaJoinedRestoreEvidence&&Date.now()-Date.parse(backup.latestUtc)<12*3600000,
   'BACKUP_12H_AND_MEDIA_REQUIRED');
- run(process.execPath,['scripts/storage-preflight.mjs']);
+ step='storage';
+ try{run(process.execPath,['scripts/storage-preflight.mjs']);}
+ catch{throw Error('STORAGE_PREFLIGHT_FAILED');}
  step='compose';
  const live=envMap(app.Config.Env);
  assert.ok(!live.DATABASE_OWNER_URL,'APP_OWNER_CREDENTIAL_FORBIDDEN');
