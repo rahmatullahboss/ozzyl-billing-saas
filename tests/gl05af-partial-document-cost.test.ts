@@ -88,7 +88,7 @@ test('GL05AF legacy original and no tracked journal always blocked',()=>{
 test('GL05AF document/source mismatches are fail-closed, never hidden as zero cost',()=>{
  const bad=[{...state(),coverage:{...state().coverage!,partialDocuments:'3'}},
   {...state(),returns:returns.map((r,i)=>i===1?{...r,documentProven:false}:r)},
-  {...state(),returns:returns.map((r,i)=>i===1?{...r,documentId:dA}:r)},
+  {...state(),returns:returns.map((r,i)=>i===1?{...r,documentId:randomUUID()}:r)},
   {...state(),returns:returns.map((r,i)=>i===1?{...r,returnAt:'2026-12-01T10:00:01.000000Z'}:r)},
   {...state(),returns:returns.map((r,i)=>i===1?{...r,custodyEvidence:{...r.custodyEvidence!,serialRequired:true}}:r)},
   {...state(),returns:returns.map((r,i)=>i===1?{...r,evidenceId:returns[0].evidenceId}:r)},
@@ -96,6 +96,9 @@ test('GL05AF document/source mismatches are fail-closed, never hidden as zero co
   {...state(),returns:returns.map((r,i)=>i===1?{...r,kind:'REFUND'}:r)},
   {...state(),returns:returns.map((r,i)=>i===1?{...r,costMinor:'35'}:r)},
   {...state(),saleEvents:[{...sale,sourceProven:false}]},
+  {...state(),returns:returns.map((r,i)=>i===1?{...r,sourceEvidence:[{kind:'INVENTED'}]}:r)},
+  {...state(),partialPhysicalCoverage:{...state().partialPhysicalCoverage!,expectedRestockPieces:'4',observedRestockPieces:'4'}},
+  {...state(),coverage:{...state().coverage!,refundRecords:'1'},documentCount:'2'},
   {...state(),saleEvents:[{...sale,assetAfter:'101'}]},
   {...state(),salesOverflow:true},
   {...state(),coverage:{...state().coverage!,undeliveredPartialLines:'1'}},

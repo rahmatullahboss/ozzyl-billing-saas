@@ -4,6 +4,7 @@
  * A future locked SQL writer MUST recheck all source/receipt evidence itself.
  */
 import type {ReturnSource,ReturnCostAllocation} from './gl-return-cogs-source.js';
+import {isDeepStrictEqual} from 'node:util';
 const MAX=9007199254740991n, LIMIT=500;
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const natural=/^(0|[1-9][0-9]*)$/;
@@ -57,10 +58,20 @@ export function assessPartialDocumentCostReview(
   n(coverage.undeliveredPartialLines)!==0n||
   n(coverage.fullWithoutRestockLines)!==0n)
   blockers.add('MIXED_OR_UNRESTOCKED_DOCUMENT_SCOPE');
+ if(coverage&&n(source.documentCount)!==null&&
+  n(coverage.refundRecords)!==null&&expected!==null&&
+  n(source.documentCount)!==expected+n(coverage.refundRecords)!)
+  blockers.add('RETURN_DOCUMENT_RECORD_COUNT_MISMATCH');
  if(source.returns.some(r=>r.kind!=='RETURN'||r.documentKind!=='PARTIAL'))
   blockers.add('MIXED_RETURN_MOVEMENTS_NOT_SUPPORTED');
  const phys=source.partialPhysicalCoverage;
+ const physicalPieces=source.returns.reduce<bigint|null>((sum,r)=>{
+  const qty=n(r.deltaPieces);return sum!==null&&qty!==null&&sum+qty<=MAX?sum+qty:null;
+ },0n);
  if(!partialPhysicalCoverageMatched||!phys||
+  n(phys.lineCount)===null||n(phys.lineCount)!<BigInt(source.returns.length)||
+  n(phys.expectedRestockPieces)===null||physicalPieces===null||
+  n(phys.expectedRestockPieces)!==physicalPieces||
   n(phys.physicalLineCount)!==BigInt(source.returns.length)||
   n(phys.verifiedPhysicalLineCount)!==BigInt(source.returns.length)||
   n(phys.expectedRestockPieces)!==n(phys.observedRestockPieces)||
@@ -69,7 +80,7 @@ export function assessPartialDocumentCostReview(
   n(phys.documentsWithoutPhysicalRestock)!==0n||
   n(phys.ambiguousOriginalSaleLines)!==0n)
   blockers.add('PARTIAL_PHYSICAL_DOCUMENT_SCOPE_UNVERIFIED');
- const saleById=new Map<string,{line:string;product:string;sold:bigint;cost:bigint;at:string}>();
+ const saleById=new Map<string,{line:string;product:string;sold:bigint;cost:bigint;at:string;evidence:unknown}>();
  let originalCost=0n;
  const saleEvidenceIds=new Set<string>();
  for(const s of source.saleEvents){
@@ -86,7 +97,7 @@ export function assessPartialDocumentCostReview(
    blockers.add('ORIGINAL_SALE_COST_SOURCE_UNVERIFIED');continue;
   }
   saleEvidenceIds.add(s.evidenceId);
-  saleById.set(s.id,{line:s.invoiceLineId,product:s.productId,sold,cost,at:s.saleAt});
+  saleById.set(s.id,{line:s.invoiceLineId,product:s.productId,sold,cost,at:s.saleAt,evidence:s.sourceEvidence});
   originalCost+=cost;
   if(originalCost>MAX)blockers.add('ORIGINAL_COST_OVERFLOW');
  }
@@ -125,6 +136,7 @@ export function assessPartialDocumentCostReview(
    !sale||sale.line!==r.invoiceLineId||sale.product!==r.productId||
    !time(r.returnAt)||r.returnAt<sale.at||!r.sourceProven||
    !Array.isArray(r.sourceEvidence)||r.sourceEvidence.length===0||
+   !isDeepStrictEqual(r.sourceEvidence,sale.evidence)||
    !custody||!['location','batch','serial'].every(k=>
     typeof custody[(k+'Required') as keyof typeof custody]==='boolean'&&
     typeof custody[(k+'Proven') as keyof typeof custody]==='boolean'&&
