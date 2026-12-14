@@ -199,7 +199,7 @@ try{
  await assert.rejects(check(shop,ownerToken),e=>e.code==='42501','REVOKED_OWNER_DENIED');
  const checkSql=(await owner.query("SELECT count(*)::text AS n FROM public.schema_migrations")).rows[0].n;
  assert.equal(checkSql,String(MIGRATION_FILES.length));
- console.log(JSON.stringify({status:'GL05AI_CURRENT_PG18_REPLAY_ROLE_RLS_TENANT_READBACK_PASS',documentMoneySqlVerified:true,,
+ console.log(JSON.stringify({status:'GL05AI_CURRENT_PG18_REPLAY_ROLE_RLS_TENANT_READBACK_PASS',documentMoneySqlVerified:true,
   schema:MIGRATION_FILES.length,ownerNoTracked:'NO_TRACKED_JOURNALS',anonymousDenied:true,
   cashierDenied:true,crossShopDenied:true,revokedOwnerDenied:true,
   syntheticPairedReceiptsVerified:true,halfPairRejected:true,immutableJournalAndAudit:true,
