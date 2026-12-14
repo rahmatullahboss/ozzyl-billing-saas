@@ -137,7 +137,7 @@ export function assessPartialDocumentMoneyReview(
     issues.add('RECORDED_REFUND_ID_AMOUNT_OR_METHOD_MISMATCH');continue;
    }
    refundIds.add(r.refundRecordId);
-   method=r.refundMethod as Exclude<typeof method,null>;
+   method=r.refundMethod as 'CASH'|'MANUAL_BANK'|'MANUAL_MOBILE';
    recorded=value!;
    methodCount[method]++;methodMinor[method]+=recorded;refunds++;
   }
