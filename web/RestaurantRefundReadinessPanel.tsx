@@ -2,7 +2,7 @@
  * Never show a usable money-post action until source-locked refund/GL writer
  * is certified. Original ingredient stock is never refundable as raw stock.
  */
-import React,{useEffect,useState} from 'react';
+import React,{useEffect,useRef,useState} from 'react';
 import {RestaurantRecordedRefundControls} from './RestaurantRecordedRefundControls.js';
 
 type RefundCapability={recordingAvailable:boolean;recordedOnly:true;
@@ -21,8 +21,8 @@ const label:Record<string,string>={
  PAYMENT_CORRECTION_REQUIRES_SPECIALIST:'Payment Correction থাকায় বিশেষ reconciliation প্রয়োজন।',
  RETURN_OR_REFUND_ALREADY_EXISTS:'আগে Return বা Refund রেকর্ড হয়েছে।',
  PREPARED_STOCK_COST_GL_OR_SOLD_SOURCE_INCOMPLETE:'Prepared Batch, Stock Cost, GL ও FOOD_SOLD source মেলেনি।',
- CERTIFIED_NONRESTOCK_CASH_AND_GL_REFUND_WRITER_MISSING:
- 'আলাদা Non-restocking Refund Cash/GL writer-এর Production অনুমোদন বাকি।'
+ INDEPENDENT_RECORDED_REFUND_AUTHORITY_REQUIRED:
+ 'Recorded-only Refund করার জন্য আলাদা Owner/Production release permission প্রয়োজন।'
 };
 export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
  shopId:string;ticketId:string
@@ -30,9 +30,16 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
  const [source,setSource]=useState<Readiness|null>(null);
  const [refundCapability,setRefundCapability]=useState<RefundCapability|null>(null);
  const [busy,setBusy]=useState(false),[error,setError]=useState('');
- useEffect(()=>{setSource(null);setRefundCapability(null);setError('');setBusy(false)},[shopId,ticketId]);
+ const requestEpoch=useRef(0);
+ useEffect(()=>{
+  requestEpoch.current++;
+  setSource(null);setRefundCapability(null);setError('');setBusy(false);
+ },[shopId,ticketId]);
  const load=async()=>{
-  if(busy)return;setBusy(true);setError('');setSource(null);setRefundCapability(null);
+  if(busy)return;
+  const epoch=++requestEpoch.current;
+  const current=()=>requestEpoch.current===epoch;
+  setBusy(true);setError('');setSource(null);setRefundCapability(null);
   try{
    const url='/api/shops/'+encodeURIComponent(shopId)+'/restaurant/tickets/'
     +encodeURIComponent(ticketId)+'/refund-readiness';
@@ -45,6 +52,7 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
       data.canRestoreRawIngredients!==false||data.previewOnly!==true||
       !Array.isArray(data.blockers)||data.blockers.length===0)
     throw Error('UNTRUSTED_REFUND_SOURCE');
+   if(!current())return;
    setSource(data);
    // The original reconciliation is always read-only. The *separate* owner
    // capability is guarded by an HTTP flag plus SQL348 default-OFF authority.
@@ -58,12 +66,12 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
      if(capabilityResponse.ok&&capability&&capability.recordedOnly===true&&
        capability.rawIngredientRestored===false&&
        capability.externalSettlementPerformed===false){
-      setRefundCapability(capability);
+      if(current())setRefundCapability(capability);
      }
     }catch{/* Unavailable capability means no mutation control. */}
    }
-  }catch(e){setError('Refund source যাচাই হয়নি ('+(e as Error).message+'). Refresh করে পুনরায় দেখুন।')}
-  finally{setBusy(false)}
+  }catch(e){if(current())setError('Refund source যাচাই হয়নি ('+(e as Error).message+'). Refresh করে পুনরায় দেখুন।')}
+  finally{if(current())setBusy(false)}
  };
  return <section className="restaurant-readiness" aria-label="Prepared Restaurant Refund Reconciliation">
   <h4>Restaurant Refund / Void — Original Source Review</h4>
@@ -73,7 +81,9 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
   </button>
   {error&&<p role="alert">{error}</p>}
   {source&&<div className="restaurant-readiness-results" role="region" aria-label="Original cooked food refund source">
-   <strong>Refund posting: BLOCKED · Review only</strong>
+   <strong>{source.sourceReadyForManualReview&&refundCapability?.recordingAvailable===true?
+    'Owner Recorded-only Refund — explicit confirmation required':
+    'Refund posting: BLOCKED · Review only'}</strong>
    <p>Invoice: {source.invoiceId.slice(0,12)}… · {source.invoiceStatus}</p>
    <table><tbody>
     <tr><th>Original Bill</th><td>{source.originalTotalMinor} minor units</td></tr>
@@ -85,7 +95,8 @@ export function RestaurantRefundReadinessPanel({shopId,ticketId}:{
    <strong>{source.sourceReadyForManualReview?'মূল Source পর্যালোচনার উপযোগী':'মূল হিসাব অসম্পূর্ণ'}</strong>
    <ul>{source.blockers.map(code=><li key={code}>{label[code]??code}</li>)}</ul>
    {source.sourceReadyForManualReview&&refundCapability?.recordingAvailable===true?
-     <RestaurantRecordedRefundControls shopId={shopId} invoiceId={source.invoiceId}
+     <RestaurantRecordedRefundControls key={shopId+':'+source.invoiceId}
+       shopId={shopId} invoiceId={source.invoiceId}
        originalTotalMinor={source.originalTotalMinor}/>:
      <p>Recorded Refund Posting বর্তমানে Release-gated। Original Owner approval ও source evidence ছাড়া চালু হবে না।</p>}
    <p>এখানে প্রকৃত Cash/Bank payment পাঠানো হয় না; Original Cost থেকে raw Stock ফেরত আসে না।</p>
