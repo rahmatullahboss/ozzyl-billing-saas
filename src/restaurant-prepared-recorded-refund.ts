@@ -21,7 +21,7 @@ export async function recordRestaurantPreparedFullRefund(
  if(!restaurantPreparedRefundEnabled())
   throw new RestaurantTicketError(503,'RESTAURANT_PREPARED_REFUND_DISABLED',
    'Restaurant Refund বর্তমানে বন্ধ আছে');
- return scopedTx(shopId,async tx=>{
+ try{return await scopedTx(shopId,async tx=>{
   // Original chart role authorization verifies the raw token against its
   // database SHA256. This is LOCAL to the transaction: pooled sessions cannot
   // leak the original Owner bearer to another shop.
@@ -52,5 +52,16 @@ export async function recordRestaurantPreparedFullRefund(
    externalBankOrCashSettlementConfirmed:false as const,
    refundMethod:input.method,refundedAmountMinor:String(input.expectedTotalMinor)
   };
- });
+ });}
+ catch(error){
+  if(error instanceof RestaurantTicketError)throw error;
+  const code=(error as {code?:string})?.code;
+  if(code==='42501')throw new RestaurantTicketError(403,
+   'RESTAURANT_RECORDED_REFUND_AUTHORITY_DENIED',
+   'Owner session বা Independent Refund release permission অনুমোদিত নয়');
+  if(code==='23514'||code==='23505'||code==='40001')
+   throw new RestaurantTicketError(409,'RESTAURANT_RECORDED_REFUND_SOURCE_CONFLICT',
+    'Original Payment, Refund, GL বা Prepared Stock source পরিবর্তিত বা অসম্পূর্ণ');
+  throw error;
+ }
 }
