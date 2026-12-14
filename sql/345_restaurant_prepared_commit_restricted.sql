@@ -137,14 +137,31 @@ BEGIN
  SELECT b.id,b.batch_fingerprint INTO v_prior FROM public.restaurant_preparation_batches b
    WHERE b.shop_id=p_shop AND b.ticket_id=p_ticket AND b.request_key=p_request_key;
  IF FOUND THEN
-  IF v_prior.batch_fingerprint<>v_fingerprint OR NOT EXISTS(
-    SELECT 1 FROM public.restaurant_preparation_ingredients i
-    JOIN public.stock_movements m ON m.shop_id=i.shop_id AND m.id=i.stock_movement_id
-    JOIN public.cogs_stock_events c ON c.shop_id=i.shop_id AND c.id=i.cogs_stock_event_id
-    WHERE i.shop_id=p_shop AND i.batch_id=v_prior.id AND m.product_id=i.product_id
-      AND m.location_id=i.source_location_id AND m.delta_pieces=-i.consumed_base_units
-      AND c.stock_movement_id=m.id AND c.cost_minor=i.verified_cost_minor
-      AND c.unknown_reason IS NULL)
+  -- Full exact-source replay: a single good line is insufficient if another
+  -- source movement, value or provenance digest has drifted.
+  IF v_prior.batch_fingerprint<>v_fingerprint
+    OR NOT EXISTS(SELECT 1 FROM public.restaurant_preparation_ingredients
+      WHERE shop_id=p_shop AND batch_id=v_prior.id)
+    OR EXISTS(
+      SELECT 1 FROM public.restaurant_preparation_ingredients i
+      LEFT JOIN public.stock_movements m ON m.shop_id=i.shop_id AND m.id=i.stock_movement_id
+      LEFT JOIN public.cogs_stock_events cs ON cs.shop_id=i.shop_id AND cs.id=i.cogs_stock_event_id
+      WHERE i.shop_id=p_shop AND i.batch_id=v_prior.id
+        AND (m.id IS NULL OR cs.id IS NULL
+          OR m.kind IS DISTINCT FROM 'OUT'
+          OR m.product_id IS DISTINCT FROM i.product_id
+          OR m.location_id IS DISTINCT FROM i.source_location_id
+          OR m.delta_pieces IS DISTINCT FROM -i.consumed_base_units
+          OR m.actor_user_id IS DISTINCT FROM p_actor
+          OR cs.stock_movement_id IS DISTINCT FROM m.id
+          OR cs.product_id IS DISTINCT FROM i.product_id
+          OR cs.cost_minor IS DISTINCT FROM i.verified_cost_minor
+          OR cs.unknown_reason IS NOT NULL
+          OR cs.source_evidence IS NULL
+          OR jsonb_typeof(cs.source_evidence) IS DISTINCT FROM 'array'
+          OR encode(sha256(convert_to(cs.source_evidence::text,'UTF8')),'hex')
+             IS DISTINCT FROM i.original_cost_source_digest)
+    )
   THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_REPLAY_DRIFT' USING ERRCODE='23514'; END IF;
   RETURN QUERY SELECT v_prior.id,true,COALESCE(sum(i.verified_cost_minor),0)::bigint
    FROM public.restaurant_preparation_ingredients i
