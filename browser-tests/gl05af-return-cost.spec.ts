@@ -120,3 +120,73 @@ test('GL05AI tampered recorded money or posting grant is discarded by strict Own
  await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
  await expect(page.getByText('Partial Return — Document Credit and Recorded Refund (unsettled)')).toHaveCount(0);
 });
+
+
+test('GL05AK mobile shows only unposted physical GL direction with merchant credit separate',async({page})=>{
+ const r=report(),doc=r.partialDocumentCostReview.documents[0];
+ const money={mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY',
+  status:'DOCUMENT_SOURCE_MATCHED_UNSETTLED',originalTrackedPairMatched:true,
+  independentRefundSettlementVerified:false,receivableOffsetVerified:false,
+  inventoryAssetReconciled:false,sourceLockedJournalVerified:false,canPostJournal:false,
+  recordedCreditTotalMinor:'800',recordedRefundTotalMinor:'200',
+  physicalCostTotalMinor:doc.allocatedCostMinor,remainingCreditUnprovenMinor:'600',
+  documents:[{documentId:doc.documentId,physicalCostMinor:doc.allocatedCostMinor,
+   restockedPieces:doc.restockedPieces,recordedCreditMinor:'800',
+   recordedRefundMinor:'200',creditLessRecordedRefundMinor:'600',
+   refundRecordId:randomUUID(),refundMethod:'CASH'}],blockers:[]};
+ const adjustment={mode:'GL05AK_PARTIAL_RETURN_JOURNAL_DIRECTION_UNPOSTED',
+  status:'DOCUMENT_WITNESS_MATCHED_NOT_AUTHORIZED',invoiceId:invoice,
+  originalBookedCogsMinor:'100',physicalAssetDebitMinor:doc.allocatedCostMinor,
+  cogsExpenseCreditMinor:doc.allocatedCostMinor,
+  documentedCreditMinor:'800',recordedRefundMinor:'200',
+  unprovenCreditRemainderMinor:'600',
+  lines:[{documentId:doc.documentId,restockedPieces:doc.restockedPieces,
+   inventoryAssetDebitMinor:doc.allocatedCostMinor,
+   cogsExpenseCreditMinor:doc.allocatedCostMinor,
+   documentedCreditMinor:'800',recordedRefundMinor:'200',
+   creditLessRecordedRefundMinor:'600'}],blockers:[],
+  independentSettlementVerified:false,receivableAndTaxSplitVerified:false,
+  chartAccountMappingVerified:false,accountingPeriodOpenVerified:false,
+  inventoryAssetReconciled:false,originalAndReturnSourceLocked:false,canPostJournal:false};
+ await mount(page,{...r,partialDocumentMoneyReview:money,
+  partialAdjustmentReview:adjustment} as unknown as ReturnType<typeof report>);
+ await page.getByText('Partial Return — Journal Direction (not posted)').click();
+ const panel=page.getByRole('group',{name:'partial Return unposted GL direction'});
+ await expect(panel).toContainText('DOCUMENT_WITNESS_MATCHED_NOT_AUTHORIZED');
+ await expect(panel).toContainText('Inventory Asset DEBIT candidate ৳0.50');
+ await expect(panel).toContainText('COGS Expense CREDIT candidate ৳0.50');
+ await expect(panel).toContainText('Recorded credit ৳8.00');
+ await expect(panel).toContainText('Recorded refund (not settled) ৳2.00');
+ await expect(panel).toContainText('Posting: OFF');
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+  document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
+test('GL05AK forged GL direction amount or posting privilege is rejected by Owner UI',async({page})=>{
+ const r=report(),doc=r.partialDocumentCostReview.documents[0];
+ const m={mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY',
+  status:'DOCUMENT_SOURCE_MATCHED_UNSETTLED',originalTrackedPairMatched:true,
+  independentRefundSettlementVerified:false,receivableOffsetVerified:false,
+  inventoryAssetReconciled:false,sourceLockedJournalVerified:false,canPostJournal:false,
+  recordedCreditTotalMinor:'800',recordedRefundTotalMinor:'200',
+  physicalCostTotalMinor:doc.allocatedCostMinor,remainingCreditUnprovenMinor:'600',
+  documents:[{documentId:doc.documentId,physicalCostMinor:doc.allocatedCostMinor,
+   restockedPieces:doc.restockedPieces,recordedCreditMinor:'800',
+   recordedRefundMinor:'200',creditLessRecordedRefundMinor:'600',
+   refundRecordId:randomUUID(),refundMethod:'CASH'}],blockers:[]};
+ const a={mode:'GL05AK_PARTIAL_RETURN_JOURNAL_DIRECTION_UNPOSTED',
+  status:'DOCUMENT_WITNESS_MATCHED_NOT_AUTHORIZED',invoiceId:invoice,
+  originalBookedCogsMinor:'100',physicalAssetDebitMinor:'60',
+  cogsExpenseCreditMinor:'60',documentedCreditMinor:'800',
+  recordedRefundMinor:'200',unprovenCreditRemainderMinor:'600',
+  lines:[{documentId:doc.documentId,restockedPieces:doc.restockedPieces,
+   inventoryAssetDebitMinor:'60',cogsExpenseCreditMinor:'60',
+   documentedCreditMinor:'800',recordedRefundMinor:'200',
+   creditLessRecordedRefundMinor:'600'}],blockers:[],
+  independentSettlementVerified:false,receivableAndTaxSplitVerified:false,
+  chartAccountMappingVerified:false,accountingPeriodOpenVerified:false,
+  inventoryAssetReconciled:false,originalAndReturnSourceLocked:false,canPostJournal:false};
+ await mount(page,{...r,partialDocumentMoneyReview:m,partialAdjustmentReview:a}
+  as unknown as ReturnType<typeof report>);
+ await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
+ await expect(page.getByText('Partial Return — Journal Direction (not posted)')).toHaveCount(0);
+});
