@@ -14,7 +14,7 @@ const valid=():RestaurantRefundSourceRow=>({
 test('fully reconciled original money and prepared cost is review only, NEVER automatic refund or raw restock',()=>{
  const x=assessRestaurantRefundSource(valid());
  assert.equal(x.sourceReadyForManualReview,true);
- assert.deepEqual(x.blockers,['CERTIFIED_NONRESTOCK_CASH_AND_GL_REFUND_WRITER_MISSING']);
+ assert.deepEqual(x.blockers,['INDEPENDENT_RECORDED_REFUND_AUTHORITY_REQUIRED']);
  assert.equal(x.canRecordRefund,false);assert.equal(x.canUseRetailRefund,false);
  assert.equal(x.canRestoreRawIngredients,false);assert.equal(x.paymentSentOrBankSettled,false);
  assert.equal(x.preparedCostMinor,'2400');
