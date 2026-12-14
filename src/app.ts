@@ -1897,7 +1897,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
       const restaurantActor=body.restaurantTicket?{
-        id:actor.id,shopId,sessionHash:request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):''}:null;
+        id:actor.id,shopId,role:actor.role,sessionHash:request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):''}:null;
       const restaurantLinked=body.restaurantTicket&&restaurantActor
         ?await prepareRestaurantBillLinkTx(tx,restaurantActor,body.restaurantTicket,body.lines):null;
       // Resolve selected unit pricing under this SAME authorized posting transaction.
