@@ -38,6 +38,6 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onPrepareBill}:{
   </section>}
   {checked&&ready&&<RestaurantFloorTablePanel key={'floor-'+shopId} shopId={shopId} owner={owner} onChanged={()=>setTableRevision(x=>x+1)}/>}
   {checked&&ready&&owner&&<RestaurantRecipePanel key={'recipe-'+shopId} shopId={shopId}/>}
-   {checked&&ready&&<RestaurantTicketPanel key={'tickets-'+shopId+'-'+tableRevision} shopId={shopId} onPrepareBill={onPrepareBill}/>}
+   {checked&&ready&&<RestaurantTicketPanel key={'tickets-'+shopId+'-'+tableRevision} shopId={shopId} owner={owner} onPrepareBill={onPrepareBill}/>}
  </div>;
 }

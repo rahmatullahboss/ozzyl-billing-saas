@@ -12,6 +12,21 @@ type TicketDetails={ticket:Ticket&{tableName:string;floorName:string};items:Tick
 type Table={id:string;name:string;floorId:string;active:boolean};
 type Floor={id:string;name:string;active:boolean};
 export type RestaurantBillHandoff={kind:string;postingAllowed:boolean;linkAvailable?:boolean;kitchenAvailable?:boolean;canonicalCheckout:string;ticket:{id:string;ticketNo:number;status:string;version:number;tableName:string;floorName:string};cartLines:{productId:string|null;description:string;quantity:string;qty:number;note:string|null}[]};
+type IngredientLocation={id:string;name:string;code:string;branchId:string};
+type ReadinessRow={
+ productId:string;name:string;unitCode:UnitCode;requiredBaseUnits:string;
+ locationAvailableBaseUnits:string;locationSufficient:boolean;
+ globalConservationVerified:boolean;valuationSourceVerified:boolean;
+ projectedWacCostMinor:string|null;reasons:string[];
+};
+type LocationReadiness={
+ ticketId:string;kotIngredientEvidenceSha256:string;recipeComplete:boolean;
+ location:{id:string;name:string;code:string;saleable:boolean}|null;
+ g16Mode:string;g16RuntimeEnabled:boolean;ingredients:ReadinessRow[];
+ missingItems:Array<{ticketItemId:string;menuName:string;reason:string}>;
+ blockers:string[];canPost:false;verifiedStockPosted:false;verifiedCogsPosted:false;
+ costIsProjectionOnly:true;stockIsSnapshotOnly:true;locationReservationMade:false;
+};
 type Kot={kind:string;postingAllowed:boolean;ticket:{id:string;ticketNo:number;status:string;note:string|null;openedAt:string};table:{id:string;name:string;floorName:string};items:{id:string;name:string;qty:number;note:string|null;status:string}[]};
 async function api<T>(url:string,init:RequestInit={}):Promise<T>{
  const r=await fetch(url,{...init,cache:'no-store',credentials:'same-origin',redirect:'error',
@@ -28,7 +43,7 @@ const steps:{from:string;to:string;bn:string}[]=[
  {from:'READY',to:'SERVED',bn:'খাবার পরিবেশন হয়েছে'},
  {from:'SERVED',to:'BILL_REQUESTED',bn:'বিলের অনুরোধ'}
 ];
-export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPrepareBill?:(draft:RestaurantBillHandoff)=>void}){
+export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId:string;owner?:boolean;onPrepareBill?:(draft:RestaurantBillHandoff)=>void}){
  const base='/api/shops/'+encodeURIComponent(shopId)+'/restaurant';
  const [summary,setSummary]=useState<Summary|null>(null),[tickets,setTickets]=useState<Ticket[]>([]);
  const [floors,setFloors]=useState<Floor[]>([]),[tables,setTables]=useState<Table[]>([]);
@@ -38,6 +53,10 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
  const [msg,setMsg]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [kitchenQueue,setKitchenQueue]=useState<KitchenDispatch[]>([]),[kitchenPreview,setKitchenPreview]=useState<KitchenDispatch|null>(null);
  const [ingredientPreview,setIngredientPreview]=useState<{ticketId:string;missingMenuRecipes:string[];ingredients:Array<{productId:string;name:string;unitCode:UnitCode;requiredBaseUnits:string;availableBaseUnits:string;sufficient:boolean}>;advisoryOnly:boolean;stockPostingEnabled:boolean}|null>(null);
+ const [costLocations,setCostLocations]=useState<IngredientLocation[]>([]);
+ const [costLocationId,setCostLocationId]=useState('');
+ const [costReadiness,setCostReadiness]=useState<LocationReadiness|null>(null);
+ const [costVisible,setCostVisible]=useState(false);
  const pendingKitchen=useRef<{id:string;version:number;requestKey:string}|null>(null);
  const load=useCallback(async(signal?:AbortSignal)=>{
   const [s,t,f]=await Promise.all([
@@ -70,7 +89,7 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
   setDetails(detail);setHandoff(h);setSelected(id);setKot(null);setIngredientPreview(null);
  },[base]);
  useEffect(()=>{
-  const ctrl=new AbortController();setLoading(true);setTickets([]);setSelected('');setDetails(null);setKot(null);setKitchenPreview(null);setKitchenQueue([]);setIngredientPreview(null);setHandoff(null);setErr('');setMsg('');
+  const ctrl=new AbortController();setLoading(true);setTickets([]);setSelected('');setDetails(null);setKot(null);setKitchenPreview(null);setKitchenQueue([]);setIngredientPreview(null);setCostLocations([]);setCostLocationId('');setCostReadiness(null);setCostVisible(false);setHandoff(null);setErr('');setMsg('');
   void load(ctrl.signal).catch(()=>{if(!ctrl.signal.aborted)setErr('টিকিট/টেবিলের তথ্য লোড করা যায়নি।')})
    .finally(()=>{if(!ctrl.signal.aborted)setLoading(false)});
   return()=>ctrl.abort();
@@ -108,7 +127,7 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
     if(published.snapshot.kind!=='RESTAURANT_KOT_QUEUED'||published.ticketId!==id||
        published.ticketVersion!==version||published.snapshot.items.length===0)
       throw Error('INVALID_KITCHEN_PUBLISH_ACK');
-    pendingKitchen.current=null;setKot(null);setKitchenPreview(published);
+    pendingKitchen.current=null;setKot(null);setKitchenPreview(published);setCostVisible(false);setCostReadiness(null);
    }else await api(base+'/tickets/'+encodeURIComponent(details.ticket.id)+'/status',json({status:next.to}));
   await load();await openTicket(details.ticket.id);
  },next?.to==='SENT_TO_KITCHEN'&&summary?.kitchenAvailable
@@ -142,6 +161,27 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
    const n=Number(value);
    return Number.isSafeInteger(n)&&n>=0?baseUnitsToQuantity(n,unit)+' '+UNIT_LABEL[unit]:value+' (base)';
   }
+  const openCostReadiness=()=>perform(async()=>{
+   if(!owner||!kitchenPreview?.snapshot.ingredientEvidence)throw Error('KOT_RECIPE_NOT_AVAILABLE');
+   const r=await api<{locations:IngredientLocation[]}>(
+     base+'/ingredient-locations');
+   if(!Array.isArray(r.locations))throw Error('INVALID_LOCATION_LIST');
+   setCostLocations(r.locations);
+   setCostLocationId(current=>r.locations.some(x=>x.id===current)?current:r.locations[0]?.id??'');
+   setCostReadiness(null);
+   setCostVisible(true);
+  },'Location-wise ingredient readiness খুলেছে (কোনো Stock/COGS পরিবর্তন হয়নি)।');
+  const reviewCostReadiness=()=>perform(async()=>{
+   if(!owner||!kitchenPreview||!costLocationId)throw Error('INGREDIENT_SOURCE_REQUIRED');
+   const result=await api<LocationReadiness>(base+'/tickets/'+encodeURIComponent(kitchenPreview.ticketId)
+      +'/ingredient-readiness?sourceLocationId='+encodeURIComponent(costLocationId));
+   if(result.ticketId!==kitchenPreview.ticketId||
+      result.kotIngredientEvidenceSha256!==kitchenPreview.snapshot.ingredientEvidence?.sha256||
+      result.canPost!==false||result.verifiedStockPosted!==false||result.verifiedCogsPosted!==false||
+      !Array.isArray(result.ingredients)||!Array.isArray(result.blockers))
+     throw Error('INVALID_COST_READINESS_PROOF');
+   setCostReadiness(result);
+  },'Source Location-এর ingredient ও cost readiness যাচাই হয়েছে; কোনো posting হয়নি।');
   const tableTitle=(id:string)=>{const t=tables.find(x=>x.id===id),f=floors.find(x=>x.id===t?.floorId);return t?(f?.name??'')+' · '+t.name:'অজানা টেবিল'};
  const ticketClosed=details&&(['BILLED','VOIDED','CANCELLED'].includes(details.ticket.status)||
     (summary?.kitchenAvailable&&details.ticket.status!=='OPEN'));
@@ -216,7 +256,7 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
     <p>Queue record সংরক্ষিত হয়েছে; বাস্তব প্রিন্টার বা রান্নাঘরে কাগজ পৌঁছানোর স্বয়ংক্রিয় নিশ্চয়তা নয়।</p>
     <div className="restaurant-ticket-list">
      {kitchenQueue.map(k=><button type="button" key={k.id} disabled={busy}
-       aria-pressed={kitchenPreview?.id===k.id} onClick={()=>{setKot(null);setKitchenPreview(k)}}>
+       aria-pressed={kitchenPreview?.id===k.id} onClick={()=>{setKot(null);setKitchenPreview(k);setCostVisible(false);setCostReadiness(null)}}>
        KOT #{k.snapshot.ticket.no} · {k.snapshot.table.name} · {k.ticketStatus??'SENT'}
       </button>)}
     </div>
@@ -262,7 +302,44 @@ export function RestaurantTicketPanel({shopId,onPrepareBill}:{shopId:string;onPr
        </tr>)}</tbody></table>
       <p>Stock/COGS: Not posted · Location: Not verified</p>
      </section>}
-    <KitchenKotPrinter key={kitchenPreview.id} dispatch={kitchenPreview}/>
+    {owner&&kitchenPreview.snapshot.ingredientEvidence&&
+      <section className="restaurant-readiness" aria-label="Ingredient Location and Cost Readiness">
+       <h4>Location / Cost Readiness — Owner</h4>
+       <p>Saved KOT থেকে দোকানের কোন Location-এ উপকরণ ও খরচের উৎস যাচাইযোগ্য তা দেখা যাবে। এটি বিক্রি, reservation বা cost posting নয়।</p>
+       <div className="restaurant-ticket-actions">
+        <button type="button" className="btn-secondary" disabled={busy} onClick={()=>void openCostReadiness()}>
+         Source Location দেখুন
+        </button>
+       </div>
+       {costVisible&&<>
+        <label>Stock Source Location
+         <select aria-label="Ingredient source location" value={costLocationId} disabled={busy}
+           onChange={e=>{setCostLocationId(e.target.value);setCostReadiness(null)}}>
+          <option value="">Location নির্বাচন করুন</option>
+          {costLocations.map(x=><option key={x.id} value={x.id}>{x.name} · {x.code}</option>)}
+         </select>
+        </label>
+        {!costLocations.length&&<p role="status">কোনো সক্রিয় G16 SALEABLE Location নেই।</p>}
+        <button type="button" disabled={busy||!costLocationId} onClick={()=>void reviewCostReadiness()}>
+         Source & Cost Preview
+        </button>
+       </>}
+       {costReadiness&&<div className="restaurant-readiness-results" role="region" aria-label="Ingredient Cost Readiness Result">
+        <strong>Posting: BLOCKED · Preview only</strong>
+        <p>Location: {costReadiness.location?.name??'Unknown'} · G16: {costReadiness.g16Mode}</p>
+        <p>Blockers: {costReadiness.blockers.join(', ')}</p>
+        <table><thead><tr><th>Ingredient</th><th>Needed</th><th>Available here</th><th>Cost projection</th><th>Evidence</th></tr></thead>
+         <tbody>{costReadiness.ingredients.map(x=><tr key={x.productId}>
+          <td>{x.name}</td><td>{formatRecipeBase(x.requiredBaseUnits,x.unitCode)}</td>
+          <td>{formatRecipeBase(x.locationAvailableBaseUnits,x.unitCode)}</td>
+          <td>{x.projectedWacCostMinor===null?'Unverified':x.projectedWacCostMinor+' minor units (estimate)'}</td>
+          <td>{x.reasons.length?x.reasons.join(', '):'No stock/cost discrepancy found'}</td>
+         </tr>)}</tbody>
+        </table>
+        <p>এই হিসাব মুহূর্তের snapshot; Stock/COGS/GL-এ কোনো write হয়নি। Refund/Reversal writer তৈরি না হওয়া পর্যন্ত বাস্তব deduction চালু নয়।</p>
+       </div>}
+      </section>}
+     <KitchenKotPrinter key={kitchenPreview.id} dispatch={kitchenPreview}/>
    </section>}
    {kot&&<div className="restaurant-kot-wrap">
    <button type="button" className="btn-secondary" disabled={busy} onClick={()=>window.print()}>KOT খসড়া প্রিন্ট</button>

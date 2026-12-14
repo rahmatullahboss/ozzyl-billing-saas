@@ -717,6 +717,131 @@ try{
   assert.equal((await invoices()).rows[0].n,beforeBlockedInvoice);
   assert.equal((await client.query('SELECT count(*)::int n FROM stock_movements WHERE shop_id=$1',
     [shopA])).rows[0].n,existingStockMovements);
+  // REST09A: Owner-only, read-only exact pinned KOT ingredient Location +
+  // COGS-source readiness. NEVER interprets a quote as a movement or reserve.
+  const kitchenLocations=restBase+'/ingredient-locations';
+  process.env.OZZYL_RESTAURANT_INGREDIENT_READINESS_ENABLED='false';
+  const notYetReleased=await app.inject({method:'GET',url:kitchenLocations,headers:h(ownerTok)});
+  assert.equal(notYetReleased.statusCode,503,notYetReleased.body);
+  assert.equal(notYetReleased.json().code,'RECIPE_READINESS_DISABLED');
+  process.env.OZZYL_RESTAURANT_INGREDIENT_READINESS_ENABLED='true';
+  const costPath=restBase+'/tickets/'+recipeTicket.id+'/ingredient-readiness';
+  const missingCostPath=restBase+'/tickets/'+missingTicketId+'/ingredient-readiness';
+  const g16Branch='6a111111-1111-4111-8111-111111111111';
+  const g16Location='6b222222-2222-4222-8222-222222222222';
+  const strangeLocation='6c333333-3333-4333-8333-333333333333';
+  const quoteUrl=costPath+'?sourceLocationId='+g16Location;
+  const unauthCost=await app.inject({method:'GET',url:quoteUrl});
+  assert.equal(unauthCost.statusCode,401,unauthCost.body);
+  const nonOwnerCost=await app.inject({method:'GET',url:quoteUrl,headers:h(cashierTok)});
+  assert.equal(nonOwnerCost.statusCode,403,nonOwnerCost.body);
+  assert.equal(nonOwnerCost.json().code,'RECIPE_COST_OWNER_ONLY');
+  const foreignCost=await app.inject({method:'GET',url:quoteUrl,headers:h(outTok)});
+  assert.equal(foreignCost.statusCode,403,foreignCost.body);
+  const badParam=await app.inject({method:'GET',url:costPath+'?sourceLocationId=invalid',headers:h(ownerTok)});
+  assert.equal(badParam.statusCode,422,badParam.body);
+  const emptyLocationList=await app.inject({method:'GET',url:kitchenLocations,headers:h(ownerTok)});
+  assert.equal(emptyLocationList.statusCode,200,emptyLocationList.body);
+  assert.deepEqual(emptyLocationList.json().locations,[]);
+  const priorKotQuote=await app.inject({method:'GET',
+   url:restBase+'/tickets/'+kitchenTicket.id+'/ingredient-readiness?sourceLocationId='+g16Location,
+   headers:h(ownerTok)});
+  assert.equal(priorKotQuote.statusCode,409,priorKotQuote.body);
+  assert.equal(priorKotQuote.json().code,'KOT_RECIPE_EVIDENCE_MISSING');
+  await client.query('INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,$3,$4,$5)',
+   [shopA,g16Branch,'B01','Kitchen Branch',owner]);
+  await client.query('INSERT INTO inventory_locations(shop_id,id,branch_id,code,name,kind,created_by) VALUES($1,$2,$3,$4,$5,$6,$7)',
+   [shopA,g16Location,g16Branch,'KITCHEN01','Kitchen Pantry','SALEABLE',owner]);
+  await client.query(`INSERT INTO location_stock(shop_id,location_id,product_id,physical_base,reserved_base)
+    VALUES($1,$2,$3,5000,1000),($1,$2,$4,2000,200)`,
+   [shopA,g16Location,ingredientRice,ingredientSauce]);
+  const listedCost=await app.inject({method:'GET',url:kitchenLocations,headers:h(ownerTok)});
+  assert.equal(listedCost.statusCode,200,listedCost.body);
+  assert.equal(listedCost.json().locations.length,1);
+  assert.equal(listedCost.json().locations[0].id,g16Location);
+  const ownerQuote=await app.inject({method:'GET',url:quoteUrl,headers:h(ownerTok)});
+  assert.equal(ownerQuote.statusCode,200,ownerQuote.body);
+  const cost=ownerQuote.json();
+  assert.equal(cost.canPost,false);
+  assert.equal(cost.verifiedStockPosted,false);
+  assert.equal(cost.verifiedCogsPosted,false);
+  assert.equal(cost.costIsProjectionOnly,true);
+  assert.equal(cost.locationReservationMade,false);
+  assert.equal(cost.kotIngredientEvidenceSha256,proof.sha256);
+  assert.equal(cost.g16Mode,'LEGACY');
+  assert.ok(cost.blockers.includes('G16_LOCATION_NOT_ACTIVE'),JSON.stringify(cost.blockers));
+  assert.ok(cost.blockers.includes('CANONICAL_RECIPE_WRITER_NOT_IMPLEMENTED'));
+  const riceQuote=cost.ingredients.find(x=>x.productId===ingredientRice);
+  assert.equal(riceQuote.requiredBaseUnits,
+    String(Number(raceSuccess.components[0].baseUnitsPerPortion)*2));
+  assert.equal(riceQuote.locationAvailableBaseUnits,'4000');
+  assert.equal(riceQuote.projectedWacCostMinor,null,'NO_GUESSED_COST_WITHOUT_SOURCE');
+  assert.ok(riceQuote.reasons.includes('GLOBAL_STOCK_UNRECONCILED'),
+    'Unclaimed global reserved stock must not be marked conserved');
+  const missingCost=await app.inject({method:'GET',
+   url:missingCostPath+'?sourceLocationId='+g16Location,headers:h(ownerTok)});
+  assert.equal(missingCost.statusCode,200,missingCost.body);
+  assert.equal(missingCost.json().recipeComplete,false);
+  assert.equal(missingCost.json().ingredients.length,0);
+  assert.ok(missingCost.json().blockers.includes('KOT_RECIPE_INCOMPLETE'));
+  const otherLoc=await app.inject({method:'GET',
+   url:costPath+'?sourceLocationId='+strangeLocation,headers:h(ownerTok)});
+  assert.equal(otherLoc.statusCode,200,otherLoc.body);
+  assert.ok(otherLoc.json().blockers.includes('LOCATION_NOT_SALEABLE'));
+  assert.equal(otherLoc.json().canPost,false);
+  assert.equal((await client.query('SELECT count(*)::int n FROM stock_movements WHERE shop_id=$1',
+   [shopA])).rows[0].n,existingStockMovements);
+  // With a genuine (fixture-only) original owner-approved COGS opening
+  // source and reconciled location reservation, cost can be projected,
+  // but STILL is never a posted WAC/COGS event.
+  await client.query('UPDATE catalog_products SET reserved_pieces=0 WHERE shop_id=$1 AND id=ANY($2::uuid[])',
+   [shopA,[ingredientRice,ingredientSauce]]);
+  await client.query('UPDATE location_stock SET reserved_base=0 WHERE shop_id=$1 AND location_id=$2',
+   [shopA,g16Location]);
+  await client.query(`INSERT INTO cogs_opening_evidence
+    (shop_id,product_id,physical_base,approved_asset_minor,evidence_reference,approved_by)
+    VALUES ($1,$2,5000,10000,'REST09_APPROVED_ORIGINAL_RICE', $3)`,[shopA,ingredientRice,owner]);
+  const afterCostEvidence=await app.inject({method:'GET',url:quoteUrl,headers:h(ownerTok)});
+  assert.equal(afterCostEvidence.statusCode,200,afterCostEvidence.body);
+  const costVerified=afterCostEvidence.json().ingredients.find(x=>x.productId===ingredientRice);
+  assert.equal(costVerified.globalConservationVerified,true);
+  assert.equal(costVerified.valuationSourceVerified,true);
+  assert.equal(costVerified.locationSufficient,true);
+  assert.equal(costVerified.projectedWacCostMinor,
+    String((2n*10000n*BigInt(costVerified.requiredBaseUnits)+5000n)/(2n*5000n)));
+  assert.equal(afterCostEvidence.json().canPost,false);
+  assert.ok(afterCostEvidence.json().blockers.includes('CANONICAL_RECIPE_WRITER_NOT_IMPLEMENTED'));
+  // A concurrent/unverified location balance destroys the useful quote,
+  // even with valid original COGS provenance and an unchanged Recipe.
+  await client.query('UPDATE location_stock SET physical_base=100 WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',
+   [shopA,g16Location,ingredientRice]);
+  const shortage=await app.inject({method:'GET',url:quoteUrl,headers:h(ownerTok)});
+  assert.equal(shortage.statusCode,200,shortage.body);
+  const scarce=shortage.json().ingredients.find(x=>x.productId===ingredientRice);
+  assert.equal(scarce.projectedWacCostMinor,null,'SHORTAGE_MUST_NOT_DISPLAY_SPENDABLE_COGS_QUOTE');
+  assert.equal(scarce.locationSufficient,false);
+  assert.ok(scarce.reasons.includes('INSUFFICIENT_LOCATION_STOCK'));
+  assert.ok(scarce.reasons.includes('GLOBAL_STOCK_UNRECONCILED'));
+  assert.equal(shortage.json().canPost,false);
+  // Even if a source location is ACTIVE and the original COGS coverage
+  // is known, there is STILL no authorized Recipe ingredient writer.
+  // The application must not confuse "stock is available" with "posted".
+  await client.query('UPDATE location_stock SET physical_base=5000 WHERE shop_id=$1 AND location_id=$2 AND product_id=$3',
+   [shopA,g16Location,ingredientRice]);
+  await client.query('INSERT INTO g16_shop_authority(shop_id,mode,epoch,source_watermark,count_digest,approved_at,approved_by) VALUES($1,\'ACTIVE\',1,\'synthetic-readonly-rest09\',\'synthetic-source-digest\',now(),$2)',
+   [shopA,owner]);
+  process.env.OZZYL_G16_RUNTIME_ENABLED='true';
+  const activeLocation=await app.inject({method:'GET',url:quoteUrl,headers:h(ownerTok)});
+  assert.equal(activeLocation.statusCode,200,activeLocation.body);
+  assert.equal(activeLocation.json().g16Mode,'ACTIVE');
+  assert.equal(activeLocation.json().g16RuntimeEnabled,true);
+  assert.equal(activeLocation.json().ingredients.find(x=>x.productId===ingredientRice).valuationSourceVerified,true);
+  assert.equal(activeLocation.json().ingredients.find(x=>x.productId===ingredientRice).globalConservationVerified,true);
+  assert.equal(activeLocation.json().canPost,false);
+  assert.ok(activeLocation.json().blockers.includes('RECIPE_COMPONENT_UNIT_UNSUPPORTED'));
+  assert.ok(activeLocation.json().blockers.includes('CANONICAL_RECIPE_WRITER_NOT_IMPLEMENTED'));
+  delete process.env.OZZYL_G16_RUNTIME_ENABLED;
+  console.log('REST09A_OWNER_KOT_LOCATION_COGS_PROJECTION_READONLY_TENANT_DENIAL_PASS');
   // Synthetic privileged corruption must be surfaced as evidence drift,
   // rather than returning fabricated ingredient certainty.
   await client.query(`UPDATE restaurant_kitchen_dispatches
@@ -726,6 +851,9 @@ try{
    headers:h(ownerTok)});
   assert.equal(corrupt.statusCode,409,corrupt.body);
   assert.equal(corrupt.json().code,'KOT_INGREDIENT_EVIDENCE_DRIFT');
+  const tamperedReadiness=await app.inject({method:'GET',url:quoteUrl,headers:h(ownerTok)});
+  assert.equal(tamperedReadiness.statusCode,409,tamperedReadiness.body);
+  assert.equal(tamperedReadiness.json().code,'KOT_INGREDIENT_EVIDENCE_DRIFT');
   console.log('REST08_KOT_VERSION_PIN_REPLAY_MISSING_RECIPE_TAMPER_AND_BILL_FAIL_CLOSED_PASS');
   console.log('REST07_OWNER_VERSIONED_RECIPE_EXACT_BASE_UNITS_TENANT_REPLAY_PREVIEW_NO_STOCK_PASS');
   console.log('REST06_KITCHEN_QUEUE_SINGLE_SNAPSHOT_CONCURRENT_REPLAY_TENANT_STATUS_FREEZE_PASS');

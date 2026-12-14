@@ -8,6 +8,7 @@ import {restaurantKitchenEnabled} from './restaurant-kitchen-feature.js';
 import {restaurantRecipeEnabled,listRestaurantRecipes,getRestaurantRecipe,publishRestaurantRecipe,previewRestaurantIngredientStock} from './restaurant-recipe-repository.js';
 import {restaurantRecipePublishInput,restaurantRecipeMenuParams} from './restaurant-recipe-schema.js';
 import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
+import {restaurantIngredientReadinessEnabled,listRestaurantIngredientLocations,previewKotIngredientLocationReadiness} from './restaurant-ingredient-readiness.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -114,6 +115,28 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
     await requireMember(request,shopId);
     return previewRestaurantIngredientStock(shopId,ticketId);
+  }));
+
+  // Owner-only: source stock and acquisition costs are commercially sensitive.
+  // Distinct from Kitchen Queue operator access; never trusts a Cashier claim.
+  app.get('/api/shops/:shopId/restaurant/ingredient-locations',
+   {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    const member=await requireMember(request,shopId);
+    if(member.role!=='OWNER')throw new RestaurantTicketError(403,'RECIPE_COST_OWNER_ONLY','Ingredient cost শুধুমাত্র Owner দেখতে পারবেন');
+    if(!restaurantIngredientReadinessEnabled())
+      throw new RestaurantTicketError(503,'RECIPE_READINESS_DISABLED','Restaurant Ingredient Readiness চালু নেই');
+    return listRestaurantIngredientLocations(shopId);
+  }));
+  app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/ingredient-readiness',
+   {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},(request,reply)=>guarded(reply,async()=>{
+    const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+    const {sourceLocationId}=z.object({sourceLocationId:z.string().uuid()}).strict().parse((request as any).query);
+    const member=await requireMember(request,shopId);
+    if(member.role!=='OWNER')throw new RestaurantTicketError(403,'RECIPE_COST_OWNER_ONLY','Ingredient cost শুধুমাত্র Owner দেখতে পারবেন');
+    if(!restaurantIngredientReadinessEnabled())
+      throw new RestaurantTicketError(503,'RECIPE_READINESS_DISABLED','Restaurant Ingredient Readiness চালু নেই');
+    return previewKotIngredientLocationReadiness(shopId,ticketId,sourceLocationId);
   }));
   app.get('/api/shops/:shopId/restaurant/kitchen-queue',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
