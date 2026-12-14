@@ -47,8 +47,21 @@ CREATE TABLE public.restaurant_ticket_items(shop_id uuid,id uuid,PRIMARY KEY(sho
 CREATE TABLE public.restaurant_kitchen_dispatches(shop_id uuid,id uuid,PRIMARY KEY(shop_id,id));
 CREATE TABLE public.inventory_locations(shop_id uuid,id uuid,PRIMARY KEY(shop_id,id));
 CREATE TABLE public.location_stock(shop_id uuid,location_id uuid,product_id uuid,PRIMARY KEY(shop_id,location_id,product_id));
-CREATE TABLE public.stock_movements(shop_id uuid,id uuid,kind text,reason text,PRIMARY KEY(shop_id,id));
-CREATE TABLE public.cogs_stock_events(shop_id uuid,id uuid,PRIMARY KEY(shop_id,id));
+CREATE TABLE public.stock_movements(shop_id uuid,id uuid,kind text,reason text,product_id uuid,
+ purchase_receipt_line_id uuid,delta_pieces bigint,before_pieces bigint,after_pieces bigint,
+ PRIMARY KEY(shop_id,id));
+CREATE TABLE public.cogs_stock_events(shop_id uuid,id uuid,product_id uuid,kind text,
+ stock_movement_id uuid,source_purchase_receipt_line_id uuid,physical_base bigint,
+ on_hand_before bigint,on_hand_after bigint,valuation_version bigint,cost_minor bigint,
+ unknown_reason text,asset_before bigint,asset_after bigint,PRIMARY KEY(shop_id,id));
+CREATE TABLE public.purchase_receipt_lines(shop_id uuid,id uuid,product_id uuid,order_id uuid,
+ purchase_order_line_id uuid,received_pack_quantity numeric,received_base_units bigint,
+ received_cost_minor bigint,stock_before bigint,stock_after bigint);
+CREATE TABLE public.purchase_order_lines(shop_id uuid,id uuid,purchase_order_id uuid,product_id uuid,
+ base_units_per_pack bigint,unit_cost_minor bigint);
+CREATE TABLE public.product_pack_allocations(shop_id uuid,product_id uuid);
+CREATE TABLE public.product_bundle_components(shop_id uuid,product_id uuid);
+
 CREATE TABLE public.cogs_opening_evidence(shop_id uuid,id uuid);
 CREATE TABLE public.pharmacy_product_controls(shop_id uuid,id uuid);
 CREATE TABLE public.restaurant_recipe_versions(shop_id uuid,id uuid);
@@ -69,6 +82,7 @@ GRANT USAGE ON SCHEMA public TO ozzyl_app,ozzyl_g16_bill_poster;
 `);
  for(let i=0;i<3;i++){const r=pg(source[i]);if(r.status!==0)throw new Error('migration '+(343+i)+' failed: '+r.stderr);pass++;console.log('PASS migration '+(343+i)+' syntax + grants');}
  ok('predecessor branch preserved',`SELECT position('pharmacy_g16_held_relocations' IN pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0;`,'t');
+ ok('full original receipt/PO cost verifier restricted',`SELECT NOT has_function_privilege('ozzyl_app','public.restaurant_ingredient_source_verified(uuid,uuid)','EXECUTE');`,'t');
  ok('new exact source condition added',`SELECT position('restaurant_preparation_intents' IN pg_get_functiondef('public.cogs_record_stock_movement()'::regprocedure))>0;`,'t');
  ok('posting authority defaults OFF',`SELECT column_default FROM information_schema.columns WHERE table_schema='public' AND table_name='restaurant_ingredient_posting_authority' AND column_name='enabled';`,'false');
  ok('all five source tables FORCE RLS',`SELECT count(*) FROM pg_class WHERE oid IN ('public.restaurant_preparation_batches'::regclass,'public.restaurant_preparation_portions'::regclass,'public.restaurant_preparation_ingredients'::regclass,'public.restaurant_preparation_intents'::regclass,'public.restaurant_preparation_dispositions'::regclass) AND relrowsecurity AND relforcerowsecurity;`,'5');
