@@ -9,7 +9,7 @@ import {restaurantRecipeEnabled,listRestaurantRecipes,getRestaurantRecipe,publis
 import {restaurantRecipePublishInput,restaurantRecipeMenuParams} from './restaurant-recipe-schema.js';
 import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
 import {restaurantIngredientReadinessEnabled,listRestaurantIngredientLocations,previewKotIngredientLocationReadiness} from './restaurant-ingredient-readiness.js';
-import {confirmRestaurantPreparedIngredients} from './restaurant-preparation-repository.js';
+import {confirmRestaurantPreparedIngredients,cancelRestaurantPreparedFoodAsWaste} from './restaurant-preparation-repository.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -156,6 +156,24 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
         }).strict()).min(1).max(100)
       }).strict().parse((request as any).body);
       return confirmRestaurantPreparedIngredients(restaurantMutationActor(request,member),ticketId,input,request.cookies?.[cookieName]??'');
+    }));
+  // Distinct from customer refund: already cooked ingredients cannot return
+  // to raw stock. Only Owner can cancel a KOT as recorded Food Wastage.
+  app.post('/api/shops/:shopId/restaurant/tickets/:ticketId/waste',
+    {config:{rateLimit:{max:10,timeWindow:'1 minute'}}},
+    (request,reply)=>guarded(reply,async()=>{
+      const {shopId,ticketId}=restaurantTicketParams.parse((request as any).params);
+      const member=await requireMember(request,shopId);
+      if(member.role!=='OWNER')
+        throw new RestaurantTicketError(403,'RESTAURANT_FOOD_WASTE_OWNER_ONLY','Owner অনুমতি প্রয়োজন');
+      const input=z.object({
+        expectedVersion:z.number().int().min(1),
+        requestKey:z.string().regex(/^[A-Za-z0-9_-]{16,100}$/),
+        reason:z.string().trim().min(5).max(300)
+      }).strict().parse((request as any).body);
+      return cancelRestaurantPreparedFoodAsWaste(
+        restaurantMutationActor(request,member),ticketId,input,
+        request.cookies?.[cookieName]??'');
     }));
   app.get('/api/shops/:shopId/restaurant/kitchen-queue',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
