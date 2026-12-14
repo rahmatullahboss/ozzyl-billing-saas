@@ -4,11 +4,8 @@ import {businessFocuses,businessSetupSteps,type BusinessSetupTarget} from './bus
 import {useLanguage} from '../i18n.js';
 import './business-setup-guide.css';
 
-const names:Record<BusinessFocus,[string,string]>={
-  GENERAL:['সাধারণ দোকান','Retail'],GROCERY:['মুদি / গ্রোসারি','Grocery'],
-  WHOLESALE:['পাইকারি','Wholesale'],PHARMACY:['ফার্মেসি','Pharmacy'],
-  ELECTRONICS:['ইলেকট্রনিক্স','Electronics'],ONLINE:['অনলাইন স্টোর','Online store'],RESTAURANT:['রেস্টুরেন্ট / ক্যাফে','Restaurant / Cafe'],FASHION:['পোশাক / ফ্যাশন','Fashion & clothing']
-};
+import {businessFocusNames} from './business-focus-names.js';
+
 type Saved={focus:BusinessFocus;version:number;advisoryOnly:true};
 const endpoint=(shopId:string)=>'/api/shops/'+encodeURIComponent(shopId)+'/onboarding/business-focus';
 function validate(value:unknown):Saved{
@@ -89,7 +86,7 @@ export function BusinessSetupGuide({shopId,openTarget,onFocusSaved}:{
       {businessFocuses.map(focus=><button key={focus} type="button"
         aria-pressed={selected===focus} disabled={busy||!saved}
         className={selected===focus?'business-focus-active':''}
-        onClick={()=>{setSelected(focus);setNotice('');}}>{names[focus][bn?0:1]}</button>)}
+        onClick={()=>{setSelected(focus);setNotice('');}}>{businessFocusNames[focus][bn?0:1]}</button>)}
     </div>
     <div className="business-focus-save">
       <button type="button" className="secondary" disabled={busy||!saved||selected===saved.focus}
