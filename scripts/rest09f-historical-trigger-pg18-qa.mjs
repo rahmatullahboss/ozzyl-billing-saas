@@ -102,6 +102,7 @@ GRANT UPDATE(stock_on_hand,updated_at) ON catalog_products TO ozzyl_g16_bill_pos
 GRANT UPDATE(physical_base,revision) ON location_stock TO ozzyl_g16_bill_poster;
 GRANT INSERT ON location_stock_events,stock_movements TO ozzyl_g16_bill_poster;
 GRANT UPDATE(on_hand_base,unknown_base,known_asset_minor,version) ON cogs_product_valuations TO ozzyl_g16_bill_poster;
+GRANT INSERT ON cogs_product_valuations TO ozzyl_g16_bill_poster;
 GRANT INSERT ON cogs_stock_events TO ozzyl_g16_bill_poster;
 CREATE FUNCTION cogs_record_stock_movement() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
