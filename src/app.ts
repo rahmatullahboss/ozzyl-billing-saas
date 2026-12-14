@@ -38,6 +38,7 @@ import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
 import {prepareRestaurantBillLinkTx,finishRestaurantBillLinkTx} from './restaurant-bill-link.js';
 import {assertRestaurantRecipeSaleSafeTx} from './restaurant-recipe-sale-guard.js';
 import {attestG16PreparedRestaurantMenuTx} from './restaurant-g16-prepared-checkout.js';
+import {hasPreparedRestaurantFoodSourceTx} from './restaurant-prepared-financial-guard.js';
 import {registerHrEmployeeRoutes} from './hr/employee-routes.js';
 import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import {registerHrLeaveRoutes} from './hr/leave-routes.js';
@@ -2427,6 +2428,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
        if(inv.rows[0].status==='VOIDED') return {ok:true,alreadyVoided:true};
       if(inv.rows[0].status==='REFUNDED')bad('INVOICE_REFUNDED','রিফান্ড হওয়া বিল বাতিল করা যাবে না',409);
       if(inv.rows[0].status!=='POSTED')bad('INVALID_INVOICE_STATUS','বিলের অবস্থা সঠিক নয়',409);
+      // Cooked raw-ingredient OUT is not reversible by invoice-line VOID.
+      // Require a separately certified food-cost/refund source instead of
+      // silently converting already prepared food back to raw inventory.
+      if(await hasPreparedRestaurantFoodSourceTx(tx,shopId,billId))
+        bad('RESTAURANT_PREPARED_VOID_REQUIRES_NONRESTOCK_SOURCE',
+          'রান্না হওয়া খাবারের Bill সরাসরি Void করা যাবে না; verified Refund Accounting প্রয়োজন',409);
       if(serialPostingEnabled()){
         const serials=await tx.query(`SELECT 1 FROM electronics_serial_units u
           JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id
