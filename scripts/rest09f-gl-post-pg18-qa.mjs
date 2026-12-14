@@ -187,7 +187,7 @@ GRANT SELECT,INSERT ON public.stock_movements,public.cogs_stock_events TO ozzyl_
    source_location_id,request_key,original_kot_sha256,ingredient_evidence_sha256,
    batch_fingerprint,prepared_by)
   VALUES('${shop}',p_batch,'${ticket}','${dispatch}','${location}',
-   'prep_qa_key_0123456789',repeat('a',64),repeat('b',64),repeat('c',64),'${actor}');
+   'qa_'||replace(p_batch::text,'-',''),repeat('a',64),repeat('b',64),repeat('c',64),'${actor}');
   INSERT INTO public.restaurant_preparation_portions(shop_id,batch_id,ticket_id,ticket_item_id,
    newly_prepared_portions,original_kot_portions,original_recipe_sha256)
   VALUES('${shop}',p_batch,'${ticket}','${item}',1,1,repeat('d',64));
