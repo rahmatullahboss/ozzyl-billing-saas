@@ -6,14 +6,15 @@
 import type {PoolClient} from 'pg';
 import {HttpError} from './http-error.js';
 import {restaurantRecipeEnabled} from './restaurant-recipe-repository.js';
+import {assertPreparedRestaurantBillingProofTx} from './restaurant-prepared-billing-proof.js';
 type Tx=Pick<PoolClient,'query'>;
 
 export async function assertRestaurantRecipeSaleSafeTx(
- tx:Tx,shopId:string,productIds:readonly (string|null|undefined)[]
-):Promise<void>{
- if(!restaurantRecipeEnabled())return;
+ tx:Tx,shopId:string,productIds:readonly (string|null|undefined)[],sourceTicketId?:string|null
+):Promise<boolean>{
+ if(!restaurantRecipeEnabled())return false;
  const ids=[...new Set(productIds.filter((x):x is string=>typeof x==='string'&&!!x))].sort();
- if(!ids.length)return;
+ if(!ids.length)return false;
  // All checkouts take a SHARED shop fence; an Owner recipe publication
  // requires EXCLUSIVE. This is linearizable even on the first recipe row
  // (no row exists to lock), and allows independent cashiers in parallel.
@@ -21,6 +22,11 @@ export async function assertRestaurantRecipeSaleSafeTx(
  const mapped=await tx.query<{menu_product_id:string}>(`
   SELECT menu_product_id FROM restaurant_recipe_current
   WHERE shop_id=$1 AND menu_product_id=ANY($2::uuid[]) LIMIT 1`,[shopId,ids]);
- if(mapped.rowCount)throw new HttpError(409,'RESTAURANT_INGREDIENT_POSTING_NOT_READY',
-  'Recipe দেওয়া খাবারের Ingredient Stock/COGS posting চালু হয়নি। নিরাপদ Stock writer ছাড়া Bill করা যাবে না');
+ if(!mapped.rowCount)return false;
+ // Normal Retail/POS checkout is still NEVER allowed to claim KOT physical
+ // ingredient stock without a trusted Restaurant ticket.
+ if(!sourceTicketId)throw new HttpError(409,'RESTAURANT_INGREDIENT_POSTING_NOT_READY',
+  'Recipe দেওয়া খাবারের জন্য নিরাপদ Restaurant Ticket ও Stock/GL receipt প্রয়োজন');
+ await assertPreparedRestaurantBillingProofTx(tx,shopId,sourceTicketId,ids);
+ return true;
 }
