@@ -11,6 +11,7 @@ import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurant
 import {restaurantIngredientReadinessEnabled,listRestaurantIngredientLocations,previewKotIngredientLocationReadiness} from './restaurant-ingredient-readiness.js';
 import {readRestaurantPreparedCapability,confirmRestaurantPreparedIngredients,cancelRestaurantPreparedFoodAsWaste} from './restaurant-preparation-repository.js';
 import {readRestaurantRefundSource} from './restaurant-refund-readiness.js';
+import {readRestaurantFoodCostMonth} from './restaurant-food-cost-report.js';
 import {RestaurantTicketError, listRestaurantTickets, createRestaurantTicket, addRestaurantTicketItem, updateRestaurantTicketStatus, getRestaurantTicket, restaurantSummary, getRestaurantTicketKot, getRestaurantTicketBillHandoff, updateRestaurantTicketItem, voidRestaurantTicketItem, listOpenRestaurantTicketsByTable} from './restaurant-ticket-repository.js';
 
 async function requireMember(request:FastifyRequest, shopId:string){
@@ -150,6 +151,21 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
         throw new RestaurantTicketError(403,'RESTAURANT_PREPARED_OWNER_ONLY','Owner অনুমতি প্রয়োজন');
       return readRestaurantPreparedCapability(shopId);
     }));
+  // REST-09L: original preparation-month Food Cost, sold/waste subsets,
+  // as-of classification only; no new GL postings or financial authority.
+  app.get('/api/shops/:shopId/restaurant/food-cost-month',
+   {config:{rateLimit:{max:20,timeWindow:'1 minute'}}},
+   (request,reply)=>guarded(reply,async()=>{
+    reply.header('cache-control','private, no-store');
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    const member=await requireMember(request,shopId);
+    if(member.role!=='OWNER')
+     throw new RestaurantTicketError(403,'RESTAURANT_FOOD_COST_OWNER_ONLY',
+      'Food Cost ও Waste হিসাব শুধু Owner দেখতে পারবেন');
+    const {month}=z.object({month:z.string().regex(/^20\\d{2}-(?:0[1-9]|1[0-2])$/)})
+      .strict().parse((request as any).query);
+    return readRestaurantFoodCostMonth(shopId,month);
+   }));
   // REST-09K: Owner-only read-only money/ingredient invoice reconciliation;
   // it NEVER authorizes Retail/G16 stock return, refund or bank outflow.
   app.get('/api/shops/:shopId/restaurant/tickets/:ticketId/refund-readiness',
