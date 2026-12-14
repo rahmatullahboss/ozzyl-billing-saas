@@ -191,3 +191,32 @@ ALTER FUNCTION public.restaurant_post_prepared_cogs_journal(uuid,uuid,uuid)
  OWNER TO ozzyl_g16_bill_poster;
 GRANT EXECUTE ON FUNCTION public.restaurant_post_prepared_cogs_journal(uuid,uuid,uuid)
  TO ozzyl_g16_bill_poster;
+
+-- A deferred constraint trigger binds the source Stock/COGS movement and GL
+-- receipt in the SAME original COMMIT, without modifying the historical
+-- SQL345 restricted poster or inserting a second financial transaction.
+CREATE FUNCTION public.restaurant_prepared_gl_commit_guard()
+RETURNS trigger LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+SET search_path=pg_catalog,public AS $commit_guard$
+DECLARE v_j record;
+BEGIN
+ IF session_user<>'ozzyl_app' OR NEW.shop_id IS DISTINCT FROM
+     nullif(current_setting('app.shop_id',true),'')::uuid
+     OR NOT public.g17_chart_owner_authorized(NEW.shop_id)
+ THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_GL_AUTH_MISSING'
+  USING ERRCODE='42501'; END IF;
+ SELECT * INTO v_j FROM public.restaurant_post_prepared_cogs_journal(
+  NEW.shop_id,NEW.id,NEW.prepared_by);
+ IF NOT FOUND OR v_j.journal_id IS NULL OR v_j.receipt_digest IS NULL OR v_j.exact_replay
+ THEN RAISE EXCEPTION 'RESTAURANT_PREPARED_GL_RECEIPT_MISSING'
+  USING ERRCODE='23514'; END IF;
+ RETURN NEW;
+END $commit_guard$;
+REVOKE ALL ON FUNCTION public.restaurant_prepared_gl_commit_guard()
+ FROM PUBLIC,ozzyl_app;
+ALTER FUNCTION public.restaurant_prepared_gl_commit_guard()
+ OWNER TO ozzyl_g16_bill_poster;
+CREATE CONSTRAINT TRIGGER restaurant_prepared_cogs_journal_deferred
+ AFTER INSERT ON public.restaurant_preparation_batches
+ DEFERRABLE INITIALLY DEFERRED
+ FOR EACH ROW EXECUTE FUNCTION public.restaurant_prepared_gl_commit_guard();
