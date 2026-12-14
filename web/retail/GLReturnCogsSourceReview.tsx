@@ -31,6 +31,7 @@ type PartialDocumentCostReview={
 };
 type Report={
  partialDocumentCostReview?:PartialDocumentCostReview;
+ partialDocumentMoneyReview?:PartialDocumentMoneyReview;
  mode:'RETURN_COGS_SOURCE_REVIEW_ONLY';
  status:'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED'|'BLOCKED';
  adjustmentScope:'INVOICE_UNVERIFIED'|'DOCUMENT_SCOPE_UNVERIFIED'|
@@ -104,7 +105,70 @@ type Report={
  journalReceiptDigestReplayed:boolean;inventoryAssetBalanceReconciled:false;
  postedReversalJournal:boolean;canPostJournal:false
 };
-const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+type PartialDocumentMoneyReview={
+ mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY';
+ status:'NOT_APPLICABLE'|'BLOCKED'|'DOCUMENT_SOURCE_MATCHED_UNSETTLED';
+ originalTrackedPairMatched:boolean;independentRefundSettlementVerified:false;
+ receivableOffsetVerified:false;inventoryAssetReconciled:false;
+ sourceLockedJournalVerified:false;canPostJournal:false;
+ documents:readonly {
+  documentId:string;physicalCostMinor:string;restockedPieces:string;
+  recordedCreditMinor:string;recordedRefundMinor:string;
+  creditLessRecordedRefundMinor:string;refundRecordId:string|null;
+  refundMethod:'CASH'|'MANUAL_BANK'|'MANUAL_MOBILE'|null;
+ }[];
+ recordedCreditTotalMinor:string|null;recordedRefundTotalMinor:string|null;
+ physicalCostTotalMinor:string|null;remainingCreditUnprovenMinor:string|null;
+ blockers:readonly string[];
+};
+const moneyNumber=/^(0|[1-9][0-9]*)$/;
+const moneySafe=(v:unknown):v is string=>typeof v==='string'&&
+ moneyNumber.test(v)&&BigInt(v)<=9007199254740991n;
+function validPartialMoney(p:PartialDocumentMoneyReview,c?:PartialDocumentCostReview){
+ if(p.mode!=='PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY'||
+  !['BLOCKED','NOT_APPLICABLE','DOCUMENT_SOURCE_MATCHED_UNSETTLED'].includes(p.status)||
+  p.canPostJournal!==false||p.independentRefundSettlementVerified!==false||
+  p.receivableOffsetVerified!==false||p.inventoryAssetReconciled!==false||
+  p.sourceLockedJournalVerified!==false||
+  !Array.isArray(p.documents)||p.documents.length>500||
+  !Array.isArray(p.blockers)||p.blockers.length>40||
+  p.blockers.some(x=>typeof x!=='string'||x.length>100))return false;
+ if(p.status!=='DOCUMENT_SOURCE_MATCHED_UNSETTLED')
+  return p.originalTrackedPairMatched===false&&p.documents.length===0&&
+   p.recordedCreditTotalMinor===null&&p.recordedRefundTotalMinor===null&&
+   p.physicalCostTotalMinor===null&&p.remainingCreditUnprovenMinor===null&&
+   (p.status==='NOT_APPLICABLE'?p.blockers.length===0:p.blockers.length>0);
+ if(!c||c.status!=='PHYSICAL_COST_CANDIDATE_UNCERTIFIED'||
+  p.originalTrackedPairMatched!==true||p.blockers.length||
+  p.documents.length!==c.documents.length||
+  ![p.recordedCreditTotalMinor,p.recordedRefundTotalMinor,
+    p.physicalCostTotalMinor,p.remainingCreditUnprovenMinor].every(moneySafe))return false;
+ const seen=new Set<string>();
+ let credit=0n,refund=0n,cost=0n;
+ for(const d of p.documents){
+  if(!uuid.test(d.documentId)||seen.has(d.documentId)||
+   ![d.physicalCostMinor,d.restockedPieces,d.recordedCreditMinor,
+     d.recordedRefundMinor,d.creditLessRecordedRefundMinor].every(moneySafe)||
+   ![null,'CASH','MANUAL_BANK','MANUAL_MOBILE'].includes(d.refundMethod)||
+   (d.refundRecordId!==null&&!uuid.test(d.refundRecordId)))return false;
+  const physical=c.documents.find(x=>x.documentId===d.documentId);
+  if(!physical||physical.restockedPieces!==d.restockedPieces||
+   physical.allocatedCostMinor!==d.physicalCostMinor||
+   BigInt(d.recordedRefundMinor)>BigInt(d.recordedCreditMinor)||
+   BigInt(d.creditLessRecordedRefundMinor)!==
+    BigInt(d.recordedCreditMinor)-BigInt(d.recordedRefundMinor)||
+   ((d.refundRecordId===null)!==(d.refundMethod===null)))return false;
+  seen.add(d.documentId);credit+=BigInt(d.recordedCreditMinor);
+  refund+=BigInt(d.recordedRefundMinor);cost+=BigInt(d.physicalCostMinor);
+ }
+ return credit===BigInt(p.recordedCreditTotalMinor!)&&
+  refund===BigInt(p.recordedRefundTotalMinor!)&&
+  cost===BigInt(p.physicalCostTotalMinor!)&&
+  credit-refund===BigInt(p.remainingCreditUnprovenMinor!)&&
+  c.provisionalRestoredCostMinor===p.physicalCostTotalMinor;
+}
+
+const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 function money(minor:string|null){
  if(minor===null||!/^(0|[1-9]\d*)$/.test(minor))return 'যাচাই হয়নি';
  const n=BigInt(minor);
@@ -227,6 +291,8 @@ function valid(r:Report,id:string){
      r.partialDocumentCostReview.originalBookedCogsMinor===null&&
      r.partialDocumentCostReview.provisionalRestoredCostMinor===null&&
      r.partialDocumentCostReview.remainingOriginalCogsMinor===null)))&&
+  (!r.partialDocumentMoneyReview||validPartialMoney(
+   r.partialDocumentMoneyReview,r.partialDocumentCostReview))&&
   r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
   Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
   (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
@@ -357,6 +423,31 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
        <p>Blocked: {report.partialDocumentCostReview.blockers.join(', ')}</p>}
       <p className="g17-fiscal-note">এটি কোনো refund payment, posted adjustment, independently verified
        settlement, Inventory Asset balance বা journal posting অনুমোদন নয়।</p>
+     </details>}
+    {report.partialDocumentMoneyReview&&report.partialDocumentMoneyReview.status!=='NOT_APPLICABLE'&&
+     <details aria-label="partial document money source review">
+      <summary>Partial Return — Document Credit and Recorded Refund (unsettled)</summary>
+      <p>Per-document money evidence: {report.partialDocumentMoneyReview.status} ·
+       Recorded credit: {money(report.partialDocumentMoneyReview.recordedCreditTotalMinor)} ·
+       Recorded refund: {money(report.partialDocumentMoneyReview.recordedRefundTotalMinor)} ·
+       Physical COGS restored candidate: {money(report.partialDocumentMoneyReview.physicalCostTotalMinor)} ·
+       Credit less recorded refund: {money(report.partialDocumentMoneyReview.remainingCreditUnprovenMinor)}
+      </p>
+      {report.partialDocumentMoneyReview.documents.length>0&&<ol>
+       {report.partialDocumentMoneyReview.documents.map(d=><li key={d.documentId}>
+        Document {d.documentId.slice(0,8)} · {d.restockedPieces} restocked pieces ·
+        Physical cost {money(d.physicalCostMinor)} ·
+        Credit {money(d.recordedCreditMinor)} ·
+        Recorded refund {money(d.recordedRefundMinor)} ·
+        Difference {money(d.creditLessRecordedRefundMinor)}
+        {d.refundMethod?' ('+d.refundMethod+' recorded)':''}
+       </li>)}
+      </ol>}
+      {!!report.partialDocumentMoneyReview.blockers.length&&
+       <p>Blocked: {report.partialDocumentMoneyReview.blockers.join(', ')}</p>}
+      <p className="g17-fiscal-note">Credit ও refund কেবল সংরক্ষিত নথির হিসাব।
+       Difference-কে due adjustment, independently settled refund, GL journal, বা
+       reconciled Inventory Asset হিসেবে গণ্য করা যাবে না। Posting: OFF.</p>
      </details>}
     <p>Original Booked COGS: {money(report.originalBookedCogsMinor)}</p>
     <p>Candidate Return Cost: {money(report.sourceCostMinor)}</p>
