@@ -1,0 +1,76 @@
+import {test,expect,type Page} from '@playwright/test';
+import {randomUUID} from 'node:crypto';
+import {assessReturnCogsSource,type ReturnSource} from '../src/retail/gl-return-cogs-source.js';
+const shop='11111111-1111-4111-8111-111111111111';
+const invoice=randomUUID(),line=randomUUID(),product=randomUUID(),saleId=randomUUID(),doc=randomUUID();
+function report(){
+ const sale={id:saleId,invoiceLineId:line,productId:product,deltaPieces:'-2',
+  beforePieces:'10',afterPieces:'8',saleAt:'2026-12-10T10:00:00.000000Z',
+  costMinor:'100',assetBefore:'200',assetAfter:'100',unknownBefore:'0',unknownAfter:'0',
+  sourceProven:true,evidenceId:randomUUID(),sourceEvidence:[{kind:'APPROVED_OPENING'}]};
+ const state:ReturnSource={invoiceId:invoice,invoiceFound:true,invoiceTrackedOrder:true,
+  saleEvents:[sale],returns:[{id:randomUUID(),invoiceLineId:line,productId:product,
+   kind:'RETURN',deltaPieces:'1',beforePieces:'8',afterPieces:'9',
+   returnAt:'2026-12-11T10:00:00.000000Z',originSaleId:saleId,
+   documentId:doc,documentKind:'PARTIAL',documentProven:true,
+   costMinor:'50',assetBefore:'100',assetAfter:'150',unknownBefore:'0',unknownAfter:'0',
+   sourceProven:true,evidenceId:randomUUID(),sourceEvidence:sale.sourceEvidence,
+   custodyEvidence:{locationRequired:false,locationProven:false,batchRequired:false,
+    batchProven:false,serialRequired:false,serialProven:false}}],
+  documentCount:'1',journalEvidence:null,trackedOriginal:null,original:null,
+  trackedJournal:{mode:'TRACKED_ORIGINAL_STORED_JOURNAL_READBACK_ONLY',
+   status:'PAIRED_POSTED_RECEIPTS_MATCHED',invoiceId:invoice,
+   postedOriginalCogsMinor:'100',invoiceReceiptDigest:'a'.repeat(64),
+   cogsReceiptDigest:'b'.repeat(64),blockers:[],
+   historicalPhysicalSourceRecomputed:false,refundOrReturnReconciled:false,
+   inventoryAssetBalanceReconciled:false,canPostJournal:false},
+  coverage:{fullDocuments:'0',partialDocuments:'1',refundRecords:'0',
+   nonRestockReceivedLines:'0',undeliveredPartialLines:'0',
+   fullWithoutRestockLines:'0',legacyPhysicalRefundDocuments:'0'},
+  partialPhysicalCoverage:{lineCount:'1',physicalLineCount:'1',verifiedPhysicalLineCount:'1',
+   missingOrMismatchedLines:'0',expectedRestockPieces:'1',observedRestockPieces:'1',
+   orphanReturnMovements:'0',documentsWithoutPhysicalRestock:'0',
+   ambiguousOriginalSaleLines:'0'},
+  recordedRefundSource:null,recordedRefundChannels:null,cashPayoutSource:null,
+  cashShiftCloseSource:null,salesOverflow:false,returnsOverflow:false};
+ return assessReturnCogsSource(state);
+}
+async function mount(page:Page,r:ReturnType<typeof report>){
+ await page.setViewportSize({width:390,height:844});
+ await page.route('**/api/**',async route=>{
+  const url=route.request().url();
+  if(url.includes('/api/shops/'+shop+'/accounting/return-cogs-source/'+invoice))
+   return route.fulfill({json:r});
+  return route.fulfill({status:403});
+ });
+ await page.goto('/browser-tests/gl05af-return-cost-harness.html');
+ await page.evaluate(async id=>{
+  const {mountReturnCost}=await import(/* @vite-ignore */ '/browser-tests/gl05af-return-cost-harness.tsx');
+  mountReturnCost(id);
+ },shop);
+ await page.getByText('Return / Partial Return — Original COGS Source').click();
+ await page.getByLabel('Return COGS invoice ID').fill(invoice);
+ await page.getByRole('button',{name:'Check Return COGS Source'}).click();
+}
+test('Owner sees distinct partial document cost while overall ledger posting remains blocked',async({page})=>{
+ const r=report();
+ expect(r.status).toBe('BLOCKED');
+ expect(r.partialDocumentCostReview.status).toBe('PHYSICAL_COST_CANDIDATE_UNCERTIFIED');
+ await mount(page,r);
+ await expect(page.getByRole('status')).toContainText('reversal candidate');
+ const detail=page.getByRole('group',{name:'partial document cost ceiling review'});
+ await page.getByText('Partial Return — Document-wise Cost Ceiling (unposted)').click();
+ await expect(detail).toContainText('PHYSICAL_COST_CANDIDATE_UNCERTIFIED');
+ await expect(detail).toContainText('৳0.50');
+ await expect(detail).toContainText('৳1.00');
+ await expect(detail).toContainText('Journal');
+ await expect(page.getByText('Journal Posting: OFF').last()).toBeVisible();
+ expect(await page.evaluate(()=>document.documentElement.scrollWidth-document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+});
+test('invalid posting grant in API payload is rejected by strict UI response proof',async({page})=>{
+ const r=report();
+ const tampered={...r,partialDocumentCostReview:{...r.partialDocumentCostReview,canPostJournal:true}};
+ await mount(page,tampered as unknown as ReturnType<typeof report>);
+ await expect(page.getByRole('alert')).toContainText('প্রমাণ');
+ await expect(page.getByText('Partial Return — Document-wise Cost Ceiling (unposted)')).toHaveCount(0);
+});
