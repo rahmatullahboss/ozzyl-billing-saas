@@ -62,6 +62,7 @@ try{
  if(stable<8)throw Error('Disposable PostgreSQL18 never became stable');
  const prefix=`BEGIN;
  SET client_min_messages=warning;
+ CREATE ROLE ozzyl_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;
  CREATE ROLE ozzyl_app LOGIN NOSUPERUSER NOBYPASSRLS;
  CREATE TABLE public.schema_migrations(filename text PRIMARY KEY,
  checksum text NOT NULL,applied_at timestamptz DEFAULT now(),baselined boolean DEFAULT false);
