@@ -48,10 +48,10 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await db.query(await readFile(new URL('../sql/276_gl_cogs_reversal_journal_readback_readonly.sql',import.meta.url),'utf8'));
  // GL05AD candidate SQL: disposable PG18 only; no migration manifest changes.
  await db.query(await readFile(new URL(
-  '../ops/finance-candidates/gl05ad-tracked-original-source-guard.candidate.sql',
+  '../sql/341_gl_tracked_original_source_guard.sql',
   import.meta.url),'utf8'));
  await db.query(await readFile(new URL(
-  '../ops/finance-candidates/gl05ad-tracked-original-writers.candidate.sql',
+  '../sql/342_gl_tracked_original_pair_writer_private.sql',
   import.meta.url),'utf8'));
  // GL05AE remains outside canonical manifest: separated tracked-read-only function.
  await db.query(await readFile(new URL(

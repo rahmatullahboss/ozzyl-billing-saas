@@ -37,13 +37,13 @@ try{
  const {migrate}=await import('../src/migrate.ts');
  const {MIGRATION_FILES}=await import('../src/migration-manifest.ts');
  const migration='340_gl_tracked_original_journal_readback.sql';
- assert.equal(MIGRATION_FILES.at(-1),migration);
+ assert.ok(MIGRATION_FILES.includes(migration),'SQL340_READBACK_REMAINS_REGISTERED');
  await migrate();await migrate();
  const ledger=await owner.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename');
- assert.equal(ledger.rows.length,326,'326_CANONICAL_MIGRATIONS_REQUIRED');
+ assert.equal(ledger.rows.length,MIGRATION_FILES.length,'CANONICAL_MIGRATIONS_REQUIRED');
  assert.deepEqual(ledger.rows.map(r=>r.filename),[...MIGRATION_FILES].sort(),'MIGRATION_LEDGER_NAMES');
  const checksum=createHash('sha256').update(readFileSync(new URL('../sql/'+migration,import.meta.url))).digest('hex');
- assert.equal(ledger.rows.at(-1).checksum,checksum);
+ assert.equal(ledger.rows.find(r=>r.filename===migration)?.checksum,checksum);
  const acl=(await owner.query(`SELECT
  has_function_privilege('ozzyl_app','public.g17_tracked_original_journal_readback(uuid,uuid)','EXECUTE') AS app_exec,
  NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x WHERE x.grantee=0) AS public_restricted,
@@ -52,6 +52,11 @@ try{
  p.prosecdef, p.provolatile,p.proconfig
  FROM pg_proc p
  WHERE p.oid='public.g17_tracked_original_journal_readback(uuid,uuid)'::regprocedure`)).rows[0];
+ const privateSql=await owner.query("SELECT " +
+  ["g17_tracked_original_source_snapshot","g17_post_tracked_invoice_engine","g17_post_tracked_cogs_engine","g17_post_tracked_original_pair_engine"]
+   .map(name=>"has_function_privilege('ozzyl_app','public."+name+"(uuid,uuid)','EXECUTE') AS "+name)
+   .join(","));
+ for(const value of Object.values(privateSql.rows[0]))assert.equal(value,false,'APP_FINANCE_PRIVATE_EXECUTE_LEAK');
  assert.deepEqual({appExec:acl.app_exec,publicRestricted:acl.public_restricted,
   appSelect:acl.app_select,appInsert:acl.app_insert,securityDefiner:acl.prosecdef,
   stability:acl.provolatile,config:acl.proconfig}, {
@@ -150,9 +155,9 @@ try{
  await owner.query("UPDATE memberships SET active=false WHERE shop_id=$1 AND user_id=$2",[shop,user]);
  await assert.rejects(check(shop,ownerToken),e=>e.code==='42501','REVOKED_OWNER_DENIED');
  const checkSql=(await owner.query("SELECT count(*)::text AS n FROM public.schema_migrations")).rows[0].n;
- assert.equal(checkSql,'326');
- console.log(JSON.stringify({status:'GL05AG_326_PG18_REPLAY_ROLE_RLS_TENANT_READBACK_PASS',
-  schema:326,ownerNoTracked:'NO_TRACKED_JOURNALS',anonymousDenied:true,
+ assert.equal(checkSql,String(MIGRATION_FILES.length));
+ console.log(JSON.stringify({status:'GL05AG_CURRENT_PG18_REPLAY_ROLE_RLS_TENANT_READBACK_PASS',
+  schema:MIGRATION_FILES.length,ownerNoTracked:'NO_TRACKED_JOURNALS',anonymousDenied:true,
   cashierDenied:true,crossShopDenied:true,revokedOwnerDenied:true,
   syntheticPairedReceiptsVerified:true,halfPairRejected:true,immutableJournalAndAudit:true,
    appDirectJournalSelect:false,appJournalInsert:false,postingEnabled:false,productionChanged:false}));
