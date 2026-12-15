@@ -48,7 +48,8 @@ const checkResult=(result:PromiseSettledResult<unknown>,kind:'tables'|'recipes'|
   }
   if(kind==='locations'){
    const locations=arrayOrThrow(data,'locations');
-   if((data as {g16Mode?:unknown}).g16Mode!=='ACTIVE')return 'MISSING';
+   if((data as {g16Mode?:unknown;g16RuntimeEnabled?:unknown}).g16Mode!=='ACTIVE'||
+      (data as {g16RuntimeEnabled?:unknown}).g16RuntimeEnabled!==true)return 'MISSING';
    return locations.some(x=>x&&typeof x==='object'&&
     typeof (x as {id?:unknown}).id==='string')?'READY':'MISSING';
   }
@@ -57,7 +58,8 @@ const checkResult=(result:PromiseSettledResult<unknown>,kind:'tables'|'recipes'|
   // when hasMore is non-boolean, treat the source as unverified.
   if(typeof (data as {hasMore?:unknown}).hasMore!=='boolean')return 'UNKNOWN';
   return products.some(x=>x&&typeof x==='object'&&
-   typeof (x as {id?:unknown}).id==='string')?'READY'
+   typeof (x as {id?:unknown}).id==='string'&&
+   (x as {recipeMapped?:unknown}).recipeMapped===true)?'READY'
    :(data as {hasMore:boolean}).hasMore?'UNKNOWN':'MISSING';
  }catch{return 'UNKNOWN';}
 };
@@ -120,8 +122,8 @@ export function RestaurantMerchantReadinessPanel({shopId,onOpenCatalog,onOpenG16
    detail:'Branch & Inventory-তে G16, বিক্রয় লোকেশন এবং আসল Stock যাচাই করুন।'},
   {label:'Saleable Source Location',check:data?.locations??'UNKNOWN',
    detail:'Active Branch-এর SALEABLE লোকেশন থাকতে হবে।'},
-  {label:'Catalog-এ খাবারের পণ্য',check:data?.catalog??'UNKNOWN',
-   detail:'খাবার non-stock-tracked; কাঁচামাল আলাদা stock-tracked Product।'},
+  {label:'Recipe-linked Catalog Menu Product',check:data?.catalog??'UNKNOWN',
+   detail:'একই Menu Product-এ Published Recipe থাকতে হবে; কাঁচামাল আলাদা stock-tracked Product।'},
   {label:'Published Recipe Mapping',check:data?.recipes??'UNKNOWN',
    detail:'প্রতি খাবারে ingredient ও পরিমাণ নির্ধারণ করে Recipe publish করুন।'},
   {label:'সক্রিয় ফ্লোর ও টেবিল',check:data?.tables??'UNKNOWN',
