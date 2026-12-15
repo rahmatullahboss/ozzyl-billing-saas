@@ -142,3 +142,13 @@ This is a **source-only test overlay**, not a checked-out exact PR worktree. Tes
 3. **Total newly executed targeted unit tests = 22/22 PASS**, 0 failures. Experimental Node type-transform warning expected; not a TypeScript project typecheck.
 
 **Not run / release HOLD:** `tsx` dependency unavailable in the stale repository, `tsc` executable missing, no fresh whole-repository TypeScript/React Browser build or real authenticated HTTP request, no current exact-PR PostgreSQL 18 transaction/concurrency/tenant RLS or refund-vs-void acceptance. Historical SQL348 isolated PostgreSQL acceptance documented earlier is not a new full source release. Refund is recorded-only, with no external funds transfer or raw ingredient restoration. Candidate remains diverged from Main, and no guarded Main merge or Production deployment occurred. Do not mark REST-09 DONE/LIVE based solely on these 22 pure/mocked unit checks.
+
+## REST-09R — historical SQL exact-source parity reverified on pcare (2026-12-15)
+
+Using only `$pos` local execution on actual `pcare` with the script's approved local-CI flags, ran the **read-only hash check**:
+
+`env OZZYL_LOCAL_CI=1 OZZYL_LOCAL_CI_HOST=pcare node rest09-qa/scripts/rest09-source-parity-qa.mjs rest09-qa/expected-sql-blobs.json ozzyl-billing-saas/sql rest09-qa/full-sql`
+
+Actual exit **0**: `REST09_SQL_SOURCE_PARITY_PASS 334/334`; expected 334, matching 334, bytes 4,387,582, mismatches empty. Its expected historical PR source ref is `0c7cfac3758c5a42795fdf92c7183e37d25e0b7c`. Independently fetched the GitHub blobs for SQL343–SQL348 and `src/migration-manifest.ts` at both that reference and the *current* PR #156 branch; all **seven of seven** hashes match. Therefore the prior isolated PG18 schema/SQL348 financial acceptance from unchanged exact SQL can be reused under risk-based QA rules. **This check was read-only; it is NOT a fresh Docker/PG migration apply or authenticated HTTP acceptance.**
+
+**Combined fresh targeted source-only evidence:** 22/22 isolated pure/mock Refund tests PASS, 334/334 SQL immutable blob parity PASS, and the unchanged local QA host guard PASS. Still required for actual release: exact integrated Main build, Owner/Cashier authorized real HTTP and UI/Browser flow, verified tenant/RLS+concurrent first-commit/replay/refund-vs-void, source-linked settlement policy, safe migration/release smoke. Pending source changes/default-OFF financial flags are not live. `tsx` and `tsc` unavailable in current historic checkout. No branch-force update, Main merge or Production deploy performed.
