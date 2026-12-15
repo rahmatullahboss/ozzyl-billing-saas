@@ -2,7 +2,7 @@
 
 **Date:** 2026-12-15. **Roadmap:** GL-05 / TAX-01. **Base GitHub Main:** `929f13a8c5e45e9a52a2f05684f1a9545c7dc9e4`. **Branch:** `task/gl05at-zy-real-g16-vat-qa-20261215`.
 
-**Status: VERIFIED_LOCAL_POSITIVE_SOURCE / PRIVATE UNNUMBERED SQL CANDIDATE, NOT_ADMITTED / NOT PRODUCTION.** This is the first synthetic **successful real G16 VAT source stock transaction**, beyond the earlier compile-only GL05AT-ZX PR #183. It does not adopt any statutory VAT Return rule, authorize financial posting, issue a statutory credit note, certify independent settlement or install Production SQL.
+**Status: MERGED / VERIFIED_LOCAL_POSITIVE_SOURCE ([PR #184](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/184), Main `d535e2574478e55288050a5a85ee80471630b1d8`) / PRIVATE UNNUMBERED SQL CANDIDATE, NOT_ADMITTED / NOT PRODUCTION.** This is the first synthetic **successful real G16 VAT source stock transaction**, beyond the earlier compile-only GL05AT-ZX PR #183. It does not adopt any statutory VAT Return rule, authorize financial posting, issue a statutory credit note, certify independent settlement or install Production SQL.
 
 ## Exact source correction following real PostgreSQL 18 runtime failures
 
@@ -39,3 +39,7 @@ Returns **335/335 canonical migrations applied + 335/335 replay**, `GL05AT_ZX_CA
 - Separate private Owner-authorized **Revenue debit + Tax Liability debit / Accounts Receivable credit** journal and restored COGS/Inventory asset journal, with balanced immutable receipts, post-period approval and replay.
 - Authenticated Cash/Bank/Mobile provider settlement, documented refund amounts, refund-bearing VAT return source, damaged/serial/pharmacy/multi-line/mixed Stock pathways, original payment journal evidence and operation authorization. Nothing here certifies external payment settlement.
 - No numbered migration, app role EXECUTE grant, runtime HTTP writer or production deployment is authorized by this source-only branch. **GL-05 overall remains PARTIAL.**
+
+## Independent post-merge Production read-only safety check
+
+Production app image `ozzyl-billing:rest09h-web-c2ed2e-20261215` and PostgreSQL container **healthy**; no GL-05 VAT writer installed/deployed by this source-only PR. Live `node scripts/gl05x-readonly-live-source-inventory.mjs` **PASS**: 16 invoices, 1 original SALE movement, **0** Return movements, **0** booked sale COGS, GL journals or audits, **0** Partial Return docs or Refund/payment payouts; app cannot directly post original COGS and cannot INSERT GL journal; no merchant VAT Return source is present for real posting acceptance. Independently, `node scripts/a00-audit-backup-freshness-readonly.mjs --require-paired-media` **FRESH_DB_MEDIA_RESTORE_MARKER PASS** (encrypted R2 DB+media isolated restore evidence), disk guard **HEALTHY** with 86.9 GiB free (6.13% > minimum 5%). GitGuardian on PR #184 **PASS**. None of these read-only checks activates finance mutation, government VAT correction acceptance or external cash/bank/mobile refund proof. Full GL-05 remains PARTIAL.
