@@ -33,6 +33,7 @@ import {bindManualReceiptToPlan,listManualReceiptPlanLinks} from './manual-plan-
 import {g15ShopParams,g15OfflineDraftPublish} from './g15-shop-setting-schema.js';
 import {readG15Setting,writeG15Setting,g15DeploymentReady} from './g15-shop-setting-repository.js';
 import {registerRestaurantSettingRoutes} from './restaurant-setting-routes.js';
+import {registerRestaurantFinanceActivationRoutes} from './restaurant-finance-activation-routes.js';
 import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
 import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
 import {prepareRestaurantBillLinkTx,finishRestaurantBillLinkTx} from './restaurant-bill-link.js';
@@ -1105,6 +1106,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerPlatformMedicinePriceRoutes(app,requirePlatformAdmin);
   // REST-01a: Owner opt-in for Restaurant/Cafe module scaffold (default OFF). No posting/KOT/stock/payment authority.
   registerRestaurantSettingRoutes(app,{requireShop,requireActive,sessionTokenHash,cookieName,authControlClient});
+  registerRestaurantFinanceActivationRoutes(app,{requireShop,requireActive,sessionTokenHash,cookieName,authControlClient});
 
   // COM-01: settings-only subscription catalog, never a payment, entitlement or access writer.
   app.get('/api/platform/subscription-plan-settings',async(request,reply)=>{
