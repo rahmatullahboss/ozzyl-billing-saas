@@ -3,7 +3,7 @@
  */
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
-import {randomUUID} from 'node:crypto';
+import {randomUUID,createHash} from 'node:crypto';
 import {readFileSync} from 'node:fs';
 import {hostname} from 'node:os';
 
@@ -11,7 +11,12 @@ if(hostname()!=='pcare'||process.env.OZZYL_LOCAL_CI!=='1'||
    process.env.OZZYL_LOCAL_CI_HOST!=='pcare')
  throw Error('LOCAL_ONLY_QA_HOST_REQUIRED');
 
-const name='rest09d-activation-pg18-'+process.pid+'-'+randomUUID().slice(0,8);
+// A separate, already-started QA-only PG18 container avoids repeated Docker
+// init races on loaded hosts. Never re-use any production or unrelated service.
+const borrowed=process.env.REST09_LOCAL_QA_PG_CONTAINER??'';
+if(borrowed&&!/^rest09f-probe-pg18-[0-9]{8}$/.test(borrowed))
+ throw Error('QA_PRESTARTED_CONTAINER_NAME_NOT_OWNED');
+const name=borrowed||'rest09d-activation-pg18-'+process.pid+'-'+randomUUID().slice(0,8);
 let started=false,app=null,owner=null,connectionPool=null,closeAuthControl=null;
 const docker=(args,input,allowError=false)=>{
  const x=spawnSync('docker',args,{input,encoding:'utf8',timeout:110000,maxBuffer:64*1024*1024});
@@ -33,9 +38,28 @@ const body={expectedTotalMinor:1000,method:'CASH',
  reason:'Owner-approved recorded-only food refund',reference:null};
 
 try{
- docker(['run','-d','--rm','--network','bridge','-p','127.0.0.1::5432','--name',
-  name,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18-alpine']);
- started=true;
+ if(borrowed){
+  const inspected=JSON.parse(docker(['inspect',name]).stdout)[0];
+  if(inspected.Config?.Image!=='postgres:18-alpine'||
+     inspected.State?.Running!==true||
+     inspected.HostConfig?.NetworkMode!=='bridge'||
+     inspected.HostConfig?.AutoRemove!==true||
+     (inspected.Mounts??[]).length!==1||
+     inspected.Mounts[0].Type!=='volume'||
+     inspected.Mounts[0].Destination!=='/var/lib/postgresql'||
+     !/^[a-f0-9]{64}$/.test(inspected.Mounts[0].Name))
+   throw Error('QA_PRESTARTED_CONTAINER_NOT_ISOLATED_PG18');
+  const fresh=docker(['exec',name,'psql','-X','-qAt','-U','postgres','-d','postgres',
+   '-c',"SELECT (to_regclass('public.schema_migrations') IS NULL)::text"]);
+  if(fresh.stdout.trim()!=='true')
+   throw Error('QA_PRESTARTED_CONTAINER_NOT_EMPTY');
+  // We own this named, ephemeral container; ensure cleanup after local QA.
+  started=true;
+ }else{
+  docker(['run','-d','--rm','--network','bridge','-p','127.0.0.1::5432','--name',
+   name,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18-alpine']);
+  started=true;
+ }
  // pg_isready can briefly succeed against the disposable init server.
  // Require the official image's init-complete marker and a live final-server
  // psql probe before starting the large transactional migration payload.
@@ -82,7 +106,14 @@ try{
 
  q("CREATE ROLE rest09_http_auth_control LOGIN PASSWORD 'qa_control_unique_pw';\n"+
    "GRANT ozzyl_auth_control_writer TO rest09_http_auth_control;");
- const fixture=readFileSync('scripts/qa/rest09-full-real-recorded-refund-pg18.sql','utf8');
+ // Make the synthetic fixture's published Recipe SHA real for KOT-time proof.
+  const recipeDigest=createHash('sha256').update(JSON.stringify({
+   menuProductId:'00000000-0000-4000-8000-000000000006',version:1,
+   components:[{ingredientProductId:'00000000-0000-4000-8000-000000000005',
+    unitCode:'G',baseUnitsPerPortion:'100'}]
+  })).digest('hex');
+  const fixture=readFileSync('scripts/qa/rest09-full-real-recorded-refund-pg18.sql','utf8')
+   .replaceAll("repeat('b',64)","'"+recipeDigest+"'");
  const marker='\\echo REST09_ORIGINAL_ISSUE_AND_PAYMENT_GL_VERIFIED';
  const cut=fixture.indexOf(marker);
  if(cut<0)throw Error('ORIGINAL_INVOICE_FIXTURE_MARKER_MISSING');
@@ -120,6 +151,7 @@ try{
  process.env.OZZYL_RESTAURANT_INGREDIENT_READINESS_ENABLED='true';
  process.env.OZZYL_RESTAURANT_RECIPE_ENABLED='true';
  process.env.OZZYL_RESTAURANT_KITCHEN_ENABLED='true';
+  process.env.OZZYL_RESTAURANT_KOT_RECIPE_EVIDENCE_ENABLED='true';
  process.env.OZZYL_RESTAURANT_PREPARED_WRITER_ENABLED='true';
  process.env.OZZYL_RESTAURANT_PREPARED_BILLING_ENABLED='true';
  process.env.APP_ORIGIN='http://127.0.0.1:5175';
@@ -180,7 +212,24 @@ try{
  assert.equal(publish.json().snapshot.ingredientEvidence.plan.recipes.length,1);
  assert.equal(publish.json().snapshot.ingredientEvidence.plan.recipes[0].menuProductId,
   menu.json().menuProducts[0].id);
+ const replayKot=await app.inject({method:'POST',
+  url:'/api/shops/'+shop+'/restaurant/tickets/'+newTicket.id+'/kitchen-dispatch',
+  headers:{...header,'content-type':'application/json'},
+  payload:{expectedVersion:current.json().ticket.version,requestKey:'rest09f_new_ticket_kot_0001'}});
+ assert.equal(replayKot.statusCode,200,replayKot.body);
+ assert.equal(replayKot.json().replayed,true,'KOT_DUPLICATE_REPLAY_NOT_IDEMPOTENT');
+ assert.equal(replayKot.json().id,publish.json().id);
+ const savedKot=await owner.query(
+  'SELECT snapshot_json,snapshot_sha256 FROM restaurant_kitchen_dispatches WHERE shop_id=$1 AND ticket_id=$2',
+  [shop,newTicket.id]);
+ assert.equal(savedKot.rows.length,1,'KOT_PERSISTED_TWICE_OR_MISSING');
+ assert.equal(savedKot.rows[0].snapshot_json.items[0].productId,
+  menu.json().menuProducts[0].id);
+ assert.equal(savedKot.rows[0].snapshot_json.ingredientEvidence.plan.recipes[0].menuProductId,
+  menu.json().menuProducts[0].id);
+ assert.equal(savedKot.rows[0].snapshot_sha256,publish.json().snapshotSha256);
  console.log('REST09F_REAL_OWNER_MENU_PRODUCT_TICKET_KOT_RECIPE_LINEAGE_PASS');
+ console.log('REST09F_SAVED_KOT_PRODUCT_ID_PERSISTENCE_AND_REPLAY_PASS');
 
 
  
