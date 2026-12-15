@@ -22,21 +22,24 @@ export async function readRestaurantPreparedRefundCapability(shopId:string,sessi
   const result=await tx.query<{enabled:boolean}>(`
    SELECT public.restaurant_prepared_refund_capability($1::uuid) AS enabled`,[shopId]);
   return {...disabled,recordingAvailable:result.rows[0]?.enabled===true};
- },{isolation:'READ COMMITTED',readOnly:true});
+ },{readOnly:true});
 }
 
 export type RestaurantRecordedRefundInput={
  expectedTotalMinor:number;method:'CASH'|'MANUAL_BANK'|'MANUAL_MOBILE';
  reason:string;reference?:string|null
 };
-export async function recordRestaurantPreparedFullRefund(
+/** A narrowly injected transaction runner for isolated unit tests.
+ * The actual HTTP implementation always binds to the real scopedTx. */
+export function createRestaurantPreparedFullRefundRecorder(runTransaction:typeof scopedTx){
+ return async function recordRestaurantPreparedFullRefund(
  shopId:string,invoiceId:string,actorId:string,sessionToken:string,
  requestKey:string,input:RestaurantRecordedRefundInput
 ){
  if(!restaurantPreparedRefundEnabled())
   throw new RestaurantTicketError(503,'RESTAURANT_PREPARED_REFUND_DISABLED',
    'Restaurant Refund বর্তমানে বন্ধ আছে');
- try{return await scopedTx(shopId,async tx=>{
+ try{return await runTransaction(shopId,async tx=>{
   // Original chart role authorization verifies the raw token against its
   // database SHA256. This is LOCAL to the transaction: pooled sessions cannot
   // leak the original Owner bearer to another shop.
@@ -79,4 +82,7 @@ export async function recordRestaurantPreparedFullRefund(
     'Original Payment, Refund, GL বা Prepared Stock source পরিবর্তিত বা অসম্পূর্ণ');
   throw error;
  }
+ };
 }
+export const recordRestaurantPreparedFullRefund=
+ createRestaurantPreparedFullRefundRecorder(scopedTx);

@@ -20,14 +20,18 @@ export async function attestG16PreparedRestaurantMenuTx(
  sourceLocationId:string|undefined,financeSource:FinanceSource|null,
  sourceTicketId:string,lines:readonly Line[]
 ):Promise<G16BillContext>{
- if(!g16RuntimeEnabled()||!financeSource||!sourceLocationId||
-    financeSource.sourceLocationId!==sourceLocationId||!sessionHash||
+ // Keep verified non-null source identities available throughout the TX.
+ if(!financeSource||!sourceLocationId||!sessionHash)
+  throw new HttpError(403,'RESTAURANT_G16_SOURCE_REQUIRED',
+   'Restaurant Recipe-এর মূল KOT/G16 Stock ও Invoice source যাচাই হয়নি');
+ if(!g16RuntimeEnabled()||financeSource.sourceLocationId!==sourceLocationId||
     sessionHash.length<16||!invoiceId||!sourceTicketId||
     lines.length<1||lines.length>50)
   deny('RESTAURANT_G16_SOURCE_REQUIRED',403);
  const authority=await tx.query<{mode:string;epoch:string}>(
   'SELECT mode,epoch::text FROM g16_shop_authority WHERE shop_id=$1',[shopId]);
- if(authority.rows[0]?.mode!=='ACTIVE'||!authority.rows[0].epoch)
+ const activeAuthority=authority.rows[0];
+ if(!activeAuthority||activeAuthority.mode!=='ACTIVE'||!activeAuthority.epoch)
   deny('RESTAURANT_G16_ACTIVE_REQUIRED',403);
  await tx.query('SELECT public.g16_assert_actor($1,$2,$3,$4,false)',
    [shopId,actor.id,sessionHash,actor.role]);
@@ -95,6 +99,6 @@ export async function attestG16PreparedRestaurantMenuTx(
   WHERE shop_id=$1 AND invoice_line_id=ANY($2::uuid[])`,[shopId,lineIds]);
  if(already.rows[0]?.count!=='0')
   deny('RESTAURANT_G16_DOUBLE_DEDUCTION_DENIED');
- return {sourceLocationId,authorityEpoch:authority.rows[0].epoch,
+ return {sourceLocationId,authorityEpoch:activeAuthority.epoch,
   actorId:actor.id,actorRole:actor.role,sessionHash,invoiceId};
 }

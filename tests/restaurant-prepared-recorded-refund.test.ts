@@ -1,8 +1,8 @@
 import assert from 'node:assert/strict';
 import {createHash} from 'node:crypto';
 import {after,test} from 'node:test';
-import {__setFakeTx} from '../src/db.js';
-import {recordRestaurantPreparedFullRefund} from '../src/restaurant-prepared-recorded-refund.js';
+import type {PoolClient} from 'pg';
+import {createRestaurantPreparedFullRefundRecorder} from '../src/restaurant-prepared-recorded-refund.js';
 
 const originalFlag=process.env.OZZYL_RESTAURANT_PREPARED_REFUND_ENABLED;
 const shop='00000000-0000-4000-8000-000000000001',
@@ -16,16 +16,25 @@ const sample={refund_id:'00000000-0000-4000-8000-000000000011',
  invoice_reversal_id:'00000000-0000-4000-8000-000000000012',
  recorded_refund_gl_id:'00000000-0000-4000-8000-000000000013',
  exact_replay:false,recorded_only:true,raw_ingredient_restored:false};
+let recorder=createRestaurantPreparedFullRefundRecorder(async()=>{
+ throw Error('RESTAURANT_REFUND_UNIT_RUNNER_NOT_CONFIGURED');
+});
 const configure=(reader:(sql:string,values?:unknown[])=>unknown)=>{
  const calls:Array<{sql:string;values:unknown[]|undefined}>=[];
- __setFakeTx(async(sql:string,values?:unknown[])=>{
-  calls.push({sql,values});
-  return {rows:sql.includes('set_config')?[]:[reader(sql,values)]};
+ recorder=createRestaurantPreparedFullRefundRecorder(async <T>(
+  _shopId:string,run:(tx:PoolClient)=>Promise<T>
+ ):Promise<T>=>{
+  // Deliberately isolated test-only query substitute; no runtime DB mutator.
+  const client={query:async(sql:string,values?:unknown[])=>{
+   calls.push({sql,values});
+   return {rows:sql.includes('set_config')?[]:[reader(sql,values)]};
+  }} as unknown as PoolClient;
+  return run(client);
  });
  return calls;
 };
-const post=()=>recordRestaurantPreparedFullRefund(shop,invoice,actor,token,key,request);
-after(()=>{__setFakeTx(null);
+const post=()=>recorder(shop,invoice,actor,token,key,request);
+after(()=>{
  if(originalFlag===undefined)delete process.env.OZZYL_RESTAURANT_PREPARED_REFUND_ENABLED;
  else process.env.OZZYL_RESTAURANT_PREPARED_REFUND_ENABLED=originalFlag;
 });
@@ -78,8 +87,7 @@ test('SQL authority OFF and protected finance source errors map to safe HTTP fai
   ['40001','RESTAURANT_RECORDED_REFUND_SOURCE_CONFLICT'],
   ['23505','RESTAURANT_RECORDED_REFUND_SOURCE_CONFLICT']
  ]){
-  __setFakeTx(async(sql:string)=>{
-   if(sql.includes('set_config'))return {rows:[]};
+  configure(()=>{
    throw Object.assign(new Error('REDACTED_DATABASE_ERROR'),{code:sqlCode});
   });
   await assert.rejects(post(),(e:unknown)=>

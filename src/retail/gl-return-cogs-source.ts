@@ -16,6 +16,11 @@ import {classifyReturnJournalReadback,type ReturnJournalReadback} from './gl-ret
 import {loadTrackedOriginalSourceTx,type TrackedOriginalAssessment} from './gl-tracked-original-source.js';
 import {loadTrackedJournalReadbackTx,type TrackedJournalAssessment} from './gl-tracked-original-journal-readback.js';
 import {assessPartialDocumentCostReview} from './gl-partial-return-document-cost.js';
+import {assessPartialDocumentMoneyReview,type PartialDocumentMoneySourceRow} from './gl-partial-return-document-money.js';
+import {assessPartialAdjustmentReview} from './gl-partial-return-adjustment-review.js';
+import {assessPartialTaxReceivableReview,type InvoiceFinancialSource} from './gl-partial-tax-receivable-review.js';
+import {partialTaxReceivableSourceSql} from './gl-partial-tax-receivable-sql.js';
+import {partialDocumentMoneyReadbackSql} from './gl-partial-return-document-money-sql.js';
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const unsigned=/^(0|[1-9][0-9]*)$/,signed=/^(0|-?[1-9][0-9]*|[1-9][0-9]*)$/;
 const MAX=9007199254740991n;
@@ -87,6 +92,9 @@ export type ReturnSource={
  cashShiftCloseSource:CashShiftCloseSource|null;
  recordedRefundChannels:RecordedRefundChannels|null;
  salesOverflow:boolean;returnsOverflow:boolean;
+ partialDocumentMoneyRows?:readonly PartialDocumentMoneySourceRow[]|null;
+ partialDocumentMoneyOverflow?:boolean;
+  invoiceFinancialSource?:InvoiceFinancialSource|null;
 };
 const divRound=(cost:bigint,quantity:bigint,sold:bigint)=>
  (2n*cost*quantity+sold)/(2n*sold);
@@ -255,12 +263,29 @@ export function assessReturnCogsSource(source:ReturnSource){
   originalTotal+=cost;
   if(originalTotal>MAX)blockers.add('ORIGINAL_COST_OVERFLOW');
  }
- const booked=source.original;
- const bookedCost=parse(booked?.cogsDebitMinor);
- if(!booked?.cogsJournalId||booked.cogsSourceKind!=='SALE_COGS_VERIFIED'||
-  booked.cogsSourceId!==source.invoiceId||booked.cogsAuditCount!=='1'||
-  bookedCost===null||bookedCost===0n||
-  booked.cogsCreditMinor!==booked.cogsDebitMinor||
+ // GL05AJ: a tracked order's booked cost belongs to its own signed paired
+ // Invoice+COGS journals (SQL340), never the legacy immediate COGS reader.
+ // This is a read-only cost-source candidate, NOT journal posting admission.
+ const booked=source.original,tracked=source.invoiceTrackedOrder===true;
+ const trackedPair=source.trackedJournal;
+ const bookedCost=tracked?parse(trackedPair?.postedOriginalCogsMinor):
+  parse(booked?.cogsDebitMinor);
+ const bookedVerified=tracked?(
+   !booked?.cogsJournalId&&
+   trackedPair?.status==='PAIRED_POSTED_RECEIPTS_MATCHED'&&
+   trackedPair.blockers.length===0&&
+   /^[0-9a-f]{64}$/.test(trackedPair.invoiceReceiptDigest??'')&&
+   /^[0-9a-f]{64}$/.test(trackedPair.cogsReceiptDigest??'')&&
+   trackedPair.invoiceId===source.invoiceId&&
+   trackedPair.canPostJournal===false&&
+   trackedPair.refundOrReturnReconciled===false&&
+   trackedPair.inventoryAssetBalanceReconciled===false
+  ):(
+   !!booked?.cogsJournalId&&booked.cogsSourceKind==='SALE_COGS_VERIFIED'&&
+   booked.cogsSourceId===source.invoiceId&&booked.cogsAuditCount==='1'&&
+   booked.cogsCreditMinor===booked.cogsDebitMinor
+  );
+ if(!bookedVerified||bookedCost===null||bookedCost===0n||
   bookedCost!==originalTotal||sales.size!==source.saleEvents.length)
   blockers.add('ORIGINAL_BOOKED_COGS_AND_AUDIT_UNVERIFIED');
  const aggregate=new Map<string,{returned:bigint;cost:bigint;original:bigint;sold:bigint}>();
@@ -372,6 +397,13 @@ export function assessReturnCogsSource(source:ReturnSource){
    'LEGACY_PARTIAL_OR_MULTIREFUND_WRITER_NOT_AVAILABLE' as const):
   'NO_LEGACY_PHYSICAL_RETURN' as const;
  const ready=blockers.size===0;
+ const partialCostReview=assessPartialDocumentCostReview(source,costAllocations,partialVerified);
+ const partialMoneyReview=assessPartialDocumentMoneyReview(
+  source,partialCostReview,source.partialDocumentMoneyRows??null,
+  source.partialDocumentMoneyOverflow===true);
+ const partialAdjustmentReview=assessPartialAdjustmentReview(
+  source,partialCostReview,partialMoneyReview);
+ const partialTaxReceivableReview=assessPartialTaxReceivableReview(source,partialMoneyReview,partialAdjustmentReview);
  return {mode:'RETURN_COGS_SOURCE_REVIEW_ONLY' as const,
   status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
   adjustmentScope,journalReadbackStatus,
@@ -394,7 +426,10 @@ export function assessReturnCogsSource(source:ReturnSource){
   cashShiftCloseSourceMatched,cashShiftCloseStatus,
   costAllocationMode:'CHRONOLOGICAL_CUMULATIVE_HALF_UP_REVIEW_ONLY' as const,
   costAllocations:ready?costAllocations:[],
-  partialDocumentCostReview:assessPartialDocumentCostReview(source,costAllocations,partialVerified),
+  partialDocumentCostReview:partialCostReview,
+  partialDocumentMoneyReview:partialMoneyReview,
+  partialAdjustmentReview,
+  partialTaxReceivableReview,
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,
@@ -403,11 +438,13 @@ export function assessReturnCogsSource(source:ReturnSource){
  };
 }
 type Header={id:string;invoiceTrackedOrder:boolean|null;documentCount:string;
+ invoiceFinancialSource:InvoiceFinancialSource|null;
  partialPhysicalCoverage:PartialPhysicalCoverage|null;cashShiftCloseSource:CashShiftCloseSource|null;recordedRefundChannels:RecordedRefundChannels|null}&ReturnCoverage&RecordedRefundSource&CashPayoutSource;
 export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoiceId:string){
  if(!uuid.test(shopId)||!uuid.test(invoiceId))throw Error('GL05Q_INVALID_ID');
  const head=await tx.query<Header>(`SELECT i.id,i.tracked_order AS "invoiceTrackedOrder",
- ${returnRecordedRefundSourceSql},
+ ${partialTaxReceivableSourceSql},
+  ${returnRecordedRefundSourceSql},
  ${returnCashPayoutEvidenceSql},
  ${returnCashShiftCloseSourceSql},
  ${returnRecordedRefundChannelsSql},
@@ -433,7 +470,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
  if(!head.rows[0])return assessReturnCogsSource({
   invoiceId,invoiceFound:false,invoiceTrackedOrder:null,journalEvidence:null,
   documentCount:'0',saleEvents:[],returns:[],
-  original:null,coverage:null,partialPhysicalCoverage:null,
+  original:null,coverage:null,partialPhysicalCoverage:null,invoiceFinancialSource:null,
   recordedRefundSource:null,cashPayoutSource:null,
   cashShiftCloseSource:null,recordedRefundChannels:null,
   salesOverflow:false,returnsOverflow:false});
@@ -491,6 +528,7 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   if(capability.rows[0]?.available===true)
    trackedJournal=await loadTrackedJournalReadbackTx(tx,shopId,invoiceId);
  }
+ const partialMoney=await tx.query<PartialDocumentMoneySourceRow>(partialDocumentMoneyReadbackSql,[shopId,invoiceId]);
  const refunds=await tx.query<ReturnProof>(`SELECT
   r.id,r.invoice_line_id AS "invoiceLineId",r.product_id AS "productId",
   to_char(r.created_at AT TIME ZONE 'UTC','YYYY-MM-DD"T"HH24:MI:SS.US"Z"') AS "returnAt",
@@ -565,5 +603,8 @@ export async function loadReturnCogsSourceTx(tx:PoolClient,shopId:string,invoice
   },
   original:booked.rows[0]??null,saleEvents:sales.rows.slice(0,500),
   returns:refunds.rows.slice(0,500),salesOverflow:sales.rows.length>500,
-  returnsOverflow:refunds.rows.length>500});
+  returnsOverflow:refunds.rows.length>500,
+  partialDocumentMoneyRows:partialMoney.rows.slice(0,500),
+  partialDocumentMoneyOverflow:partialMoney.rows.length>500,
+  invoiceFinancialSource:head.rows[0].invoiceFinancialSource});
 }

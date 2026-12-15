@@ -540,6 +540,13 @@ test('GL05AB partial document all-line proof: candidate is read-only and exact o
   assetBefore:'260',assetAfter:'300'};
  const baseline=state([second,first]);
  const partial:ReturnSource={...baseline,invoiceTrackedOrder:true,documentCount:'1',
+  original:null,
+  trackedJournal:{mode:'TRACKED_ORIGINAL_STORED_JOURNAL_READBACK_ONLY',
+   status:'PAIRED_POSTED_RECEIPTS_MATCHED',invoiceId,
+   postedOriginalCogsMinor:'80',invoiceReceiptDigest:'a'.repeat(64),
+   cogsReceiptDigest:'b'.repeat(64),blockers:[],
+   historicalPhysicalSourceRecomputed:false,refundOrReturnReconciled:false,
+   inventoryAssetBalanceReconciled:false,canPostJournal:false},
   coverage:{...baseline.coverage!,partialDocuments:'1',legacyPhysicalRefundDocuments:'0',
    refundRecords:'0'},
   partialPhysicalCoverage:{lineCount:'2',physicalLineCount:'2',
