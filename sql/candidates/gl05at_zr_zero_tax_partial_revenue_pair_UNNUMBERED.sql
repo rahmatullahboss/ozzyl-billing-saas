@@ -1,5 +1,6 @@
 -- GL05AT-ZR: narrow private, unnumbered, synthetic-PG18-only journal candidate.
--- Only ONE fully-restocked simple PCS invoice line, no tax, discount, payment,
+-- Bounded (<=100 original, <=50/doc and <=500 return lines) fully-restocked
+-- ordinary PCS invoice lines; no tax, discount, payment,
 -- cash refund, exchange, full return or mixed credit. Never normal app EXECUTE.
 -- Financial journal Dr Sales Revenue/Cr AR; physical COGS Dr Asset/Cr COGS.
 -- The linked GL05AM private writer is invoked in the SAME caller transaction.
@@ -22,8 +23,9 @@ DECLARE
  v_invoice public.invoices%ROWTYPE;v_line public.invoice_lines%ROWTYPE;
  v_doc record;v_q record;v_prior_doc record;
  v_origin_ar jsonb;v_origin_rev jsonb;v_ar_slot jsonb;v_rev_slot jsonb;
- v_total numeric;v_qty numeric;v_returned numeric:=0;v_credit numeric:=0;
+ v_total numeric;v_gross numeric;v_doc_credit numeric:=0;v_credit numeric:=0;
  v_prior_returned numeric:=0;v_expected numeric;v_all_credit numeric:=0;
+ v_return_count int;v_doc_line_count int;
  v_count int;v_prior_count int:=0;v_prior_credit numeric:=0;
  v_digest text;v_prior_digest text;v_receipt text;v_lines jsonb;
 BEGIN
@@ -74,19 +76,19 @@ BEGIN
        OR t.rate_bps IS DISTINCT FROM 0
        OR t.calculation_mode IS DISTINCT FROM 'EXCLUSIVE'))
  THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_TAX_NOT_ZERO' USING ERRCODE='23514'; END IF;
- SELECT count(*)::int INTO v_count FROM (
-   SELECT 1 FROM public.invoice_lines l
-   WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice LIMIT 2) source;
- IF v_count<>1 THEN
-  RAISE EXCEPTION 'G17_ZR_SINGLE_LINE_ONLY' USING ERRCODE='23514'; END IF;
- SELECT * INTO v_line FROM public.invoice_lines l
-  WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice;
+ SELECT count(*)::int,COALESCE(sum(l.total_minor::numeric),0)
+  INTO v_count,v_gross FROM
+  (SELECT total_minor FROM public.invoice_lines l WHERE
+     l.shop_id=p_shop AND l.invoice_id=p_invoice LIMIT 101) l;
+ IF v_count NOT BETWEEN 1 AND 100 OR v_gross IS DISTINCT FROM v_invoice.total_minor
+  OR EXISTS(SELECT 1 FROM public.invoice_lines l
+    WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice
+      AND (l.quantity IS NULL OR l.quantity<=0 OR l.quantity>1000000000
+       OR l.quantity<>trunc(l.quantity) OR l.total_minor IS NULL
+       OR l.total_minor<=0 OR l.total_minor>9007199254740991
+       OR l.unit_code IS DISTINCT FROM 'PCS'))
+ THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_LINES_OR_TOTAL_INVALID' USING ERRCODE='23514'; END IF;
  v_total:=v_invoice.total_minor;
- v_qty:=v_line.quantity;
- IF v_line.total_minor IS DISTINCT FROM v_invoice.total_minor
-   OR v_qty IS NULL OR v_qty<=0 OR v_qty>1000000000
-   OR v_qty<>trunc(v_qty) OR v_line.unit_code IS DISTINCT FROM 'PCS'
- THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_LINE_UNVERIFIED' USING ERRCODE='23514'; END IF;
  SELECT * INTO v_origin FROM public.gl_journal_entries j WHERE
    j.shop_id=p_shop AND j.id=v_pair.invoice_journal_id FOR SHARE;
  IF NOT FOUND OR v_origin.source_kind<>'TRACKED_INVOICE_ISSUED'
@@ -112,41 +114,76 @@ BEGIN
    OR v_origin_rev->>'amountMinor' IS DISTINCT FROM v_total::bigint::text
  THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_JOURNAL_LINES_INVALID' USING ERRCODE='40001'; END IF;
 
- -- Replay EVERY document's cumulative line credit in stable G16 order.
- -- Discounts and tax are excluded rather than guessed, and no money is
- -- classified as refunded/settled in this restricted branch.
+ -- Replay ALL G16 line credits in canonical chronological order.
+ -- With zero discount and zero tax the immutable line net is exactly the
+ -- source invoice_line.total_minor. Compute each line's cumulative flooring
+ -- independently; never floor the document aggregate or mix another line.
  SELECT count(*)::int INTO v_count FROM (
   SELECT 1 FROM public.invoice_order_partial_returns d
     WHERE d.shop_id=p_shop AND d.invoice_id=p_invoice LIMIT 51) docs;
- IF v_count NOT BETWEEN 1 AND 50 THEN
-   RAISE EXCEPTION 'G17_ZR_DOCUMENT_LIMIT' USING ERRCODE='23514'; END IF;
+ IF v_count NOT BETWEEN 1 AND 50
+ THEN RAISE EXCEPTION 'G17_ZR_DOCUMENT_LIMIT' USING ERRCODE='23514'; END IF;
+ SELECT count(*)::int INTO v_return_count FROM (
+  SELECT 1 FROM public.invoice_order_partial_return_lines q
+   WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice LIMIT 501) bounded;
+ IF v_return_count NOT BETWEEN 1 AND 500
+ THEN RAISE EXCEPTION 'G17_ZR_RETURN_LINE_LIMIT' USING ERRCODE='23514'; END IF;
  FOR v_doc IN SELECT d.* FROM public.invoice_order_partial_returns d
     WHERE d.shop_id=p_shop AND d.invoice_id=p_invoice
     ORDER BY d.recorded_at,d.id LIMIT 51
  LOOP
-  SELECT count(*)::int INTO v_count FROM public.invoice_order_partial_return_lines q
+  v_doc_credit:=0;
+  SELECT count(*)::int INTO v_doc_line_count FROM public.invoice_order_partial_return_lines q
     WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice AND q.partial_return_id=v_doc.id;
-  IF v_count<>1 THEN
-   RAISE EXCEPTION 'G17_ZR_DOCUMENT_LINE_SCOPE_UNVERIFIED' USING ERRCODE='23514'; END IF;
-  SELECT q.* INTO v_q FROM public.invoice_order_partial_return_lines q
-    WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice AND q.partial_return_id=v_doc.id;
-  IF v_q.invoice_line_id IS DISTINCT FROM v_line.id OR
-    v_q.quantity IS NULL OR v_q.quantity<=0 OR v_q.quantity<>trunc(v_q.quantity)
-    OR v_q.restocked_pieces IS DISTINCT FROM v_q.quantity
-    OR v_q.credit_minor IS NULL OR v_q.credit_minor<=0
-    OR v_doc.credit_minor IS DISTINCT FROM v_q.credit_minor
-    OR v_doc.refund_minor IS DISTINCT FROM 0
-    OR v_doc.recorded_only IS DISTINCT FROM true
-    OR v_doc.recorded_at IS NULL OR v_doc.recorded_at>clock_timestamp()
-    OR v_returned+v_q.quantity>v_qty
-  THEN RAISE EXCEPTION 'G17_ZR_RECORDED_CREDIT_UNVERIFIED' USING ERRCODE='23514'; END IF;
-  v_expected:=floor(v_total*(v_returned+v_q.quantity)/v_qty)
-              -floor(v_total*v_returned/v_qty);
-  IF v_q.credit_minor IS DISTINCT FROM v_expected
-  THEN RAISE EXCEPTION 'G17_ZR_CUMULATIVE_G16_CREDIT_CHANGED' USING ERRCODE='23514'; END IF;
-  v_returned:=v_returned+v_q.quantity;
-  v_all_credit:=v_all_credit+v_expected;
-  IF v_doc.id=p_document THEN v_credit:=v_expected; END IF;
+  IF v_doc_line_count NOT BETWEEN 1 AND 50 OR
+    v_doc_line_count<>(SELECT count(DISTINCT q.invoice_line_id)
+      FROM public.invoice_order_partial_return_lines q
+      WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice
+       AND q.partial_return_id=v_doc.id)
+  THEN RAISE EXCEPTION 'G17_ZR_DOCUMENT_LINES_NOT_UNIQUE' USING ERRCODE='23514'; END IF;
+  IF v_doc.credit_minor IS NULL OR v_doc.credit_minor<=0 OR
+    v_doc.refund_minor IS DISTINCT FROM 0 OR
+    v_doc.recorded_only IS DISTINCT FROM true OR
+    v_doc.recorded_at IS NULL OR v_doc.recorded_at>clock_timestamp()
+  THEN RAISE EXCEPTION 'G17_ZR_DOCUMENT_HEADER_INVALID' USING ERRCODE='23514'; END IF;
+  FOR v_q IN SELECT q.* FROM public.invoice_order_partial_return_lines q
+    WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice AND q.partial_return_id=v_doc.id
+    ORDER BY q.invoice_line_id LIMIT 51
+  LOOP
+   SELECT * INTO v_line FROM public.invoice_lines l
+     WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice
+       AND l.id=v_q.invoice_line_id;
+   IF NOT FOUND OR v_q.quantity IS NULL OR v_q.quantity<=0
+     OR v_q.quantity<>trunc(v_q.quantity)
+     OR v_q.restocked_pieces IS DISTINCT FROM v_q.quantity
+     OR v_q.received_quantity IS DISTINCT FROM v_q.quantity
+     OR v_q.unhanded_quantity IS DISTINCT FROM 0
+     OR v_q.released_pieces IS DISTINCT FROM 0
+     OR v_q.inspected IS DISTINCT FROM true
+     OR v_q.restockable IS DISTINCT FROM true
+     OR v_q.credit_minor IS NULL OR v_q.credit_minor<=0
+   THEN RAISE EXCEPTION 'G17_ZR_RETURN_LINE_SOURCE_INVALID' USING ERRCODE='23514'; END IF;
+   SELECT COALESCE(sum(q.quantity::numeric),0)
+     INTO v_prior_returned FROM public.invoice_order_partial_return_lines q
+    JOIN public.invoice_order_partial_returns d
+      ON d.shop_id=q.shop_id AND d.invoice_id=q.invoice_id
+       AND d.id=q.partial_return_id
+    WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice
+     AND q.invoice_line_id=v_q.invoice_line_id
+     AND (d.recorded_at,d.id)<(v_doc.recorded_at,v_doc.id);
+   IF v_prior_returned<0 OR v_prior_returned+v_q.quantity>v_line.quantity
+   THEN RAISE EXCEPTION 'G17_ZR_CUMULATIVE_RETURN_QUANTITY_OVERFLOW' USING ERRCODE='23514'; END IF;
+   v_expected:=floor(v_line.total_minor::numeric*
+        (v_prior_returned+v_q.quantity)/v_line.quantity)
+     -floor(v_line.total_minor::numeric*v_prior_returned/v_line.quantity);
+   IF v_q.credit_minor IS DISTINCT FROM v_expected OR v_expected<=0
+   THEN RAISE EXCEPTION 'G17_ZR_CUMULATIVE_G16_LINE_CREDIT_CHANGED' USING ERRCODE='23514'; END IF;
+   v_doc_credit:=v_doc_credit+v_expected;
+  END LOOP;
+  IF v_doc_credit IS DISTINCT FROM v_doc.credit_minor
+  THEN RAISE EXCEPTION 'G17_ZR_DOCUMENT_CREDIT_SUM_MISMATCH' USING ERRCODE='23514'; END IF;
+  v_all_credit:=v_all_credit+v_doc_credit;
+  IF v_doc.id=p_document THEN v_credit:=v_doc_credit; END IF;
  END LOOP;
  IF v_credit<=0 OR v_all_credit>v_total OR
    EXISTS(SELECT 1 FROM public.invoice_order_partial_return_lines q

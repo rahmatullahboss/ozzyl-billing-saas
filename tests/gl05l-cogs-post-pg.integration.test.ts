@@ -5,6 +5,7 @@ import {readFile} from 'node:fs/promises';
 import pg from 'pg';
 import {MIGRATION_FILES} from '../src/migration-manifest.js';
 import {loadReturnCogsSourceTx} from '../src/retail/gl-return-cogs-source.js';
+import {runMultiLinePartialPairPg18} from './gl05at-zm-multiline-pg18-fixture.js';
 import {loadTrackedJournalReadbackTx} from '../src/retail/gl-tracked-original-journal-readback.js';
 import type {PoolClient} from 'pg';
 
@@ -632,6 +633,11 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    assert.equal(rollbackCheck.rows[0].n,0,'DISPOSABLE_ONLY_ALL_PAIRS_ROLLED_BACK');
   }
   console.log('GL05AL_LOCKED_ORIGINAL_DIGEST_PAIR_PASS');
+ }
+ if(process.env.GL05AT_ZM_LOCAL_QA==='YES'){
+  assert.equal(process.env.GL05AT_ZR_LOCAL_QA,'YES','ZR_REQUIRED_FOR_MULTILINE');
+  await runMultiLinePartialPairPg18(db,shop,actor,product,trackLocation,trackBranch,event,other);
+  console.log('GL05AT_ZM_MULTILINE_ATOMIC_SPLIT_399_401_PASS');
  }
  const trackedRead=()=>loadReturnCogsSourceTx(db as unknown as PoolClient,shop,trackInvoice);
  const exactTracked=await trackedRead();
