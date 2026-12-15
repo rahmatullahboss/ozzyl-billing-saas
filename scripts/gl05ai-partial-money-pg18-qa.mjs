@@ -216,6 +216,11 @@ try{
   await owner.query('DELETE FROM g16_shop_authority WHERE shop_id=$1',[shop]);
   console.log('GL05AT_ZX_REAL_OWNER_G16_DEFAULT_OFF_DENIAL_PASS');
  }
+ if(process.env.GL05AT_ZY_LOCAL_QA==='YES'){
+  assert.equal(process.env.GL05AT_ZX_LOCAL_QA,'YES','ZX_SOURCE_REQUIRED');
+  const {runPositiveVatG16Pg18}=await import('../tests/gl05at-zy-vat-g16-positive-pg18-fixture.ts');
+  await runPositiveVatG16Pg18(owner,app,user,ownerToken);
+ }
  const {loadTrackedJournalReadbackTx}=await import('../src/retail/gl-tracked-original-journal-readback.ts');
  async function check(sid,token){
   await app.query('BEGIN');

@@ -53,9 +53,10 @@ test('GL05AT-ZX excludes unsupported refunds, damaged, undelivered, serial and p
  assert.match(source,/r\.refund_minor IS DISTINCT FROM 0/);
  assert.match(source,/r\.recorded_only IS DISTINCT FROM true/);
  assert.match(source,/G16_VAT_RETURN_FULL_INSPECTED_RESTOCK_ONLY/);
+ assert.match(source,/G16_VAT_RETURN_CLIENT_TAX_OVERRIDE_FORBIDDEN/);
  assert.match(source,/G16_VAT_RETURN_SIMPLE_PCS_ONLY/);
- assert.match(source,/l\.delivered_quantity IS DISTINCT FROM l\.quantity/);
- assert.match(source,/l\.reserved_pieces IS DISTINCT FROM 0/);
+ assert.match(source,/li\.delivered_quantity IS DISTINCT FROM li\.quantity/);
+ assert.match(source,/li\.reserved_pieces IS DISTINCT FROM 0/);
  assert.match(source,/electronics_product_profiles/);
  assert.match(source,/serial_tracking_enabled/);
  assert.match(source,/pharmacy_product_controls/);
