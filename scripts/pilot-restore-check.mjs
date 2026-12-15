@@ -72,7 +72,9 @@ try{
     'ozzyl_hr_entitlement_login','ozzyl_hr_entitlement_writer',
     'ozzyl_hr_leave_decision_writer','ozzyl_hr_leave_login',
     'ozzyl_hr_payroll_login','ozzyl_hr_payroll_writer',
-    'ozzyl_hr_roster_login','ozzyl_hr_roster_writer'
+    'ozzyl_hr_roster_login','ozzyl_hr_roster_writer',
+    // REST09 SQL348 introduces a restricted NOLOGIN refund GL poster.
+    'ozzyl_restaurant_refund_poster'
   ]){
     run(['exec',name,'psql','-U','ozzyl_owner','-d','ozzyl_billing',
       '-v','ON_ERROR_STOP=1','-c',
