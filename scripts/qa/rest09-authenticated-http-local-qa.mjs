@@ -36,10 +36,19 @@ try{
  docker(['run','-d','--rm','--network','bridge','-p','127.0.0.1::5432','--name',
   name,'-e','POSTGRES_HOST_AUTH_METHOD=trust','postgres:18-alpine']);
  started=true;
+ // pg_isready can briefly succeed against the disposable init server.
+ // Require the official image's init-complete marker and a live final-server
+ // psql probe before starting the large transactional migration payload.
  let ready=false;
- for(let i=0;i<100;i++){
-  if(docker(['exec',name,'pg_isready','-U','postgres'],undefined,true).status===0){
-   ready=true;break;
+ for(let i=0;i<150;i++){
+  const logs=docker(['logs',name],undefined,true);
+  const initialized=(logs.stdout+logs.stderr).includes('PostgreSQL init process complete; ready for start up.');
+  if(initialized){
+   const probe=docker(['exec',name,'psql','-X','-q','-A','-t',
+    '-U','postgres','-d','postgres','-c','SELECT 1'],undefined,true);
+   if(probe.status===0&&probe.stdout.trim()==='1'){
+    ready=true;break;
+   }
   }
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)),0,0,200);
  }
