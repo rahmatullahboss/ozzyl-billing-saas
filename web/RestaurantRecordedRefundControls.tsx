@@ -77,7 +77,11 @@ export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotal
     throw Error('RESTAURANT_REFUND_RECEIPT_UNVERIFIED');
    setReceipt(value);pending.current=null;setNeedsRetry(false);
    try{clearRecordedRefundPending(window.sessionStorage,shopId,invoiceId)}catch{}
-   onRecorded?.();
+   // A parent refresh callback can fail after the database has committed.
+   // Never turn a verified refund receipt into a false "unknown commit" retry.
+   try{onRecorded?.();}catch{
+    setError('Recorded Refund সফল হয়েছে; তালিকা Refresh হয়নি। Receipt ID সংরক্ষিত আছে।');
+   }
   }catch(e){
    // Do not invent a second key after an unknown network/commit outcome.
    setNeedsRetry(true);
