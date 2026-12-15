@@ -2,13 +2,14 @@ import React,{useCallback,useEffect,useState} from 'react';
 import {restaurantSetting} from '../src/restaurant-setting-schema.js';
 import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
 import {RestaurantFinancialActivationSettings} from './RestaurantFinancialActivationSettings.js';
+import {RestaurantMerchantReadinessPanel} from './RestaurantMerchantReadinessPanel.js';
 import {RestaurantTicketPanel,type RestaurantBillHandoff} from './RestaurantTicketPanel.js';
 import {RestaurantFloorTablePanel} from './RestaurantFloorTablePanel.js';
 import {RestaurantRecipePanel} from './RestaurantRecipePanel.js';
 import {RestaurantFoodCostReportPanel} from './RestaurantFoodCostReportPanel.js';
 import {useLanguage} from './i18n.js';
 import './retail/business-workspace.css';
-export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onPrepareBill}:{shopId:string;owner:boolean;onOpenCatalog:()=>void;onPrepareBill?:(draft:RestaurantBillHandoff)=>void}){
+export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onOpenG16,g16UiAvailable,onPrepareBill}:{shopId:string;owner:boolean;onOpenCatalog:()=>void;onOpenG16:()=>void;g16UiAvailable:boolean;onPrepareBill?:(draft:RestaurantBillHandoff)=>void}){
  const {language}=useLanguage(),bn=language==='bn';
  const [ready,setReady]=useState(false),[checked,setChecked]=useState(false),[tableRevision,setTableRevision]=useState(0);
  const refresh=useCallback(async(signal?:AbortSignal)=>{
@@ -33,6 +34,7 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onPrepareBill}:{
     :'Restaurant ticket handoff does not automatically post bills, payments or stock.'}</p>
   {owner&&<RestaurantOwnerSettings key={'setting-'+shopId} shopId={shopId} onChanged={()=>void refresh()}/>}
    {owner&&<RestaurantFinancialActivationSettings key={'finance-'+shopId} shopId={shopId}/>}
+   {owner&&<RestaurantMerchantReadinessPanel key={'readiness-'+shopId} shopId={shopId} onOpenCatalog={onOpenCatalog} onOpenG16={onOpenG16} g16UiAvailable={g16UiAvailable}/>}
   {!checked&&<p role="status">{bn?'টিকিট অ্যাক্সেস যাচাই হচ্ছে…':'Checking ticket availability…'}</p>}
   {checked&&!ready&&<section className="panel" role="status">
    <strong>{bn?'Restaurant টিকিট মডিউল এখন বন্ধ':'Restaurant tickets are not active'}</strong>
