@@ -18,6 +18,7 @@ import {loadTrackedJournalReadbackTx,type TrackedJournalAssessment} from './gl-t
 import {assessPartialDocumentCostReview} from './gl-partial-return-document-cost.js';
 import {assessPartialDocumentMoneyReview,type PartialDocumentMoneySourceRow} from './gl-partial-return-document-money.js';
 import {assessPartialAdjustmentReview} from './gl-partial-return-adjustment-review.js';
+import {assessPartialRefundSettlementTriage} from './gl-partial-refund-settlement-triage.js';
 import {assessPartialTaxReceivableReview,type InvoiceFinancialSource} from './gl-partial-tax-receivable-review.js';
 import {partialTaxReceivableSourceSql} from './gl-partial-tax-receivable-sql.js';
 import {partialDocumentMoneyReadbackSql} from './gl-partial-return-document-money-sql.js';
@@ -404,6 +405,7 @@ export function assessReturnCogsSource(source:ReturnSource){
  const partialAdjustmentReview=assessPartialAdjustmentReview(
   source,partialCostReview,partialMoneyReview);
  const partialTaxReceivableReview=assessPartialTaxReceivableReview(source,partialMoneyReview,partialAdjustmentReview);
+ const partialRefundSettlementReview=assessPartialRefundSettlementTriage(source,partialMoneyReview);
  return {mode:'RETURN_COGS_SOURCE_REVIEW_ONLY' as const,
   status:ready?'COST_REVERSAL_SOURCE_CANDIDATE_UNCERTIFIED' as const:'BLOCKED' as const,
   adjustmentScope,journalReadbackStatus,
@@ -430,6 +432,7 @@ export function assessReturnCogsSource(source:ReturnSource){
   partialDocumentMoneyReview:partialMoneyReview,
   partialAdjustmentReview,
   partialTaxReceivableReview,
+  partialRefundSettlementReview,
   sourceCostMinor:ready?proposed.toString():null,
   originalBookedCogsMinor:ready?bookedCost!.toString():null,
   blockers:[...blockers],originalSaleCostProven:ready,

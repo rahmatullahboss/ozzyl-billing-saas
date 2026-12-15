@@ -235,6 +235,96 @@ test('GL05AN mobile renders recorded due separately from unsettled tax and GL',a
  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
   document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
 });
+function partialRefundActionFixture(){
+ const r=report(),cost=r.partialDocumentCostReview.documents[0];
+ const recorded={
+  mode:'PARTIAL_DOCUMENT_MONEY_SOURCE_PARITY_READONLY',
+  status:'DOCUMENT_SOURCE_MATCHED_UNSETTLED',
+  originalTrackedPairMatched:true,independentRefundSettlementVerified:false,
+  receivableOffsetVerified:false,inventoryAssetReconciled:false,
+  sourceLockedJournalVerified:false,canPostJournal:false,
+  recordedCreditTotalMinor:'800',recordedRefundTotalMinor:'200',
+  physicalCostTotalMinor:cost.allocatedCostMinor,
+  remainingCreditUnprovenMinor:'600',
+  documents:[{documentId:cost.documentId,
+   physicalCostMinor:cost.allocatedCostMinor,
+   restockedPieces:cost.restockedPieces,
+   recordedCreditMinor:'800',recordedRefundMinor:'200',
+   creditLessRecordedRefundMinor:'600',
+   refundRecordId:randomUUID(),refundMethod:'CASH'}],blockers:[]
+ };
+ const channel={cashCount:'1',cashMinor:'200',manualBankCount:'0',
+  manualBankMinor:'0',manualMobileCount:'0',manualMobileMinor:'0',
+  exchangeCreditCount:'0',exchangeCreditMinor:'0'};
+ const cash={cashRefundRecords:'1',cashRefundRecordedMinor:'200',
+  internalPayoutRecords:'0',internalPayoutMinor:'0',
+  cashRecordedOnlyRecords:'1',invalidInternalPayoutRecords:'0'};
+ const shift={payoutShiftCount:'0',closedMatchedShiftCount:'0',
+  openShiftCount:'0',invalidShiftCount:'0'};
+ const review={
+  mode:'GL05AT_RS_PARTIAL_REFUND_EVIDENCE_ONLY',
+  invoiceId:invoice,status:'CASH_PAYOUT_RECORD_MISSING',
+  recordedRefundMinor:'200',cashRecordedMinor:'200',
+  cashPayoutMinor:'0',manualBankRecordedMinor:'0',
+  manualMobileRecordedMinor:'0',internalClosedShiftCount:'0',
+  independentRefundSettlementVerified:false,
+  cashExternalHandoverVerified:false,bankOrMobileStatementVerified:false,
+  cashDrawerJournalPosted:false,canPostJournal:false,blockers:[]
+ };
+ return {...r,recordedRefundChannels:channel,
+  cashPayoutSource:cash,cashShiftCloseSource:shift,
+  partialDocumentMoneyReview:recorded,
+  partialRefundSettlementReview:review};
+}
+test('GL05AT-RS Owner mobile sees the physical cash refund action, not a paid assertion',
+ async({page})=>{
+  const r=partialRefundActionFixture();
+  await mount(page,r as unknown as ReturnType<typeof report>);
+  const section=page.getByRole('group',{name:'partial return refund evidence actions'});
+  await expect(section).toBeVisible();
+  await expect(section).toContainText('CASH_PAYOUT_RECORD_MISSING');
+  await expect(section).toContainText('Recorded refund ৳2.00');
+  await expect(section).toContainText('Cash payout evidence ৳0.00');
+  await expect(section).toContainText('Physical Cash Payout');
+  await expect(section).toContainText('Independent settlement: NOT VERIFIED');
+  await expect(section).toContainText('Posting: OFF');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+    document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ });
+test('GL05AT-RS desktop distinguishes manual bank refund from independently verified settlement',
+ async({page})=>{
+  const r=partialRefundActionFixture();
+  const view={
+   ...r,
+   recordedRefundChannels:{...r.recordedRefundChannels,
+    cashCount:'0',cashMinor:'0',manualBankCount:'1',manualBankMinor:'200'},
+   cashPayoutSource:{cashRefundRecords:'0',cashRefundRecordedMinor:'0',
+    internalPayoutRecords:'0',internalPayoutMinor:'0',
+    cashRecordedOnlyRecords:'0',invalidInternalPayoutRecords:'0'},
+   partialDocumentMoneyReview:{...r.partialDocumentMoneyReview,
+    documents:r.partialDocumentMoneyReview.documents.map(d=>({...d,refundMethod:'MANUAL_BANK'}))},
+   partialRefundSettlementReview:{...r.partialRefundSettlementReview,
+    status:'MANUAL_NONCASH_UNVERIFIED',cashRecordedMinor:'0',
+    manualBankRecordedMinor:'200'}
+  };
+  await mount(page,view as unknown as ReturnType<typeof report>);
+  await page.setViewportSize({width:1280,height:800});
+  const section=page.getByRole('group',{name:'partial return refund evidence actions'});
+  await expect(section).toContainText('MANUAL_NONCASH_UNVERIFIED');
+  await expect(section).toContainText('ব্যাংক বা provider');
+  await expect(section).toContainText('Independent settlement: NOT VERIFIED');
+  expect(await page.evaluate(()=>document.documentElement.scrollWidth-
+    document.documentElement.clientWidth)).toBeLessThanOrEqual(1);
+ });
+test('GL05AT-RS forged settlement or cash payout is rejected before Owner UI',
+ async({page})=>{
+  const r=partialRefundActionFixture();
+  await mount(page,{...r,
+   partialRefundSettlementReview:{...r.partialRefundSettlementReview,
+    independentRefundSettlementVerified:true}} as unknown as ReturnType<typeof report>);
+  await expect(page.getByRole('alert')).toContainText('proof অসম্পূর্ণ');
+  await expect(page.getByText('Partial Return — Refund Evidence & Next Action (read-only)')).toHaveCount(0);
+ });
 test('GL05AN forged due or posting grant is rejected before display',async({page})=>{
  const r=report();
  const forged={...r,partialTaxReceivableReview:{
