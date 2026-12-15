@@ -7,6 +7,7 @@ import type {InvoiceFinancialSource} from './gl-partial-tax-receivable-review.js
 export type GL05ASProofResult={
  mode:'GL05AS_PRIVATE_ORIGINAL_TAX_SOURCE_ONLY';
  status:'MATCHED_NOT_ALLOCATED'|'BLOCKED';
+ shopId:string|null;invoiceId:string|null;
  financialSource:InvoiceFinancialSource|null;
  originalTaxMinor:string|null;
  taxAllocationMinor:null;
@@ -29,7 +30,7 @@ const taxFields=['taxSubtotalMinor','taxMinor','taxTotalMinor','taxRateBps',
 const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const empty=(blockers:string[]):GL05ASProofResult=>({
  mode:'GL05AS_PRIVATE_ORIGINAL_TAX_SOURCE_ONLY',status:'BLOCKED',
- financialSource:null,originalTaxMinor:null,taxAllocationMinor:null,
+ shopId:null,invoiceId:null,financialSource:null,originalTaxMinor:null,taxAllocationMinor:null,
  canPostJournal:false,taxAdjustmentPosted:false,refundSettlementVerified:false,blockers
 });
 /** Require the protected proof to match the existing app-visible invoice source
@@ -90,7 +91,7 @@ export function assessPrivateOriginalTaxProof(
  };
  return {
   mode:'GL05AS_PRIVATE_ORIGINAL_TAX_SOURCE_ONLY',
-  status:'MATCHED_NOT_ALLOCATED',financialSource:source,
+  status:'MATCHED_NOT_ALLOCATED',shopId,invoiceId,financialSource:source,
   originalTaxMinor:originalTax.toString(),taxAllocationMinor:null,
   canPostJournal:false,taxAdjustmentPosted:false,refundSettlementVerified:false,
   blockers:[]
