@@ -1,6 +1,6 @@
 # GL-05AT-ZV — Original R09 exclusive-VAT Partial Return preview, NOT a tax writer
 
-**Date:** 2026-12-15. **Roadmap:** GL-05 / A00 Finance + TAX-01 dependency. **Base GitHub Main:** `14502d7915ba631dab064381668cfa0dae36f3f7`. **Branch:** `task/gl05at-zv-vat-allocation-preview-20261215`. **State: VERIFIED_LOCAL / SOURCE-ONLY PROVISIONAL DESIGN; NOT installed or approved**.
+**Date:** 2026-12-15. **Roadmap:** GL-05 / A00 Finance + TAX-01 dependency. **Base GitHub Main:** `14502d7915ba631dab064381668cfa0dae36f3f7`. **Branch:** `task/gl05at-zv-vat-allocation-preview-20261215`. **State: MERGED / VERIFIED_LOCAL ([PR #179](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/179), Main `95d28765c45152d3a508d160d925fe282c611c10`) / SOURCE-ONLY PROVISIONAL DESIGN; NOT installed or approved**.
 
 ## Actual blocker
 
@@ -31,3 +31,7 @@ The return value ALWAYS carries `taxAllocationMinor:null`, `taxAllocationApprove
 - Build a new guarded **G16 VAT-compatible** Partial Return source writer with exact signed document-level net/VAT credit fields and carryforward constraints; do not mutate historical G16 source receipts.
 - Build separately source-locked Revenue/Tax/AR and COGS compensating GL writer with exact tax journal checks, audit/idempotency, multi-return residual/rounding, closed-period/correction and tenant tests.
 - Real Shop/merchant UAT and independent cash/bank/mobile settlement/treasury evidence before any external-transfer claim. Paid/refunded/serial/pharmacy/damaged return variants remain distinct.
+
+## Independent post-merge Production audit
+
+Production image remains `ozzyl-billing:rest09f-2fddbc-20261215` revision `2fddbcab728ac48705555223c2e921aea6a9e79b`, **healthy**; PostgreSQL container **healthy**. `node scripts/gl05x-readonly-live-source-inventory.mjs` PASS: 16 invoices, 1 SALE movement, **0** Return movements, **0** booked COGS, GL journals or GL audits, **0** refunds or payouts, app journal INSERT/COGS EXECUTE both false. Paired encrypted R2 DB/media restore marker `FRESH_DB_MEDIA_RESTORE_MARKER` PASS. Storage HEALTHY: 92.26 GiB / 6.51% free. Neither PR installed private SQL or deployed finance posting. The VAT model is not an adopted statutory tax allocation and real merchant source/settlement proof is missing.
