@@ -1,6 +1,6 @@
 # GL-05AT-ZP — Tracked recorded payment and refund-free Partial Return journal proof
 
-**Date:** 2026-12-15. **Roadmap:** GL-05 / A00 Finance. **Base GitHub Main:** `3b29bb65c6aae8b5c752484a9239ff816009daa3`. **Branch:** `task/gl05at-zp-paid-no-refund-20261215`. **State: VERIFIED_LOCAL / PRIVATE, UNNUMBERED SQL CANDIDATE; NOT LIVE FINANCIAL POSTING**.
+**Date:** 2026-12-15. **Roadmap:** GL-05 / A00 Finance. **Base GitHub Main:** `3b29bb65c6aae8b5c752484a9239ff816009daa3`. **Branch:** `task/gl05at-zp-paid-no-refund-20261215`. **State: MERGED / VERIFIED_LOCAL ([PR #178](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/178), Main `14502d7915ba631dab064381668cfa0dae36f3f7`) / PRIVATE, UNNUMBERED SQL CANDIDATE; NOT LIVE FINANCIAL POSTING**.
 
 ## Actual source gap
 
