@@ -86,35 +86,35 @@ BEGIN
   'GL05AT_ZX_R09_EXCLUSIVE_V1',p_shop::text,p_invoice::text,
   v_tax.subtotal_minor::text,v_tax.tax_minor::text,v_tax.total_minor::text,
   v_tax.rate_bps,v_tax.policy_version)::text,'UTF8')),'hex');
- IF EXISTS(SELECT 1 FROM public.invoice_lines l
-   WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice
-     AND (l.line_no IS NULL OR l.quantity IS NULL OR l.quantity<=0
-       OR l.quantity<>trunc(l.quantity) OR l.quantity>1000000000
-       OR l.unit_code IS DISTINCT FROM 'PCS'
-       OR l.requires_delivery IS DISTINCT FROM true
-       OR l.delivered_quantity IS DISTINCT FROM l.quantity
-       OR l.reserved_pieces IS DISTINCT FROM 0
-       OR l.selling_unit_id IS NOT NULL OR l.selling_factor IS NOT NULL
-       OR l.base_stock_units IS NOT NULL
-       OR l.bundle_base_factor IS NOT NULL OR l.scale_base_units IS NOT NULL
-       OR l.source_location_id IS NULL
+ IF EXISTS(SELECT 1 FROM public.invoice_lines li
+   WHERE li.shop_id=p_shop AND li.invoice_id=p_invoice
+     AND (li.line_no IS NULL OR li.quantity IS NULL OR li.quantity<=0
+       OR li.quantity<>trunc(li.quantity) OR li.quantity>1000000000
+       OR li.unit_code IS DISTINCT FROM 'PCS'
+       OR li.requires_delivery IS DISTINCT FROM true
+       OR li.delivered_quantity IS DISTINCT FROM li.quantity
+       OR li.reserved_pieces IS DISTINCT FROM 0
+       OR li.selling_unit_id IS NOT NULL OR li.selling_factor IS NOT NULL
+       OR li.base_stock_units IS NOT NULL
+       OR li.bundle_base_factor IS NOT NULL OR li.scale_base_units IS NOT NULL
+       OR li.source_location_id IS NULL
        OR NOT EXISTS(SELECT 1 FROM public.inventory_locations loc
-         WHERE loc.shop_id=l.shop_id AND loc.id=l.source_location_id
+         WHERE loc.shop_id=li.shop_id AND loc.id=li.source_location_id
           AND loc.branch_id=i.issue_branch_id
           AND loc.active AND loc.kind='SALEABLE')
        OR EXISTS(SELECT 1 FROM public.pharmacy_product_controls pc
-          WHERE pc.shop_id=p_shop AND pc.product_id=l.product_id)
+          WHERE pc.shop_id=p_shop AND pc.product_id=li.product_id)
        OR EXISTS(SELECT 1 FROM public.electronics_product_profiles es
-          WHERE es.shop_id=p_shop AND es.product_id=l.product_id
+          WHERE es.shop_id=p_shop AND es.product_id=li.product_id
            AND es.serial_tracking_enabled)
        OR EXISTS(SELECT 1 FROM public.electronics_serial_units es
-          WHERE es.shop_id=p_shop AND es.product_id=l.product_id)
+          WHERE es.shop_id=p_shop AND es.product_id=li.product_id)
        OR EXISTS(SELECT 1 FROM public.catalog_product_variants v
-          WHERE v.shop_id=p_shop AND v.product_id=l.product_id)
+          WHERE v.shop_id=p_shop AND v.product_id=li.product_id)
        OR EXISTS(SELECT 1 FROM public.product_pack_allocations v
-          WHERE v.shop_id=p_shop AND v.product_id=l.product_id)
+          WHERE v.shop_id=p_shop AND v.product_id=li.product_id)
        OR EXISTS(SELECT 1 FROM public.product_bundle_components v
-          WHERE v.shop_id=p_shop AND v.product_id=l.product_id)))
+          WHERE v.shop_id=p_shop AND v.product_id=li.product_id)))
  THEN RAISE EXCEPTION 'G16_VAT_RETURN_SIMPLE_PCS_ONLY' USING ERRCODE='23514'; END IF;
  v_cross:=EXISTS(SELECT 1 FROM public.invoice_lines li JOIN public.inventory_locations loc ON loc.shop_id=li.shop_id AND loc.id=li.source_location_id
    WHERE li.shop_id=p_shop AND li.invoice_id=p_invoice AND loc.branch_id IS DISTINCT FROM i.issue_branch_id);
@@ -147,8 +147,8 @@ BEGIN
  -- evidence. Refund-bearing VAT returns need a separate admitted writer.
  IF r.refund_minor IS DISTINCT FROM 0 OR r.recorded_only IS DISTINCT FROM true
    OR p_shift IS NOT NULL
-   OR EXISTS(SELECT 1 FROM public.refund_records f
-     WHERE f.shop_id=p_shop AND f.invoice_id=p_invoice)
+   OR EXISTS(SELECT 1 FROM public.refund_records rf
+     WHERE rf.shop_id=p_shop AND rf.invoice_id=p_invoice)
  THEN RAISE EXCEPTION 'G16_VAT_RETURN_REFUND_BEARING_NOT_SUPPORTED'
    USING ERRCODE='23514'; END IF;
  IF v_cross AND (SELECT count(DISTINCT e->>'returnLocationId') FROM jsonb_array_elements(p_items) e
@@ -272,6 +272,12 @@ BEGIN
   THEN RAISE EXCEPTION 'G16_PARTIAL_RETURN_PRIOR_LINE_INVALID' USING ERRCODE='23514'; END IF;
   SELECT e INTO x FROM jsonb_array_elements(p_items) e WHERE e->>'invoiceLineId'=l.id::text;
   IF NOT FOUND THEN remaining:=remaining+l.quantity-prior_qty; CONTINUE; END IF;
+  -- The signed G16 client supplies ONLY the original gross document credit;
+  -- independently recompute Revenue and VAT from protected original source.
+  IF x ?| ARRAY['revenueCreditMinor','netCreditMinor','vatCreditMinor',
+                'taxCreditMinor','taxRateBps','taxPolicyVersion']
+  THEN RAISE EXCEPTION 'G16_VAT_RETURN_CLIENT_TAX_OVERRIDE_FORBIDDEN'
+    USING ERRCODE='23514'; END IF;
   qty:=(x->>'quantity')::numeric; unhanded:=(x->>'unhandedQuantity')::numeric;received:=(x->>'receivedQuantity')::numeric;
   IF qty IS NULL OR unhanded IS NULL OR received IS NULL OR qty<=0 OR unhanded<0 OR received<0 OR qty<>unhanded+received
    OR prior_qty+qty>l.quantity OR prior_received+received>l.delivered_quantity OR prior_unhanded+unhanded+l.delivered_quantity>l.quantity
@@ -442,7 +448,7 @@ BEGIN
  THEN RAISE EXCEPTION 'G16_VAT_CANDIDATE_WRITER_ROLE_DRIFT' USING ERRCODE='42501'; END IF;
 END $g16_vat_role$;
 GRANT SELECT(shop_id,invoice_id,subtotal_minor,tax_minor,total_minor,
- rate_bps,policy_version,calculation_mode)
+ rate_bps,policy_version,calculation_mode,created_at)
  ON public.invoice_tax_snapshots TO ozzyl_g16_bill_poster;
 
 ALTER TABLE public.g16_vat_partial_return_policy_candidate ENABLE ROW LEVEL SECURITY;
