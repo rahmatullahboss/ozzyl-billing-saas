@@ -18,9 +18,9 @@ async function mock(page:Page,opts:{ready?:boolean;malformed?:boolean}={}){
    floors:[{id:'floor1',active:true}],tables:[{id:'table1',floorId:'floor1',active:true}]}});
   if(path===base+'/restaurant/recipes')return route.fulfill({json:{recipes:[{menuProductId:'menu1'}]}});
   if(path===base+'/restaurant/ingredient-locations')
-   return route.fulfill({json:{g16Mode:'ACTIVE',locations:[{id:'loc1'}]}});
+   return route.fulfill({json:{g16Mode:'ACTIVE',g16RuntimeEnabled:true,locations:[{id:'loc1'}]}});
   if(path===base+'/restaurant/menu-catalog')
-   return route.fulfill({json:{menuProducts:[{id:'menu1'}],hasMore:false}});
+   return route.fulfill({json:{menuProducts:[{id:'menu1',recipeMapped:true}],hasMore:false}});
   return route.fulfill({status:404,json:{code:'NOT_FOUND'}});
  });
  await page.goto(pageUrl);
@@ -46,7 +46,7 @@ test('full prerequisite evidence shows readiness without enabling money or stock
  const list=page.getByRole('listitem');
  await expect(list).toHaveCount(6);
  for(const name of ['Restaurant/Cafe চালু','G16 Stock Authority','Saleable Source Location',
- 'Catalog-এ খাবারের পণ্য','Published Recipe Mapping','সক্রিয় ফ্লোর ও টেবিল'])
+ 'Recipe-linked Catalog Menu Product','Published Recipe Mapping','সক্রিয় ফ্লোর ও টেবিল'])
   await expect(list.filter({hasText:name})).toContainText('প্রস্তুত');
  await expect(page.getByText(/Prepared Ingredient Posting: সেটআপ বাকি/)).toBeVisible();
  await expect(page.getByText(/Merchant Financial UAT অপরীক্ষিত/)).toBeVisible();
