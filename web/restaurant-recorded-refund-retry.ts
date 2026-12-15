@@ -11,6 +11,16 @@ export type RecordedRefundPending={idempotencyKey:string;payload:RecordedRefundP
 export type RefundPendingRead=
  |{kind:'empty'}|{kind:'invalid'}|{kind:'pending';pending:RecordedRefundPending};
 
+/** Invoice identity stays pinned throughout one mounted money-action form.
+ * A reused React component must never carry a pending key or successful receipt
+ * to another invoice/tenant, even if both invoices have the same amount. */
+export type RecordedRefundSourceIdentity={
+ shopId:string;invoiceId:string;originalTotalMinor:string
+};
+export const sameRecordedRefundSource=(a:RecordedRefundSourceIdentity,b:RecordedRefundSourceIdentity)=>
+ a.shopId===b.shopId&&a.invoiceId===b.invoiceId&&
+ a.originalTotalMinor===b.originalTotalMinor;
+
 const prefix='ozzyl:restaurant:recorded-refund:v1:';
 export const recordedRefundStorageKey=(shopId:string,invoiceId:string)=>
  prefix+shopId+':'+invoiceId;
