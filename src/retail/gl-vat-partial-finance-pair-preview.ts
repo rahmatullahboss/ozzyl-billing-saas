@@ -20,7 +20,7 @@ export type VatFinancePairInput={
   shopId:string;invoiceId:string;documentId:string;effectiveDay:string;
   original:{
     invoiceNetMinor:string;invoiceVatMinor:string;invoiceTotalMinor:string;
-    paidMinor:string;invoiceJournalReceiptDigest:string;
+    originalBookedCogsMinor:string;paidMinor:string;invoiceJournalReceiptDigest:string;
     cogsJournalReceiptDigest:string;taxSnapshotDigest:string;
   };
   prior:{
@@ -86,14 +86,14 @@ export function previewVatPartialFinancePair(input:VatFinancePairInput):VatFinan
   const originalNet=amount(original.invoiceNetMinor),
     originalVat=amount(original.invoiceVatMinor),
     originalTotal=amount(original.invoiceTotalMinor),
-    paid=amount(original.paidMinor),
+    bookedCost=amount(original.originalBookedCogsMinor),paid=amount(original.paidMinor),
     priorRevenue=amount(prior.revenueReducedMinor),
     priorVat=amount(prior.vatReducedMinor),
     priorCogs=amount(prior.restoredCostMinor),
     credit=amount(document.signedCreditMinor),
     refund=amount(document.recordedRefundMinor),
     restoredCost=amount(document.restoredCostMinor);
-  if([originalNet,originalVat,originalTotal,paid,priorRevenue,priorVat,priorCogs,
+  if([originalNet,originalVat,originalTotal,bookedCost,paid,priorRevenue,priorVat,priorCogs,
     credit,refund,restoredCost].some(v=>v===null))
     return empty(['INVALID_MONEY_SOURCE']);
   const net=originalNet!,tax=originalVat!,total=originalTotal!,
@@ -102,7 +102,7 @@ export function previewVatPartialFinancePair(input:VatFinancePairInput):VatFinan
   if(net===0n||tax===0n||total!==net+tax||total>MAX||
     paid!==0n||refund!==0n||currentCredit===0n||cost===0n||
     oldNet>net||oldTax>tax||oldNet+oldTax+currentCredit>total||
-    oldCost+cost>MAX)
+    oldCost+cost>bookedCost!||bookedCost===0n)
     return empty(['ORIGINAL_VAT_OR_REFUND_FREE_CEILING_INVALID']);
   // Source-only: prior receipts must be absent when no previous credit, and
   // present as a digest otherwise. They are NOT verified by this function.
@@ -152,7 +152,7 @@ export function previewVatPartialFinancePair(input:VatFinancePairInput):VatFinan
     original.invoiceJournalReceiptDigest,original.cogsJournalReceiptDigest,
     original.taxSnapshotDigest,document.allocationSourceDigest,
     document.physicalReturnSourceDigest,prior.financialReceiptsDigest,
-    originalNet?.toString(),originalVat?.toString(),currentCredit.toString(),
+    originalNet?.toString(),originalVat?.toString(),bookedCost?.toString(),currentCredit.toString(),
     oldNet.toString(),oldTax.toString(),oldCost.toString(),cost.toString(),ordered];
   const sourceDigest=hash(basis);
   const sourceId=invoiceId+':'+documentId;
