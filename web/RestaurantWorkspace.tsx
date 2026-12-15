@@ -1,6 +1,7 @@
 import React,{useCallback,useEffect,useState} from 'react';
 import {restaurantSetting} from '../src/restaurant-setting-schema.js';
 import {RestaurantOwnerSettings} from './RestaurantOwnerSettings.js';
+import {RestaurantFinancialActivationSettings} from './RestaurantFinancialActivationSettings.js';
 import {RestaurantTicketPanel,type RestaurantBillHandoff} from './RestaurantTicketPanel.js';
 import {RestaurantFloorTablePanel} from './RestaurantFloorTablePanel.js';
 import {RestaurantRecipePanel} from './RestaurantRecipePanel.js';
@@ -31,6 +32,7 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onPrepareBill}:{
     ?'Ticket থেকে Canonical Billing-এ গেলে মূল্য, গ্রাহক ও Payment যাচাই করতে হবে। স্বয়ংক্রিয় বিল, পেমেন্ট বা স্টক পোস্টিং হবে না।'
     :'Restaurant ticket handoff does not automatically post bills, payments or stock.'}</p>
   {owner&&<RestaurantOwnerSettings key={'setting-'+shopId} shopId={shopId} onChanged={()=>void refresh()}/>}
+   {owner&&<RestaurantFinancialActivationSettings key={'finance-'+shopId} shopId={shopId}/>}
   {!checked&&<p role="status">{bn?'টিকিট অ্যাক্সেস যাচাই হচ্ছে…':'Checking ticket availability…'}</p>}
   {checked&&!ready&&<section className="panel" role="status">
    <strong>{bn?'Restaurant টিকিট মডিউল এখন বন্ধ':'Restaurant tickets are not active'}</strong>
