@@ -55,7 +55,8 @@ try{
    'tests/gl05l-cogs-post-pg.integration.test.ts'],
    {...env,GL05AT_ZR_LOCAL_QA:useZR?'YES':'NO',
     GL05AT_ZM_LOCAL_QA:useZR?'YES':'NO',
-    GL05AT_ZD_LOCAL_QA:useZR?'YES':'NO'},95000);
+    GL05AT_ZD_LOCAL_QA:useZR?'YES':'NO',
+    GL05AT_ZP_LOCAL_QA:useZR?'YES':'NO'},95000);
   const tap=result.stdout||'';
   assert.equal(result.status,0,
    'GL05AT_ZR_TEST_FAILED_'+(tap+'\n'+(result.stderr||'')).slice(-1600));
@@ -65,6 +66,8 @@ try{
   if(useZR){
    assert.match(tap,/GL05AT_ZM_MULTILINE_ATOMIC_SPLIT_399_401_PASS/);
    assert.match(tap,/GL05AT_ZD_DISCOUNTED_MULTILINE_ATOMIC_SPLIT_394_396_PASS/);
+   assert.match(tap,/GL05AT_ZP_BOOKED_TRACKED_PAYMENT_UNREFUNDED_CREDIT_PASS/);
+   assert.match(tap,/GL05AT_ZP_OVERPAID_RELATIVE_TO_RETURN_CREDIT_BLOCKED/);
   }
  }
  console.log(JSON.stringify({

@@ -9,7 +9,7 @@ import type pg from 'pg';
 export async function runMultiLinePartialPairPg18(
  db:pg.Client,shop:string,actor:string,product:string,
  location:string,branch:string,sourceEvidenceId:string,foreignShop:string,
- discountMinor:0|10=0
+ discountMinor:0|10=0,paidMinor:0|200|500=0
 ):Promise<void>{
  const invoice=randomUUID(),handover=randomUUID(),netTotal=800-discountMinor;
  const lines=[
@@ -18,12 +18,14 @@ export async function runMultiLinePartialPairPg18(
   {id:randomUUID(),handoverLine:randomUUID(),sale:randomUUID(),cost:randomUUID(),
    gross:399,originBefore:4,originAfter:2,assetBefore:100,assetAfter:60}
  ];
- const docs=[{id:randomUUID(),timestamp:'2020-05-04T08:10:00Z',
+ const allDocs=[{id:randomUUID(),timestamp:'2020-05-04T08:10:00Z',
     amounts:discountMinor===0?[200,199]:[197,197],
     before:[2,3],asset:[60,80],total:discountMinor===0?399:394},
    {id:randomUUID(),timestamp:'2020-05-04T08:20:00Z',
     amounts:discountMinor===0?[201,200]:[198,198],
     before:[4,5],asset:[100,120],total:discountMinor===0?401:396}];
+ const docs=paidMinor>0?allDocs.slice(0,1):allDocs;
+ const paymentId=paidMinor>0?randomUUID():null;
  const post=(doc:string)=>db.query(
   'SELECT * FROM public.g17_post_tracked_partial_zero_tax_pair($1,$2,$3)',
   [shop,invoice,doc]);
@@ -31,8 +33,15 @@ export async function runMultiLinePartialPairPg18(
  try{
   await db.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,
    status,voided_at,tracked_order,discount_minor)
-   VALUES($1,$2,'2020-05-04T08:00:00Z',$3,0,'POSTED',NULL,true,$4)`,
-   [invoice,shop,netTotal,discountMinor]);
+   VALUES($1,$2,'2020-05-04T08:00:00Z',$3,$4,'POSTED',NULL,true,$5)`,
+   [invoice,shop,netTotal,paidMinor,discountMinor]);
+  await db.query('UPDATE invoices SET issue_branch_id=$2 WHERE id=$1',[invoice,branch]);
+  if(paymentId){
+   await db.query(`INSERT INTO invoice_payments(id,shop_id,invoice_id,
+      amount_minor,received_at,method,received_on,collected_branch_id)
+     VALUES($1,$2,$3,$4,'2020-05-04T08:00:08Z','CASH','2020-05-04',$5)`,
+     [paymentId,shop,invoice,paidMinor,branch]);
+  }
   await db.query(`INSERT INTO invoice_handovers(id,shop_id,invoice_id,
    actor_user_id,handover_branch_id,handed_over_on,recorded_at)
    VALUES($1,$2,$3,$4,$5,'2020-05-04','2020-05-04T08:00:04Z')`,
@@ -80,6 +89,21 @@ export async function runMultiLinePartialPairPg18(
    WHERE shop_id=$1 AND source_kind='TRACKED_SALE_COGS_VERIFIED' AND source_id=$2`,
    [shop,invoice]);
   assert.equal(originalCost.rows[0].amount,'80','MULTI_LINE_ORIGINAL_COGS_80');
+  if(paymentId){
+   const payment=(await db.query(
+    'SELECT * FROM public.g17_post_tracked_recorded_payment_private($1,$2)',
+    [shop,paymentId])).rows[0];
+   assert.equal(payment.exact_replay,false,'TRACKED_PAYMENT_FIRST_POST');
+   assert.equal((await db.query(
+    'SELECT * FROM public.g17_post_tracked_recorded_payment_private($1,$2)',
+    [shop,paymentId])).rows[0].exact_replay,true,'TRACKED_PAYMENT_EXACT_REPLAY');
+   const paymentJournal=await db.query(`SELECT debit_minor::text debit,
+     credit_minor::text credit FROM gl_journal_entries
+     WHERE shop_id=$1 AND source_kind='TRACKED_PAYMENT_RECORDED'
+      AND source_id=$2`,[shop,invoice+':'+paymentId]);
+   assert.deepEqual(paymentJournal.rows[0],
+    {debit:String(paidMinor),credit:String(paidMinor)});
+  }
 
   for(const [docIndex,doc] of docs.entries()){
    await db.query(`INSERT INTO invoice_order_partial_returns(id,shop_id,
@@ -139,6 +163,26 @@ export async function runMultiLinePartialPairPg18(
        AND source_id=$2`,[shop,doc.id]);
     assert.equal(absent.rows[0].n,0,'COGS_AND_REVENUE_ATOMIC_ROLLBACK');
    }
+   if(paidMinor===500){
+    await db.query('SAVEPOINT zp_paid_over_credit');
+    await assert.rejects(post(doc.id),{code:'23514'},
+     'PARTIAL_CREDIT_CANNOT_EXCEED_UNPAID_RECEIVABLE');
+    await db.query('ROLLBACK TO SAVEPOINT zp_paid_over_credit');
+    assert.equal((await db.query(`SELECT count(*)::int n FROM gl_journal_entries
+     WHERE shop_id=$1 AND source_kind IN ('TRACKED_PARTIAL_COGS_RESTORED',
+       'TRACKED_PARTIAL_ZERO_TAX_CREDIT')
+       AND source_id IN ($2,$3)`,
+      [shop,doc.id,invoice+':'+doc.id])).rows[0].n,0,
+      'FAILED_AR_CEILING_LEAVES_NO_COGS_OR_REVENUE_JOURNAL');
+    return;
+   }
+   if(paidMinor>0&&paymentId){
+    await db.query('SAVEPOINT zp_retroactive_payment_writer');
+    await assert.rejects(db.query(
+     'SELECT * FROM public.g17_post_tracked_recorded_payment_private($1,$2)',
+     [shop,paymentId]),{code:'23514'},'AFTER_RETURN_PAYMENT_WRITER_NOT_ALLOWED');
+    await db.query('ROLLBACK TO SAVEPOINT zp_retroactive_payment_writer');
+   }
    const posted=(await post(doc.id)).rows[0];
    assert.equal(posted.exact_replay,false,
      'MULTI_LINE_'+docIndex+'_ATOMIC_FIRST_POST');
@@ -155,18 +199,39 @@ export async function runMultiLinePartialPairPg18(
     [shop,doc.id]);
    assert.deepEqual(cost.rows[0],{debit:'40',credit:'40'});
   }
-  assert.equal(docs.reduce((v,d)=>v+d.total,0),netTotal,'DOCUMENT_DISCOUNTED_NET_PARITY');
+  assert.equal(docs.reduce((v,d)=>v+d.total,0),
+   paidMinor>0?docs[0].total:netTotal,'DOCUMENT_DISCOUNTED_NET_PARITY');
+  if(paidMinor>0){
+   assert.ok(netTotal-docs[0].total>=paidMinor,'REFUND_FREE_PAID_AR_CEILING');
+   await db.query('SAVEPOINT zp_original_paid_claim_mismatch');
+   await db.query('UPDATE invoices SET paid_minor=paid_minor+1 WHERE id=$1',
+    [invoice]);
+   await assert.rejects(post(docs[0].id),
+    (e:{code?:string})=>['23514','40001'].includes(e.code??''),
+    'PAID_TOTAL_MUST_MATCH_BOOKED_SOURCE');
+   await db.query('ROLLBACK TO SAVEPOINT zp_original_paid_claim_mismatch');
+   await db.query('SAVEPOINT zp_unproven_payment_journal');
+   const unbookedId=randomUUID();
+   await db.query(`INSERT INTO invoice_payments(id,shop_id,invoice_id,
+      amount_minor,received_at,method,received_on,collected_branch_id)
+     VALUES($1,$2,$3,1,'2020-05-04T08:00:09Z','CASH','2020-05-04',$4)`,
+     [unbookedId,shop,invoice,branch]);
+   await db.query('UPDATE invoices SET paid_minor=paid_minor+1 WHERE id=$1',[invoice]);
+   await assert.rejects(post(docs[0].id),{code:'40001'},
+    'EXTRA_PAYMENT_WITHOUT_AUDITED_GL_MUST_REJECT');
+   await db.query('ROLLBACK TO SAVEPOINT zp_unproven_payment_journal');
+  }
   assert.equal((await db.query(`SELECT count(*)::int n FROM gl_journal_source_audit
    WHERE shop_id=$1 AND source_kind IN ('TRACKED_PARTIAL_ZERO_TAX_CREDIT',
    'TRACKED_PARTIAL_COGS_RESTORED') AND
    (source_id LIKE $2 OR source_id=ANY($3::text[]))`,
-   [shop,invoice+':%',docs.map(d=>d.id)])).rows[0].n,4,'TWO_DOC_FOUR_AUDITED_FINANCE_ENTRIES');
+   [shop,invoice+':%',docs.map(d=>d.id)])).rows[0].n,docs.length*2,'EVERY_DOC_TWO_AUDITED_FINANCE_ENTRIES');
 
   await db.query('SAVEPOINT altered_line_credit');
   await db.query(`UPDATE invoice_order_partial_return_lines
    SET credit_minor=credit_minor+1 WHERE shop_id=$1 AND partial_return_id=$2
    AND invoice_line_id=$3`,[shop,docs[0].id,lines[0].id]);
-  await assert.rejects(post(docs[1].id),{code:'23514'},
+  await assert.rejects(post(docs.at(-1)!.id),{code:'23514'},
    'ALTERED_EARLY_LINE_REJECTS_LATER_FINANCE');
   await db.query('ROLLBACK TO SAVEPOINT altered_line_credit');
 
@@ -174,14 +239,14 @@ export async function runMultiLinePartialPairPg18(
    await db.query('SAVEPOINT modified_line_order');
    await db.query('UPDATE invoice_lines SET line_no=NULL WHERE id=$1',
      [lines[0].id]);
-   await assert.rejects(post(docs[1].id),
+   await assert.rejects(post(docs.at(-1)!.id),
      (e:{code?:string})=>['23514','40001'].includes(e.code??''),
      'G16_DISCOUNTED_LINE_ORDER_MISSING_DENIED');
    await db.query('ROLLBACK TO SAVEPOINT modified_line_order');
    await db.query('SAVEPOINT modified_original_discount');
    await db.query('UPDATE invoices SET discount_minor=discount_minor+1 WHERE id=$1',
      [invoice]);
-   await assert.rejects(post(docs[1].id),
+   await assert.rejects(post(docs.at(-1)!.id),
      (e:{code?:string})=>['23514','40001'].includes(e.code??''),
      'POSTED_DISCOUNT_SOURCE_CHANGE_DENIED');
    await db.query('ROLLBACK TO SAVEPOINT modified_original_discount');
@@ -191,7 +256,7 @@ export async function runMultiLinePartialPairPg18(
   await db.query(`INSERT INTO invoice_tax_snapshots(shop_id,invoice_id,
    subtotal_minor,tax_minor,total_minor,policy_version,rate_bps,calculation_mode)
    VALUES($1,$2,$3,1,$4,1,100,'EXCLUSIVE')`,[shop,invoice,netTotal-1,netTotal]);
-  await assert.rejects(post(docs[1].id),
+  await assert.rejects(post(docs.at(-1)!.id),
    (e:{code?:string})=>['23514','40001'].includes(e.code??''),
    'TAXED_ORIGINAL_MUST_STAY_BLOCKED');
   await db.query('ROLLBACK TO SAVEPOINT wrong_original_tax');
@@ -205,7 +270,8 @@ export async function runMultiLinePartialPairPg18(
   await db.query('ROLLBACK');
  }
  assert.equal((await db.query(`SELECT count(*)::int n FROM gl_journal_entries
-  WHERE shop_id=$1 AND source_id IN ($2,$3,$4)`,[shop,invoice,
-   invoice+':'+docs[0].id,invoice+':'+docs[1].id])).rows[0].n,0,
+  WHERE shop_id=$1 AND source_id=ANY($2::text[])`,[shop,
+   [invoice,...docs.map(d=>invoice+':'+d.id),...docs.map(d=>d.id),
+     ...(paymentId?[invoice+':'+paymentId]:[])]] )).rows[0].n,0,
   'ALL_MULTI_LINE_SYNTHETIC_POSTINGS_ROLLED_BACK');
 }
