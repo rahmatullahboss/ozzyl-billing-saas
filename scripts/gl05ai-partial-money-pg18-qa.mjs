@@ -39,6 +39,92 @@ try{
  const migration='340_gl_tracked_original_journal_readback.sql';
  assert.ok(MIGRATION_FILES.includes(migration),'SQL340_READBACK_REMAINS_REGISTERED');
  await migrate();await migrate();
+ if(process.env.GL05AT_ZX_LOCAL_QA==='YES'){
+  const originalFn='public.g16_apply_original_partial_return(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)';
+  const oldDef=(await owner.query('SELECT md5(pg_get_functiondef($1::regprocedure)) AS digest',
+    [originalFn])).rows[0].digest;
+  assert.match(oldDef,/^[a-f0-9]{32}$/,'CANONICAL_G16_SQL236_REQUIRED');
+  await owner.query(readFileSync(new URL(
+   '../sql/candidates/gl05at_zx_g16_vat_partial_source_writer_UNNUMBERED.sql',
+   import.meta.url),'utf8'));
+  const newDef=(await owner.query('SELECT md5(pg_get_functiondef($1::regprocedure)) AS digest',
+    [originalFn])).rows[0].digest;
+  assert.equal(newDef,oldDef,'HISTORIC_SQL236_NOT_REPLACED');
+  const fn='public.g16_apply_original_vat_partial_return_candidate(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)';
+  const acl=(await owner.query(`SELECT
+   has_function_privilege('ozzyl_app',$1,'EXECUTE') app_exec,
+   NOT EXISTS(SELECT 1 FROM aclexplode(coalesce(p.proacl,acldefault('f',p.proowner)))
+     x WHERE x.grantee=0) no_public
+   FROM pg_proc p WHERE p.oid=$1::regprocedure`,[fn])).rows[0];
+  assert.deepEqual(acl,{app_exec:false,no_public:true},
+   'NEW_VAT_G16_WRITER_MUST_STAY_PRIVATE');
+  const writer=(await owner.query(`SELECT p.proowner::regrole::text AS owner,
+    p.prosecdef AS definer,p.proconfig AS config
+    FROM pg_proc p WHERE p.oid=$1::regprocedure`,[fn])).rows[0];
+  assert.deepEqual(writer,{owner:'ozzyl_g16_bill_poster',
+    definer:true,config:['search_path=pg_catalog, public']},
+    'CANDIDATE_MUST_USE_RESTRICTED_HISTORICAL_G16_POSTER');
+  const membership=(await owner.query(`SELECT
+    pg_has_role('ozzyl_app','ozzyl_g16_bill_poster','MEMBER') AS member`)).rows[0];
+  assert.deepEqual(membership,{member:false},'NO_APP_G16_POSTER_MEMBERSHIP');
+  for(const table of ['g16_vat_partial_return_policy_candidate',
+   'g16_vat_partial_return_allocations_candidate']){
+    const security=(await owner.query(`SELECT relrowsecurity AS rls,
+      relforcerowsecurity AS forced FROM pg_class WHERE oid=$1::regclass`,
+      ['public.'+table])).rows[0];
+    assert.deepEqual(security,{rls:true,forced:true},
+     'NEW_VAT_EVIDENCE_MUST_FORCE_TENANT_RLS_'+table);
+  }
+  const approvalRole=(await owner.query(`SELECT
+    has_table_privilege('ozzyl_g16_bill_poster',
+      'public.g16_vat_partial_return_policy_candidate','SELECT') AS can_read_policy,
+    has_table_privilege('ozzyl_g16_bill_poster',
+      'public.g16_vat_partial_return_allocations_candidate','SELECT') AS can_read_receipt,
+    has_table_privilege('ozzyl_g16_bill_poster',
+      'public.g16_vat_partial_return_allocations_candidate','INSERT') AS can_insert_receipt,
+    has_table_privilege('ozzyl_g16_bill_poster',
+      'public.g16_vat_partial_return_allocations_candidate','UPDATE') AS can_update_receipt`)).rows[0];
+  assert.deepEqual(approvalRole,{can_read_policy:true,can_read_receipt:true,
+   can_insert_receipt:true,can_update_receipt:false},
+   'STRICT_POSTER_CANDIDATE_TABLE_COLUMN_PRIVILEGES');
+  for(const table of ['g16_vat_partial_return_policy_candidate',
+    'g16_vat_partial_return_allocations_candidate']){
+   const perms=(await owner.query(`SELECT
+     has_table_privilege('ozzyl_app',$1,'SELECT') AS select,
+     has_table_privilege('ozzyl_app',$1,'INSERT') AS insert,
+     has_table_privilege('ozzyl_app',$1,'UPDATE') AS update,
+     has_table_privilege('ozzyl_app',$1,'DELETE') AS delete`,
+     ['public.'+table])).rows[0];
+   assert.deepEqual(perms,{select:false,insert:false,update:false,delete:false},
+    'NO_DIRECT_APP_VAT_POLICY_OR_EVIDENCE_ACCESS_'+table);
+  }
+  const id=randomUUID(),rid=randomUUID(),line=randomUUID(),actor=randomUUID();
+  const disabled=await owner.query(`INSERT INTO
+    public.g16_vat_partial_return_policy_candidate(shop_id,original_tax_policy_version)
+    VALUES($1,3) RETURNING enabled,algorithm,authorized_at,authorized_by`,[id]);
+  assert.deepEqual(disabled.rows[0],{
+   enabled:false,algorithm:'R09_EXCLUSIVE_G16_CUMULATIVE_V1',
+   authorized_at:null,authorized_by:null},'VAT_POLICY_DEFAULT_OFF');
+  await owner.query(`INSERT INTO public.g16_vat_partial_return_allocations_candidate
+   (shop_id,invoice_id,partial_return_id,invoice_line_id,net_credit_minor,
+    vat_credit_minor,total_credit_minor,original_tax_policy_version,
+    tax_snapshot_digest,actor_user_id)
+   VALUES($1,$2,$3,$4,500,50,550,3,$5,$6)`,
+    [id,randomUUID(),rid,line,'a'.repeat(64),actor]);
+  await assert.rejects(owner.query(`UPDATE
+    public.g16_vat_partial_return_allocations_candidate
+    SET net_credit_minor=501 WHERE shop_id=$1`,[id]),
+    e=>e.code==='23514','SIGNED_VAT_ALLOCATION_MUTATION_DENIED');
+  await assert.rejects(owner.query(`DELETE FROM
+    public.g16_vat_partial_return_allocations_candidate WHERE shop_id=$1`,[id]),
+    e=>e.code==='23514','SIGNED_VAT_ALLOCATION_DELETE_DENIED');
+  await assert.rejects(owner.query(`SELECT
+    public.g16_apply_original_vat_partial_return_candidate(
+      NULL::uuid,NULL::uuid,NULL::uuid,NULL::uuid,NULL::text,
+      NULL::bigint,NULL::uuid,'[]'::jsonb)`),
+    e=>e.code==='42501','WRITER_CALL_WITHOUT_APP_PRINCIPAL_DENIED');
+  console.log('GL05AT_ZX_CANONICAL_PG18_COMPILE_DEFAULT_OFF_PASS');
+ }
  if(process.env.GL05AL_LOCAL_QA==='YES'){
   const candidate=readFileSync(new URL('../sql/candidates/gl05al_partial_original_source_lock_UNNUMBERED.sql',import.meta.url),'utf8');
   await owner.query(candidate);
@@ -93,6 +179,43 @@ try{
  await owner.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'OWNER',true)",[shop,user]);
  await owner.query("INSERT INTO memberships(shop_id,user_id,role,active) VALUES($1,$2,'CASHIER',true)",[shop,cashier]);
  app=new pg.Client({connectionString:appUrl,connectionTimeoutMillis:2500});await app.connect();
+ if(process.env.GL05AT_ZX_LOCAL_QA==='YES'){
+  const branch=randomUUID(),iv=randomUUID(),rdoc=randomUUID();
+  const originalHash=createHash('sha256').update(ownerToken).digest('hex');
+  await owner.query("INSERT INTO branches(shop_id,id,code,name,created_by) VALUES($1,$2,'VATQA','VAT QA',$3)",[shop,branch,user]);
+  await owner.query(`INSERT INTO invoices(shop_id,id,invoice_no,cashier_user_id,
+   status,total_minor,paid_minor,discount_minor,tracked_order,issue_branch_id)
+   VALUES($1,$2,100005,$3,'POSTED',1100,0,0,true,$4)`,[shop,iv,user,branch]);
+  await owner.query(`INSERT INTO g16_shop_authority(shop_id,mode,epoch,
+   source_watermark,count_digest,approved_by,approved_at)
+   VALUES($1,'ACTIVE',1,'ZX-QA-SYNTHETIC','ZX-QA-SYNTHETIC',$2,now())`,
+   [shop,user]);
+  await owner.query(`INSERT INTO public.g16_vat_partial_return_policy_candidate
+    (shop_id,original_tax_policy_version) VALUES($1,3)`,[shop]);
+  const fn='public.g16_apply_original_vat_partial_return_candidate(uuid,uuid,uuid,uuid,text,bigint,uuid,jsonb)';
+  // Exceptionally grant on DISPOSABLE QA DB only; revoke immediately.
+  // The source candidate never includes this grant.
+  await owner.query('GRANT EXECUTE ON FUNCTION '+fn+' TO ozzyl_app');
+  try{
+   await app.query('BEGIN');
+   await app.query("SELECT set_config('app.shop_id',$1,true)",[shop]);
+   await assert.rejects(app.query(`SELECT public.g16_apply_original_vat_partial_return_candidate(
+      $1,$2,$3,$4,$5,1,NULL,'[]'::jsonb)`,
+      [shop,iv,rdoc,user,originalHash]),
+     e=>e.code==='42501'&&
+      String(e.message).includes('G16_VAT_RETURN_POLICY_NOT_ADOPTED'),
+      'REAL_AUTHENTICATED_G16_VAT_POLICY_MUST_DEFAULT_OFF');
+  }finally{
+   await app.query('ROLLBACK');
+   await owner.query('REVOKE ALL ON FUNCTION '+fn+' FROM ozzyl_app');
+  }
+  const after=(await owner.query("SELECT has_function_privilege('ozzyl_app',$1,'EXECUTE') allowed",[fn])).rows[0];
+  assert.deepEqual(after,{allowed:false},'TEMPORARY_QA_GRANT_REVOKED');
+  // The original GL05AI fixture below tests an immediate LEGACY invoice.
+  // Remove only this synthetic G16 authority so that other tests remain unchanged.
+  await owner.query('DELETE FROM g16_shop_authority WHERE shop_id=$1',[shop]);
+  console.log('GL05AT_ZX_REAL_OWNER_G16_DEFAULT_OFF_DENIAL_PASS');
+ }
  const {loadTrackedJournalReadbackTx}=await import('../src/retail/gl-tracked-original-journal-readback.ts');
  async function check(sid,token){
   await app.query('BEGIN');
