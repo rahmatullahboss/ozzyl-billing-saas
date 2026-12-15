@@ -58,7 +58,28 @@ type PartialTaxReceivableReview={
  independentRefundSettlementVerified:false;taxAdjustmentPosted:false;
  canPostJournal:false;blockers:readonly string[];
 };
+type PartialRefundSettlementReview={
+ mode:'GL05AT_RS_PARTIAL_REFUND_EVIDENCE_ONLY';
+ invoiceId:string;
+ status:'NOT_APPLICABLE'|'BLOCKED'|'NO_RECORDED_REFUND'|
+ 'CASH_PAYOUT_RECORD_MISSING'|'CASH_SHIFT_OPEN'|
+ 'INTERNAL_CASH_EVIDENCE_UNSETTLED'|'MANUAL_NONCASH_UNVERIFIED'|
+ 'MIXED_CHANNELS_UNVERIFIED';
+ recordedRefundMinor:string|null;
+ cashRecordedMinor:string|null;
+ cashPayoutMinor:string|null;
+ manualBankRecordedMinor:string|null;
+ manualMobileRecordedMinor:string|null;
+ internalClosedShiftCount:string|null;
+ independentRefundSettlementVerified:false;
+ cashExternalHandoverVerified:false;
+ bankOrMobileStatementVerified:false;
+ cashDrawerJournalPosted:false;
+ canPostJournal:false;
+ blockers:readonly string[];
+};
 type Report={
+ partialRefundSettlementReview?:PartialRefundSettlementReview;
  partialAdjustmentReview?:PartialAdjustment;
  partialTaxReceivableReview?:PartialTaxReceivableReview;
  partialDocumentCostReview?:PartialDocumentCostReview;
@@ -152,6 +173,57 @@ type PartialDocumentMoneyReview={
  physicalCostTotalMinor:string|null;remainingCreditUnprovenMinor:string|null;
  blockers:readonly string[];
 };
+const refundAdvice:Record<PartialRefundSettlementReview['status'],string>={
+ NOT_APPLICABLE:'এই invoice-এ পরীক্ষাযোগ্য Partial Return নেই।',
+ BLOCKED:'Document, refund channel, drawer বা cash count-এর প্রমাণে অসামঞ্জস্য আছে। আগে উৎসের হিসাব মিলিয়ে নিন।',
+ NO_RECORDED_REFUND:'কোনো refund record নেই। টাকা ফেরত দেওয়া হয়েছে—এমন দাবি নয়।',
+ CASH_PAYOUT_RECORD_MISSING:'Cash refund শুধু রেকর্ড করা আছে; Owner-এর Physical Cash Payout ও drawer event অনুপস্থিত।',
+ CASH_SHIFT_OPEN:'Internal cash payout পাওয়া গেছে, কিন্তু সংশ্লিষ্ট Cash Shift এখনও open। Count ও close reconciliation প্রয়োজন।',
+ INTERNAL_CASH_EVIDENCE_UNSETTLED:'Cash payout ও zero-variance closed shift-এর অভ্যন্তরীণ প্রমাণ মিলে গেছে; স্বাধীন cash handover/settlement এখনও প্রমাণিত নয়।',
+ MANUAL_NONCASH_UNVERIFIED:'Manual Bank/Mobile refund রেকর্ড করা হয়েছে; ব্যাংক বা provider-এর স্বাধীন settlement statement মেলানো বাকি।',
+ MIXED_CHANNELS_UNVERIFIED:'Cash ও Bank/Mobile মিশ্র refund। প্রতিটি channel-এর receipt এবং স্বাধীন settlement আলাদাভাবে মিলাতে হবে।'
+};
+function validPartialRefundSettlement(p:PartialRefundSettlementReview,r:Report){
+ if(p.mode!=='GL05AT_RS_PARTIAL_REFUND_EVIDENCE_ONLY'||
+  p.invoiceId!==r.invoiceId||p.canPostJournal!==false||
+  p.independentRefundSettlementVerified!==false||
+  p.cashExternalHandoverVerified!==false||
+  p.bankOrMobileStatementVerified!==false||
+  p.cashDrawerJournalPosted!==false||
+  !Object.prototype.hasOwnProperty.call(refundAdvice,p.status)||
+  !Array.isArray(p.blockers)||p.blockers.length>30||
+  p.blockers.some(x=>typeof x!=='string'||x.length>100))return false;
+ const amounts=[p.recordedRefundMinor,p.cashRecordedMinor,p.cashPayoutMinor,
+  p.manualBankRecordedMinor,p.manualMobileRecordedMinor,p.internalClosedShiftCount];
+ if(['NOT_APPLICABLE','BLOCKED'].includes(p.status))
+  return amounts.every(v=>v===null)&&
+   (p.status==='NOT_APPLICABLE'?p.blockers.length===0:p.blockers.length>0);
+ if(p.blockers.length||!amounts.every(moneySafe)||
+  !r.partialDocumentMoneyReview||!r.recordedRefundChannels||
+  !r.cashPayoutSource||!r.cashShiftCloseSource)return false;
+ if(p.recordedRefundMinor!==r.partialDocumentMoneyReview.recordedRefundTotalMinor||
+  p.cashRecordedMinor!==r.recordedRefundChannels.cashMinor||
+  p.cashPayoutMinor!==r.cashPayoutSource.internalPayoutMinor||
+  p.manualBankRecordedMinor!==r.recordedRefundChannels.manualBankMinor||
+  p.manualMobileRecordedMinor!==r.recordedRefundChannels.manualMobileMinor||
+  p.internalClosedShiftCount!==r.cashShiftCloseSource.closedMatchedShiftCount)return false;
+ const cash=BigInt(p.cashRecordedMinor!),payout=BigInt(p.cashPayoutMinor!),
+  external=BigInt(p.manualBankRecordedMinor!)+BigInt(p.manualMobileRecordedMinor!),
+  refund=BigInt(p.recordedRefundMinor!);
+ if(cash+external!==refund||payout>cash)return false;
+ switch(p.status){
+  case 'NO_RECORDED_REFUND':return refund===0n&&payout===0n;
+  case 'CASH_PAYOUT_RECORD_MISSING':return cash>payout;
+  case 'CASH_SHIFT_OPEN':return cash>0n&&cash===payout&&
+   BigInt(r.cashShiftCloseSource.openShiftCount)>0n;
+  case 'INTERNAL_CASH_EVIDENCE_UNSETTLED':return cash>0n&&cash===payout&&
+   external===0n&&BigInt(p.internalClosedShiftCount!)>0n&&
+   r.cashShiftCloseSource.openShiftCount==='0'&&r.cashShiftCloseSource.invalidShiftCount==='0';
+  case 'MANUAL_NONCASH_UNVERIFIED':return external>0n&&cash===0n;
+  case 'MIXED_CHANNELS_UNVERIFIED':return cash>0n&&external>0n;
+  default:return false;
+ }
+}
 const moneyNumber=/^(0|[1-9][0-9]*)$/;
 const moneySafe=(v:unknown):v is string=>typeof v==='string'&&
  moneyNumber.test(v)&&BigInt(v)<=9007199254740991n;
@@ -423,7 +495,8 @@ function valid(r:Report,id:string){
    r.partialDocumentMoneyReview,r.partialDocumentCostReview))&&
   (!r.partialAdjustmentReview||validPartialAdjustment(r.partialAdjustmentReview,r))&&
    (!r.partialTaxReceivableReview||validPartialTaxReceivable(r.partialTaxReceivableReview,r))&&
-  r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
+  (!r.partialRefundSettlementReview||validPartialRefundSettlement(r.partialRefundSettlementReview,r))&&
+   r.allReturnsCovered===pass&&r.originalSaleCostProven===pass&&
   Array.isArray(r.blockers)&&r.blockers.every(b=>typeof b==='string'&&b.length<=100)&&
   (pass?r.blockers.length===0&&r.sourceCostMinor!==null&&r.originalBookedCogsMinor!==null&&
     /^(0|[1-9]\d*)$/.test(r.sourceCostMinor)&&
@@ -536,6 +609,23 @@ export function GLReturnCogsSourceReview({shopId}:{shopId:string}){
      Invalid snapshot: {report.cashShiftCloseSource.invalidShiftCount}</p>}
     <p className="g17-fiscal-note">Internal drawer witness is not external bank/mobile settlement,
      independent cash-count verification, or bank transfer confirmation.</p>
+    {report.partialRefundSettlementReview&&report.partialRefundSettlementReview.status!=='NOT_APPLICABLE'&&
+     <details aria-label="partial return refund evidence actions" open>
+      <summary>Partial Return — Refund Evidence &amp; Next Action (read-only)</summary>
+      <p>Review: {report.partialRefundSettlementReview.status} ·
+       Recorded refund {money(report.partialRefundSettlementReview.recordedRefundMinor)} ·
+       Cash payout evidence {money(report.partialRefundSettlementReview.cashPayoutMinor)}</p>
+      <p>Manual bank {money(report.partialRefundSettlementReview.manualBankRecordedMinor)} ·
+       Manual mobile {money(report.partialRefundSettlementReview.manualMobileRecordedMinor)} ·
+       Zero-variance closed shifts {report.partialRefundSettlementReview.internalClosedShiftCount??'যাচাই হয়নি'}</p>
+      <p>{refundAdvice[report.partialRefundSettlementReview.status]}</p>
+      {!!report.partialRefundSettlementReview.blockers.length&&
+       <p>Blocked: {report.partialRefundSettlementReview.blockers.join(', ')}</p>}
+      <p className="g17-fiscal-note">
+       Independent settlement: NOT VERIFIED · Cash handover: NOT VERIFIED ·
+       Cash/Bank refund GL journal: NOT POSTED · Posting: OFF.
+      </p>
+     </details>}
     {report.partialDocumentCostReview&&report.partialDocumentCostReview.status!=='NOT_APPLICABLE'&&
      <details aria-label="partial document cost ceiling review">
       <summary>Partial Return — Document-wise Cost Ceiling (unposted)</summary>

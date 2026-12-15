@@ -23,6 +23,7 @@ export const returnCashShiftCloseSourceSql=`(
      AND sh.expected_cash_minor=sh.opening_float_minor+ev.collected
        -ev.refunded-ev.paid_out+ev.topup
      AND sh.variance_minor=sh.counted_cash_minor-sh.expected_cash_minor
+     AND sh.variance_minor=0
     THEN 'CLOSED_MATCHED'
    ELSE 'INVALID'
    END AS state
