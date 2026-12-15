@@ -53,13 +53,15 @@ try{
  for(const useZR of [false,true]){
   const result=run(process.execPath,['--import','tsx','--test',
    'tests/gl05l-cogs-post-pg.integration.test.ts'],
-   {...env,GL05AT_ZR_LOCAL_QA:useZR?'YES':'NO'},95000);
+   {...env,GL05AT_ZR_LOCAL_QA:useZR?'YES':'NO',
+    GL05AT_ZM_LOCAL_QA:useZR?'YES':'NO'},95000);
   const tap=result.stdout||'';
   assert.equal(result.status,0,
    'GL05AT_ZR_TEST_FAILED_'+(tap+'\n'+(result.stderr||'')).slice(-1600));
   assert.match(tap,/# pass 1/);
   assert.match(tap,/# fail 0/);
   assert.match(tap,/GL05AL_LOCKED_ORIGINAL_DIGEST_PAIR_PASS/);
+  if(useZR)assert.match(tap,/GL05AT_ZM_MULTILINE_ATOMIC_SPLIT_399_401_PASS/);
  }
  console.log(JSON.stringify({
   status:'GL05AT_ZR_DISPOSABLE_PG18_PASS',realJournalPair:true,
