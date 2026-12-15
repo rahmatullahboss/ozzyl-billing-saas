@@ -30,7 +30,7 @@ After provisioning a **fresh auto-removable PostgreSQL18 Docker container** name
 env OZZYL_LOCAL_CI=1 OZZYL_LOCAL_CI_HOST=pcare REST09_LOCAL_QA_PG_CONTAINER=rest09f-probe-pg18-20261215 node --import tsx scripts/qa/rest09d-owner-activation-pg18-http.mjs
 ```
 
-**Observed exit code 0**, with 18 named PASS signals, including `REST09F_REAL_OWNER_MENU_PRODUCT_TICKET_KOT_RECIPE_LINEAGE_PASS`, `REST09F_SAVED_KOT_PRODUCT_ID_PERSISTENCE_AND_REPLAY_PASS`, `REST09_HTTP_CONCURRENT_SAME_KEY_ONE_POST_ONE_REPLAY_PASS`, `REST09_HTTP_FINAL_EXACT_ONCE_GL_AND_NO_RAW_RESTOCK_PASS`, and Owner/ACL/audit/authority-drift protections.
+**Observed exit code 0**, with 18 printed QA milestones (15 explicit PASS markers plus 3 verified setup/seed milestones), including `REST09F_REAL_OWNER_MENU_PRODUCT_TICKET_KOT_RECIPE_LINEAGE_PASS`, `REST09F_SAVED_KOT_PRODUCT_ID_PERSISTENCE_AND_REPLAY_PASS`, `REST09_HTTP_CONCURRENT_SAME_KEY_ONE_POST_ONE_REPLAY_PASS`, `REST09_HTTP_FINAL_EXACT_ONCE_GL_AND_NO_RAW_RESTOCK_PASS`, and Owner/ACL/audit/authority-drift protections.
 
 Earlier REST09F: 3/3 read-only menu contract tests, 5/5 real Chromium mobile UI tests, full TypeScript + Web/API build **PASS** and Production app-only rollout already verified. Current independent Production readback remains **Healthy, SQL 335/335, 0 opted-in Restaurant Shops, 0 Restaurant Tickets, 0 financial activation events, 0 Shop Prepared Authorities, 0 Shop Refund Authorities**.
 
