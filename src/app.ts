@@ -37,6 +37,8 @@ import {registerRestaurantFloorRoutes} from './restaurant-floor-routes.js';
 import {registerRestaurantTicketRoutes} from './restaurant-ticket-routes.js';
 import {prepareRestaurantBillLinkTx,finishRestaurantBillLinkTx} from './restaurant-bill-link.js';
 import {assertRestaurantRecipeSaleSafeTx} from './restaurant-recipe-sale-guard.js';
+import {attestG16PreparedRestaurantMenuTx} from './restaurant-g16-prepared-checkout.js';
+import {hasPreparedRestaurantFoodSourceTx} from './restaurant-prepared-financial-guard.js';
 import {registerHrEmployeeRoutes} from './hr/employee-routes.js';
 import {registerHrAttendanceRoutes} from './hr/attendance-routes.js';
 import {registerHrLeaveRoutes} from './hr/leave-routes.js';
@@ -1896,7 +1898,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       if (idem.rows[0].request_hash!==hash) bad('IDEMPOTENCY_MISMATCH','একই রিকোয়েস্ট আইডিতে ভিন্ন বিল পাঠানো হয়েছে',409);
       if (idem.rows[0].response_json) return {...idem.rows[0].response_json,replayed:true};
       const restaurantActor=body.restaurantTicket?{
-        id:actor.id,shopId,sessionHash:request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):''}:null;
+        id:actor.id,shopId,role:actor.role,sessionHash:request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):''}:null;
       const restaurantLinked=body.restaurantTicket&&restaurantActor
         ?await prepareRestaurantBillLinkTx(tx,restaurantActor,body.restaurantTicket,body.lines):null;
       // Resolve selected unit pricing under this SAME authorized posting transaction.
@@ -1906,7 +1908,8 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
       // This original checkout is the only financial authority. Block any
       // published Restaurant recipe item here, including sales submitted
       // without Restaurant Ticket linkage (no bypass via ordinary POS).
-      await assertRestaurantRecipeSaleSafeTx(tx,shopId,effectiveLines.map(l=>l.productId));
+      const restaurantRecipePrepared=await assertRestaurantRecipeSaleSafeTx(
+        tx,shopId,effectiveLines.map(l=>l.productId),restaurantLinked?.ticketId);
       const scaleVerified=await Promise.all(effectiveLines.map(line=>
         validateScaleInvoiceLineTx(tx,shopId,line)));
       const pricedLines=await resolveSellingUnitCheckoutLinesTx(tx,shopId,actor.id,effectiveLines);
@@ -2081,9 +2084,17 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
               price.listUnitPriceMinor,price.appliedUnitPriceMinor]);
         }
       }
-      const g16Context=await maybePostG16ImmediateSaleTx(tx,shopId,actor,
-        request.cookies[cookieName]?sessionTokenHash(request.cookies[cookieName]!):null,
-        billId,body.sourceLocationId,stockLines);
+      // Only an original, fully prepared and GL-backed Restaurant Ticket can
+      // bypass the PCS invoice-line stock writer for untracked Menu Products.
+      // Its raw ingredients were already consumed at Kitchen PREPARED; do not
+      // fabricate Menu Product SALE or debit those ingredients a second time.
+      const checkoutSessionHash=request.cookies[cookieName]
+        ?sessionTokenHash(request.cookies[cookieName]!):null;
+      const g16Context=restaurantRecipePrepared&&restaurantLinked
+        ?await attestG16PreparedRestaurantMenuTx(tx,shopId,actor,checkoutSessionHash,
+          billId,body.sourceLocationId,g16Source,restaurantLinked.ticketId,stockLines)
+        :await maybePostG16ImmediateSaleTx(tx,shopId,actor,checkoutSessionHash,
+          billId,body.sourceLocationId,stockLines);
       if(!g16Context)
         await applyReservationAwareImmediateSale(tx,shopId,actor.id,stockLines);
       await allocateCanonicalInvoiceSerials(tx,shopId,actor.id,stockLines,false,new Date(inv.rows[0].created_at),g16Context);
@@ -2417,6 +2428,12 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
        if(inv.rows[0].status==='VOIDED') return {ok:true,alreadyVoided:true};
       if(inv.rows[0].status==='REFUNDED')bad('INVOICE_REFUNDED','রিফান্ড হওয়া বিল বাতিল করা যাবে না',409);
       if(inv.rows[0].status!=='POSTED')bad('INVALID_INVOICE_STATUS','বিলের অবস্থা সঠিক নয়',409);
+      // Cooked raw-ingredient OUT is not reversible by invoice-line VOID.
+      // Require a separately certified food-cost/refund source instead of
+      // silently converting already prepared food back to raw inventory.
+      if(await hasPreparedRestaurantFoodSourceTx(tx,shopId,billId))
+        bad('RESTAURANT_PREPARED_VOID_REQUIRES_NONRESTOCK_SOURCE',
+          'রান্না হওয়া খাবারের Bill সরাসরি Void করা যাবে না; verified Refund Accounting প্রয়োজন',409);
       if(serialPostingEnabled()){
         const serials=await tx.query(`SELECT 1 FROM electronics_serial_units u
           JOIN invoice_lines l ON l.shop_id=u.shop_id AND l.id=u.invoice_line_id

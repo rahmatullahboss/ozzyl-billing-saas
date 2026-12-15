@@ -331,7 +331,13 @@ export const MIGRATION_FILES=[
   '339_restaurant_recipe_preview_mapping.sql',
   '340_gl_tracked_original_journal_readback.sql',
   '341_gl_tracked_original_source_guard.sql',
-  '342_gl_tracked_original_pair_writer_private.sql'
+  '342_gl_tracked_original_pair_writer_private.sql',
+  '343_restaurant_preparation_source_evidence.sql',
+  '344_restaurant_prepared_stock_source.sql',
+  '345_restaurant_prepared_commit_restricted.sql',
+  '346_restaurant_prepared_gl_cogs_journal.sql',
+  '347_restaurant_prepared_disposition.sql',
+  '348_restaurant_prepared_recorded_refund_restricted.sql'
 ] as const;
 export type MigrationFile=typeof MIGRATION_FILES[number];
 /** Validate irreversible numeric version namespaces before any SQL is applied.

@@ -1,6 +1,8 @@
 import React,{useCallback,useEffect,useRef,useState} from 'react';
 import type {KitchenDispatch} from './kitchen-kot-canvas.js';
 import {KitchenKotPrinter} from './KitchenKotPrinter.js';
+import {RestaurantPreparedControls} from './RestaurantPreparedControls.js';
+import {RestaurantRefundReadinessPanel} from './RestaurantRefundReadinessPanel.js';
 import {baseUnitsToQuantity,UNIT_LABEL,type UnitCode} from '../shared/quantity-units.js';
 import './restaurant-owner-settings.css';
 import './restaurant-operations.css';
@@ -219,6 +221,9 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
     </div>)}
     {!details.items.length&&<p>আইটেম এখনো যোগ হয়নি।</p>}
    </div>
+   {owner&&details.ticket.status==='BILLED'&&
+    <RestaurantRefundReadinessPanel key={details.ticket.id}
+     shopId={shopId} ticketId={details.ticket.id}/>}
    {!ticketClosed&&<div className="restaurant-ticket-create">
     <label>খাবারের নাম<input maxLength={160} value={itemName} onChange={e=>setItemName(e.target.value)} placeholder="খাবারের নাম"/></label>
     <label>পরিমাণ<input type="number" min={1} max={100000} value={itemQty} onChange={e=>setItemQty(e.target.value)}/></label>
@@ -336,8 +341,14 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
           <td>{x.reasons.length?x.reasons.join(', '):'No stock/cost discrepancy found'}</td>
          </tr>)}</tbody>
         </table>
-        <p>এই হিসাব মুহূর্তের snapshot; Stock/COGS/GL-এ কোনো write হয়নি। Refund/Reversal writer তৈরি না হওয়া পর্যন্ত বাস্তব deduction চালু নয়।</p>
+        <p>এই হিসাব read-only snapshot; Stock/COGS/GL posting হলে Owner-এর আলাদা authorization ও original source যাচাই করতে হবে।</p>
        </div>}
+       {costVisible&&Boolean(costLocationId)&&
+        <RestaurantPreparedControls key={kitchenPreview.id+'-'+costLocationId}
+         shopId={shopId} dispatch={kitchenPreview} sourceLocationId={costLocationId}
+         onUpdated={()=>{setMsg('Prepared Stock / Food Waste receipt সংরক্ষিত। তালিকা Refresh হচ্ছে।');
+           setKitchenPreview(null);setCostReadiness(null);setCostVisible(false);
+           void load().catch(()=>setErr('বর্তমান Ticket পুনরায় লোড করুন।'))}}/>}
       </section>}
      <KitchenKotPrinter key={kitchenPreview.id} dispatch={kitchenPreview}/>
    </section>}

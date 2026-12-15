@@ -63,17 +63,17 @@ export async function prepareRestaurantBillLinkTx(tx:PoolClient,actor:Restaurant
     fail('RESTAURANT_CATALOG_PRICE_CHANGED','মেনুর বর্তমান মূল্য পরিবর্তিত হয়েছে, আবার যাচাই করুন');
   }
  }
-  await assertRestaurantRecipeSaleSafeTx(tx,actor.shopId,productIds);
+  const recipePrepared=await assertRestaurantRecipeSaleSafeTx(tx,actor.shopId,productIds,source.ticketId);
  const snapshot=createHash('sha256').update(JSON.stringify({
   shopId:actor.shopId,ticketId:source.ticketId,version:source.expectedVersion,
   items:items.rows.map(x=>({id:x.id,productId:x.product_id,name:x.name_snapshot,qty:x.qty,status:x.status})),
   lines:lines.map(x=>({description:x.description,quantity:x.quantity,productId:x.productId??null,unitPriceMinor:x.unitPriceMinor}))
  })).digest('hex');
- return {ticketId:source.ticketId,version:source.expectedVersion,snapshot};
+ return {ticketId:source.ticketId,version:source.expectedVersion,snapshot,recipePrepared};
 }
 
 export async function finishRestaurantBillLinkTx(tx:PoolClient,actor:RestaurantTxActor,
- prepared:{ticketId:string;version:number;snapshot:string},invoiceId:string){
+ prepared:{ticketId:string;version:number;snapshot:string;recipePrepared?:boolean},invoiceId:string){
  const result=await tx.query(
   `UPDATE public.restaurant_tickets
       SET status='BILLED',closed_by=$3,closed_at=transaction_timestamp(),
@@ -88,4 +88,18 @@ export async function finishRestaurantBillLinkTx(tx:PoolClient,actor:RestaurantT
  await tx.query(`INSERT INTO public.audit_events(shop_id,user_id,action,target_id,detail)
    VALUES($1,$2,'RESTAURANT_TICKET_BILLED',$3,$4::jsonb)`,
    [actor.shopId,actor.id,invoiceId,JSON.stringify({ticketId:prepared.ticketId,ticketVersion:prepared.version,snapshotSha256:prepared.snapshot})]);
+ if(prepared.recipePrepared){
+   const role=(actor as RestaurantTxActor&{role?:string}).role;
+   if(role!=='OWNER'&&role!=='CASHIER')
+     fail('RESTAURANT_FOOD_SOLD_ACTOR_MISSING','মূল Restaurant Billing Role পাওয়া যায়নি');
+   // Fully prepared KOT was validated before original invoice creation. The
+   // owner/cashier source is rechecked by SQL347 in this same bill transaction.
+   const recorded=await tx.query<{classified:number}>(`
+     SELECT public.restaurant_classify_prepared_food_sold(
+       $1::uuid,$2::uuid,$3::uuid,$4::uuid,$5::text,$6::text) AS classified`,
+     [actor.shopId,prepared.ticketId,invoiceId,actor.id,actor.sessionHash,role]);
+   if(!recorded.rows[0]||!Number.isInteger(recorded.rows[0].classified)||
+       recorded.rows[0].classified<1)
+     fail('RESTAURANT_FOOD_SOLD_CLASSIFICATION_MISSING','রান্নার Stock ও বিক্রির Audit মেলেনি');
+ }
 }

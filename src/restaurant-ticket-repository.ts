@@ -88,9 +88,34 @@ export async function updateRestaurantTicketStatus(actor:Actor,ticketId:string,s
       if(next[state]!==status)
         fail(409,'KITCHEN_INVALID_TICKET_TRANSITION','টিকিটের এই অবস্থার পর নির্ধারিত ধাপ অনুসরণ করুন');
       if(state==='SENT_TO_KITCHEN'){
-        const evidence=await tx.query('SELECT 1 FROM restaurant_kitchen_dispatches WHERE shop_id=$1 AND ticket_id=$2',
-          [actor.shopId,ticketId]);
+        const evidence=await tx.query<{id:string;snapshot_sha256:string;snapshot_json:unknown}>(`
+          SELECT id,snapshot_sha256,snapshot_json FROM restaurant_kitchen_dispatches
+          WHERE shop_id=$1 AND ticket_id=$2`,[actor.shopId,ticketId]);
         if(!evidence.rowCount)fail(409,'KITCHEN_DISPATCH_MISSING','প্রকাশিত Kitchen Order পাওয়া যায়নি');
+        const source=evidence.rows[0].snapshot_json as {
+          ingredientEvidence?:{plan?:{complete?:boolean;recipes?:Array<{ticketItemId:string;portions:number}>}}
+        };
+        const plan=source?.ingredientEvidence?.plan;
+        if(plan && Array.isArray(plan.recipes)&&plan.recipes.length>0){
+          if(plan.complete!==true)
+            fail(409,'RESTAURANT_KOT_RECIPE_INCOMPLETE','অসম্পূর্ণ Recipe দিয়ে READY করা যাবে না');
+          const complete=await tx.query<{missing_count:string}>(`
+            SELECT count(*)::text AS missing_count
+            FROM jsonb_array_elements($3::jsonb) recipe
+            WHERE (SELECT COALESCE(sum(p.newly_prepared_portions),0)
+                   FROM restaurant_preparation_portions p
+                   JOIN restaurant_preparation_batches b
+                     ON b.shop_id=p.shop_id AND b.id=p.batch_id
+                   WHERE p.shop_id=$1 AND p.ticket_id=$2
+                     AND p.ticket_item_id=(recipe->>'ticketItemId')::uuid
+                     AND b.kitchen_dispatch_id=$4
+                     AND b.original_kot_sha256=$5)
+               <> (recipe->>'portions')::bigint`,
+            [actor.shopId,ticketId,JSON.stringify(plan.recipes),
+             evidence.rows[0].id,evidence.rows[0].snapshot_sha256]);
+          if(complete.rows[0]?.missing_count!=='0')
+            fail(409,'RESTAURANT_PREPARATION_INCOMPLETE','সব রান্না করা portion-এর প্রকৃত Stock posting না হওয়া পর্যন্ত READY নয়');
+        }
       }
     }
     const r=await tx.query(
