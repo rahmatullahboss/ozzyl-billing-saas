@@ -6,4 +6,4 @@ export default defineConfig({testDir:'.',testMatch:'rest09h-readiness.spec.ts',
  webServer:{cwd:fileURLToPath(new URL('../',import.meta.url)),
  command:'node ./node_modules/vite/bin/vite.js --config browser-tests/rest09h-readiness.vite.ts --host 127.0.0.1 --port 5199 --strictPort',
  url:'http://127.0.0.1:5199/browser-tests/rest09h-readiness-fixture.html',
- reuseExistingServer:false,timeout:30000}});
+ reuseExistingServer:true,timeout:30000}});
