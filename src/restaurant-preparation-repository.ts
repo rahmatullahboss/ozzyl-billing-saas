@@ -55,7 +55,9 @@ export async function confirmRestaurantPreparedIngredients(
     SELECT snapshot_json FROM restaurant_kitchen_dispatches WHERE shop_id=$1 AND ticket_id=$2`,
     [actor.shopId,ticketId]);
   const saved=dispatch.rows[0]?.snapshot_json as {ingredientEvidence?:unknown}|undefined;
-  if(!saved?.ingredientEvidence)fail('RESTAURANT_PREPARED_KOT_SOURCE_MISSING','মূল KOT Recipe evidence পাওয়া যায়নি');
+  if(!saved||saved.ingredientEvidence===undefined||saved.ingredientEvidence===null)
+   throw new RestaurantTicketError(409,'RESTAURANT_PREPARED_KOT_SOURCE_MISSING',
+    'মূল KOT Recipe evidence পাওয়া যায়নি');
   verifyKotEvidence(saved.ingredientEvidence);
   // For exact request-key replay exclude that already committed batch from
   // the planner's cumulative sum. The SQL definer still validates the
