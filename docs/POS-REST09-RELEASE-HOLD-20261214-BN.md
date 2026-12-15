@@ -2,6 +2,20 @@
 
 **Date:** 2026-12-14 (Bangladesh). **Owner:** POS A11. **Branch:** `task/rest09c-kitchen-consumption-writer-20261214`.
 
+## Authorized `pcare` access contract — connector only (Owner directive, 2026-12-15)
+
+**Access method:** ChatGPT uses the connected **Remote Desktop Commander connector** to select the registered `pcare` device and perform approved terminal, file, and QA operations on that machine. No direct SSH credential, manual file upload, alternate remote runner, hosted CI, or host-gate override is part of REST-09 acceptance. Once `pcare` is **Online**, perform the local checks via this connector; the Owner does not need to reproduce shell commands or send passwords.
+
+**Live connectivity evidence (2026-12-15):** Queried both linked Remote Desktop Commander accounts; registered devices named `pcare` currently show **Offline**. This is **CONNECTOR_REGISTERED / DEVICE_OFFLINE / QA_NOT_RUN**, not a claim of access. Connector installation does not wake a powered-off computer or start its terminal agent. Next action is to have the `pcare` computer and its Remote Desktop Commander agent Online, then re-list devices before executing any commands.
+
+**On-device acceptance sequence when Online:**
+1. Select `pcare` by connector device ID; check read-only host identity, repo checkout, current Main + PR #156 SHA and `scripts/require-local-qa-host.mjs`; never spoof the required hostname or bypass the check.
+2. Reconcile the PR against current Main without overwriting other active branches/worktrees. Run changed Refund Retry unit cases, relevant TypeScript/API/Web and PostgreSQL 18 SQL348 financial regression, authenticated Owner/Cashier HTTP/Browser and tenant-isolation/concurrency/atomic rollback checks. Record each command, exact source SHA, exit code and result.
+3. Complete canonical `/bills` source, refund-vs-void policy and actual external Cash/Bank settlement distinction. The SQL writer records a refund only; it does **not** move money. Do not mark cash actually paid without verifiable custody evidence.
+4. Only after passing the affected gates: reviewed non-force Main integration, protected migration/backup readiness and deployment smoke; leave SQL/HTTP authorizations OFF until separately verified for each merchant.
+
+**Offline behavior:** maintain PR Draft and Release HOLD; retain source-only GitHub changes as unexecuted; do not substitute the connected `/data/pos` workspace, GitHub Actions, a generic remote VM or synthetic SQL tests for authorized `pcare` acceptance. This section is the persistent connector-access instruction; it does not assert completion of the pending QA.
+
 ## Current implementation (unreleased)
 
 1. `343` — tenant-scoped immutable KOT preparation batches, partial portions, ingredient COGS evidence and dispositions. App read-only with FORCE RLS.
