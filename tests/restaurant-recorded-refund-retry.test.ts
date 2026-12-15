@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import {test} from 'node:test';
 import {clearRecordedRefundPending,readRecordedRefundPending,
- recordedRefundStorageKey,saveRecordedRefundPending,
+ recordedRefundStorageKey,saveRecordedRefundPending,sameRecordedRefundSource,
  type RecordedRefundPending} from '../web/restaurant-recorded-refund-retry.js';
 
 const shop='00000000-0000-4000-8000-000000000001';
@@ -73,4 +73,20 @@ test('verified success clears only that invoice request; no other invoice is aff
  clearRecordedRefundPending(store,shop,invoice);
  assert.deepEqual(readRecordedRefundPending(store,shop,invoice,'6000'),{kind:'empty'});
  assert.equal(readRecordedRefundPending(store,shop,another,'6000').kind,'pending');
+});
+
+test('mounted Owner refund form cannot reuse old request for another invoice with same amount',()=>{
+ const original={shopId:shop,invoiceId:invoice,originalTotalMinor:'6000'};
+ assert.equal(sameRecordedRefundSource(original,{...original}),true);
+ assert.equal(sameRecordedRefundSource(original,{
+  ...original,invoiceId:'00000000-0000-4000-8000-000000000099'}),false);
+});
+test('mounted Owner refund form rejects tenant change even when invoice and amount are unchanged',()=>{
+ const original={shopId:shop,invoiceId:invoice,originalTotalMinor:'6000'};
+ assert.equal(sameRecordedRefundSource(original,{
+  ...original,shopId:'00000000-0000-4000-8000-000000000099'}),false);
+});
+test('mounted Owner refund form rejects changed original amount on the same invoice',()=>{
+ const original={shopId:shop,invoiceId:invoice,originalTotalMinor:'6000'};
+ assert.equal(sameRecordedRefundSource(original,{...original,originalTotalMinor:'6001'}),false);
 });
