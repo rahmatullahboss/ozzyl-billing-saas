@@ -1,0 +1,281 @@
+-- GL05AT-ZR: narrow private, unnumbered, synthetic-PG18-only journal candidate.
+-- Only ONE fully-restocked simple PCS invoice line, no tax, discount, payment,
+-- cash refund, exchange, full return or mixed credit. Never normal app EXECUTE.
+-- Financial journal Dr Sales Revenue/Cr AR; physical COGS Dr Asset/Cr COGS.
+-- The linked GL05AM private writer is invoked in the SAME caller transaction.
+-- Not installed, numbered, or executed in Production.
+CREATE FUNCTION public.g17_post_tracked_partial_zero_tax_pair(
+ p_shop uuid,p_invoice uuid,p_document uuid)
+ RETURNS TABLE(cogs_journal_id uuid,revenue_journal_id uuid,
+   revenue_receipt_digest text,exact_replay boolean)
+ LANGUAGE plpgsql VOLATILE SECURITY DEFINER
+ SET search_path=pg_catalog,public AS $pair$
+DECLARE
+ v_actor uuid;v_pair record;v_physical record;v_cogs record;v_check record;
+ v_origin public.gl_journal_entries%ROWTYPE;
+ v_existing public.gl_journal_entries%ROWTYPE;
+ v_created public.gl_journal_entries%ROWTYPE;
+ v_prior public.gl_journal_entries%ROWTYPE;
+ v_map public.gl_payment_mapping_revisions%ROWTYPE;
+ v_fiscal public.gl_fiscal_policies%ROWTYPE;
+ v_ar public.gl_chart_accounts%ROWTYPE;v_rev public.gl_chart_accounts%ROWTYPE;
+ v_invoice public.invoices%ROWTYPE;v_line public.invoice_lines%ROWTYPE;
+ v_doc record;v_q record;v_prior_doc record;
+ v_origin_ar jsonb;v_origin_rev jsonb;v_ar_slot jsonb;v_rev_slot jsonb;
+ v_total numeric;v_qty numeric;v_returned numeric:=0;v_credit numeric:=0;
+ v_prior_returned numeric:=0;v_expected numeric;v_all_credit numeric:=0;
+ v_count int;v_prior_count int:=0;v_prior_credit numeric:=0;
+ v_digest text;v_prior_digest text;v_receipt text;v_lines jsonb;
+BEGIN
+ IF p_shop IS NULL OR p_invoice IS NULL OR p_document IS NULL
+  OR NULLIF(current_setting('app.shop_id',true),'')::uuid IS DISTINCT FROM p_shop
+  OR NOT public.g17_chart_owner_authorized(p_shop)
+ THEN RAISE EXCEPTION 'G17_OWNER_AUTH_REQUIRED' USING ERRCODE='42501'; END IF;
+ SELECT s.user_id INTO v_actor FROM public.sessions s
+  WHERE s.token_hash=encode(sha256(convert_to(
+   NULLIF(current_setting('app.g17_bearer_token',true),''),'UTF8')),'hex')
+   AND s.expires_at>clock_timestamp() LIMIT 1;
+ IF v_actor IS NULL THEN
+  RAISE EXCEPTION 'G17_OWNER_AUTH_REQUIRED' USING ERRCODE='42501'; END IF;
+
+ -- Recompute immutable original Invoice + COGS digests and actual restock
+ -- under the same original invoice lock as the G16 return/cost writer.
+ SELECT * INTO v_pair FROM public.g17_lock_partial_original_pair(p_shop,p_invoice);
+ SELECT * INTO v_physical FROM public.g17_lock_partial_return_physical_source(
+   p_shop,p_invoice,p_document);
+ IF v_pair.invoice_journal_id IS NULL OR v_pair.cogs_journal_id IS NULL
+   OR v_physical.document_id IS DISTINCT FROM p_document
+   OR v_physical.original_cogs_journal_id IS DISTINCT FROM v_pair.cogs_journal_id
+   OR v_physical.source_digest IS NULL OR v_physical.restored_cost_minor<=0
+ THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_OR_RESTOCK_UNPROVEN' USING ERRCODE='40001'; END IF;
+
+ SELECT * INTO v_invoice FROM public.invoices i
+  WHERE i.shop_id=p_shop AND i.id=p_invoice FOR SHARE;
+ IF NOT FOUND OR v_invoice.status<>'POSTED' OR v_invoice.tracked_order IS DISTINCT FROM true
+   OR v_invoice.voided_at IS NOT NULL OR v_invoice.total_minor<=0
+   OR v_invoice.total_minor>9007199254740991
+   OR v_invoice.discount_minor IS DISTINCT FROM 0
+   OR v_invoice.paid_minor IS DISTINCT FROM 0
+   OR EXISTS(SELECT 1 FROM public.invoice_payments p
+      WHERE p.shop_id=p_shop AND p.invoice_id=p_invoice)
+   OR EXISTS(SELECT 1 FROM public.refund_records r
+      WHERE r.shop_id=p_shop AND r.invoice_id=p_invoice)
+   OR EXISTS(SELECT 1 FROM public.invoice_order_returns d
+      WHERE d.shop_id=p_shop AND d.invoice_id=p_invoice)
+ THEN RAISE EXCEPTION 'G17_ZR_ZERO_TAX_UNPAID_SCOPE_ONLY' USING ERRCODE='23514'; END IF;
+ SELECT count(*)::int INTO v_count FROM (
+  SELECT 1 FROM public.invoice_tax_snapshots t
+  WHERE t.shop_id=p_shop AND t.invoice_id=p_invoice LIMIT 2) tax;
+ IF v_count>1 OR EXISTS(SELECT 1 FROM public.invoice_tax_snapshots t
+     WHERE t.shop_id=p_shop AND t.invoice_id=p_invoice
+       AND (t.tax_minor IS DISTINCT FROM 0
+       OR t.subtotal_minor IS DISTINCT FROM v_invoice.total_minor
+       OR t.total_minor IS DISTINCT FROM v_invoice.total_minor
+       OR t.rate_bps IS DISTINCT FROM 0
+       OR t.calculation_mode IS DISTINCT FROM 'EXCLUSIVE'))
+ THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_TAX_NOT_ZERO' USING ERRCODE='23514'; END IF;
+ SELECT count(*)::int INTO v_count FROM (
+   SELECT 1 FROM public.invoice_lines l
+   WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice LIMIT 2) source;
+ IF v_count<>1 THEN
+  RAISE EXCEPTION 'G17_ZR_SINGLE_LINE_ONLY' USING ERRCODE='23514'; END IF;
+ SELECT * INTO v_line FROM public.invoice_lines l
+  WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice;
+ v_total:=v_invoice.total_minor;
+ v_qty:=v_line.quantity;
+ IF v_line.total_minor IS DISTINCT FROM v_invoice.total_minor
+   OR v_qty IS NULL OR v_qty<=0 OR v_qty>1000000000
+   OR v_qty<>trunc(v_qty) OR v_line.unit_code IS DISTINCT FROM 'PCS'
+ THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_LINE_UNVERIFIED' USING ERRCODE='23514'; END IF;
+ SELECT * INTO v_origin FROM public.gl_journal_entries j WHERE
+   j.shop_id=p_shop AND j.id=v_pair.invoice_journal_id FOR SHARE;
+ IF NOT FOUND OR v_origin.source_kind<>'TRACKED_INVOICE_ISSUED'
+  OR v_origin.source_id IS DISTINCT FROM p_invoice::text
+  OR v_origin.source_digest IS DISTINCT FROM v_pair.invoice_source_digest
+  OR v_origin.reverses_id IS NOT NULL
+  OR v_origin.debit_minor IS DISTINCT FROM v_invoice.total_minor
+  OR jsonb_array_length(v_origin.lines)<>2
+  OR (SELECT count(*) FROM public.gl_journal_source_audit a
+     WHERE a.shop_id=p_shop AND a.journal_id=v_origin.id
+      AND a.source_kind=v_origin.source_kind AND a.source_id=v_origin.source_id
+      AND a.source_digest=v_origin.source_digest)<>1
+ THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_BOOKED_REVENUE_REQUIRED' USING ERRCODE='40001'; END IF;
+ SELECT value INTO v_origin_ar FROM jsonb_array_elements(v_origin.lines)
+   WHERE value->>'lineId'='receivable' AND value->>'side'='DEBIT'
+   AND value->>'accountKind'='ASSET';
+ SELECT value INTO v_origin_rev FROM jsonb_array_elements(v_origin.lines)
+   WHERE value->>'lineId'='revenue' AND value->>'side'='CREDIT'
+   AND value->>'accountKind'='REVENUE';
+ IF v_origin_ar IS NULL OR v_origin_rev IS NULL
+   OR v_origin_ar->>'accountId'=v_origin_rev->>'accountId'
+   OR v_origin_ar->>'amountMinor' IS DISTINCT FROM v_total::bigint::text
+   OR v_origin_rev->>'amountMinor' IS DISTINCT FROM v_total::bigint::text
+ THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_JOURNAL_LINES_INVALID' USING ERRCODE='40001'; END IF;
+
+ -- Replay EVERY document's cumulative line credit in stable G16 order.
+ -- Discounts and tax are excluded rather than guessed, and no money is
+ -- classified as refunded/settled in this restricted branch.
+ SELECT count(*)::int INTO v_count FROM (
+  SELECT 1 FROM public.invoice_order_partial_returns d
+    WHERE d.shop_id=p_shop AND d.invoice_id=p_invoice LIMIT 51) docs;
+ IF v_count NOT BETWEEN 1 AND 50 THEN
+   RAISE EXCEPTION 'G17_ZR_DOCUMENT_LIMIT' USING ERRCODE='23514'; END IF;
+ FOR v_doc IN SELECT d.* FROM public.invoice_order_partial_returns d
+    WHERE d.shop_id=p_shop AND d.invoice_id=p_invoice
+    ORDER BY d.recorded_at,d.id LIMIT 51
+ LOOP
+  SELECT count(*)::int INTO v_count FROM public.invoice_order_partial_return_lines q
+    WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice AND q.partial_return_id=v_doc.id;
+  IF v_count<>1 THEN
+   RAISE EXCEPTION 'G17_ZR_DOCUMENT_LINE_SCOPE_UNVERIFIED' USING ERRCODE='23514'; END IF;
+  SELECT q.* INTO v_q FROM public.invoice_order_partial_return_lines q
+    WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice AND q.partial_return_id=v_doc.id;
+  IF v_q.invoice_line_id IS DISTINCT FROM v_line.id OR
+    v_q.quantity IS NULL OR v_q.quantity<=0 OR v_q.quantity<>trunc(v_q.quantity)
+    OR v_q.restocked_pieces IS DISTINCT FROM v_q.quantity
+    OR v_q.credit_minor IS NULL OR v_q.credit_minor<=0
+    OR v_doc.credit_minor IS DISTINCT FROM v_q.credit_minor
+    OR v_doc.refund_minor IS DISTINCT FROM 0
+    OR v_doc.recorded_only IS DISTINCT FROM true
+    OR v_doc.recorded_at IS NULL OR v_doc.recorded_at>clock_timestamp()
+    OR v_returned+v_q.quantity>v_qty
+  THEN RAISE EXCEPTION 'G17_ZR_RECORDED_CREDIT_UNVERIFIED' USING ERRCODE='23514'; END IF;
+  v_expected:=floor(v_total*(v_returned+v_q.quantity)/v_qty)
+              -floor(v_total*v_returned/v_qty);
+  IF v_q.credit_minor IS DISTINCT FROM v_expected
+  THEN RAISE EXCEPTION 'G17_ZR_CUMULATIVE_G16_CREDIT_CHANGED' USING ERRCODE='23514'; END IF;
+  v_returned:=v_returned+v_q.quantity;
+  v_all_credit:=v_all_credit+v_expected;
+  IF v_doc.id=p_document THEN v_credit:=v_expected; END IF;
+ END LOOP;
+ IF v_credit<=0 OR v_all_credit>v_total OR
+   EXISTS(SELECT 1 FROM public.invoice_order_partial_return_lines q
+     WHERE q.shop_id=p_shop AND q.invoice_id=p_invoice AND NOT EXISTS(
+      SELECT 1 FROM public.invoice_order_partial_returns d
+       WHERE d.shop_id=q.shop_id AND d.invoice_id=q.invoice_id AND d.id=q.partial_return_id))
+ THEN RAISE EXCEPTION 'G17_ZR_DOCUMENT_OR_TOTAL_INCOMPLETE' USING ERRCODE='23514'; END IF;
+
+ SELECT * INTO v_map FROM public.gl_payment_mapping_revisions
+  WHERE shop_id=p_shop ORDER BY revision DESC LIMIT 1 FOR SHARE;
+ SELECT * INTO v_fiscal FROM public.gl_fiscal_policies
+  WHERE shop_id=p_shop FOR SHARE;
+ IF v_map.revision IS NULL OR v_fiscal.revision IS NULL
+ THEN RAISE EXCEPTION 'G17_ZR_CHART_OR_FISCAL_MISSING' USING ERRCODE='40001'; END IF;
+ v_ar_slot:=v_map.slots->'RECEIVABLE';
+ v_rev_slot:=v_map.slots->'SALES_REVENUE';
+ IF jsonb_typeof(v_ar_slot) IS DISTINCT FROM 'object' OR
+  jsonb_typeof(v_rev_slot) IS DISTINCT FROM 'object' OR
+  (v_ar_slot->>'accountId') IS DISTINCT FROM v_origin_ar->>'accountId' OR
+  (v_rev_slot->>'accountId') IS DISTINCT FROM v_origin_rev->>'accountId' OR
+  NOT COALESCE((v_ar_slot->>'accountRevision') ~ '^[1-9][0-9]{0,15}$',false) OR
+  NOT COALESCE((v_rev_slot->>'accountRevision') ~ '^[1-9][0-9]{0,15}$',false)
+ THEN RAISE EXCEPTION 'G17_ZR_CHART_MAPPING_CHANGED' USING ERRCODE='40001'; END IF;
+ SELECT * INTO v_ar FROM public.gl_chart_accounts
+   WHERE shop_id=p_shop AND id=(v_ar_slot->>'accountId')::uuid FOR SHARE;
+ SELECT * INTO v_rev FROM public.gl_chart_accounts
+   WHERE shop_id=p_shop AND id=(v_rev_slot->>'accountId')::uuid FOR SHARE;
+ IF v_ar.id IS NULL OR NOT v_ar.active OR v_ar.kind<>'ASSET'
+  OR v_ar.revision::text IS DISTINCT FROM v_ar_slot->>'accountRevision'
+  OR v_rev.id IS NULL OR NOT v_rev.active OR v_rev.kind<>'REVENUE'
+  OR v_rev.revision::text IS DISTINCT FROM v_rev_slot->>'accountRevision'
+ THEN RAISE EXCEPTION 'G17_ZR_CHART_ACCOUNT_STALE' USING ERRCODE='40001'; END IF;
+ IF NOT EXISTS(SELECT 1 FROM public.gl_accounting_periods p
+  WHERE p.shop_id=p_shop
+   AND p.period_start=date_trunc('month',v_physical.effective_day::timestamp)::date
+   AND p.status='OPEN')
+ THEN RAISE EXCEPTION 'G17_ZR_ACCOUNTING_PERIOD_CLOSED' USING ERRCODE='40001'; END IF;
+
+ v_digest:=encode(sha256(convert_to(jsonb_build_array('GL_DB_TRACKED_PARTIAL_ZERO_TAX_REVENUE_V1',
+   p_shop::text,p_invoice::text,p_document::text,v_origin.receipt_digest,
+   v_physical.source_digest,v_credit::bigint::text,
+   v_physical.effective_day::text)::text,'UTF8')),'hex');
+
+ -- Audited prior revenue credits MUST agree with current physical evidence
+ -- and original booked Revenue/AR; old or extra rows block later posting.
+ FOR v_prior IN SELECT j.* FROM public.gl_journal_entries j
+   WHERE j.shop_id=p_shop AND j.source_kind='TRACKED_PARTIAL_ZERO_TAX_CREDIT'
+     AND j.source_id LIKE (p_invoice::text||':%')
+   ORDER BY j.source_id LIMIT 51
+ LOOP
+  v_prior_count:=v_prior_count+1;
+  IF v_prior_count>50 THEN
+   RAISE EXCEPTION 'G17_ZR_PRIOR_JOURNAL_OVERFLOW' USING ERRCODE='40001'; END IF;
+  IF v_prior.source_id !~ ('^'||p_invoice::text||':[a-f0-9-]{36}$')
+  THEN RAISE EXCEPTION 'G17_ZR_PRIOR_SOURCE_ID_INVALID' USING ERRCODE='40001'; END IF;
+  SELECT * INTO v_prior_doc FROM public.invoice_order_partial_returns d
+    WHERE d.shop_id=p_shop AND d.invoice_id=p_invoice
+      AND d.id::text=split_part(v_prior.source_id,':',2);
+  IF NOT FOUND THEN RAISE EXCEPTION 'G17_ZR_PRIOR_DOCUMENT_DISAPPEARED' USING ERRCODE='40001'; END IF;
+  SELECT * INTO v_check FROM public.g17_lock_partial_return_physical_source(
+    p_shop,p_invoice,split_part(v_prior.source_id,':',2)::uuid);
+  v_prior_digest:=encode(sha256(convert_to(jsonb_build_array(
+    'GL_DB_TRACKED_PARTIAL_ZERO_TAX_REVENUE_V1',p_shop::text,p_invoice::text,
+    split_part(v_prior.source_id,':',2),v_origin.receipt_digest,v_check.source_digest,
+    v_prior_doc.credit_minor::text,v_check.effective_day::text)::text,'UTF8')),'hex');
+  IF v_prior.source_digest IS DISTINCT FROM v_prior_digest OR
+    v_prior.debit_minor IS DISTINCT FROM v_prior_doc.credit_minor OR
+    v_prior.credit_minor IS DISTINCT FROM v_prior_doc.credit_minor OR
+    v_prior.reverses_id IS NOT NULL OR
+    v_prior.effective_day IS DISTINCT FROM v_check.effective_day OR
+    jsonb_array_length(v_prior.lines)<>2 OR
+    (SELECT count(*) FROM public.gl_journal_source_audit a
+      WHERE a.shop_id=p_shop AND a.journal_id=v_prior.id
+       AND a.source_kind=v_prior.source_kind AND a.source_id=v_prior.source_id
+       AND a.source_digest=v_prior.source_digest)<>1 OR
+    (SELECT count(*) FROM jsonb_array_elements(v_prior.lines) l WHERE
+      (l->>'lineId'='partial-revenue-reduction' AND l->>'side'='DEBIT'
+       AND l->>'accountId'=v_rev.id::text
+       AND l->>'amountMinor'=v_prior_doc.credit_minor::text) OR
+      (l->>'lineId'='partial-receivable-credit' AND l->>'side'='CREDIT'
+       AND l->>'accountId'=v_ar.id::text
+       AND l->>'amountMinor'=v_prior_doc.credit_minor::text))<>2
+  THEN RAISE EXCEPTION 'G17_ZR_PRIOR_JOURNAL_SOURCE_CONFLICT' USING ERRCODE='40001'; END IF;
+  v_prior_credit:=v_prior_credit+v_prior.debit_minor;
+  IF v_prior.source_id=(p_invoice::text||':'||p_document::text) THEN v_existing:=v_prior; END IF;
+ END LOOP;
+ IF v_prior_credit>v_all_credit OR
+  EXISTS(SELECT 1 FROM public.gl_journal_entries j
+   WHERE j.shop_id=p_shop AND j.source_kind='TRACKED_PARTIAL_ZERO_TAX_CREDIT'
+    AND j.source_id=(p_invoice::text||':'||p_document::text) AND
+    (v_existing.id IS NULL OR j.id<>v_existing.id))
+ THEN RAISE EXCEPTION 'G17_ZR_UNMATCHED_CREDIT_JOURNAL' USING ERRCODE='40001'; END IF;
+
+ -- COGS and Revenue must use one transaction. Any error in revenue rolls
+ -- back a newly created physical COGS journal and its audit row.
+ SELECT * INTO v_cogs FROM public.g17_post_tracked_partial_cogs_engine(
+   p_shop,p_invoice,p_document);
+ IF v_cogs.journal_id IS NULL OR v_cogs.receipt_digest IS NULL
+ THEN RAISE EXCEPTION 'G17_ZR_COGS_PAIR_REQUIRED' USING ERRCODE='40001'; END IF;
+ IF v_existing.id IS NOT NULL THEN
+  IF v_existing.source_digest IS DISTINCT FROM v_digest
+   OR v_existing.debit_minor IS DISTINCT FROM v_credit
+  THEN RAISE EXCEPTION 'G17_ZR_EXACT_REPLAY_CONFLICT' USING ERRCODE='40001'; END IF;
+  cogs_journal_id:=v_cogs.journal_id;revenue_journal_id:=v_existing.id;
+  revenue_receipt_digest:=v_existing.receipt_digest;exact_replay:=true;
+  RETURN NEXT;RETURN;
+ END IF;
+
+ v_lines:=jsonb_build_array(
+  jsonb_build_object('lineId','partial-revenue-reduction',
+    'accountId',v_rev.id::text,'accountRevision',v_rev.revision::text,
+    'side','DEBIT','amountMinor',v_credit::bigint::text),
+  jsonb_build_object('lineId','partial-receivable-credit',
+    'accountId',v_ar.id::text,'accountRevision',v_ar.revision::text,
+    'side','CREDIT','amountMinor',v_credit::bigint::text));
+ INSERT INTO public.gl_journal_entries(shop_id,id,effective_day,source_kind,
+  source_id,source_digest,fiscal_revision,mapping_revision,reverses_id,
+  lines,debit_minor,credit_minor,receipt_digest)
+ VALUES(p_shop,gen_random_uuid(),v_physical.effective_day,
+  'TRACKED_PARTIAL_ZERO_TAX_CREDIT',p_invoice::text||':'||p_document::text,v_digest,
+  v_fiscal.revision,v_map.revision,NULL,v_lines,1,1,repeat('0',64))
+ RETURNING * INTO v_created;
+ INSERT INTO public.gl_journal_source_audit(shop_id,journal_id,source_kind,
+  source_id,source_digest,actor_id)
+ VALUES(p_shop,v_created.id,'TRACKED_PARTIAL_ZERO_TAX_CREDIT',
+  p_invoice::text||':'||p_document::text,v_digest,v_actor);
+ cogs_journal_id:=v_cogs.journal_id;revenue_journal_id:=v_created.id;
+ revenue_receipt_digest:=v_created.receipt_digest;exact_replay:=false;
+ RETURN NEXT;
+END $pair$;
+REVOKE ALL ON FUNCTION public.g17_post_tracked_partial_zero_tax_pair(uuid,uuid,uuid)
+ FROM PUBLIC,ozzyl_app;

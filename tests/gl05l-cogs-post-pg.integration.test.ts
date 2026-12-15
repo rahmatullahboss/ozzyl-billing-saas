@@ -64,12 +64,19 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  if(process.env.GL05AL_LOCAL_QA==='YES'){
   await db.query(await readFile(new URL('../sql/candidates/gl05al_partial_original_source_lock_UNNUMBERED.sql',import.meta.url),'utf8'));
   await db.query(await readFile(new URL('../sql/candidates/gl05am_partial_cogs_post_private_UNNUMBERED.sql',import.meta.url),'utf8'));
+  if(process.env.GL05AT_ZR_LOCAL_QA==='YES')
+   await db.query(await readFile(new URL('../sql/candidates/gl05at_zr_zero_tax_partial_revenue_pair_UNNUMBERED.sql',import.meta.url),'utf8'));
   const acl=await db.query(`SELECT
    has_function_privilege('ozzyl_app','public.g17_lock_partial_original_pair(uuid,uuid)','EXECUTE') locked,
    has_function_privilege('ozzyl_app','public.g17_tracked_original_source_snapshot_mode(uuid,uuid,boolean)','EXECUTE') mode,
    has_function_privilege('ozzyl_app','public.g17_lock_partial_return_physical_source(uuid,uuid,uuid)','EXECUTE') physical,
    has_function_privilege('ozzyl_app','public.g17_post_tracked_partial_cogs_engine(uuid,uuid,uuid)','EXECUTE') writer`);
   assert.deepEqual(acl.rows[0],{locked:false,mode:false,physical:false,writer:false});
+  if(process.env.GL05AT_ZR_LOCAL_QA==='YES'){
+   const restricted=await db.query(`SELECT has_function_privilege('ozzyl_app',
+     'public.g17_post_tracked_partial_zero_tax_pair(uuid,uuid,uuid)','EXECUTE') denied`);
+   assert.equal(restricted.rows[0].denied,false,'ZR normal app cannot execute finance writer');
+  }
  }
  const permits=await db.query(`SELECT
   has_function_privilege('ozzyl_app','public.g17_tracked_original_source_snapshot(uuid,uuid)','EXECUTE') guard,
@@ -301,8 +308,9 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  const trackInvoice=randomUUID(),trackLine=randomUUID(),trackSale=randomUUID(),
   trackEvent=randomUUID(),trackLocation=randomUUID(),trackBranch=randomUUID(),
   trackHandover=randomUUID(),trackHandoverLine=randomUUID();
- await db.query("INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor) VALUES($1,$2,'2020-05-04T05:00:00Z',800,200,'POSTED',NULL,true,0)",[trackInvoice,shop]);
- await db.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,amount_minor,received_at,method,received_on) VALUES($1,$2,$3,200,'2020-05-04T05:00:00Z','CASH','2020-05-04')",[randomUUID(),shop,trackInvoice]);
+ const zrCase=process.env.GL05AT_ZR_LOCAL_QA==='YES';
+ await db.query("INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,status,voided_at,tracked_order,discount_minor) VALUES($1,$2,'2020-05-04T05:00:00Z',800,$3,'POSTED',NULL,true,0)",[trackInvoice,shop,zrCase?0:200]);
+ if(!zrCase)await db.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,amount_minor,received_at,method,received_on) VALUES($1,$2,$3,200,'2020-05-04T05:00:00Z','CASH','2020-05-04')",[randomUUID(),shop,trackInvoice]);
  await db.query("INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,product_id,quantity,unit_code,requires_delivery,delivered_quantity,reserved_pieces,source_location_id) VALUES($1,$2,$3,800,$4,2,'PCS',true,2,0,$5)",[trackLine,shop,trackInvoice,product,trackLocation]);
  await db.query("INSERT INTO inventory_locations(id,shop_id,branch_id,active,kind) VALUES($1,$2,$3,true,'SALEABLE')",[trackLocation,shop,trackBranch]);
  await db.query("INSERT INTO invoice_handovers(id,shop_id,invoice_id,actor_user_id,handover_branch_id,handed_over_on,recorded_at) VALUES($1,$2,$3,$4,$5,'2020-05-04','2020-05-04T05:00:04Z')",[trackHandover,shop,trackInvoice,actor,trackBranch]);
@@ -407,9 +415,11 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'40001'});
  await db.query('UPDATE invoices SET total_minor=800 WHERE id=$1',[trackInvoice]);
  await db.query('UPDATE invoice_lines SET total_minor=800 WHERE id=$1',[trackLine]);
- await db.query('UPDATE invoice_payments SET amount_minor=201 WHERE shop_id=$1 AND invoice_id=$2',[shop,trackInvoice]);
+ if(zrCase)await db.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,amount_minor,received_at,method,received_on) VALUES($1,$2,$3,201,'2020-05-04T05:00:00Z','CASH','2020-05-04')",[randomUUID(),shop,trackInvoice]);
+  else await db.query('UPDATE invoice_payments SET amount_minor=201 WHERE shop_id=$1 AND invoice_id=$2',[shop,trackInvoice]);
  await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
- await db.query('UPDATE invoice_payments SET amount_minor=200 WHERE shop_id=$1 AND invoice_id=$2',[shop,trackInvoice]);
+ if(zrCase)await db.query('DELETE FROM invoice_payments WHERE shop_id=$1 AND invoice_id=$2',[shop,trackInvoice]);
+  else await db.query('UPDATE invoice_payments SET amount_minor=200 WHERE shop_id=$1 AND invoice_id=$2',[shop,trackInvoice]);
  await db.query('UPDATE stock_movements SET delta_pieces=-3 WHERE id=$1',[trackSale]);
  await assert.rejects(db.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'23514'});
  await db.query('UPDATE stock_movements SET delta_pieces=-2 WHERE id=$1',[trackSale]);
@@ -447,6 +457,22 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    assert.equal(exactPhysical.original_cogs_journal_id,source.cogs_journal_id);
    assert.match(exactPhysical.source_digest,/^[a-f0-9]{64}$/);
    assert.deepEqual((await physicalSource()).rows[0],exactPhysical);
+   const zrPost=(documentId:string)=>db!.query(
+    'SELECT * FROM g17_post_tracked_partial_zero_tax_pair($1,$2,$3)',
+     [shop,trackInvoice,documentId]);
+   if(zrCase){
+    const firstPair=(await zrPost(partialDoc)).rows[0];
+    assert.equal(firstPair.exact_replay,false,'ZERO_TAX_FIRST_ATOMIC_PAIR');
+    assert.match(firstPair.revenue_receipt_digest,/^[a-f0-9]{64}$/);
+    assert.deepEqual((await zrPost(partialDoc)).rows[0],
+      {...firstPair,exact_replay:true},'ZERO_TAX_EXACT_IDEMPOTENT_PAIR');
+    const credited=await db.query("SELECT debit_minor,credit_minor,lines FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='TRACKED_PARTIAL_ZERO_TAX_CREDIT' AND source_id=$2",[shop,trackInvoice+':'+partialDoc]);
+    assert.equal(credited.rowCount,1);
+    assert.equal(credited.rows[0].debit_minor,'400');
+    assert.equal(credited.rows[0].credit_minor,'400');
+    assert.deepEqual(new Set(credited.rows[0].lines.map((l:any)=>l.side)),
+      new Set(['DEBIT','CREDIT']));
+   }
    // Second chronological partial document must allocate the residual cost.
    const nextDoc=randomUUID(),nextMove=randomUUID(),nextCost=randomUUID(),nextLoc=randomUUID();
    await db.query("INSERT INTO invoice_order_partial_returns(id,shop_id,invoice_id,credit_minor,refund_minor,recorded_at,actor_user_id) VALUES($1,$2,$3,400,0,'2020-05-04T07:00:00Z',$4)",[nextDoc,shop,trackInvoice,actor]);
@@ -469,12 +495,65 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    await assert.rejects(posting(partialDoc),{code:'40001',message:'G17_PARTIAL_ACCOUNTS_STALE'});
    await db.query('ROLLBACK TO SAVEPOINT stale_account');
    const firstPosted=(await posting(partialDoc)).rows[0];
-   assert.equal(firstPosted.exact_replay,false);
+   assert.equal(firstPosted.exact_replay,zrCase);
    assert.match(firstPosted.receipt_digest,/^[a-f0-9]{64}$/);
    assert.deepEqual((await posting(partialDoc)).rows[0],{...firstPosted,exact_replay:true});
    const secondPosted=(await posting(nextDoc)).rows[0];
    assert.equal(secondPosted.exact_replay,false);
    assert.notEqual(secondPosted.journal_id,firstPosted.journal_id);
+   if(zrCase){
+    const secondPair=(await zrPost(nextDoc)).rows[0];
+    assert.equal(secondPair.exact_replay,false,'SECOND_FINANCE_JOURNAL_NEW');
+    assert.deepEqual((await zrPost(nextDoc)).rows[0],
+      {...secondPair,exact_replay:true},'SECOND_FINANCE_JOURNAL_EXACT_REPLAY');
+    const revenue=await db.query("SELECT source_id,debit_minor::text,credit_minor::text FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='TRACKED_PARTIAL_ZERO_TAX_CREDIT' ORDER BY source_id",[shop]);
+    assert.deepEqual(revenue.rows.map(v=>[v.source_id,v.debit_minor,v.credit_minor]).sort(),
+     [[trackInvoice+':'+partialDoc,'400','400'],[trackInvoice+':'+nextDoc,'400','400']].sort());
+    const a=await db.query("SELECT count(*)::int n FROM gl_journal_source_audit WHERE shop_id=$1 AND source_kind='TRACKED_PARTIAL_ZERO_TAX_CREDIT'",[shop]);
+    assert.equal(a.rows[0].n,2,'FINANCE_SOURCE_AUDIT_PAIR');
+    await db.query('SAVEPOINT zr_closed_period');
+    await db.query("UPDATE gl_accounting_periods SET status='CLOSED' WHERE shop_id=$1 AND period_start='2020-05-01'",[shop]);
+    await assert.rejects(zrPost(partialDoc),{code:'40001'});
+    await db.query('ROLLBACK TO SAVEPOINT zr_closed_period');
+    await db.query('SAVEPOINT zr_revenue_account_stale');
+    await db.query('UPDATE gl_chart_accounts SET active=false WHERE shop_id=$1 AND id=$2',[shop,ids[1]]);
+    await assert.rejects(zrPost(partialDoc),{code:'40001'});
+    await db.query('ROLLBACK TO SAVEPOINT zr_revenue_account_stale');
+    await db.query('SAVEPOINT zr_taxed_original');
+    await db.query("INSERT INTO invoice_tax_snapshots(shop_id,invoice_id,subtotal_minor,tax_minor,total_minor,policy_version,rate_bps,calculation_mode) VALUES($1,$2,799,1,800,1,0,'EXCLUSIVE')",
+      [shop,trackInvoice]);
+    await assert.rejects(zrPost(partialDoc),
+      (e:any)=>['23514','40001'].includes(e.code));
+    await db.query('ROLLBACK TO SAVEPOINT zr_taxed_original');
+    await db.query('SAVEPOINT zr_discounted_original');
+    await db.query('UPDATE invoices SET discount_minor=1 WHERE id=$1',[trackInvoice]);
+    await assert.rejects(zrPost(partialDoc),
+      (e:any)=>['23514','40001'].includes(e.code));
+    await db.query('ROLLBACK TO SAVEPOINT zr_discounted_original');
+    await db.query('SAVEPOINT zr_paid_source');
+    await db.query('UPDATE invoices SET paid_minor=200 WHERE id=$1',[trackInvoice]);
+    await db.query("INSERT INTO invoice_payments(id,shop_id,invoice_id,amount_minor,received_at,method,received_on) VALUES($1,$2,$3,200,'2020-05-04T05:00:00Z','CASH','2020-05-04')",
+      [randomUUID(),shop,trackInvoice]);
+    await assert.rejects(zrPost(partialDoc),{code:'23514'});
+    await db.query('ROLLBACK TO SAVEPOINT zr_paid_source');
+    await db.query('SAVEPOINT zr_missing_prior_document');
+    const bogusDoc=randomUUID(),bogusJournal=randomUUID();
+    await db.query(`INSERT INTO gl_journal_entries(shop_id,id,effective_day,
+      source_kind,source_id,source_digest,fiscal_revision,mapping_revision,
+      reverses_id,lines,debit_minor,credit_minor,receipt_digest)
+      SELECT j.shop_id,$1,j.effective_day,j.source_kind,$2,$3,
+       j.fiscal_revision,j.mapping_revision,NULL,
+       (SELECT jsonb_agg(x.value-'accountCode'-'accountName'-'accountKind')
+        FROM jsonb_array_elements(j.lines) x(value)),
+       1,1,repeat('0',64)
+      FROM gl_journal_entries j WHERE j.shop_id=$4
+       AND j.source_kind='TRACKED_PARTIAL_ZERO_TAX_CREDIT' AND j.source_id=$5`,
+      [bogusJournal,trackInvoice+':'+bogusDoc,'f'.repeat(64),shop,
+       trackInvoice+':'+partialDoc]);
+    await assert.rejects(zrPost(partialDoc),
+      {code:'40001',message:'G17_ZR_PRIOR_DOCUMENT_DISAPPEARED'});
+    await db.query('ROLLBACK TO SAVEPOINT zr_missing_prior_document');
+   }
    assert.deepEqual((await posting(nextDoc)).rows[0],{...secondPosted,exact_replay:true});
    const restored=await db.query("SELECT source_id,debit_minor::text,credit_minor::text FROM gl_journal_entries WHERE shop_id=$1 AND source_kind='TRACKED_PARTIAL_COGS_RESTORED' ORDER BY source_id",[shop]);
    assert.deepEqual(restored.rows.map(x=>[x.source_id,x.debit_minor,x.credit_minor]).sort(),[[partialDoc,'40','40'],[nextDoc,'40','40']].sort());
@@ -528,6 +607,18 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    await db.query('SAVEPOINT foreign_writer');
    await assert.rejects(db.query('SELECT * FROM g17_post_tracked_partial_cogs_engine($1,$2,$3)',[other,trackInvoice,partialDoc]),{code:'42501'});
    await db.query('ROLLBACK TO SAVEPOINT foreign_writer');
+   if(zrCase){
+    await db.query('SAVEPOINT finance_cross_shop');
+    await assert.rejects(db.query(
+     'SELECT * FROM g17_post_tracked_partial_zero_tax_pair($1,$2,$3)',
+     [other,trackInvoice,partialDoc]),{code:'42501'});
+    await db.query('ROLLBACK TO SAVEPOINT finance_cross_shop');
+    await db.query('SAVEPOINT finance_refund_denial');
+    await db.query("INSERT INTO refund_records(id,shop_id,invoice_id,partial_return_id,amount_minor,method,recorded_at) VALUES($1,$2,$3,$4,1,'CASH','2020-05-04T06:00:02Z')",
+      [randomUUID(),shop,trackInvoice,partialDoc]);
+    await assert.rejects(zrPost(partialDoc),{code:'23514'});
+    await db.query('ROLLBACK TO SAVEPOINT finance_refund_denial');
+   }
    const competing=new pg.Client({connectionString:owner.toString()});await competing.connect();
    try{
     await competing.query("SELECT set_config('app.shop_id',$1,false),set_config('app.g17_bearer_token',$2,false)",[shop,token]);
@@ -536,6 +627,10 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    }finally{await competing.end();}
    assert.equal((await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_id=$2",[shop,trackInvoice])).rows[0].n,2);
   }finally{await db.query('ROLLBACK');}
+  if(zrCase){
+   const rollbackCheck=await db.query("SELECT count(*)::int n FROM gl_journal_entries WHERE shop_id=$1 AND source_kind IN ('TRACKED_PARTIAL_ZERO_TAX_CREDIT','TRACKED_PARTIAL_COGS_RESTORED')",[shop]);
+   assert.equal(rollbackCheck.rows[0].n,0,'DISPOSABLE_ONLY_ALL_PAIRS_ROLLED_BACK');
+  }
   console.log('GL05AL_LOCKED_ORIGINAL_DIGEST_PAIR_PASS');
  }
  const trackedRead=()=>loadReturnCogsSourceTx(db as unknown as PoolClient,shop,trackInvoice);
@@ -582,6 +677,9 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
  assert.equal(trackedApp.trackedJournal?.status,'PAIRED_POSTED_RECEIPTS_MATCHED');
  assert.equal(trackedApp.trackedJournal?.postedOriginalCogsMinor,'80');
  await assert.rejects(runtime.query('SELECT * FROM g17_post_tracked_original_pair_engine($1,$2)',[shop,trackInvoice]),{code:'42501'});
+ if(zrCase)await assert.rejects(runtime.query(
+  'SELECT * FROM g17_post_tracked_partial_zero_tax_pair($1,$2,$3)',
+  [shop,trackInvoice,randomUUID()]),{code:'42501'});
  const appInventory=await runtime.query(
    "SELECT * FROM g17_inventory_asset_posted_position($1,$2::date)",
    [shop,'2026-12-04']);
