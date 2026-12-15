@@ -134,6 +134,55 @@ try{
  await owner.connect();
  app=await buildApp();
 
+ // REST09F: actual authenticated Catalog -> Ticket -> immutable Kitchen KOT.
+ // This synthetic Owner and Shop only exist in a disposable PostgreSQL 18.
+ const catalogUrl='/api/shops/'+shop+'/restaurant/menu-catalog';
+ const header={cookie:'ozzyl_session='+ownerToken,'x-ozzyl-client':'1'};
+ const menu=await app.inject({method:'GET',url:catalogUrl+'?search=cooked&limit=50',headers:header});
+ assert.equal(menu.statusCode,200,menu.body);
+ assert.equal(menu.headers['cache-control'],'private, no-store');
+ assert.equal(menu.json().menuProducts.length,1);
+ assert.deepEqual(menu.json().menuProducts[0],{
+  id:'00000000-0000-4000-8000-000000000006',
+  name:'QA cooked food',unitPriceMinor:500,recipeMapped:true});
+ const ingredient=await app.inject({method:'GET',url:catalogUrl+'?search=rice',headers:header});
+ assert.equal(ingredient.statusCode,200,ingredient.body);
+ assert.equal(ingredient.json().menuProducts.length,0,'TRACKED_RAW_INGREDIENT_LEAK');
+ const noAuthMenu=await app.inject({method:'GET',url:catalogUrl});
+ assert.equal(noAuthMenu.statusCode,401,noAuthMenu.body);
+ const crossMenu=await app.inject({method:'GET',url:catalogUrl,
+  headers:{cookie:'ozzyl_session='+foreignToken,'x-ozzyl-client':'1'}});
+ assert.equal(crossMenu.statusCode,403,crossMenu.body);
+ const invalidMenu=await app.inject({method:'GET',url:catalogUrl+'?limit=101',headers:header});
+ assert.equal(invalidMenu.statusCode,422,invalidMenu.body);
+ const ownerNew=await app.inject({method:'POST',
+  url:'/api/shops/'+shop+'/restaurant/tickets',headers:{...header,'content-type':'application/json'},
+  payload:{tableId:'00000000-0000-4000-8000-000000000008'}});
+ assert.equal(ownerNew.statusCode,200,ownerNew.body);
+ const newTicket=ownerNew.json();
+ const itemCreate=await app.inject({method:'POST',
+  url:'/api/shops/'+shop+'/restaurant/tickets/'+newTicket.id+'/items',
+  headers:{...header,'content-type':'application/json'},
+  payload:{productId:menu.json().menuProducts[0].id,
+   nameSnapshot:menu.json().menuProducts[0].name,qty:1}});
+ assert.equal(itemCreate.statusCode,200,itemCreate.body);
+ assert.equal(itemCreate.json().productId,menu.json().menuProducts[0].id);
+ const current=await app.inject({method:'GET',
+  url:'/api/shops/'+shop+'/restaurant/tickets/'+newTicket.id,headers:header});
+ assert.equal(current.statusCode,200,current.body);
+ assert.equal(current.json().items[0].productId,menu.json().menuProducts[0].id);
+ const publish=await app.inject({method:'POST',
+  url:'/api/shops/'+shop+'/restaurant/tickets/'+newTicket.id+'/kitchen-dispatch',
+  headers:{...header,'content-type':'application/json'},
+  payload:{expectedVersion:current.json().ticket.version,requestKey:'rest09f_new_ticket_kot_0001'}});
+ assert.equal(publish.statusCode,200,publish.body);
+ assert.equal(publish.json().snapshot.ingredientEvidence.plan.complete,true);
+ assert.equal(publish.json().snapshot.ingredientEvidence.plan.recipes.length,1);
+ assert.equal(publish.json().snapshot.ingredientEvidence.plan.recipes[0].menuProductId,
+  menu.json().menuProducts[0].id);
+ console.log('REST09F_REAL_OWNER_MENU_PRODUCT_TICKET_KOT_RECIPE_LINEAGE_PASS');
+
+
  
  const activation='/api/shops/'+shop+'/restaurant-finance-activation';
  const act=(cookie,payload)=>app.inject({method:'POST',url:activation,headers:{

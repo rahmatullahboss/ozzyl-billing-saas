@@ -5,6 +5,7 @@ import {restaurantShopParams,restaurantTicketParams,ticketCreateSchema,ticketIte
 import {requireRestaurantScaffoldEnabled,restaurantMutationActor} from './restaurant-scaffold-access.js';
 import {restaurantBillLinkDeploymentEnabled} from './restaurant-bill-link.js';
 import {restaurantKitchenEnabled} from './restaurant-kitchen-feature.js';
+import {readRestaurantMenuCatalog} from './restaurant-menu-catalog.js';
 import {restaurantRecipeEnabled,listRestaurantRecipes,getRestaurantRecipe,publishRestaurantRecipe,previewRestaurantIngredientStock} from './restaurant-recipe-repository.js';
 import {restaurantRecipePublishInput,restaurantRecipeMenuParams} from './restaurant-recipe-schema.js';
 import {queueRestaurantKitchenTicket,getRestaurantKitchenDispatch,listRestaurantKitchenQueue} from './restaurant-kitchen-repository.js';
@@ -98,6 +99,20 @@ export async function registerRestaurantTicketRoutes(app:FastifyInstance):Promis
     await requireMember(request, shopId);
     return {...await getRestaurantTicketKot(shopId,ticketId),kitchenAvailable:restaurantKitchenEnabled()};
   }));
+  // A menu entry must keep its canonical Product ID into the ticket/KOT.
+  // Ingredients (stock-tracked catalog products) are not prepared-menu items.
+  app.get('/api/shops/:shopId/restaurant/menu-catalog',
+   {config:{rateLimit:{max:30,timeWindow:'1 minute'}}},
+   (request,reply)=>guarded(reply,async()=>{
+    reply.header('cache-control','private, no-store');
+    const {shopId}=restaurantShopParams.parse((request as any).params);
+    await requireMember(request,shopId);
+    const filter=z.object({
+     search:z.string().trim().max(100).default(''),
+     limit:z.coerce.number().int().min(1).max(100).default(50)
+    }).strict().parse((request as any).query);
+    return readRestaurantMenuCatalog(shopId,filter.search,filter.limit);
+   }));
   app.get('/api/shops/:shopId/restaurant/recipes',(request,reply)=>guarded(reply,async()=>{
     const {shopId}=restaurantShopParams.parse((request as any).params);
     await requireMember(request,shopId);
