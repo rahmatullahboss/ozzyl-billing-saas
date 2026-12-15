@@ -86,7 +86,7 @@ export function RestaurantMerchantReadinessPanel({shopId,onOpenCatalog,onOpenG16
    try{if(settingResult.status==='fulfilled')setting=restaurantSetting.parse(settingResult.value)}catch{}
    try{if(authResult.status==='fulfilled')authority=restaurantFinanceActivationState.parse(authResult.value)}catch{}
    const blocked:Check=setting?.enabled&&setting.deploymentReady?'UNKNOWN':'BLOCKED';
-   let tables=blocked,recipes=blocked,locations=blocked,catalog=blocked;
+   let tables:Check=blocked,recipes:Check=blocked,locations:Check=blocked,catalog:Check=blocked;
    if(setting?.enabled&&setting.deploymentReady){
     const [floorsRes,recipeRes,locationRes,menuRes]=await Promise.allSettled([
      getJson(base+'/restaurant/floors',controller.signal),
