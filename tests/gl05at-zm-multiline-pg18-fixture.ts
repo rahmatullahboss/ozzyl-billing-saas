@@ -8,9 +8,10 @@ import type pg from 'pg';
 
 export async function runMultiLinePartialPairPg18(
  db:pg.Client,shop:string,actor:string,product:string,
- location:string,branch:string,sourceEvidenceId:string,foreignShop:string
+ location:string,branch:string,sourceEvidenceId:string,foreignShop:string,
+ discountMinor:0|10=0
 ):Promise<void>{
- const invoice=randomUUID(),handover=randomUUID();
+ const invoice=randomUUID(),handover=randomUUID(),netTotal=800-discountMinor;
  const lines=[
   {id:randomUUID(),handoverLine:randomUUID(),sale:randomUUID(),cost:randomUUID(),
    gross:401,originBefore:6,originAfter:4,assetBefore:140,assetAfter:100},
@@ -18,9 +19,11 @@ export async function runMultiLinePartialPairPg18(
    gross:399,originBefore:4,originAfter:2,assetBefore:100,assetAfter:60}
  ];
  const docs=[{id:randomUUID(),timestamp:'2020-05-04T08:10:00Z',
-    amounts:[200,199],before:[2,3],asset:[60,80],total:399},
+    amounts:discountMinor===0?[200,199]:[197,197],
+    before:[2,3],asset:[60,80],total:discountMinor===0?399:394},
    {id:randomUUID(),timestamp:'2020-05-04T08:20:00Z',
-    amounts:[201,200],before:[4,5],asset:[100,120],total:401}];
+    amounts:discountMinor===0?[201,200]:[198,198],
+    before:[4,5],asset:[100,120],total:discountMinor===0?401:396}];
  const post=(doc:string)=>db.query(
   'SELECT * FROM public.g17_post_tracked_partial_zero_tax_pair($1,$2,$3)',
   [shop,invoice,doc]);
@@ -28,8 +31,8 @@ export async function runMultiLinePartialPairPg18(
  try{
   await db.query(`INSERT INTO invoices(id,shop_id,created_at,total_minor,paid_minor,
    status,voided_at,tracked_order,discount_minor)
-   VALUES($1,$2,'2020-05-04T08:00:00Z',800,0,'POSTED',NULL,true,0)`,
-   [invoice,shop]);
+   VALUES($1,$2,'2020-05-04T08:00:00Z',$3,0,'POSTED',NULL,true,$4)`,
+   [invoice,shop,netTotal,discountMinor]);
   await db.query(`INSERT INTO invoice_handovers(id,shop_id,invoice_id,
    actor_user_id,handover_branch_id,handed_over_on,recorded_at)
    VALUES($1,$2,$3,$4,$5,'2020-05-04','2020-05-04T08:00:04Z')`,
@@ -37,9 +40,9 @@ export async function runMultiLinePartialPairPg18(
   for(const [index,line] of lines.entries()){
    await db.query(`INSERT INTO invoice_lines(id,shop_id,invoice_id,total_minor,
     product_id,quantity,unit_code,requires_delivery,delivered_quantity,
-    reserved_pieces,source_location_id)
-    VALUES($1,$2,$3,$4,$5,2,'PCS',true,2,0,$6)`,
-    [line.id,shop,invoice,line.gross,product,location]);
+    reserved_pieces,source_location_id,line_no)
+    VALUES($1,$2,$3,$4,$5,2,'PCS',true,2,0,$6,$7)`,
+    [line.id,shop,invoice,line.gross,product,location,index+1]);
    await db.query(`INSERT INTO invoice_handover_lines(id,shop_id,invoice_id,
     handover_id,invoice_line_id,quantity) VALUES($1,$2,$3,$4,$5,2)`,
     [line.handoverLine,shop,invoice,handover,line.id]);
@@ -152,6 +155,7 @@ export async function runMultiLinePartialPairPg18(
     [shop,doc.id]);
    assert.deepEqual(cost.rows[0],{debit:'40',credit:'40'});
   }
+  assert.equal(docs.reduce((v,d)=>v+d.total,0),netTotal,'DOCUMENT_DISCOUNTED_NET_PARITY');
   assert.equal((await db.query(`SELECT count(*)::int n FROM gl_journal_source_audit
    WHERE shop_id=$1 AND source_kind IN ('TRACKED_PARTIAL_ZERO_TAX_CREDIT',
    'TRACKED_PARTIAL_COGS_RESTORED') AND
@@ -166,10 +170,27 @@ export async function runMultiLinePartialPairPg18(
    'ALTERED_EARLY_LINE_REJECTS_LATER_FINANCE');
   await db.query('ROLLBACK TO SAVEPOINT altered_line_credit');
 
+  if(discountMinor>0){
+   await db.query('SAVEPOINT modified_line_order');
+   await db.query('UPDATE invoice_lines SET line_no=NULL WHERE id=$1',
+     [lines[0].id]);
+   await assert.rejects(post(docs[1].id),
+     (e:{code?:string})=>['23514','40001'].includes(e.code??''),
+     'G16_DISCOUNTED_LINE_ORDER_MISSING_DENIED');
+   await db.query('ROLLBACK TO SAVEPOINT modified_line_order');
+   await db.query('SAVEPOINT modified_original_discount');
+   await db.query('UPDATE invoices SET discount_minor=discount_minor+1 WHERE id=$1',
+     [invoice]);
+   await assert.rejects(post(docs[1].id),
+     (e:{code?:string})=>['23514','40001'].includes(e.code??''),
+     'POSTED_DISCOUNT_SOURCE_CHANGE_DENIED');
+   await db.query('ROLLBACK TO SAVEPOINT modified_original_discount');
+  }
+
   await db.query('SAVEPOINT wrong_original_tax');
   await db.query(`INSERT INTO invoice_tax_snapshots(shop_id,invoice_id,
    subtotal_minor,tax_minor,total_minor,policy_version,rate_bps,calculation_mode)
-   VALUES($1,$2,799,1,800,1,100,'EXCLUSIVE')`,[shop,invoice]);
+   VALUES($1,$2,$3,1,$4,1,100,'EXCLUSIVE')`,[shop,invoice,netTotal-1,netTotal]);
   await assert.rejects(post(docs[1].id),
    (e:{code?:string})=>['23514','40001'].includes(e.code??''),
    'TAXED_ORIGINAL_MUST_STAY_BLOCKED');

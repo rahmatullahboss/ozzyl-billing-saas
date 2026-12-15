@@ -1,6 +1,6 @@
 -- GL05AT-ZR: narrow private, unnumbered, synthetic-PG18-only journal candidate.
 -- Bounded (<=100 original, <=50/doc and <=500 return lines) fully-restocked
--- ordinary PCS invoice lines; no tax, discount, payment,
+-- ordinary PCS invoice lines; no tax, payment (canonical source discount permitted),
 -- cash refund, exchange, full return or mixed credit. Never normal app EXECUTE.
 -- Financial journal Dr Sales Revenue/Cr AR; physical COGS Dr Asset/Cr COGS.
 -- The linked GL05AM private writer is invoked in the SAME caller transaction.
@@ -23,7 +23,8 @@ DECLARE
  v_invoice public.invoices%ROWTYPE;v_line public.invoice_lines%ROWTYPE;
  v_doc record;v_q record;v_prior_doc record;
  v_origin_ar jsonb;v_origin_rev jsonb;v_ar_slot jsonb;v_rev_slot jsonb;
- v_total numeric;v_gross numeric;v_doc_credit numeric:=0;v_credit numeric:=0;
+ v_total numeric;v_gross numeric;v_line_net numeric;v_allocated numeric;v_more boolean;
+ v_doc_credit numeric:=0;v_credit numeric:=0;
  v_prior_returned numeric:=0;v_expected numeric;v_all_credit numeric:=0;
  v_return_count int;v_doc_line_count int;
  v_count int;v_prior_count int:=0;v_prior_credit numeric:=0;
@@ -56,7 +57,7 @@ BEGIN
  IF NOT FOUND OR v_invoice.status<>'POSTED' OR v_invoice.tracked_order IS DISTINCT FROM true
    OR v_invoice.voided_at IS NOT NULL OR v_invoice.total_minor<=0
    OR v_invoice.total_minor>9007199254740991
-   OR v_invoice.discount_minor IS DISTINCT FROM 0
+   OR v_invoice.discount_minor IS NULL OR v_invoice.discount_minor<0
    OR v_invoice.paid_minor IS DISTINCT FROM 0
    OR EXISTS(SELECT 1 FROM public.invoice_payments p
       WHERE p.shop_id=p_shop AND p.invoice_id=p_invoice)
@@ -80,7 +81,9 @@ BEGIN
   INTO v_count,v_gross FROM
   (SELECT total_minor FROM public.invoice_lines l WHERE
      l.shop_id=p_shop AND l.invoice_id=p_invoice LIMIT 101) l;
- IF v_count NOT BETWEEN 1 AND 100 OR v_gross IS DISTINCT FROM v_invoice.total_minor
+ IF v_count NOT BETWEEN 1 AND 100 OR v_gross>9007199254740991
+  OR v_invoice.discount_minor>9007199254740991 OR v_invoice.discount_minor>v_gross
+  OR v_gross-v_invoice.discount_minor IS DISTINCT FROM v_invoice.total_minor
   OR EXISTS(SELECT 1 FROM public.invoice_lines l
     WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice
       AND (l.quantity IS NULL OR l.quantity<=0 OR l.quantity>1000000000
@@ -115,9 +118,11 @@ BEGIN
  THEN RAISE EXCEPTION 'G17_ZR_ORIGINAL_JOURNAL_LINES_INVALID' USING ERRCODE='40001'; END IF;
 
  -- Replay ALL G16 line credits in canonical chronological order.
- -- With zero discount and zero tax the immutable line net is exactly the
- -- source invoice_line.total_minor. Compute each line's cumulative flooring
- -- independently; never floor the document aggregate or mix another line.
+ -- Replay G16 original line order (line_no,id) for discounted invoices:
+ -- each non-last line floor(gross_line*invoice_net/gross_total), with the
+ -- residual assigned exactly to the last line. With zero discount, all
+ -- line nets equal line gross, including legacy test fixtures without line_no.
+ -- Never floor a document aggregate or guess a VAT allocation.
  SELECT count(*)::int INTO v_count FROM (
   SELECT 1 FROM public.invoice_order_partial_returns d
     WHERE d.shop_id=p_shop AND d.invoice_id=p_invoice LIMIT 51) docs;
@@ -173,9 +178,29 @@ BEGIN
      AND (d.recorded_at,d.id)<(v_doc.recorded_at,v_doc.id);
    IF v_prior_returned<0 OR v_prior_returned+v_q.quantity>v_line.quantity
    THEN RAISE EXCEPTION 'G17_ZR_CUMULATIVE_RETURN_QUANTITY_OVERFLOW' USING ERRCODE='23514'; END IF;
-   v_expected:=floor(v_line.total_minor::numeric*
-        (v_prior_returned+v_q.quantity)/v_line.quantity)
-     -floor(v_line.total_minor::numeric*v_prior_returned/v_line.quantity);
+   IF v_invoice.discount_minor=0 THEN
+    v_line_net:=v_line.total_minor;
+   ELSE
+    IF v_line.line_no IS NULL OR EXISTS(SELECT 1 FROM public.invoice_lines l
+        WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice AND l.line_no IS NULL)
+    THEN RAISE EXCEPTION 'G17_ZD_ORIGINAL_LINE_ORDER_UNKNOWN' USING ERRCODE='23514'; END IF;
+    SELECT EXISTS(SELECT 1 FROM public.invoice_lines l
+      WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice
+       AND (l.line_no,l.id)>(v_line.line_no,v_line.id)) INTO v_more;
+    IF v_more THEN
+     v_line_net:=floor(v_line.total_minor::numeric*v_total/v_gross);
+    ELSE
+     SELECT COALESCE(sum(floor(l.total_minor::numeric*v_total/v_gross)),0)
+      INTO v_allocated FROM public.invoice_lines l
+      WHERE l.shop_id=p_shop AND l.invoice_id=p_invoice
+       AND (l.line_no,l.id)<(v_line.line_no,v_line.id);
+     v_line_net:=v_total-v_allocated;
+    END IF;
+   END IF;
+   IF v_line_net<=0
+   THEN RAISE EXCEPTION 'G17_ZD_DISCOUNTED_LINE_NET_ZERO' USING ERRCODE='23514'; END IF;
+   v_expected:=floor(v_line_net*(v_prior_returned+v_q.quantity)/v_line.quantity)
+     -floor(v_line_net*v_prior_returned/v_line.quantity);
    IF v_q.credit_minor IS DISTINCT FROM v_expected OR v_expected<=0
    THEN RAISE EXCEPTION 'G17_ZR_CUMULATIVE_G16_LINE_CREDIT_CHANGED' USING ERRCODE='23514'; END IF;
    v_doc_credit:=v_doc_credit+v_expected;

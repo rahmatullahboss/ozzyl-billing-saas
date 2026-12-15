@@ -36,6 +36,7 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
    ADD COLUMN quantity numeric,ADD COLUMN unit_code text,
    ADD COLUMN requires_delivery boolean DEFAULT false,
    ADD COLUMN delivered_quantity numeric`);
+ await db.query('ALTER TABLE invoice_lines ADD COLUMN IF NOT EXISTS line_no integer');
  await db.query('GRANT SELECT ON invoice_lines TO ozzyl_app');
   await db.query(await readFile(new URL('./fixtures/gl05-return-review-schema.sql',import.meta.url),'utf8'));
   assert.ok(MIGRATION_FILES.includes('340_gl_tracked_original_journal_readback.sql'),
@@ -638,6 +639,10 @@ test('GL05L restricted original COGS writer, real PG18 journal/period/RLS', {tim
   assert.equal(process.env.GL05AT_ZR_LOCAL_QA,'YES','ZR_REQUIRED_FOR_MULTILINE');
   await runMultiLinePartialPairPg18(db,shop,actor,product,trackLocation,trackBranch,event,other);
   console.log('GL05AT_ZM_MULTILINE_ATOMIC_SPLIT_399_401_PASS');
+  if(process.env.GL05AT_ZD_LOCAL_QA==='YES'){
+   await runMultiLinePartialPairPg18(db,shop,actor,product,trackLocation,trackBranch,event,other,10);
+   console.log('GL05AT_ZD_DISCOUNTED_MULTILINE_ATOMIC_SPLIT_394_396_PASS');
+  }
  }
  const trackedRead=()=>loadReturnCogsSourceTx(db as unknown as PoolClient,shop,trackInvoice);
  const exactTracked=await trackedRead();
