@@ -10,6 +10,14 @@
 - GitHub-এ source ও review থাকবে। GitHub Actions, hosted CI/CD ও automated deploy বন্ধ থাকবে। রাতের রান ম্যানুয়ালি শুরু করা যাবে। প্রতি রাতে চালানো বাধ্যতামূলক নয়।
 - **Release workflow** কাজ শেষ করে নিজের diff ও প্রভাবিত test review করো, main-এ merge করে deploy করো। মালিক deployed software ব্যবহার করে ফল জানাবেন। আলাদা সাইন-অফ প্রয়োজন নেই। [বর্তমান নির্দেশনা](../AGENTS.md)
 
+## POS project access: `$pos` connector only (Owner directive, 15 December 2026)
+
+- `$pos` (Pos/CodexPro) connector is the sole ChatGPT tool for accessing the Owner's **PKR server**, its authorized POS workspace, and running local project commands. **Do not use Desktop Commander or Remote Desktop Commander.** This supersedes earlier `pcare` Remote Desktop access guidance.
+- Start with `Pos.open_current_workspace`; when `/data/pos` is not a Git repository, select the verified approved repository via `Pos.open_workspace`. Load repository AGENTS instructions and inspect exact checkout/source SHA before touching code. Use Pos file/inspection/edit/git tools; use Pos's approved `bash` only for targeted tests/build/runtime checks.
+- Do not assume access to the PKR server proves that a `pcare`-named test-host guard is satisfied. Verify actual host identity and applicable QA host policy. Never spoof hostname, bypass `scripts/require-local-qa-host.mjs`, or represent a different host or hosted CI as approved local QA.
+- If the Pos connector times out or becomes unavailable, record `POS_CONNECTOR_UNAVAILABLE`, keep affected QA/merge/release gates unverified, and do not ask for Desktop Commander. GitHub source or documentation edits can proceed separately, but are not local QA evidence.
+- Money/refund/stock/tenant/RLS/PG18 related QA remains risk-based and host-verified; record exact command, commit SHA, exit code, scope and PASS/FAIL. Documentation-only changes do not require runtime rebuild or database migration.
+
 ## ১. এক কাজ একবার যাচাই—অপ্রয়োজনীয় repeat নয়
 
 1. **Diff first:** `origin/main`/reviewed A00 base ও exact candidate SHA-এর file diff দেখবে। Changed owners, runtime route, finance/stock/identity/schema/print/native/backup dependency চিহ্নিত করবে। ইতিমধ্যে PASS হওয়া unchanged code-এর full test suite আবার নয়।
