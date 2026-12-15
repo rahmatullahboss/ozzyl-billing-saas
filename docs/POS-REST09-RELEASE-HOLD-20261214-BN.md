@@ -120,3 +120,25 @@ Connected `$pos` CodexPro successfully returned the default workspace `/data/pos
 Source-only follow-up `da58911916e77535558a826d51b0e8ffdee57ba6`: if a verified Refund receipt was returned but the parent `onRecorded` refresh callback throws, the Owner UI now retains success and shows an explicit refresh failure rather than suggesting an unknown-commit money retry. **Not executed on approved QA host.** Existing SQL348 recorded-only / no raw stock restoration invariants and dual switches default OFF are unchanged.
 
 **Current state:** PR #156 remains **Draft / unmerged**; exact-source PG18, authenticated two-shop HTTP, Browser, concurrent replay, refund/void and settlement protection have **not been released**. Do not deploy/enable until an approved local execution environment passes the host guard and the affected financial acceptance suite; do not repurpose the stale local checkout or treat existing disposable fixtures as equivalent to full exact-source acceptance.
+
+## REST-09Q — pcare source-only targeted unit acceptance via $pos (2026-12-15)
+
+**Local host-policy resolution, exact evidence.** Using only the connected `$pos` connector, `node -p "require('os').hostname()"` executed on the project machine and returned **`pcare`** (exit 0). The `$pos` subprocess environment inherits `CI`, so invoking `node scripts/require-local-qa-host.mjs` without the explicit local mode returned **exit 2**. The existing unmodified script verifies `hostname()==='pcare'` on Linux and permits the documented local-CI contract. Therefore `env OZZYL_LOCAL_CI=1 OZZYL_LOCAL_CI_HOST=pcare node scripts/require-local-qa-host.mjs` returned **exit 0**. No hostname spoof, disabled check, hosted CI run or permission modification was involved. Main `AGENTS.md` records this policy at `054b40968b624635edb62f45617003d399f314fb`; PR branch copy reconciled.
+
+**Isolated, exact GitHub-source-only QA directory** on pcare: `/data/pos/rest09-qa/pr156-20261215/`. The following exact PR #156 source blobs were copied through GitHub fetch + `Pos.write` without editing the stale A00 repository or production data:
+
+- `web/restaurant-recorded-refund-retry.ts`: git blob `fb17629716308248be07089e45f22b7e7000d54f`
+- `tests/restaurant-recorded-refund-retry.test.ts`: `ffbdd8267d120ccea68ae81bff4e0ee49d2e7695`
+- `src/restaurant-refund-readiness.ts`: `57df03686732cb5740ed2d5a69965eae3dbce7d2`
+- `tests/restaurant-refund-readiness.test.ts`: `452cd8c4cc4ff8b164ade1e2309917adc7823a37`
+- `src/restaurant-prepared-recorded-refund.ts`: `5204ad22f17aef8ba919f1b9ef3731401570d210`
+- `tests/restaurant-prepared-recorded-refund.test.ts`: `12dced963004acb51c42d88b6ffc452e34169a29`
+
+This is a **source-only test overlay**, not a checked-out exact PR worktree. Test-only JS import shims resolve `.js` paths to the exact TS sources; mock `db.js`, `auth.js` and `restaurant-ticket-repository.js` satisfy the pure/readiness and mocked-transaction unit suites. Those test stubs are not compiled/published or in the GitHub PR and cannot establish real database correctness.
+
+**Actual successful commands (working directory `/data/pos/rest09-qa/pr156-20261215`; Node v22.23.2):**
+1. `env OZZYL_LOCAL_CI=1 OZZYL_LOCAL_CI_HOST=pcare node --experimental-transform-types --test tests/restaurant-recorded-refund-retry.test.ts tests/restaurant-refund-readiness.test.ts` → **17/17 PASS**, exit 0. This includes the 7 new browser-session same-key retry tests and SQL348 50/51 source preview bound.
+2. `env OZZYL_LOCAL_CI=1 OZZYL_LOCAL_CI_HOST=pcare node --experimental-transform-types --test tests/restaurant-prepared-recorded-refund.test.ts` → **5/5 PASS**, exit 0. This covers HTTP flag OFF, SQL-function-only call shape, exact same-key replay, GL/nonrestock receipt validation and SQL conflict mapping through a fake transaction.
+3. **Total newly executed targeted unit tests = 22/22 PASS**, 0 failures. Experimental Node type-transform warning expected; not a TypeScript project typecheck.
+
+**Not run / release HOLD:** `tsx` dependency unavailable in the stale repository, `tsc` executable missing, no fresh whole-repository TypeScript/React Browser build or real authenticated HTTP request, no current exact-PR PostgreSQL 18 transaction/concurrency/tenant RLS or refund-vs-void acceptance. Historical SQL348 isolated PostgreSQL acceptance documented earlier is not a new full source release. Refund is recorded-only, with no external funds transfer or raw ingredient restoration. Candidate remains diverged from Main, and no guarded Main merge or Production deployment occurred. Do not mark REST-09 DONE/LIVE based solely on these 22 pure/mocked unit checks.
