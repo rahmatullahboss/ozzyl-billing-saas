@@ -70,6 +70,27 @@ test('GL05AT-ZZ balances exact Revenue + VAT + AR and physical COGS pair without
     x.independentRefundSettlementVerified,x.sourceRevalidatedInPostgres],
     [false,false,false,false]);
 });
+test('GL05AT-ZZ multi-line original-discount VAT sums 433+436, order-independent',()=>{
+  const v=sample();
+  v.original.invoiceNetMinor='790';v.original.invoiceVatMinor='79';
+  v.original.invoiceTotalMinor='869';
+  v.document.signedCreditMinor='869';v.document.restoredCostMinor='80';
+  v.document.allocations=[
+    {...v.document.allocations[0],
+      netCreditMinor:'394',vatCreditMinor:'39',totalCreditMinor:'433'},
+    {...v.document.allocations[0],
+      invoiceLineId:'22222222-2222-4222-8222-222222222222',
+      netCreditMinor:'396',vatCreditMinor:'40',totalCreditMinor:'436'}
+  ];
+  const a=previewVatPartialFinancePair(v);
+  assert.equal(a.status,'REVIEW_ONLY');
+  assert.deepEqual([a.previewRevenueDebitMinor,a.previewTaxLiabilityDebitMinor,
+    a.previewReceivableCreditMinor],['790','79','869']);
+  v.document.allocations=[...v.document.allocations].reverse();
+  const b=previewVatPartialFinancePair(v);
+  assert.deepEqual(a.proposalDigests,b.proposalDigests);
+  assert.equal(b.canPostJournal,false);
+});
 test('GL05AT-ZZ identical preview is deterministic; changed signed source changes digest',()=>{
   const one=previewVatPartialFinancePair(sample()),two=previewVatPartialFinancePair(sample());
   assert.deepEqual(one.proposalDigests,two.proposalDigests);
