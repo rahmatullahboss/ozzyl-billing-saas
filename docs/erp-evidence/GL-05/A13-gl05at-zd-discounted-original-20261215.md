@@ -1,6 +1,6 @@
 # GL-05AT-ZD — Source-locked discounted zero-VAT multi-line Partial Return
 
-**Date:** 15 December 2026. **Roadmap:** GL-05 / A00 Finance. **Base:** Main `a3fb9c8c621ff36d556c282b1e1103eac1247b3d`, after [PR #173](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/173). **Status:** VERIFIED_LOCAL, PRIVATE/UNNUMBERED SQL CANDIDATE; no Production financial posting.
+**Date:** 15 December 2026. **Roadmap:** GL-05 / A00 Finance. **Base:** Main `a3fb9c8c621ff36d556c282b1e1103eac1247b3d`, after [PR #173](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/173). **Status:** MERGED / VERIFIED_LOCAL, PRIVATE/UNNUMBERED SQL CANDIDATE ([PR #174](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/174), verified Main `1322855ebfe3509d211cb1eae67cb96e4275312c`); no Production financial posting.
 
 ## Contract
 
@@ -31,3 +31,7 @@ For the discounted case the effective G16 line nets are 395 and 395, with the re
 **Executed tests:** `env -u CI node scripts/gl05at-zr-private-zero-tax-pg18-qa.mjs` **PASS**; `./node_modules/.bin/tsc --noEmit` **PASS**; `git diff --check` **PASS**.
 
 **NO release approval is implied:** SQL file still unnumbered and unregistered, no production permission/endpoint, no live merchant data, no finance posting or settlement. The G16 writer still rejects tax-exclusive invoices that contain VAT; VAT allocation, originally paid/recorded-refund source journals, external bank/cash/mobile settlement, mixed/serial/pharmacy returns and genuine merchant acceptance remain open. No Production state is changed by this development.
+
+## Independent post-merge Production read-only audit
+
+The deployed application remains `ozzyl-billing:rest09d-9fc5db-20261215`, `healthy`, with no changed Production runtime or journal posting permissions. `node scripts/gl05x-readonly-live-source-inventory.mjs` PASS: 16 invoices, 1 original SALE movement, **0** Return movements, **0** posted GL journals or GL audits, **0** Partial Return docs/refunds/payouts, app journal INSERT=false, app original COGS EXECUTE=false. Backup paired encrypted R2 DB/media restore evidence `FRESH_DB_MEDIA_RESTORE_MARKER` PASS; storage 98.45 GiB free (6.95%, >=5%). GitGuardian PR #174 security check PASS. No Production SQL applied and no live data changed. This audit does not imply that private financial journals are ready for merchant activation.
