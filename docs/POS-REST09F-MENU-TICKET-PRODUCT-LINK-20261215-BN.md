@@ -19,3 +19,16 @@
 7. Release must be **app image-only**, exact merged Main SHA, no SQL migration, no changed Finance flags, no modified Postgres Compose. Verify anonymous menu access denied, app healthy, schema 335 and no enabled Shop financial authorities after deployment. Report exact result separately.
 
 **Real merchant UAT remains dependent on a genuine restaurant owner setting up the Shop, Menu Catalog, Recipe, G16 and source-verified ingredient stock, and performing a bona fide ticket/bill/refund. Never create fabricated Production financial data or claim actual payout.**
+
+## REST-09F — Verified Production app-only release, 15 December 2026
+
+**Status: `REST09F_PRODUCTION_LIVE_VERIFIED`**. [PR #176](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/176) merged into Main at `2fddbcab728ac48705555223c2e921aea6a9e79b`. New image `ozzyl-billing:rest09f-2fddbc-20261215` deployed on the Owner's authorized `pcare` using only the connected `$pos` connector; no Remote Desktop Commander.
+
+- **Source-pinned code-only image** inherited the prior safe image `ozzyl-billing:rest09d-9fc5db-20261215` and its image security/metadata/environment. Only exact compiled Web + Fastify source artifacts were replaced; no numbered SQL migration, Finance writer, GL, App owner credential, backup, PostgreSQL or stock mutation. A separate concurrent Main change to an *unnumbered* GL QA SQL candidate was not copied into the production image.
+- Guarded live release preserved **138 existing Compose overlays**, original mounts, environment, PostgreSQL container, readonly filesystem and financial/stock row counts. Added a single image-only Compose overlay. After cutover, app Health and direct `/api/ready` PASS.
+- Independent Production readback: image SHA label exact, **PostgreSQL 335/335**, **0 enabled Restaurant Shops**, **0 Restaurant Tickets**, **0 Activation State/Event**, **0 enabled Prepared/Refund merchant authorities**. The new anonymous Menu endpoint and Owner Activation API reject unauthenticated access. No rollback required.
+- Previously verified paired encrypted R2 Database+Private Media backup/restore freshness remains intact. This source-only deployment did not reapply migrations, run a new Backup Restore or grant any new production finance permission.
+- Local targeted QA: **3/3** catalog contract tests, **5/5** real Chromium 375px ticket UI, TypeScript and complete Web/API build PASS. An additional real Fastify/PG18 Merchant Catalog→Ticket→Kitchen test was *not* certified because disposable PG18 Docker initialization repeatedly timed out; this affects that new test only and must not be mislabeled as PASS.
+- The Release is **feature source/UI LIVE**, not genuine Merchant UAT. No opted-in Restaurant Shop or live KOT exists in Production, so actual Merchant KOT→Ingredient Posting→Canonical Bill→Recorded-only Refund remains unexercised with real merchant data. Keep Owner-only opt-in, original source gates, GL parity, and no physical cash/bank settlement claim.
+
+**Release receipt:** private PKR host `/data/pos/ozzyl-billing-production/logs/rest09f-2fdd-release-20261215.log`. For app-only rollback use the previous pinned REST-09D Compose image without modifying schema or financial data.
