@@ -8,6 +8,7 @@ import {dirname,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
 import {isDeepStrictEqual} from 'node:util';
 import {MIGRATION_FILES} from '../src/migration-manifest.ts';
+import {qualifiesPairedBackupRestore} from './a00-v1-backup-release-policy.mjs';
 const root=resolve(dirname(fileURLToPath(import.meta.url)),'..'),phase=process.argv[2];
 const oldImage='ozzyl-billing:gl05ak-partial-adjustment-20261214',
  newImage='ozzyl-billing:gl05an-tax-receivable-readonly-20261214',
@@ -87,9 +88,10 @@ try{
  const previousCount=census();
  step='backup';
  const backup=JSON.parse(run(process.execPath,['scripts/a00-audit-backup-freshness-readonly.mjs','--require-paired-media']));
- assert.equal(backup.status,'FRESH_DB_MEDIA_RESTORE_MARKER','RECOVERY_MARKER_REQUIRED');
- assert.ok(backup.privateMediaJoinedRestoreEvidence&&Date.now()-Date.parse(backup.latestUtc)<12*3600000,
-  'BACKUP_12H_AND_MEDIA_REQUIRED');
+ // Reuse the canonical scheduled daily encrypted DB+media R2 restore policy.
+ // A rolling 12h limit incorrectly requires redundant manual backups in the
+ // second half of the configured 24h cron interval.
+ assert.ok(qualifiesPairedBackupRestore(backup),'DAILY_PAIRED_BACKUP_RESTORE_REQUIRED');
  step='storage';
  try{run(process.execPath,['scripts/storage-preflight.mjs']);}
  catch{throw Error('STORAGE_PREFLIGHT_FAILED');}
