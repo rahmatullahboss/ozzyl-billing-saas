@@ -9,7 +9,9 @@ import './restaurant-operations.css';
 
 type Summary={kitchenAvailable?:boolean;recipeAvailable?:boolean;ticketsByStatus:{status:string;count:number}[];openTicketsByTable:{tableId:string;tableName:string;openTickets:number}[]};
 type Ticket={id:string;ticketNo:number;status:string;tableId:string;version:number;note:string|null};
-type TicketItem={id:string;nameSnapshot:string;qty:number;note:string|null;status:string};
+type TicketItem={id:string;productId?:string|null;nameSnapshot:string;qty:number;note:string|null;status:string};
+type MenuProduct={id:string;name:string;unitPriceMinor:number;recipeMapped:boolean};
+type MenuCatalog={menuProducts:MenuProduct[];hasMore:boolean};
 type TicketDetails={ticket:Ticket&{tableName:string;floorName:string};items:TicketItem[]};
 type Table={id:string;name:string;floorId:string;active:boolean};
 type Floor={id:string;name:string;active:boolean};
@@ -51,6 +53,10 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
  const [floors,setFloors]=useState<Floor[]>([]),[tables,setTables]=useState<Table[]>([]);
  const [selected,setSelected]=useState(''),[tableId,setTableId]=useState('');
  const [itemName,setItemName]=useState(''),[itemQty,setItemQty]=useState('1');
+ const [customItem,setCustomItem]=useState(false),[selectedMenuId,setSelectedMenuId]=useState('');
+ const [menuSearch,setMenuSearch]=useState(''),[menuProducts,setMenuProducts]=useState<MenuProduct[]>([]);
+ const [menuMore,setMenuMore]=useState(false),[menuReady,setMenuReady]=useState(false);
+ const [menuBusy,setMenuBusy]=useState(false),[menuError,setMenuError]=useState('');
  const [details,setDetails]=useState<TicketDetails|null>(null),[handoff,setHandoff]=useState<RestaurantBillHandoff|null>(null),[kot,setKot]=useState<Kot|null>(null);
  const [msg,setMsg]=useState(''),[err,setErr]=useState(''),[busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [kitchenQueue,setKitchenQueue]=useState<KitchenDispatch[]>([]),[kitchenPreview,setKitchenPreview]=useState<KitchenDispatch|null>(null);
@@ -60,6 +66,31 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
  const [costReadiness,setCostReadiness]=useState<LocationReadiness|null>(null);
  const [costVisible,setCostVisible]=useState(false);
  const pendingKitchen=useRef<{id:string;version:number;requestKey:string}|null>(null);
+ const loadMenu=useCallback(async(term:string,signal?:AbortSignal)=>{
+  const found=await api<MenuCatalog>(base+'/menu-catalog?limit=50&search='+encodeURIComponent(term.trim()),{signal});
+  if(!Array.isArray(found.menuProducts)||typeof found.hasMore!=='boolean'||
+     found.menuProducts.some(p=>typeof p.id!=='string'||typeof p.name!=='string'||
+       typeof p.recipeMapped!=='boolean'||!Number.isSafeInteger(p.unitPriceMinor)||p.unitPriceMinor<1))
+   throw Error('RESTAURANT_MENU_CATALOG_UNVERIFIED');
+  if(signal?.aborted)return;
+  setMenuProducts(found.menuProducts);setMenuMore(found.hasMore);setMenuReady(true);
+  setSelectedMenuId(current=>found.menuProducts.some(x=>x.id===current)?current:'');
+  setMenuError('');
+ },[base]);
+ useEffect(()=>{
+  const controller=new AbortController();
+  setMenuProducts([]);setSelectedMenuId('');setMenuReady(false);setMenuError('');
+  void loadMenu('',controller.signal).catch(()=>{
+   if(!controller.signal.aborted)setMenuError('Menu Catalog যাচাই হয়নি। আবার Search করুন।');
+  });
+  return()=>controller.abort();
+ },[loadMenu]);
+ const searchMenu=async()=>{
+  if(menuBusy)return;
+  setMenuBusy(true);setMenuError('');
+  try{await loadMenu(menuSearch)}catch{setMenuError('Menu Catalog পাওয়া যায়নি। পুনরায় চেষ্টা করুন।')}
+  finally{setMenuBusy(false)}
+ };
  const load=useCallback(async(signal?:AbortSignal)=>{
   const [s,t,f]=await Promise.all([
    api<Summary>(base+'/summary',{signal}),
@@ -110,12 +141,26 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
   if(!result.id)throw Error('TICKET_CREATE_UNCONFIRMED');
   await load();await openTicket(result.id);
  },'নতুন Restaurant টিকিট তৈরি হয়েছে (কোনো বিল বা স্টক পোস্ট হয়নি)।');
+ const selectedMenu=menuProducts.find(p=>p.id===selectedMenuId);
+ const canAddItem=Boolean(selected)&&Number.isInteger(Number(itemQty))&&
+  Number(itemQty)>=1&&Number(itemQty)<=100000&&
+  (customItem?Boolean(itemName.trim()):
+   Boolean(menuReady&&selectedMenu&&(!summary?.recipeAvailable||selectedMenu.recipeMapped)));
  const add=()=>perform(async()=>{
   const qty=Number(itemQty);
-  if(!selected||!itemName.trim()||!Number.isInteger(qty)||qty<1||qty>100000)throw Error('INVALID_ITEM');
-  await api(base+'/tickets/'+encodeURIComponent(selected)+'/items',json({nameSnapshot:itemName.trim(),qty}));
-  setItemName('');setItemQty('1');await openTicket(selected);await load();
- },'টিকিটে আইটেম যোগ হয়েছে; মূল্য/বিল/স্টক অপরিবর্তিত।');
+  if(!canAddItem)throw Error('RESTAURANT_MENU_PRODUCT_LINK_REQUIRED');
+  const product=customItem?null:selectedMenu;
+  const name=customItem?itemName.trim():product!.name;
+  const payload={productId:product?.id??null,nameSnapshot:name,qty};
+  const result=await api<{id:string;productId:string|null;nameSnapshot:string;qty:number}>(
+   base+'/tickets/'+encodeURIComponent(selected)+'/items',json(payload));
+  if(!result.id||result.productId!==(product?.id??null)||
+     result.nameSnapshot!==name||result.qty!==qty)
+   throw Error('RESTAURANT_MENU_LINK_RECEIPT_UNVERIFIED');
+  setItemName('');setItemQty('1');setSelectedMenuId('');
+  await openTicket(selected);await load();
+ },'টিকিটে '+(customItem?'Custom item':'Catalog-linked Menu item')+
+   ' যোগ হয়েছে; Bill, Payment ও Stock অপরিবর্তিত।');
  const next=steps.find(s=>s.from===details?.ticket.status);
  const advance=()=>perform(async()=>{
   if(!details||!next)throw Error('TICKET_NOT_READY');
@@ -215,7 +260,7 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
    <h3>টিকিট #{details.ticket.ticketNo} · {details.ticket.tableName} · {details.ticket.status}</h3>
    <div className="restaurant-ticket-items">
     {details.items.map(item=><div key={item.id} className={item.status==='VOIDED'?'voided':''}>
-     <span>{item.nameSnapshot} × {item.qty} <small>{item.note??''} · {item.status}</small></span>
+     <span>{item.nameSnapshot} × {item.qty} <small>{item.note??''} · {item.status} · {item.productId?'Catalog-linked':'Custom/unlinked'}</small></span>
      {!ticketClosed&&item.status!=='VOIDED'&&<button type="button" className="btn-secondary" disabled={busy}
       onClick={()=>void voidItem(item.id)}>আইটেম বাদ দিন</button>}
     </div>)}
@@ -225,9 +270,43 @@ export function RestaurantTicketPanel({shopId,owner=false,onPrepareBill}:{shopId
     <RestaurantRefundReadinessPanel key={details.ticket.id}
      shopId={shopId} ticketId={details.ticket.id}/>}
    {!ticketClosed&&<div className="restaurant-ticket-create">
-    <label>খাবারের নাম<input maxLength={160} value={itemName} onChange={e=>setItemName(e.target.value)} placeholder="খাবারের নাম"/></label>
-    <label>পরিমাণ<input type="number" min={1} max={100000} value={itemQty} onChange={e=>setItemQty(e.target.value)}/></label>
-    <button type="button" disabled={busy||!selected||!itemName.trim()||!Number.isInteger(Number(itemQty))||Number(itemQty)<1||Number(itemQty)>100000} onClick={add}>আইটেম যোগ করুন</button>
+    <div role="group" aria-label="Catalog food menu">
+     <label>মেনু খুঁজুন<input aria-label="মেনু খুঁজুন" maxLength={100}
+      value={menuSearch} disabled={busy||menuBusy}
+      onChange={e=>setMenuSearch(e.target.value)} placeholder="খাবার / SKU"/></label>
+     <button type="button" className="btn-secondary" disabled={busy||menuBusy}
+      onClick={()=>void searchMenu()}>Menu Search</button>
+     {menuError&&<p role="alert">{menuError}</p>}
+     {!menuReady&&!menuError&&<p role="status">Catalog Menu লোড হচ্ছে…</p>}
+     {menuMore&&<p role="note">আরও Menu আছে; নাম দিয়ে Search করুন।</p>}
+     <label>Catalog Menu Product
+      <select aria-label="Catalog Menu Product" disabled={busy||customItem||!menuReady}
+       value={selectedMenuId} onChange={e=>setSelectedMenuId(e.target.value)}>
+       <option value="">মেনু নির্বাচন করুন</option>
+       {menuProducts.map(p=><option key={p.id} value={p.id}
+        disabled={summary?.recipeAvailable&&!p.recipeMapped}>
+        {p.name} · ৳{(p.unitPriceMinor/100).toFixed(2)} {p.recipeMapped?'· Recipe linked':'· Recipe mapping নেই'}
+       </option>)}
+      </select>
+     </label>
+     {selectedMenu&&<p role="status">{selectedMenu.recipeMapped
+      ?'Catalog ID এবং published Recipe যুক্ত থাকবে; KOT/Cost Source মূল Product অনুযায়ী যাচাই হবে।'
+      :'এই Menu-র published Recipe নেই। আগে Recipe → Ingredient Mapping করুন।'}</p>}
+     {!menuProducts.length&&menuReady&&<p role="status">
+      এই অনুসন্ধানে Menu Product নেই। Catalog-এ non-stock-tracked খাবার তৈরি ও Recipe publish করুন।
+     </p>}
+     <label><input type="checkbox" aria-label="Custom unlinked item"
+      checked={customItem} disabled={busy}
+      onChange={e=>setCustomItem(e.target.checked)}/>
+      Custom / unlinked item (ম্যানুয়াল মূল্য, Recipe ও Stock link নেই)
+     </label>
+     {customItem&&<p role="note">Custom item দিয়ে Prepared Ingredient Posting করা যাবে না; Recipe-linked Menu বেছে নিতে হবে।</p>}
+    </div>
+    {customItem&&<label>খাবারের নাম<input maxLength={160} value={itemName}
+      onChange={e=>setItemName(e.target.value)} placeholder="Custom item name"/></label>}
+    <label>পরিমাণ<input type="number" min={1} max={100000} value={itemQty}
+     onChange={e=>setItemQty(e.target.value)}/></label>
+    <button type="button" disabled={busy||!canAddItem} onClick={add}>আইটেম যোগ করুন</button>
    </div>}
    <div className="restaurant-ticket-actions">
     {next&&!['BILLED','CANCELLED'].includes(details.ticket.status)&&<button type="button" disabled={busy} onClick={advance}>
