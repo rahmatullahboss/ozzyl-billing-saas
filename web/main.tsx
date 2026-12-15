@@ -1695,7 +1695,7 @@ function App(){
           <StaffRestoreAction key={shop.id} shopId={shop.id} refreshKey={staffRefreshVersion} onChanged={()=>void refreshStaff()}/>
           {addStaff&&<AddStaff key={shop.id} shopId={shop.id} close={()=>setAddStaff(false)} done={()=>{setAddStaff(false);setStaffRefreshVersion(v=>v+1);void refreshStaff();}}/>}
         </>}
-        {view==='restaurant'&&<React.Suspense fallback={<p role="status">{language==='bn'?'রেস্টুরেন্ট লোড হচ্ছে…':'Loading restaurant…'}</p>}><RestaurantWorkspace key={shop.id} shopId={shop.id} owner={!!owner} onOpenCatalog={()=>{setCatalogTab('products');setView('catalog');}} onPrepareBill={prepareRestaurantCanonicalDraft}/></React.Suspense>}
+        {view==='restaurant'&&<React.Suspense fallback={<p role="status">{language==='bn'?'রেস্টুরেন্ট লোড হচ্ছে…':'Loading restaurant…'}</p>}><RestaurantWorkspace key={shop.id} shopId={shop.id} owner={!!owner} onOpenCatalog={()=>{setCatalogTab('products');setView('catalog');}} onOpenG16={()=>setView('branches')} g16UiAvailable={import.meta.env.VITE_G16_BRANCH_UI_ENABLED==='true'} onPrepareBill={prepareRestaurantCanonicalDraft}/></React.Suspense>}
         {view==='catalog'&&owner&&<><div className="heading"><div><div className="eyebrow">SAVED ITEMS</div><h1>{t('nav.catalog')}</h1><p>{t('app.catalogHelp')}</p></div></div>
           <div role="group" aria-label={t('app.catalogTabs')} className="catalog-workspace-tabs">
             <button type="button" className={catalogTab==='products'?'primary':'secondary'} aria-pressed={catalogTab==='products'} onClick={()=>setCatalogTab('products')}>{t('app.productStock')}</button>
