@@ -16,6 +16,7 @@ function sample():VatFinancePairInput{
     shopId:shop,invoiceId:invoice,documentId:doc,effectiveDay:'2026-12-16',
     original:{
       invoiceNetMinor:'200',invoiceVatMinor:'20',invoiceTotalMinor:'220',
+      originalBookedCogsMinor:'80',
       paidMinor:'0',invoiceJournalReceiptDigest:digest('a'),
       cogsJournalReceiptDigest:digest('b'),taxSnapshotDigest:digest('c')
     },
@@ -103,6 +104,7 @@ test('GL05AT-ZZ stale chart and missing physical/financial evidence denied',()=>
   block(v=>{v.accounts.cogs.id=v.accounts.inventoryAsset.id;},'same account');
   block(v=>{v.document.physicalReturnSourceDigest='invalid';},'missing physical digest');
   block(v=>{v.document.restoredCostMinor='0';},'no verified returned cost');
+  block(v=>{v.document.restoredCostMinor='81';},'cost exceeds booked original');
   block(v=>{v.prior.revenueReducedMinor='5';},'unmatched prior ledger chain');
   block(v=>{v.effectiveDay='2026-02-30';},'invalid accounting day');
 });
