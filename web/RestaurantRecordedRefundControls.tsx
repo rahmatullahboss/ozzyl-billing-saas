@@ -3,7 +3,7 @@
  * No product return or raw-ingredient restocking occurs in this control.
  */
 import React,{useRef,useState} from 'react';
-import {readRecordedRefundPending,saveRecordedRefundPending,clearRecordedRefundPending,
+import {readRecordedRefundPending,saveRecordedRefundPending,clearRecordedRefundPending,sameRecordedRefundSource,
  type RecordedRefundMethod,type RecordedRefundPending,type RefundPendingRead}
  from './restaurant-recorded-refund-retry.js';
 type Receipt={
@@ -29,11 +29,15 @@ export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotal
  const [receipt,setReceipt]=useState<Receipt|null>(null);
  const [needsRetry,setNeedsRetry]=useState(restored.kind==='pending');
  const pending=useRef<RecordedRefundPending|null>(previous);
+ // Keep this mounted Owner money-action form bound to its original invoice.
+ // A parent can re-use the component for a different invoice without remounting.
+ const originalSource=useRef({shopId,invoiceId,originalTotalMinor});
+ const sourceChanged=!sameRecordedRefundSource(originalSource.current,{shopId,invoiceId,originalTotalMinor});
  const amount=Number(originalTotalMinor);
  const validAmount=/^[1-9][0-9]{0,15}$/.test(originalTotalMinor)
   &&Number.isSafeInteger(amount)&&amount<=9007199254740991;
  async function submit(){
-  if(busy||receipt||blocked||!validAmount)return;
+  if(busy||receipt||blocked||sourceChanged||!validAmount)return;
   let draft=pending.current;
   if(!draft){
    const trimmedReason=reason.trim(),trimmedRef=reference.trim();
@@ -92,7 +96,9 @@ export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotal
  return <section className="restaurant-readiness-results" aria-label="Owner recorded-only cooked food refund">
   <h4>Record full refund — Original invoice only</h4>
   <p role="status">এই কাজটি শুধু Cash/Bank Refund-এর হিসাব রেকর্ড করে। কাউকে টাকা পাঠায় না, Raw Ingredient Stock ফেরত দেয় না।</p>
-  {receipt?
+  {sourceChanged?
+   <p role="alert">Refund ফর্মের Invoice বা Shop পরিবর্তিত হয়েছে। পুরোনো Request ID নিয়ে নতুন Invoice-এ কাজ বন্ধ আছে। নতুন Invoice খুলে আবার যাচাই করুন।</p>:
+   receipt?
    <div role="status">
     <strong>Recorded Refund receipt saved</strong>
     <p>Refund ID: {receipt.refundId}</p>
@@ -103,26 +109,26 @@ export function RestaurantRecordedRefundControls({shopId,invoiceId,originalTotal
    <>
     <p>Full Original Amount: <strong>{originalTotalMinor} minor units</strong>। Partial refund অনুমোদিত নয়।</p>
     <label>Refund Recording Method
-     <select value={method} disabled={busy||needsRetry||blocked} onChange={e=>setMethod(e.target.value as RecordedRefundMethod)}>
+     <select value={method} disabled={busy||needsRetry||blocked||sourceChanged} onChange={e=>setMethod(e.target.value as RecordedRefundMethod)}>
       <option value="CASH">Cash (Recorded only)</option>
       <option value="MANUAL_BANK">Manual Bank (Recorded only)</option>
       <option value="MANUAL_MOBILE">Manual Mobile (Recorded only)</option>
      </select>
     </label>
     <label>কারণ (বাধ্যতামূলক)
-     <textarea rows={2} value={reason} disabled={busy||needsRetry||blocked} maxLength={300}
+     <textarea rows={2} value={reason} disabled={busy||needsRetry||blocked||sourceChanged} maxLength={300}
        onChange={e=>setReason(e.target.value)}/>
     </label>
     <label>Reference (ঐচ্ছিক)
-     <input value={reference} disabled={busy||needsRetry||blocked} maxLength={120}
+     <input value={reference} disabled={busy||needsRetry||blocked||sourceChanged} maxLength={120}
       onChange={e=>setReference(e.target.value)}/>
     </label>
-    <button type="button" disabled={!validAmount||busy||blocked}
+    <button type="button" disabled={!validAmount||busy||blocked||sourceChanged}
       onClick={()=>void submit()}>{busy?'Recording যাচাই হচ্ছে…':
         needsRetry?'Retry same Recorded Refund request':'Confirm original full Recorded Refund'}</button>
    </>
   }
-  {needsRetry&&!receipt&&<p role="status">আগের একই Refund Request ID ও তথ্য সংরক্ষিত আছে। নতুন Request তৈরি না করে Retry করুন।</p>}
-  {error&&<p role="alert">{error}</p>}
+  {!sourceChanged&&needsRetry&&!receipt&&<p role="status">আগের একই Refund Request ID ও তথ্য সংরক্ষিত আছে। নতুন Request তৈরি না করে Retry করুন।</p>}
+  {!sourceChanged&&error&&<p role="alert">{error}</p>}
  </section>;
 }
