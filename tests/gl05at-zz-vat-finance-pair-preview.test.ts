@@ -92,7 +92,7 @@ test('GL05AT-ZZ second return under original Revenue/VAT ceilings is review-only
 test('GL05AT-ZZ forged signed VAT, wrong tenant, duplicate evidence, refund and paid source denied',()=>{
   block(v=>{v.document.allocations[0].vatCreditMinor='11';},'forged signed VAT');
   block(v=>{v.document.allocations[0].shopId='88888888-8888-4888-8888-888888888888';},'cross shop');
-  block(v=>{v.document.allocations.push({...v.document.allocations[0]});},'duplicate line');
+  block(v=>{v.document.allocations=[...v.document.allocations,{...v.document.allocations[0]}];},'duplicate line');
   block(v=>{v.document.recordedRefundMinor='1';},'refund remains unsupported');
   block(v=>{v.original.paidMinor='1';},'paid original requires separate source ledger');
   block(v=>{v.document.allocations[0].originalTaxSnapshotDigest=digest('f');},'tax mismatch');
