@@ -10,6 +10,13 @@
 - GitHub-এ source ও review থাকবে। GitHub Actions, hosted CI/CD ও automated deploy বন্ধ থাকবে। রাতের রান ম্যানুয়ালি শুরু করা যাবে। প্রতি রাতে চালানো বাধ্যতামূলক নয়।
 - **Release workflow** কাজ শেষ করে নিজের diff ও প্রভাবিত test review করো, main-এ merge করে deploy করো। মালিক deployed software ব্যবহার করে ফল জানাবেন। আলাদা সাইন-অফ প্রয়োজন নেই। [বর্তমান নির্দেশনা](../AGENTS.md)
 
+## `pcare`-এর একমাত্র ChatGPT access route — Remote Desktop Commander connector (Owner, ১৫ ডিসেম্বর ২০২৬)
+
+- Authorized local QA host `pcare`। ChatGPT থেকে ওই মেশিনে কাজ করার পদ্ধতি হলো **connected Remote Desktop Commander connector-এর device-targeted file/terminal commands**। আলাদা SSH credential, ব্যক্তিগত shell login, ফাইল কপি করে অন্য runner-এ QA, বা user-এর হাতে command চালানোর বিকল্প workflow তৈরি করবে না।
+- প্রতিবার QA শুরুর আগে connector-এর device list থেকে `pcare: Online` নিশ্চিত করে একই মেশিনে read-only hostname/workspace/Git SHA যাচাই করবে। তারপর প্রয়োজনীয় affected unit/API/PostgreSQL 18/Browser checks চালিয়ে exact SHA, command, exit status, PASS/FAIL এবং evidence লিখবে।
+- `pcare: Offline` হলে connector-এ device registered থাকা সত্ত্বেও বাস্তবে access নেই। এই অবস্থায় GitHub source review ও docs update করা যাবে, কিন্তু **approved local QA PASS, Main merge বা Production activation দাবি করা যাবে না**। Host gate, auth permission, Finance/RLS/recovery constraints bypass করা নিষিদ্ধ।
+- সংযোগ প্রতিষ্ঠা করার দায়িত্ব remote agent/desktop startup-এর; **ChatGPT-কে connector দিয়েই host access করতে হবে**, ব্যবহারকারীর কাছে credentials/QA log copy চাওয়া যাবে না। Offline থাকার সময় status ও একমাত্র blocker জানাতে হবে।
+
 ## ১. এক কাজ একবার যাচাই—অপ্রয়োজনীয় repeat নয়
 
 1. **Diff first:** `origin/main`/reviewed A00 base ও exact candidate SHA-এর file diff দেখবে। Changed owners, runtime route, finance/stock/identity/schema/print/native/backup dependency চিহ্নিত করবে। ইতিমধ্যে PASS হওয়া unchanged code-এর full test suite আবার নয়।
