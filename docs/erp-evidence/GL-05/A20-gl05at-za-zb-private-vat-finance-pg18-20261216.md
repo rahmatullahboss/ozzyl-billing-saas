@@ -24,7 +24,7 @@ env -u CI GL05AT_ZA_LOCAL_QA=YES GL05AT_ZB_LOCAL_QA=YES \
  node --import tsx scripts/gl05ai-partial-money-pg18-qa.mjs
 ```
 
-**Exit 0 / PASS** at task head `643910ba12e367b3fab731fb418942ebfc7067ce`:
+**Exit 0 / PASS** at task head `5751b5fd3dc03d48b100d41fe2564e51f1d12757`:
 
 - **336/336 canonical PostgreSQL18 migrations apply + 336/336 replay**; installed historical G16 SQL236 unmodified.
 - ZA private SQL compile and authenticated Owner/tenant requirement, anonymous denial.
@@ -36,7 +36,7 @@ env -u CI GL05AT_ZA_LOCAL_QA=YES GL05AT_ZB_LOCAL_QA=YES \
 - Cross-tenant shop GUC and invalid Owner token rejected. No normal-app arbitrary GL INSERT/SELECT privileges.
 - Previous GL05AI canonical role/tenant/immutable journal readback remains PASS.
 
-**Full TypeScript**: `./node_modules/.bin/tsc --noEmit` exit 0 on same isolated branch. No full Vite/browser build was claimed; no new UI/API is included.
+**Last SQL hardening:** source-only ZB additionally recomputes immutable prior-journal SHA-256 receipt; the full disposable PostgreSQL18 command above was rerun on head `5751b5fd3dc03d48b100d41fe2564e51f1d12757` with exit 0. **Full TypeScript**: `./node_modules/.bin/tsc --noEmit` exit 0 on same isolated branch. No full Vite/browser build was claimed; no new UI/API is included.
 
 ## Release hold, even though positive synthetic journal QA passed
 
