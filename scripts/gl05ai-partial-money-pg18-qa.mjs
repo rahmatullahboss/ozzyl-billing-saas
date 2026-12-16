@@ -140,6 +140,32 @@ try{
   }
   console.log('GL05AL_CANONICAL_PG18_SCHEMA_AND_ACL_PASS');
  }
+ if(process.env.GL05AT_ZA_LOCAL_QA==='YES'){
+  assert.equal(process.env.GL05AL_LOCAL_QA,'YES','ZA_NEEDS_ORIGINAL_AND_COGS_LOCKS');
+  assert.equal(process.env.GL05AT_ZX_LOCAL_QA,'YES','ZA_NEEDS_SIGNED_R09_VAT_SOURCE');
+  await owner.query(readFileSync(new URL(
+   '../sql/candidates/gl05at_za_vat_finance_source_UNNUMBERED.sql',
+   import.meta.url),'utf8'));
+  const fn='public.g17_lock_vat_partial_finance_source_candidate(uuid,uuid,uuid)';
+  const acl=(await owner.query('SELECT '+
+    "has_function_privilege('ozzyl_app',$1,'EXECUTE') AS app_exec,"+
+    "NOT EXISTS(SELECT 1 FROM "+
+      "aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x "+
+      "WHERE x.grantee=0) AS no_public,"+
+    "p.prosecdef AS security_definer,p.proconfig AS config "+
+    "FROM pg_proc p WHERE p.oid=$1::regprocedure",[fn])).rows[0];
+  assert.deepEqual(acl,{app_exec:false,no_public:true,security_definer:true,
+    config:['search_path=pg_catalog, public']},
+    'ZA_VAT_FINANCE_PROOF_PRIVATE_DEFINER_LOCK');
+  await assert.rejects(owner.query(
+    'SELECT * FROM public.g17_lock_vat_partial_finance_source_candidate('+
+    'NULL::uuid,NULL::uuid,NULL::uuid)'),
+    (e)=>e.code==='42501','ZA_ANONYMOUS_SOURCE_PROOF_REJECTED');
+  const count=(await owner.query("SELECT count(*)::int n FROM gl_journal_entries "+
+    "WHERE source_kind LIKE 'TRACKED_PARTIAL_VAT_%'")).rows[0].n;
+  assert.equal(count,0,'ZA_PROOF_HAS_NO_FINANCIAL_WRITES');
+  console.log('GL05AT_ZA_CANONICAL_PG18_PRIVATE_SOURCE_COMPILE_DENIAL_PASS');
+ }
  const ledger=await owner.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename');
  assert.equal(ledger.rows.length,MIGRATION_FILES.length,'CANONICAL_MIGRATIONS_REQUIRED');
  assert.deepEqual(ledger.rows.map(r=>r.filename),[...MIGRATION_FILES].sort(),'MIGRATION_LEDGER_NAMES');
