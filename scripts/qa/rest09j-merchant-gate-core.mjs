@@ -18,7 +18,7 @@ export function assessRestaurantMerchantUat(snapshot){
  const blockers=[];
  if(!snapshot.appHealthy)blockers.push('PRODUCTION_APP_NOT_HEALTHY');
  if(!snapshot.apiReady)blockers.push('PRODUCTION_API_NOT_READY');
- if(snapshot.schemaMigrations<335)blockers.push('REST09_SCHEMA_NOT_APPLIED');
+ if(snapshot.schemaMigrations<336)blockers.push('REST09_SCHEMA_NOT_APPLIED');
  if(!snapshot.backupPaired)blockers.push('PAIRED_BACKUP_RESTORE_EVIDENCE_NOT_FRESH');
  // The global G16 release switch is independently guarded and historically
  // held for comprehensive inventory/finance parity. Never enable it here.

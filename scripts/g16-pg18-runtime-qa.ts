@@ -156,6 +156,27 @@ try{
     assert.equal(roles.rows[0].g16_stock,true);
     assert.equal(roles.rows[0].finance_write,false);
   });
+  await pass('REST09 prepared KOT source-location custody is readable, FORCE RLS and never writable',async()=>{
+    const q=await admin.query<{
+      scoped:boolean;forced:boolean;foreign_key:boolean;shop_read:boolean;
+      location_read:boolean;invoice_write:boolean;prepared_write:boolean;
+    }>(`SELECT
+      c.relrowsecurity AS scoped,c.relforcerowsecurity AS forced,
+      EXISTS(SELECT 1 FROM pg_constraint f
+       WHERE f.contype='f'
+        AND f.conrelid='public.restaurant_preparation_batches'::regclass
+        AND f.confrelid='public.inventory_locations'::regclass
+        AND pg_get_constraintdef(f.oid) LIKE
+         'FOREIGN KEY (shop_id, source_location_id) REFERENCES inventory_locations(shop_id, id)%') AS foreign_key,
+      has_column_privilege('g16_writer','public.restaurant_preparation_batches','shop_id','SELECT') AS shop_read,
+      has_column_privilege('g16_writer','public.restaurant_preparation_batches','source_location_id','SELECT') AS location_read,
+      has_table_privilege('g16_writer','public.invoice_payments','UPDATE') AS invoice_write,
+      has_table_privilege('g16_writer','public.restaurant_preparation_batches','INSERT') AS prepared_write
+     FROM pg_class c WHERE c.oid='public.restaurant_preparation_batches'::regclass`);
+    assert.equal(q.rows.length,1);
+    assert.deepEqual(q.rows[0],{scoped:true,forced:true,foreign_key:true,
+      shop_read:true,location_read:true,invoice_write:false,prepared_write:false});
+  });
   await pass('electronics trigger reader is column-restricted and FORCE-RLS guarded',async()=>{
     const tables=await admin.query<{profiles:string|null;units:string|null}>(`
       SELECT to_regclass('public.electronics_product_profiles')::text AS profiles,
