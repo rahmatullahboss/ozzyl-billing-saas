@@ -10,7 +10,7 @@ import type pg from 'pg';
 type Ctx={shop:string;invoice:string;product:string;line:string;actor:string;token:string};
 export async function makeVatFinanceJournalPg18(
  db:pg.Client,ctx:Ctx
-):Promise<{prepareOriginal:()=>Promise<void>;postReturn:(id:string,part:1|2)=>Promise<void>}>{
+):Promise<{prepareOpening:()=>Promise<void>;prepareOriginal:()=>Promise<void>;postReturn:(id:string,part:1|2)=>Promise<void>}>{
  if(process.env.NODE_ENV!=='test'||process.env.GL05AT_ZB_POSITIVE_QA!=='YES'
   ||process.env.GL05AT_ZA_LOCAL_QA!=='YES'||process.env.GL05AT_ZB_LOCAL_QA!=='YES')
   throw Error('GL05AT_ZB_POSITIVE_DISPOSABLE_ONLY');
@@ -29,6 +29,11 @@ export async function makeVatFinanceJournalPg18(
  const post=(doc:string)=>db.query(
   'SELECT * FROM public.g17_post_tracked_partial_vat_pair_candidate($1,$2,$3)',
   [shop,invoice,doc]);
+ async function prepareOpening(){
+  await db.query("INSERT INTO public.cogs_opening_evidence("+
+   "shop_id,id,product_id,recorded_at,physical_base,approved_asset_minor) "+
+   "VALUES($1,$2,$3,now()-interval '1 day',5,100)",[shop,opening,product]);
+ }
  async function prepareOriginal(){
   for(const a of accts){
    await db.query("INSERT INTO public.gl_chart_accounts(shop_id,id,code,name,"+
@@ -46,9 +51,6 @@ export async function makeVatFinanceJournalPg18(
   await db.query("INSERT INTO public.gl_accounting_periods("+
    "shop_id,period_start,status,revision,last_request_id,changed_by) "+
    "VALUES($1,$2,'OPEN',1,$3,$4)",[shop,period,randomUUID(),actor]);
-  await db.query("INSERT INTO public.cogs_opening_evidence("+
-   "shop_id,id,product_id,recorded_at,physical_base,approved_asset_minor) "+
-   "VALUES($1,$2,$3,now()-interval '1 day',5,100)",[shop,opening,product]);
   const sale=(await db.query("SELECT id,created_at,before_pieces,after_pieces,"+
     "delta_pieces FROM public.stock_movements WHERE shop_id=$1 "+
     "AND invoice_line_id=$2 AND kind='SALE'",[shop,line])).rows;
@@ -168,5 +170,5 @@ export async function makeVatFinanceJournalPg18(
    await db.query('RESET app.g17_bearer_token');
   }
  }
- return {prepareOriginal,postReturn};
+ return {prepareOpening,prepareOriginal,postReturn};
 }
