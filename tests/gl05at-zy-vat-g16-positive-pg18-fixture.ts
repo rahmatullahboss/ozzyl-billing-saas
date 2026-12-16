@@ -99,6 +99,11 @@ export async function runPositiveVatG16Pg18(
    WHERE p.shop_id=$1 AND p.id=$2`,[shop,product])).rows[0];
   assert.deepEqual(before,{global:'3',local:'3',reserved:'0'},
     'ORIGINAL_REAL_G16_SALE_MUST_DECREMENT_PHYSICAL');
+  const financeQA=process.env.GL05AT_ZB_POSITIVE_QA==='YES'
+    ?await (await import('./gl05at-zb-vat-journal-pg18-fixture.js'))
+      .makeVatFinanceJournalPg18(owner,{shop,invoice,product,line,actor,token})
+    :null;
+  await financeQA?.prepareOriginal();
   const ret=async(opts:{creditMinor?:number;restockable?:boolean;
    forgedVat?:string}={})=>scoped(async()=>{
    const doc=randomUUID(),creditMinor=opts.creditMinor??110;
@@ -116,6 +121,7 @@ export async function runPositiveVatG16Pg18(
    return {doc,result};
   });
   const first=await ret();
+  await financeQA?.postReturn(first.doc,1);
   assert.equal(first.result.canPostJournal,false,'VAT_RETURN_WRITER_NO_GL');
   assert.equal(first.result.taxAdjustmentPosted,false);
   assert.equal(first.result.independentRefundSettlementVerified,false);
@@ -158,6 +164,7 @@ export async function runPositiveVatG16Pg18(
   assert.deepEqual(afterDenials,{global:'4',local:'4'},
    'DENIED_RETURNS_CANNOT_MUTATE_PHYSICAL_STOCK');
   const second=await ret();
+  await financeQA?.postReturn(second.doc,2);
   assert.equal(second.result.allReturned,true);
   const all=await allocation();
   assert.equal(all.rowCount,2);
