@@ -63,6 +63,11 @@ export async function runPositiveVatG16Pg18(
   shop_id,enabled,algorithm,original_tax_policy_version,authorized_by,authorized_at)
   VALUES($1,true,'R09_EXCLUSIVE_G16_CUMULATIVE_V1',3,$2,now())`,
   [shop,actor]);
+ const financeQA=process.env.GL05AT_ZB_POSITIVE_QA==='YES'
+   ?await (await import('./gl05at-zb-vat-journal-pg18-fixture.js'))
+     .makeVatFinanceJournalPg18(owner,{shop,invoice,product,line,actor,token})
+   :null;
+ await financeQA?.prepareOpening();
  await owner.query('GRANT EXECUTE ON FUNCTION '+impl+' TO ozzyl_app');
  try{
   await scoped(async()=>{
@@ -99,10 +104,6 @@ export async function runPositiveVatG16Pg18(
    WHERE p.shop_id=$1 AND p.id=$2`,[shop,product])).rows[0];
   assert.deepEqual(before,{global:'3',local:'3',reserved:'0'},
     'ORIGINAL_REAL_G16_SALE_MUST_DECREMENT_PHYSICAL');
-  const financeQA=process.env.GL05AT_ZB_POSITIVE_QA==='YES'
-    ?await (await import('./gl05at-zb-vat-journal-pg18-fixture.js'))
-      .makeVatFinanceJournalPg18(owner,{shop,invoice,product,line,actor,token})
-    :null;
   await financeQA?.prepareOriginal();
   const ret=async(opts:{creditMinor?:number;restockable?:boolean;
    forgedVat?:string}={})=>scoped(async()=>{
