@@ -5,7 +5,7 @@
  */
 import assert from 'node:assert/strict';
 import {randomUUID} from 'node:crypto';
-import type pg from 'pg';
+import pg from 'pg';
 
 type Ctx={shop:string;invoice:string;product:string;line:string;actor:string;token:string};
 export async function makeVatFinanceJournalPg18(
@@ -148,6 +148,34 @@ export async function makeVatFinanceJournalPg18(
   assert.equal(replay.exact_replay,true,'ZB_EXACT_REPLAY');
   assert.equal(replay.cogs_journal_id,first.cogs_journal_id);
   assert.equal(replay.revenue_vat_journal_id,first.revenue_vat_journal_id);
+  if(part===1){
+   // Hold the canonical invoice lock in one transaction. A second
+   // authenticated Owner's competing private replay must fail boundedly,
+   // never wait indefinitely or create a duplicate posting.
+   const ownerUrl=process.env.DATABASE_OWNER_URL;
+   assert.ok(ownerUrl?.startsWith('postgres://')||
+    ownerUrl?.startsWith('postgresql://'),'DISPOSABLE_OWNER_URL_REQUIRED');
+   const concurrent=new pg.Client({connectionString:ownerUrl});
+   await concurrent.connect();
+   try{
+    await concurrent.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+    await concurrent.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
+    await db.query('BEGIN');
+    try{
+     await db.query("SELECT id FROM public.invoices WHERE shop_id=$1 "+
+      "AND id=$2 FOR UPDATE",[shop,invoice]);
+     await assert.rejects(
+      concurrent.query("SELECT * FROM "+
+       "public.g17_post_tracked_partial_vat_pair_candidate($1,$2,$3)",
+       [shop,invoice,doc]),
+      (e:{code?:string})=>['40001','55P03'].includes(e.code??''),
+      'ZB_CONCURRENT_REPLAY_MUST_NOT_DOUBLE_POST');
+    }finally{await db.query('ROLLBACK');}
+   }finally{await concurrent.end();}
+   assert.equal((await post(doc)).rows[0].exact_replay,true,
+    'ZB_CONCURRENT_DENIAL_NO_MUTATION');
+   console.log('GL05AT_ZB_CONCURRENT_REPLAY_LOCK_DENIED_PASS');
+  }
   const money=(await db.query("SELECT lines,debit_minor::text debit "+
     "FROM gl_journal_entries WHERE shop_id=$1 AND "+
     "source_kind='TRACKED_PARTIAL_VAT_REVENUE_CREDIT' "+
@@ -168,6 +196,14 @@ export async function makeVatFinanceJournalPg18(
     {source_kind:'TRACKED_PARTIAL_COGS_RESTORED',n:2,total:'40'},
     {source_kind:'TRACKED_PARTIAL_VAT_REVENUE_CREDIT',n:2,total:'220'}
    ]);
+   await db.query("SELECT set_config('app.shop_id',$1,false)",[randomUUID()]);
+   await assert.rejects(post(doc),(e:{code?:string})=>e.code==='42501',
+    'ZB_CROSS_TENANT_JOURNAL_REPLAY_DENIED');
+   await db.query("SELECT set_config('app.shop_id',$1,false)",[shop]);
+   await db.query("SELECT set_config('app.g17_bearer_token',$1,false)",['invalid']);
+   await assert.rejects(post(doc),(e:{code?:string})=>e.code==='42501',
+    'ZB_INVALID_OWNER_SESSION_DENIED');
+   await db.query("SELECT set_config('app.g17_bearer_token',$1,false)",[token]);
    console.log('GL05AT_ZB_REAL_G16_VAT_ATOMIC_JOURNAL_PAIR_AND_REPLAY_PASS');
    await db.query('RESET app.g17_bearer_token');
   }
