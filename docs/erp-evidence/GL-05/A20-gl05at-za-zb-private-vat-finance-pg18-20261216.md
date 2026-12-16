@@ -1,9 +1,9 @@
 # GL-05AT-ZA/ZB — PostgreSQL 18 VAT Return source lock + private atomic finance pair
 
-**Date:** 2026-12-16 · **Roadmap:** GL-05 / TAX-01 · **Accountable integrator:** A00 Finance.
+**Date:** 2026-12-16 · **Source-only Main merge:** [PR #192](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/192), `04370288fc564bc25cecf07ce2423342940835fc` · **Roadmap:** GL-05 / TAX-01 · **Accountable integrator:** A00 Finance.
 **Base Main:** `da4a59ab5b66aad7d1806a7930c3d3e8e72adcb5` · **Branch:** `task/gl05at-za-pg-vat-finance-source-20261216`.
 
-**VERDICT: VERIFIED LOCAL SYNTHETIC POSITIVE PostgreSQL18 / PRIVATE UNNUMBERED / DEFAULT-OFF / NOT PRODUCTION.** Code and test files are candidates; no statutory VAT correction policy adoption, no genuine merchant return, no independent Cash/Bank/Mobile refund settlement, no runtime finance API activation. No numbered migration or production role changes.
+**VERDICT: MERGED MAIN / VERIFIED LOCAL SYNTHETIC POSITIVE PostgreSQL18 / PRIVATE UNNUMBERED / DEFAULT-OFF / NOT PRODUCTION.** Code and test files are candidates; no statutory VAT correction policy adoption, no genuine merchant return, no independent Cash/Bank/Mobile refund settlement, no runtime finance API activation. No numbered migration or production role changes.
 
 ## Exact files and reuse
 
@@ -45,4 +45,4 @@ env -u CI GL05AT_ZA_LOCAL_QA=YES GL05AT_ZB_LOCAL_QA=YES \
 3. Provider/cash/bank/mobile settlement, paid invoices, refunded or damaged/serial/pharmacy/mixed returns, actual merchant data, provider receipt reconciliation, and genuine business operations remain out of scope.
 4. Source files stay **UNNUMBERED**, function/table not installed in production, no ordinary app EXECUTE, no HTTP finance posting endpoint or TAX activation. Any future numbered release requires reviewed policy, security/tenant/regression gates and explicit go/no-go decision.
 
-**Production safety:** No Production DB connection or mutation executed. Source-only Main merge, if approved, must NOT deploy these SQL candidates or activate financial posting.
+**Production safety:** No Production DB connection or mutation executed. Source-only PR #192 is MERGED; no SQL candidate installed in Production and no financial posting or VAT correction permission enabled.
