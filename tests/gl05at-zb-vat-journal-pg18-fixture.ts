@@ -23,18 +23,9 @@ export async function makeVatFinanceJournalPg18(
   {id:randomUUID(),code:'INV-ZB',kind:'ASSET',key:'INVENTORY_ASSET'},
   {id:randomUUID(),code:'COGS-ZB',kind:'EXPENSE',key:'COGS_EXPENSE'}
  ];
- let opening=randomUUID();const saleEvent=randomUUID();
+ let opening=randomUUID();
  const period=(await db.query(
   "SELECT date_trunc('month',now() AT TIME ZONE 'Asia/Dhaka')::date::text p")).rows[0].p;
- // Only the disposable QA role can append synthetic cost witnesses.
- // Live app/candidate role grants are not changed.
- await db.query('GRANT SELECT,INSERT ON public.cogs_stock_events TO ozzyl_owner');
- await db.query('GRANT SELECT ON public.cogs_opening_evidence TO ozzyl_owner');
- const insertEvidence=async(query:string,params:unknown[])=>{
-   await db.query('SET ROLE ozzyl_owner');
-   try{return await db.query(query,params);}
-   finally{await db.query('RESET ROLE');}
- };
  const post=(doc:string)=>db.query(
   'SELECT * FROM public.g17_post_tracked_partial_vat_pair_candidate($1,$2,$3)',
   [shop,invoice,doc]);
@@ -68,16 +59,15 @@ export async function makeVatFinanceJournalPg18(
   assert.equal(sale.length,1,'ZB_REAL_G16_ORIGINAL_SALE_REQUIRED');
   assert.deepEqual([String(sale[0].before_pieces),String(sale[0].after_pieces),
    String(sale[0].delta_pieces)],['5','3','-2']);
-  await insertEvidence(
-   "INSERT INTO public.cogs_stock_events(id,shop_id,product_id,"+
-   "stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,"+
-   "on_hand_before,on_hand_after,physical_base,asset_before,asset_after,"+
-   "unknown_before,unknown_after,cost_minor,unknown_reason,source_evidence) "+
-   "SELECT $1,$2,$3,$4,'SALE',$5,$6,2,5,3,-2,100,60,0,0,40,NULL,"+
-   "jsonb_build_array(jsonb_build_object('kind','APPROVED_OPENING',"+
-   "'referenceId',o.id::text,'sourceVersion',o.recorded_at::text)) "+
-   "FROM public.cogs_opening_evidence o WHERE o.shop_id=$2 AND o.id=$7",
-   [saleEvent,shop,product,sale[0].id,line,sale[0].created_at,opening]);
+  const saleCost=(await db.query(
+   "SELECT e.cost_minor::text cost,e.asset_before::text old_asset,"+
+   "e.asset_after::text new_asset,e.unknown_before::text unknown_before,"+
+   "e.unknown_after::text unknown_after "+
+   "FROM public.cogs_stock_events e WHERE e.shop_id=$1 "+
+   "AND e.stock_movement_id=$2",[shop,sale[0].id])).rows;
+  assert.equal(saleCost.length,1,'ZB_REAL_G16_AUTO_SALE_COGS_SOURCE_REQUIRED');
+  assert.deepEqual(saleCost[0],{cost:'40',old_asset:'100',new_asset:'60',
+   unknown_before:'0',unknown_after:'0'});
   const prior=(await db.query(
    'SELECT * FROM public.g17_post_tracked_original_pair_engine($1,$2)',
    [shop,invoice])).rows;
@@ -99,16 +89,17 @@ export async function makeVatFinanceJournalPg18(
   assert.deepEqual([String(m[0].before_pieces),String(m[0].after_pieces),
     String(m[0].delta_pieces)],
     [String(expectedBefore),String(expectedBefore+1),'1']);
-  await insertEvidence(
-    "INSERT INTO public.cogs_stock_events("+
-     "shop_id,product_id,stock_movement_id,kind,invoice_line_id,"+
-     "recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,"+
-     "asset_before,asset_after,unknown_before,unknown_after,cost_minor,"+
-     "unknown_reason,source_evidence) "+
-     "SELECT $1,$2,$3,'RETURN',$4,$5,2,$6,$7,1,$8,$9,0,0,20,NULL,"+
-     "source_evidence FROM public.cogs_stock_events WHERE id=$10",
-     [shop,product,m[0].id,line,m[0].created_at,expectedBefore,
-      expectedBefore+1,expectedAsset,expectedAsset+20,saleEvent]);
+  const returnCost=(await db.query(
+   "SELECT e.cost_minor::text cost,e.asset_before::text old_asset,"+
+   "e.asset_after::text new_asset,e.unknown_before::text unknown_before,"+
+   "e.unknown_after::text unknown_after "+
+   "FROM public.cogs_stock_events e WHERE e.shop_id=$1 "+
+   "AND e.stock_movement_id=$2",[shop,m[0].id])).rows;
+  assert.equal(returnCost.length,1,'ZB_REAL_G16_AUTO_RETURN_COGS_SOURCE_REQUIRED');
+  assert.deepEqual(returnCost[0],{cost:'20',
+    old_asset:String(expectedAsset),new_asset:String(expectedAsset+20),
+    unknown_before:'0',unknown_after:'0'});
+
  }
  async function postReturn(doc:string,part:1|2){
   await insertReturnCost(doc,part);
