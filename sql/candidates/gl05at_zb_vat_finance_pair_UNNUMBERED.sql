@@ -64,7 +64,8 @@ BEGIN
  IF NOT FOUND OR v_policy.enabled IS DISTINCT FROM true
    OR v_policy.authorized_by IS NULL OR v_policy.authorized_at IS NULL
    OR v_policy.credit_note_policy_digest IS NULL
-   OR v_policy.credit_note_policy_digest !~ '^[a-f0-9]{64}
+   OR length(v_policy.credit_note_policy_digest)<>64
+   OR v_policy.credit_note_policy_digest ~ '[^a-f0-9]'
  THEN RAISE EXCEPTION 'G17_ZB_STATUTORY_VAT_POLICY_NOT_ADOPTED'
    USING ERRCODE='42501'; END IF;
 
