@@ -166,6 +166,41 @@ try{
   assert.equal(count,0,'ZA_PROOF_HAS_NO_FINANCIAL_WRITES');
   console.log('GL05AT_ZA_CANONICAL_PG18_PRIVATE_SOURCE_COMPILE_DENIAL_PASS');
  }
+ if(process.env.GL05AT_ZB_LOCAL_QA==='YES'){
+  assert.equal(process.env.GL05AT_ZA_LOCAL_QA,'YES','ZB_NEEDS_ZA_SOURCE_PROOF');
+  await owner.query(readFileSync(new URL(
+   '../sql/candidates/gl05at_zb_vat_finance_pair_UNNUMBERED.sql',
+   import.meta.url),'utf8'));
+  const fn='public.g17_post_tracked_partial_vat_pair_candidate(uuid,uuid,uuid)';
+  const acl=(await owner.query(
+    "SELECT has_function_privilege('ozzyl_app',$1,'EXECUTE') AS app_exec,"+
+    "NOT EXISTS(SELECT 1 FROM "+
+      "aclexplode(coalesce(p.proacl,acldefault('f',p.proowner))) x "+
+      "WHERE x.grantee=0) AS no_public,"+
+    "p.prosecdef AS security_definer,p.proconfig AS config "+
+    "FROM pg_proc p WHERE p.oid=$1::regprocedure",[fn])).rows[0];
+  assert.deepEqual(acl,{app_exec:false,no_public:true,security_definer:true,
+   config:['search_path=pg_catalog, public']},'ZB_PRIVATE_POSTING_ACL');
+  const table=(await owner.query(
+   "SELECT relrowsecurity AS rls,relforcerowsecurity AS forced "+
+   "FROM pg_class WHERE oid='public.g17_vat_partial_finance_policy_candidate'::regclass")).rows[0];
+  assert.deepEqual(table,{rls:true,forced:true},'ZB_VAT_POLICY_FORCE_RLS');
+  const policy=(await owner.query(
+   "INSERT INTO public.g17_vat_partial_finance_policy_candidate("+
+   "shop_id,original_tax_policy_version) VALUES($1,3) "+
+   "RETURNING enabled,credit_note_policy_digest,authorized_by,authorized_at",
+   [randomUUID()])).rows[0];
+  assert.deepEqual(policy,{enabled:false,credit_note_policy_digest:null,
+    authorized_by:null,authorized_at:null},'ZB_VAT_FINANCE_POLICY_DEFAULT_OFF');
+  await assert.rejects(owner.query(
+   'SELECT * FROM public.g17_post_tracked_partial_vat_pair_candidate('+
+   'NULL::uuid,NULL::uuid,NULL::uuid)'),
+   (e)=>e.code==='42501','ZB_ANONYMOUS_FINANCE_POST_DENIED');
+  const financial=(await owner.query("SELECT count(*)::int n FROM gl_journal_entries "+
+    "WHERE source_kind LIKE 'TRACKED_PARTIAL_VAT_%'")).rows[0].n;
+  assert.equal(financial,0,'ZB_NO_POSTING_ON_INSTALL');
+  console.log('GL05AT_ZB_CANONICAL_PG18_DEFAULT_OFF_ACL_PASS');
+ }
  const ledger=await owner.query('SELECT filename,checksum FROM public.schema_migrations ORDER BY filename');
  assert.equal(ledger.rows.length,MIGRATION_FILES.length,'CANONICAL_MIGRATIONS_REQUIRED');
  assert.deepEqual(ledger.rows.map(r=>r.filename),[...MIGRATION_FILES].sort(),'MIGRATION_LEDGER_NAMES');
