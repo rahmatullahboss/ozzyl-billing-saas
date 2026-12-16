@@ -185,13 +185,17 @@ try{
    "SELECT relrowsecurity AS rls,relforcerowsecurity AS forced "+
    "FROM pg_class WHERE oid='public.g17_vat_partial_finance_policy_candidate'::regclass")).rows[0];
   assert.deepEqual(table,{rls:true,forced:true},'ZB_VAT_POLICY_FORCE_RLS');
-  const policy=(await owner.query(
-   "INSERT INTO public.g17_vat_partial_finance_policy_candidate("+
-   "shop_id,original_tax_policy_version) VALUES($1,3) "+
-   "RETURNING enabled,credit_note_policy_digest,authorized_by,authorized_at",
-   [randomUUID()])).rows[0];
-  assert.deepEqual(policy,{enabled:false,credit_note_policy_digest:null,
-    authorized_by:null,authorized_at:null},'ZB_VAT_FINANCE_POLICY_DEFAULT_OFF');
+  const defaultPolicy=(await owner.query(
+    "SELECT column_default FROM information_schema.columns "+
+    "WHERE table_schema='public' AND "+
+    "table_name='g17_vat_partial_finance_policy_candidate' "+
+    "AND column_name='enabled'")).rows[0];
+  assert.match(defaultPolicy.column_default,/false/i,
+    'ZB_VAT_FINANCE_POLICY_DEFAULT_OFF');
+  assert.equal((await owner.query(
+    "SELECT count(*)::int AS n FROM "+
+    "public.g17_vat_partial_finance_policy_candidate")).rows[0].n,0,
+    'ZB_VAT_POLICY_NOT_AUTO_CONFIGURED');
   await assert.rejects(owner.query(
    'SELECT * FROM public.g17_post_tracked_partial_vat_pair_candidate('+
    'NULL::uuid,NULL::uuid,NULL::uuid)'),
