@@ -13,6 +13,7 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onOpenG16,g16UiA
  const {language}=useLanguage(),bn=language==='bn';
  const [ready,setReady]=useState(false),[checked,setChecked]=useState(false),[tableRevision,setTableRevision]=useState(0);
  const [readinessRevision,setReadinessRevision]=useState(0);
+ const [financeRevision,setFinanceRevision]=useState(0);
  const refreshReadiness=()=>setReadinessRevision(current=>current+1);
  const refresh=useCallback(async(signal?:AbortSignal)=>{
   try{
@@ -34,8 +35,8 @@ export function RestaurantWorkspace({shopId,owner,onOpenCatalog,onOpenG16,g16UiA
   <p className="restaurant-workspace-note" role="note">{bn
     ?'Ticket থেকে Canonical Billing-এ গেলে মূল্য, গ্রাহক ও Payment যাচাই করতে হবে। স্বয়ংক্রিয় বিল, পেমেন্ট বা স্টক পোস্টিং হবে না।'
     :'Restaurant ticket handoff does not automatically post bills, payments or stock.'}</p>
-  {owner&&<RestaurantOwnerSettings key={'setting-'+shopId} shopId={shopId} onChanged={()=>{void refresh();refreshReadiness()}}/>}
-   {owner&&<RestaurantFinancialActivationSettings key={'finance-'+shopId} shopId={shopId} refreshRevision={readinessRevision} onChanged={refreshReadiness}/>}
+  {owner&&<RestaurantOwnerSettings key={'setting-'+shopId} shopId={shopId} onChanged={()=>{void refresh();refreshReadiness();setFinanceRevision(v=>v+1)}}/>}
+   {owner&&<RestaurantFinancialActivationSettings key={'finance-'+shopId} shopId={shopId} refreshRevision={financeRevision} onChanged={refreshReadiness}/>}
    {owner&&<RestaurantMerchantReadinessPanel key={'readiness-'+shopId} shopId={shopId} onOpenCatalog={onOpenCatalog} onOpenG16={onOpenG16} g16UiAvailable={g16UiAvailable} refreshRevision={readinessRevision}/>}
   {!checked&&<p role="status">{bn?'টিকিট অ্যাক্সেস যাচাই হচ্ছে…':'Checking ticket availability…'}</p>}
   {checked&&!ready&&<section className="panel" role="status">
