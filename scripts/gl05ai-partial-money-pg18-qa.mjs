@@ -23,7 +23,7 @@ try{
  assert.ok(port,'ISOLATED_PORT_REQUIRED');
  const ownerUrl='postgres://postgres:'+pass+'@127.0.0.1:'+port+'/'+db;
  const appUrl='postgres://ozzyl_app:'+appPass+'@127.0.0.1:'+port+'/'+db;
- for(let i=0;i<90;i++){
+ for(let i=0;i<180;i++){
   const c=new pg.Client({connectionString:ownerUrl,connectionTimeoutMillis:1000});
   try{await c.connect();owner=c;break;}
   catch{await c.end().catch(()=>{});await sleep(200);}
