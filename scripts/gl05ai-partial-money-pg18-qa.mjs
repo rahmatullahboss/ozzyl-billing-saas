@@ -305,7 +305,12 @@ try{
  assert.equal(none.postedOriginalCogsMinor,null);
  assert.equal(none.invoiceReceiptDigest,null);
  assert.equal(none.cogsReceiptDigest,null);
- assert.equal((await owner.query('SELECT count(*)::integer AS n FROM public.gl_journal_entries')).rows[0].n,0);
+ const financeJournalCount=(await owner.query(
+   'SELECT count(*)::integer AS n FROM public.gl_journal_entries')).rows[0].n;
+ assert.equal(financeJournalCount,
+   process.env.GL05AT_ZB_POSITIVE_QA==='YES'?6:0,
+   'ONLY_SYNTHETIC_ZB_PAIR_MAY_EXIST_IN_DISPOSABLE_TEST');
+
 
  // Synthetic, privileged QA-only tracked pair; no merchant transaction is created.
  // Readback must reject half-pairs and unaudited pairs, then accept exact receipts.
