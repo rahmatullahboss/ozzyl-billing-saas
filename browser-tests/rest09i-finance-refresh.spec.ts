@@ -20,7 +20,7 @@ test('an unresolved financial activation keeps its exact retry key across a veri
  const checkbox=page.getByRole('checkbox',{name:/Prepared Ingredient Posting/});
  await expect(checkbox).toBeEnabled();
  page.on('dialog',dialog=>dialog.accept());
- await checkbox.check();
+ await checkbox.click(); // Server may reject: the controlled checkbox must stay OFF until confirmed.
  await expect(page.getByRole('button',{name:'একই Request Retry'})).toBeVisible();
  expect(requests).toHaveLength(1);
  const original=requests[0];
