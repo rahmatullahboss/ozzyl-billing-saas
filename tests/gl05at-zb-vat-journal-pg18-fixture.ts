@@ -23,16 +23,18 @@ export async function makeVatFinanceJournalPg18(
   {id:randomUUID(),code:'INV-ZB',kind:'ASSET',key:'INVENTORY_ASSET'},
   {id:randomUUID(),code:'COGS-ZB',kind:'EXPENSE',key:'COGS_EXPENSE'}
  ];
- const opening=randomUUID(),saleEvent=randomUUID();
+ let opening=randomUUID();const saleEvent=randomUUID();
  const period=(await db.query(
   "SELECT date_trunc('month',now() AT TIME ZONE 'Asia/Dhaka')::date::text p")).rows[0].p;
  const post=(doc:string)=>db.query(
   'SELECT * FROM public.g17_post_tracked_partial_vat_pair_candidate($1,$2,$3)',
   [shop,invoice,doc]);
  async function prepareOpening(){
-  await db.query("INSERT INTO public.cogs_opening_evidence("+
-   "shop_id,id,product_id,recorded_at,physical_base,approved_asset_minor) "+
-   "VALUES($1,$2,$3,now()-interval '1 day',5,100)",[shop,opening,product]);
+  opening=(await db.query("INSERT INTO public.cogs_opening_evidence("+
+   "shop_id,product_id,physical_base,approved_asset_minor,"+
+   "approved_by,evidence_reference) "+
+   "VALUES($1,$2,5,100,$3,'GL05AT ZB signed synthetic original cost') "+
+   "RETURNING id",[shop,product,actor])).rows[0].id;
  }
  async function prepareOriginal(){
   for(const a of accts){
