@@ -26,6 +26,15 @@ export async function makeVatFinanceJournalPg18(
  let opening=randomUUID();const saleEvent=randomUUID();
  const period=(await db.query(
   "SELECT date_trunc('month',now() AT TIME ZONE 'Asia/Dhaka')::date::text p")).rows[0].p;
+ // Only the disposable QA role can append synthetic cost witnesses.
+ // Live app/candidate role grants are not changed.
+ await db.query('GRANT SELECT,INSERT ON public.cogs_stock_events TO ozzyl_owner');
+ await db.query('GRANT SELECT ON public.cogs_opening_evidence TO ozzyl_owner');
+ const insertEvidence=async(query:string,params:unknown[])=>{
+   await db.query('SET ROLE ozzyl_owner');
+   try{return await db.query(query,params);}
+   finally{await db.query('RESET ROLE');}
+ };
  const post=(doc:string)=>db.query(
   'SELECT * FROM public.g17_post_tracked_partial_vat_pair_candidate($1,$2,$3)',
   [shop,invoice,doc]);
@@ -59,7 +68,7 @@ export async function makeVatFinanceJournalPg18(
   assert.equal(sale.length,1,'ZB_REAL_G16_ORIGINAL_SALE_REQUIRED');
   assert.deepEqual([String(sale[0].before_pieces),String(sale[0].after_pieces),
    String(sale[0].delta_pieces)],['5','3','-2']);
-  await db.query(
+  await insertEvidence(
    "INSERT INTO public.cogs_stock_events(id,shop_id,product_id,"+
    "stock_movement_id,kind,invoice_line_id,recorded_at,valuation_version,"+
    "on_hand_before,on_hand_after,physical_base,asset_before,asset_after,"+
@@ -90,7 +99,7 @@ export async function makeVatFinanceJournalPg18(
   assert.deepEqual([String(m[0].before_pieces),String(m[0].after_pieces),
     String(m[0].delta_pieces)],
     [String(expectedBefore),String(expectedBefore+1),'1']);
-  await db.query(
+  await insertEvidence(
     "INSERT INTO public.cogs_stock_events("+
      "shop_id,product_id,stock_movement_id,kind,invoice_line_id,"+
      "recorded_at,valuation_version,on_hand_before,on_hand_after,physical_base,"+
