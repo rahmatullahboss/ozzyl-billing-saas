@@ -1,8 +1,8 @@
 # GL-05AT-ZZ — VAT Return financial pair preflight (source-only)
 
-**Date:** 2026-12-16. **Roadmap:** GL-05 / TAX-01. **Owner/integration:** A00 Finance. **Reconciled base:** GitHub Main `b37dd4c784e26036a28617463ae94d335d9e9ce2`. **Branch:** `task/gl05at-zz-verified-main-reconcile-20261216`.
+**Date:** 2026-12-16. **Merge:** [PR #189](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/189), Main `6ddb80a2ecb485e9fe0bee376b10f772806bf378`. Original conflicted draft [#186](https://github.com/rahmatullahboss/ozzyl-billing-saas/pull/186) closed unmerged. **Roadmap:** GL-05 / TAX-01. **Owner/integration:** A00 Finance. **Reconciled base:** GitHub Main `b37dd4c784e26036a28617463ae94d335d9e9ce2`. **Branch:** `task/gl05at-zz-verified-main-reconcile-20261216`.
 
-**Status: IMPLEMENTED ON RECONCILED BRANCH / ISOLATED EXACT-IMPORT RUNTIME TEST 7/7 PASS / STRICT TARGETED TYPESCRIPT PASS / NOT MERGED / NOT PRODUCTION.**
+**Status: IMPLEMENTED ON RECONCILED BRANCH / ISOLATED EXACT-IMPORT RUNTIME TEST 7/7 PASS / STRICT TARGETED TYPESCRIPT PASS / MERGED MAIN / NOT PRODUCTION.**
 
 ## Scope / files
 
