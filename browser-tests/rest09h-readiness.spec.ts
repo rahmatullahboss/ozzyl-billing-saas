@@ -54,6 +54,25 @@ test('full prerequisite evidence shows readiness without enabling money or stock
  await expect(list).toHaveCount(6);
  expect(requests.every(x=>x.startsWith('GET '))).toBe(true);
 });
+test('Owner verified changes refresh all dependencies automatically, without any POST',async({page})=>{
+ const options={ready:false,malformed:false};
+ const requests=await mock(page,options);
+ await expect(page.getByRole('listitem').filter({hasText:'Restaurant/Cafe চালু'}))
+  .toContainText('সেটআপ বাকি');
+ options.ready=true;
+ await page.getByRole('button',{name:'Simulate verified Owner setup'}).click();
+ await expect(page.getByRole('listitem').filter({hasText:'Restaurant/Cafe চালু'}))
+  .toContainText('প্রস্তুত');
+ await expect(page.getByRole('listitem').filter({hasText:'Recipe-linked Catalog Menu Product'}))
+  .toContainText('প্রস্তুত');
+ await expect(page.getByText(/Prepared Ingredient Posting: সেটআপ বাকি/)).toBeVisible();
+ options.malformed=true;
+ await page.getByRole('button',{name:'Simulate verified Owner setup'}).click();
+ await expect(page.getByRole('listitem').filter({hasText:'G16 Stock Authority'}))
+  .toContainText('যাচাই হয়নি');
+ expect(requests.length).toBeGreaterThan(6);
+ expect(requests.every(x=>x.startsWith('GET '))).toBe(true);
+});
 test('forged Owner authority state stays unverified, never auto activates a Shop',async({page})=>{
  const requests=await mock(page,{ready:true,malformed:true});
  await expect(page.getByRole('listitem').filter({hasText:'G16 Stock Authority'})).toContainText('যাচাই হয়নি');
