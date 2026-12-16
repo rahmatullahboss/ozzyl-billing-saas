@@ -163,6 +163,12 @@ BEGIN
        OR v_previous.debit_minor IS DISTINCT FROM v_previous_source.total_credit_minor
        OR v_previous.credit_minor IS DISTINCT FROM v_previous_source.total_credit_minor
        OR v_previous.reverses_id IS NOT NULL
+       OR v_previous.receipt_digest IS DISTINCT FROM encode(sha256(convert_to(
+          jsonb_build_array('GL_DB_RECEIPT_V1',v_previous.shop_id::text,
+            v_previous.source_kind,v_previous.source_id,v_previous.source_digest,
+            to_char(v_previous.effective_day,'YYYY-MM-DD'),
+            v_previous.fiscal_revision::text,v_previous.mapping_revision::text,
+            v_previous.reverses_id::text,v_previous.lines)::text,'UTF8')),'hex')
        OR v_previous.effective_day IS DISTINCT FROM v_previous_source.effective_day
        OR jsonb_array_length(v_previous.lines)<>3
        OR (SELECT count(*) FROM public.gl_journal_source_audit a
