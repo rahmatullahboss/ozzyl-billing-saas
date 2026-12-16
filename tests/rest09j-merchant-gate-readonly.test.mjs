@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {assessRestaurantMerchantUat,requiredCountFields}
  from '../scripts/qa/rest09j-merchant-gate-core.mjs';
 const snapshot=()=>Object.assign(Object.fromEntries(requiredCountFields.map(x=>[x,1])),{
- schemaMigrations:335,shops:8,appHealthy:true,apiReady:true,
+ schemaMigrations:336,shops:8,appHealthy:true,apiReady:true,
  backupPaired:true,g16RuntimeEnabled:true
 });
 

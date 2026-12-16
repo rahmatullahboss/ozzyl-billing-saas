@@ -279,7 +279,10 @@ export async function g16SetLocationActiveTx(tx:G16Tx,principal:G16Principal,key
         'g16_immediate_refund_lines:location_id','g16_pharmacy_transfer_lot_receipts:location_id',
         'pharmacy_g16_held_relocations:source_location_id','pharmacy_g16_held_relocations:destination_location_id',
         'pharmacy_g16_reservation_evidence:location_id','pharmacy_lot_custody_actions:location_id',
-        'purchase_supplier_returns:damaged_quarantine_location_id'
+        'purchase_supplier_returns:damaged_quarantine_location_id',
+        // REST-09 prepared food consumes source-location custody. Its immutable
+        // batch must never be orphaned by deactivating that location.
+        'restaurant_preparation_batches:source_location_id'
       ]);
       const quote=(s:string)=>'"'+s.replaceAll('"','""')+'"';
       for(const ref of references.rows){

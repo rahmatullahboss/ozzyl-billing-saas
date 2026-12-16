@@ -87,7 +87,7 @@ try{
  const a=manifest.indexOf('export const MIGRATION_FILES=['),b=manifest.indexOf('] as const;',a);
  if(a<0||b<a)throw Error('REST09_MANIFEST_MISSING');
  const files=[...manifest.slice(a,b).matchAll(/'([0-9]{3}_[^']+\.sql)'/g)].map(v=>v[1]);
- if(files.length!==335||files.at(-1)!=='349_restaurant_owner_finance_activation.sql')
+ if(files.length!==336||files.at(-1)!=='350_g16_restaurant_preparation_location_custody_read.sql')
   throw Error('REST09_MANIFEST_NOT_ACCEPTED');
  let ddl="BEGIN;\nSET client_min_messages=warning;\n"+
   "CREATE ROLE ozzyl_owner NOLOGIN NOSUPERUSER NOBYPASSRLS;\n"+
@@ -101,8 +101,8 @@ try{
  ddl+="COMMIT;\n";
  q(ddl);
  const n=Number(q('SELECT count(*) FROM public.schema_migrations;').stdout.trim());
- assert.equal(n,335);
- console.log('REST09D_PG18_335_MIGRATIONS_PASS');
+ assert.equal(n,336);
+ console.log('REST09D_PG18_336_MIGRATIONS_PASS');
 
  q("CREATE ROLE rest09_http_auth_control LOGIN PASSWORD 'qa_control_unique_pw';\n"+
    "GRANT ozzyl_auth_control_writer TO rest09_http_auth_control;");
