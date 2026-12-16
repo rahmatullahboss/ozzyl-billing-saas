@@ -64,11 +64,12 @@ const checkResult=(result:PromiseSettledResult<unknown>,kind:'tables'|'recipes'|
  }catch{return 'UNKNOWN';}
 };
 
-export function RestaurantMerchantReadinessPanel({shopId,onOpenCatalog,onOpenG16,g16UiAvailable}:{
+export function RestaurantMerchantReadinessPanel({shopId,onOpenCatalog,onOpenG16,g16UiAvailable,refreshRevision=0}:{
  shopId:string;
  onOpenCatalog:()=>void;
  onOpenG16:()=>void;
  g16UiAvailable:boolean;
+ refreshRevision?:number;
 }){
  const [revision,setRevision]=useState(0);
  const [snapshot,setSnapshot]=useState<Snapshot|null>(null);
@@ -109,7 +110,7 @@ export function RestaurantMerchantReadinessPanel({shopId,onOpenCatalog,onOpenG16
    locations:'UNKNOWN',catalog:'UNKNOWN'
   })}).finally(()=>{if(active&&!controller.signal.aborted)setBusy(false)});
   return()=>{active=false;controller.abort()};
- },[shopId,base,revision]);
+ },[shopId,base,revision,refreshRevision]);
  const data=snapshot?.shopId===shopId?snapshot:null;
  const restaurant:Check=!data?.setting?'UNKNOWN':data.setting.enabled&&data.setting.deploymentReady?'READY':'MISSING';
  const g16:Check=!data?.authority?'UNKNOWN':data.authority.g16Active?'READY':'MISSING';
