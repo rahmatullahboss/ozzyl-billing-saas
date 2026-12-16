@@ -17,7 +17,7 @@ async function callApi(url:string,init:RequestInit={}):Promise<unknown>{
  if(!result||typeof result!=='object')throw Error('RESTAURANT_FINANCE_RESPONSE_INVALID');
  return result;
 }
-export function RestaurantFinancialActivationSettings({shopId}:{shopId:string}){
+export function RestaurantFinancialActivationSettings({shopId,refreshRevision=0,onChanged}:{shopId:string;refreshRevision?:number;onChanged?:()=>void}){
  const [state,setState]=useState<RestaurantFinanceActivationState|null>(null);
  const [busy,setBusy]=useState(false),[loading,setLoading]=useState(true);
  const [pending,setPending]=useState<Pending|null>(null);
@@ -35,7 +35,7 @@ export function RestaurantFinancialActivationSettings({shopId}:{shopId:string}){
    .catch(()=>{if(active)setError('Financial Activation State যাচাই করা যায়নি। Reload করুন।')})
    .finally(()=>{if(active)setLoading(false)});
   return()=>{active=false;controller.abort()};
- },[endpoint]);
+ },[endpoint,refreshRevision]);
  async function submit(req:Pending){
   if(busy)return;
   setPending(req);setBusy(true);setError('');setMessage('');
@@ -49,6 +49,7 @@ export function RestaurantFinancialActivationSettings({shopId}:{shopId:string}){
    // version since the original request, so never trust a stale response.
    await load();
    setPending(null);
+   onChanged?.();
    setMessage((req.kind==='PREPARED'?'Kitchen ingredient posting':'Recorded-only full Refund')
      +(req.enabled?' এই Shop-এ চালু হয়েছে।':' এই Shop-এ বন্ধ হয়েছে।'));
   }catch{
