@@ -29,7 +29,9 @@ export function RestaurantFinancialActivationSettings({shopId,refreshRevision=0,
  };
  useEffect(()=>{
   let active=true;const controller=new AbortController();
-  setLoading(true);setState(null);setPending(null);setError('');setMessage('');
+  setLoading(true);setState(null);setError('');setMessage('');
+  // An external verified Restaurant refresh must never erase an unresolved
+  // idempotent Financial Activation request and its Same-Request retry.
   void callApi(endpoint,{signal:controller.signal})
    .then(data=>{if(active)setState(restaurantFinanceActivationState.parse(data))})
    .catch(()=>{if(active)setError('Financial Activation State যাচাই করা যায়নি। Reload করুন।')})
