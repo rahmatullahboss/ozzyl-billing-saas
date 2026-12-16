@@ -14,7 +14,7 @@ async function recipeApi<T>(path:string,method='GET',body?:unknown):Promise<T>{
  if(!r.ok)throw Error(content?.message||'Recipe request failed ('+r.status+')');
  return content as T;
 }
-export function RestaurantRecipePanel({shopId}:{shopId:string}){
+export function RestaurantRecipePanel({shopId,onPublished}:{shopId:string;onPublished?:()=>void}){
  const base='/api/shops/'+encodeURIComponent(shopId);
  const [available,setAvailable]=useState(false),[busy,setBusy]=useState(false);
  const [products,setProducts]=useState<ShopProduct[]>([]),[recipes,setRecipes]=useState<RecipeSummary[]>([]);
@@ -62,6 +62,7 @@ export function RestaurantRecipePanel({shopId}:{shopId:string}){
     base+'/restaurant/recipes','POST',{menuProductId:menu,expectedRevision,components});
    setExpectedRevision(result.revision);
    await load();
+   onPublished?.();
    setMessage('Recipe Version '+result.version+' প্রকাশিত। Ingredient Stock এখনো শুধু Preview।');
   }catch(e){setError((e as Error).message||'Recipe প্রকাশ করা যায়নি।');}
   finally{setBusy(false);}
