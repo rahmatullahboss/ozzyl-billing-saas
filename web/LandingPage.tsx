@@ -1,9 +1,12 @@
 import React,{useEffect,useState} from 'react';
 import {
-  ArrowRight, ArrowUpRight, BarChart3, Check, CheckCircle2,
-  FileSpreadsheet, LockKeyhole, Package, Printer, ReceiptText,
-  ShieldCheck, ShoppingBag, Sparkles, Users
+  ArrowRight, ArrowUpRight, BarChart3, Check, CheckCircle2, Download,
+  FileSpreadsheet, LockKeyhole, Monitor, Package, Printer, ReceiptText,
+  ShieldCheck, ShoppingBag, Sparkles, Users, WifiOff
 } from 'lucide-react';
+
+const WINDOWS_INSTALLER_URL =
+  'https://github.com/rahmatullahboss/ozzyl-billing-saas/releases/latest/download/Ozzyl-Billing-POS-Setup.exe';
 import './landing.css';
 import './public-subscription-pricing.css';
 import {subscriptionPlanSet,type SubscriptionPlan} from '../src/subscription-plan-settings-schema.js';
@@ -86,6 +89,7 @@ export function LandingPage() {
         <nav className="lp-nav" aria-label={t('landing.nav')}>
           <a href="#features">{t('landing.features')}</a>
           <a href="#how-it-works">{t('landing.how')}</a>
+          <a href="#desktop-download">{language==='bn'?'সফটওয়্যার ডাউনলোড':'Download App'}</a>
           <a href="#faq">{t('landing.faq')}</a>
           {publishedPlans&&<a href="#pricing">{language==='bn'?'প্যাকেজ ও মূল্য':'Pricing'}</a>}
           <a href="/dealers">{t('landing.dealerProgram')}</a>
@@ -106,6 +110,7 @@ export function LandingPage() {
             <p>{t('landing.heroDesc')}</p>
             <div className="lp-hero-actions">
               <a href="/signup#signup" className="lp-button lp-button-solid lp-button-large">{trial} {t('landing.freeDays')} <ArrowRight size={19}/></a>
+              <a href={WINDOWS_INSTALLER_URL} className="lp-button lp-button-outline lp-button-large" download><Download size={18}/> {language==='bn'?'Windows সফটওয়্যার ডাউনলোড':'Download Windows App'}</a>
               <a href="/login" className="lp-button lp-button-outline lp-button-large">{t('landing.myAccount')}</a>
               <a href="/dealers" className="lp-button lp-button-outline lp-button-large">{t('landing.learnDealer')}</a>
               <a href="/invoice-maker" className="lp-button lp-button-outline lp-button-large">{language==='bn'?'লগইন ছাড়া ইনভয়েস বানান':'Create an invoice without login'}</a>
@@ -209,6 +214,38 @@ export function LandingPage() {
         </div>
       </section>
 
+      <section className="lp-section lp-trial-section" id="desktop-download" aria-labelledby="lp-desktop-title">
+        <div className="lp-container lp-trial-panel">
+          <div>
+            <span className="lp-trial-tag"><Monitor size={15}/> {language==='bn'?'Windows 10 / 11 (64-bit) ডেস্কটপ অ্যাপ':'Windows 10 / 11 (64-bit) Desktop App'}</span>
+            <h2 id="lp-desktop-title">
+              {language==='bn'?'এক ক্লিকে Ozzyl POS সফটওয়্যার ডাউনলোড করুন':'Download Ozzyl POS Desktop in one click'}
+            </h2>
+            <p>
+              {language==='bn'
+                ?'সফটওয়্যারটি ইনস্টল করার পর আপনার অ্যাক্টিভ Ozzyl প্ল্যান দিয়ে লগইন করে ডিভাইস কানেক্ট করতে হবে — সক্রিয় প্ল্যান ছাড়া সফটওয়্যার চালু হবে না। একবার অ্যাক্টিভ হলে ইন্টারনেট না থাকলেও ৭ দিন পর্যন্ত ক্যাশ ও বাকি (Due) বিলিং, হোল্ড কার্ট এবং থার্মাল প্রিন্টিং চলবে; ইন্টারনেট ফিরে এলে সব ডেটা স্বয়ংক্রিয়ভাবে সিঙ্ক হয়ে যাবে।'
+                :'After installing, sign in with your active Ozzyl plan to connect this PC — the app requires an active subscription before billing unlocks. Once activated, Cash Sale, Customer Due, Hold Cart, and ESC/POS receipt printing work offline for up to 7 days and sync automatically whenever internet returns.'}
+            </p>
+            <div className="lp-hero-actions">
+              <a className="lp-button lp-button-light" href={WINDOWS_INSTALLER_URL} download>
+                <Download size={19}/> {language==='bn'?'ডাউনলোড সফটওয়্যার (.exe)':'Download Software (.exe)'}
+              </a>
+              <a className="lp-button lp-button-outline" href="/signup#signup">
+                {language==='bn'?'নতুন প্ল্যান অ্যাক্টিভ করুন':'Activate a Plan'} <ArrowRight size={17}/>
+              </a>
+            </div>
+          </div>
+          <div className="lp-trial-card" aria-label={language==='bn'?'ডেস্কটপ অ্যাপের নিয়মাবলি':'Desktop app highlights'}>
+            <span className="lp-trial-card-title"><WifiOff size={15}/> {language==='bn'?'অনলাইন + ৭ দিন অফলাইন':'Online + 7-Day Offline'}</span>
+            <strong>৭ <small>{language==='bn'?'দিন লিজ':'Day Lease'}</small></strong>
+            <div><Check size={17}/> {language==='bn'?'অ্যাক্টিভ প্ল্যান লগইন ছাড়া ব্যবহার নয়':'Active Ozzyl plan required to unlock'}</div>
+            <div><Check size={17}/> {language==='bn'?'অফলাইনে ক্যাশ ও বাকি (Due) বিলিং':'Offline Cash Sale & Customer Due'}</div>
+            <div><Check size={17}/> {language==='bn'?'৭ দিন পর কানেক্ট হলেই অটো সিঙ্ক ও নবায়ন':'Auto-sync & lease renewal on reconnect'}</div>
+            <div><Check size={17}/> {language==='bn'?'USB / LAN থার্মাল প্রিন্টার (ESC/POS)':'USB / LAN thermal printer (ESC/POS)'}</div>
+          </div>
+        </div>
+      </section>
+
       <section className="lp-section lp-trial-section" aria-labelledby="lp-trial-title">
         <div className="lp-container lp-trial-panel">
           <div>
@@ -256,7 +293,7 @@ export function LandingPage() {
       <div className="lp-container lp-footer-main">
         <a href="/" className="lp-logo" aria-label={t('landing.home')}><img className="lp-brand-image" src="/branding/ozzyl-wordmark.svg" width="200" height="50" alt="Ozzyl Billing" /></a>
         <p>{t('landing.footerDesc')}</p>
-        <div className="lp-footer-links"><a href="#features">{t('landing.features')}</a><a href="#faq">FAQ</a><a href="/dealers">{t('landing.dealerProgram')}</a><a href="/login">{t('landing.login')}</a></div>
+        <div className="lp-footer-links"><a href="#features">{t('landing.features')}</a><a href="#desktop-download">{language==='bn'?'সফটওয়্যার ডাউনলোড':'Download'}</a><a href="#faq">FAQ</a><a href="/dealers">{t('landing.dealerProgram')}</a><a href="/login">{t('landing.login')}</a></div>
       </div>
       <div className="lp-container lp-footer-bottom"><span>© {new Date().getFullYear()} Ozzyl Billing. {t('landing.rights')}</span><span>Made for everyday business</span></div>
     </footer>

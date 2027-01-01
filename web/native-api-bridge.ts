@@ -1,4 +1,5 @@
 import {Capacitor,registerPlugin} from '@capacitor/core';
+import {desktopBridge,isTauriDesktopRuntime} from './offline/tauri-bridge.js';
 const OzzylNativeApi=registerPlugin<NativeRequestPlugin>('OzzylNativeApi');
 
 /**
@@ -63,21 +64,31 @@ export function nativeLaunchPath(pathname:string,hash:string,native:boolean):str
 }
 export function prepareNativeLaunchRoute():void{
   if(typeof window==='undefined')return;
-  const next=nativeLaunchPath(window.location.pathname,window.location.hash,Capacitor.isNativePlatform());
+  const native=Capacitor.isNativePlatform() || isTauriDesktopRuntime();
+  const next=nativeLaunchPath(window.location.pathname,window.location.hash,native);
   if(next)window.history.replaceState(null,'',next);
 }
 
 let installed=false;
 export function installNativeApiBridge():boolean{
-  if(installed||!Capacitor.isNativePlatform()||
-    typeof window==='undefined'||window.location.origin!=='https://localhost')return false;
+  if(installed||typeof window==='undefined')return false;
+  const isCapacitor=Capacitor.isNativePlatform()&&window.location.origin==='https://localhost';
+  const isTauri=isTauriDesktopRuntime()&&(window.location.origin==='http://tauri.localhost'||window.location.origin==='https://tauri.localhost'||window.location.protocol==='tauri:');
+  if(!isCapacitor&&!isTauri)return false;
   const priorFetch=window.fetch.bind(window);
   window.fetch=((input:RequestInfo|URL,options:RequestInit={})=>{
     if(typeof input!=='string'||!nativeApiUrl(input,window.location.origin)){
       return priorFetch(input,options);
     }
     return nativeJsonApiFetch(input,options,window.location.origin,
-      args=>OzzylNativeApi.request(args));
+      args=>isTauri
+        ? desktopBridge.apiRequest({
+            url:args.url,
+            method:args.method,
+            headers:args.headers,
+            ...(typeof args.data==='string'?{data:args.data}:{}),
+          })
+        : OzzylNativeApi.request(args));
   }) as typeof window.fetch;
   installed=true;
   return true;

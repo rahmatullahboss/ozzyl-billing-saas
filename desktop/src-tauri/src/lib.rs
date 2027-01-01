@@ -25,6 +25,27 @@ struct DbState {
     app_data_dir: PathBuf,
 }
 
+struct HttpState {
+    client: reqwest::Client,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopApiRequest {
+    url: String,
+    method: String,
+    headers: std::collections::HashMap<String, String>,
+    data: Option<String>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopApiResponse {
+    status: u16,
+    data: String,
+    headers: std::collections::HashMap<String, String>,
+}
+
 #[derive(Debug, Serialize)]
 #[serde(rename_all = "camelCase")]
 struct SqliteExecResult {
@@ -487,9 +508,70 @@ fn off01_open_cash_drawer(printer_name: Option<String>) -> Result<DrawerResult, 
     }
 }
 
+#[tauri::command]
+async fn off01_api_request(
+    http: State<'_, HttpState>,
+    request: DesktopApiRequest,
+) -> Result<DesktopApiResponse, String> {
+    if !request.url.starts_with("https://billing.ozzyl.com/api/") {
+        return Err("Only https://billing.ozzyl.com/api/ requests are permitted".to_string());
+    }
+    let method = reqwest::Method::from_bytes(request.method.trim().as_bytes())
+        .map_err(|e| format!("Invalid HTTP method: {e}"))?;
+    let mut builder = http
+        .client
+        .request(method, &request.url)
+        .header("Origin", "https://billing.ozzyl.com")
+        .header("Referer", "https://billing.ozzyl.com/");
+    for (k, v) in request.headers {
+        let lower = k.to_ascii_lowercase();
+        if lower == "host" || lower == "origin" || lower == "referer" || lower == "cookie" {
+            continue;
+        }
+        builder = builder.header(&k, v);
+    }
+    if let Some(body) = request.data {
+        builder = builder.body(body);
+    }
+    let resp = builder
+        .send()
+        .await
+        .map_err(|e| format!("Desktop HTTPS request failed: {e}"))?;
+    let status = resp.status().as_u16();
+    let mut headers = std::collections::HashMap::new();
+    for (k, v) in resp.headers() {
+        let name = k.as_str().to_ascii_lowercase();
+        if name == "set-cookie" {
+            continue;
+        }
+        if let Ok(val) = v.to_str() {
+            headers.insert(name, val.to_string());
+        }
+    }
+    let data = resp
+        .text()
+        .await
+        .map_err(|e| format!("Failed reading response body: {e}"))?;
+    Ok(DesktopApiResponse {
+        status,
+        data,
+        headers,
+    })
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
+    let http_client = reqwest::Client::builder()
+        .cookie_store(true)
+        .redirect(reqwest::redirect::Policy::none())
+        .timeout(Duration::from_secs(20))
+        .build()
+        .expect("failed to initialize desktop HTTPS client");
+
     tauri::Builder::default()
+        .manage(HttpState {
+            client: http_client,
+        })
         .setup(|app| {
             let app_data_dir = app
                 .path()
@@ -505,6 +587,7 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            off01_api_request,
             off01_get_device_fingerprint,
             off01_sqlite_exec,
             off01_sqlite_query,

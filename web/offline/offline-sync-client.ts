@@ -348,6 +348,8 @@ export class OfflineSyncEngine {
         },
       );
       if (!res.ok) {
+        const errBody = await res.json().catch(() => ({}));
+        await this.applyServerLockIfNeeded(res.status, (errBody as { code?: string }).code);
         for (const item of pending) {
           await this.storage.updateOutboxState(this.shopId, item.idempotencyKey, {
             state: 'OUTCOME_UNKNOWN',

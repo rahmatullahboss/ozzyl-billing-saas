@@ -50,7 +50,22 @@ export interface EscPosPrintRequest {
   openCashDrawer?: boolean;
 }
 
+export interface DesktopApiRequest {
+  url: string;
+  method: string;
+  headers: Record<string, string>;
+  data?: string;
+}
+
+export interface DesktopApiResponse {
+  status: number;
+  data: string;
+  headers: Record<string, string>;
+}
+
 export const desktopBridge = {
+  apiRequest: (req: DesktopApiRequest) =>
+    tauriInvoke<DesktopApiResponse>('off01_api_request', { request: req }),
   getDeviceFingerprint: () => tauriInvoke<string>('off01_get_device_fingerprint'),
   sqliteExec: (sql: string, params: unknown[] = []) =>
     tauriInvoke<{ rowsAffected: number }>('off01_sqlite_exec', { sql, params }),

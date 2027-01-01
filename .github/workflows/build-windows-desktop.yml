@@ -6,11 +6,12 @@ on:
     tags:
       - 'desktop-v*'
 
+permissions:
+  contents: write
+
 jobs:
   build-windows:
     runs-on: windows-latest
-    permissions:
-      contents: read
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
@@ -41,9 +42,32 @@ jobs:
           projectPath: desktop
           args: --bundles nsis
 
+      - name: Prepare stable installer filename
+        shell: pwsh
+        run: |
+          $exe = Get-ChildItem -Path "desktop/src-tauri/target/release/bundle/nsis/*.exe" | Select-Object -First 1
+          if (-not $exe) { throw "NSIS installer .exe not found" }
+          Copy-Item $exe.FullName -Destination "Ozzyl-Billing-POS-Setup.exe" -Force
+
       - name: Upload Windows NSIS Installer artifact
         uses: actions/upload-artifact@v4
         with:
           name: ozzyl-billing-pos-windows-nsis
-          path: desktop/src-tauri/target/release/bundle/nsis/*.exe
+          path: Ozzyl-Billing-POS-Setup.exe
           if-no-files-found: error
+
+      - name: Publish 1-click public GitHub Release asset
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          $tag = "desktop-latest"
+          $title = "Ozzyl Billing POS — Windows Desktop Installer (Latest)"
+          $notes = "Official Windows 10/11 installer (Tauri v2 + SQLite WAL Offline Sync + Silent ESC/POS Thermal Printing). Requires an active Ozzyl Billing subscription on https://billing.ozzyl.com to activate the 7-day offline lease."
+          gh release view $tag 2>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag "Ozzyl-Billing-POS-Setup.exe" --clobber
+            gh release edit $tag --title $title --notes $notes --latest
+          } else {
+            gh release create $tag "Ozzyl-Billing-POS-Setup.exe" --title $title --notes $notes --latest
+          }
