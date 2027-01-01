@@ -47,7 +47,12 @@ export interface OfflineSaleDraftInput {
 export interface OfflineLeaseHealth {
   registered: boolean;
   valid: boolean;
-  reason?: 'NOT_REGISTERED' | 'LEASE_EXPIRED' | 'CLOCK_ROLLBACK_DETECTED';
+  reason?:
+    | 'NOT_REGISTERED'
+    | 'LEASE_EXPIRED'
+    | 'CLOCK_ROLLBACK_DETECTED'
+    | 'SUBSCRIPTION_EXPIRED'
+    | 'DEVICE_REVOKED';
   deviceId?: string;
   sequencePrefix?: string;
   expiresAt?: string;
@@ -98,6 +103,18 @@ export class OfflineSyncEngine {
   async checkLeaseHealth(nowMs = Date.now()): Promise<OfflineLeaseHealth> {
     const lease = await this.getStoredLease();
     if (!lease) return { registered: false, valid: false, reason: 'NOT_REGISTERED' };
+    const lockReason = await this.storage.getMeta(this.shopId, 'lease_lock_reason');
+    if (lockReason === 'SUBSCRIPTION_EXPIRED' || lockReason === 'DEVICE_REVOKED') {
+      return {
+        registered: true,
+        valid: false,
+        reason: lockReason,
+        deviceId: lease.payload.deviceId,
+        sequencePrefix: lease.payload.sequencePrefix,
+        expiresAt: lease.payload.expiresAt,
+        remainingHours: 0,
+      };
+    }
     const lastSeenMs = Number((await this.storage.getMeta(this.shopId, 'last_monotonic_ms')) ?? '0');
     const floorMs = Math.max(lease.payload.serverTimeMs, lastSeenMs);
     if (nowMs + 5 * 60 * 1000 < floorMs) {
@@ -158,12 +175,22 @@ export class OfflineSyncEngine {
     );
     if (!res.ok) {
       const errBody = await res.json().catch(() => ({}));
+      await this.applyServerLockIfNeeded(res.status, (errBody as { code?: string }).code);
       throw new Error((errBody as { message?: string }).message || `Device registration failed (${res.status})`);
     }
     const data = (await res.json()) as { lease: StoredOfflineLease };
     await this.storage.setMeta(this.shopId, 'signed_lease', JSON.stringify(data.lease));
+    await this.storage.setMeta(this.shopId, 'lease_lock_reason', '');
     await this.storage.setMeta(this.shopId, 'last_monotonic_ms', String(data.lease.payload.serverTimeMs));
     return data.lease;
+  }
+
+  private async applyServerLockIfNeeded(status: number, code?: string): Promise<void> {
+    if (status === 402 || code === 'SUBSCRIPTION_EXPIRED' || (code && code.startsWith('SUBSCRIPTION_'))) {
+      await this.storage.setMeta(this.shopId, 'lease_lock_reason', 'SUBSCRIPTION_EXPIRED');
+    } else if (status === 403 && code === 'OFFLINE_DEVICE_REVOKED') {
+      await this.storage.setMeta(this.shopId, 'lease_lock_reason', 'DEVICE_REVOKED');
+    }
   }
 
   async pullDelta(): Promise<{ productsSynced: number; customersSynced: number; cursor: string }> {
@@ -177,7 +204,12 @@ export class OfflineSyncEngine {
       `/api/shops/${encodeURIComponent(this.shopId)}/offline-sync/pull?${qs.toString()}`,
       { method: 'GET', credentials: 'include' },
     );
-    if (!res.ok) throw new Error(`Offline pull failed (${res.status})`);
+    if (!res.ok) {
+      const errBody = await res.json().catch(() => ({}));
+      await this.applyServerLockIfNeeded(res.status, (errBody as { code?: string }).code);
+      throw new Error((errBody as { message?: string }).message || `Offline pull failed (${res.status})`);
+    }
+    await this.storage.setMeta(this.shopId, 'lease_lock_reason', '');
     const data = (await res.json()) as {
       nextCursor: string;
       products: Omit<LocalOfflineProduct, 'shopId'>[];

@@ -13,26 +13,33 @@ export function OfflineStatusPill({ shopId, lang = 'bn', onOpenSettings }: Offli
   const engine = useMemo(() => new OfflineSyncEngine(shopId, createDefaultOfflineStorageAdapter()), [shopId]);
   const [online, setOnline] = useState(() => (typeof navigator !== 'undefined' ? navigator.onLine : true));
   const [pendingCount, setPendingCount] = useState(0);
+  const [lockedReason, setLockedReason] = useState<string | null>(null);
   const [syncing, setSyncing] = useState(false);
 
   const refreshAndAutoSync = useCallback(
-    async (triggerPush: boolean) => {
+    async (verifyOnline: boolean) => {
       try {
         await engine.init();
         const currentPending = await engine.getPendingOutboxCount();
         setPendingCount(currentPending);
+        let lease = await engine.checkLeaseHealth();
+        setLockedReason(lease.reason === 'SUBSCRIPTION_EXPIRED' || lease.reason === 'DEVICE_REVOKED' ? lease.reason : null);
 
-        if (triggerPush && typeof navigator !== 'undefined' && navigator.onLine) {
-          const lease = await engine.checkLeaseHealth();
-          if (lease.registered && currentPending > 0) {
-            setSyncing(true);
-            try {
+        if (verifyOnline && typeof navigator !== 'undefined' && navigator.onLine && lease.registered) {
+          setSyncing(true);
+          try {
+            if (currentPending > 0 && lease.valid) {
               await engine.syncPendingOutbox();
-              await engine.pullDelta();
-              setPendingCount(await engine.getPendingOutboxCount());
-            } finally {
-              setSyncing(false);
             }
+            // Always verify live subscription & device status with the server when online.
+            await engine.pullDelta();
+          } catch {
+            // Pull/push failure may have locked local lease on 403 SUBSCRIPTION_EXPIRED
+          } finally {
+            lease = await engine.checkLeaseHealth();
+            setLockedReason(lease.reason === 'SUBSCRIPTION_EXPIRED' || lease.reason === 'DEVICE_REVOKED' ? lease.reason : null);
+            setPendingCount(await engine.getPendingOutboxCount());
+            setSyncing(false);
           }
         }
       } catch {
@@ -43,7 +50,7 @@ export function OfflineStatusPill({ shopId, lang = 'bn', onOpenSettings }: Offli
   );
 
   useEffect(() => {
-    void refreshAndAutoSync(false);
+    void refreshAndAutoSync(true);
     const handleOnline = () => {
       setOnline(true);
       void refreshAndAutoSync(true);
@@ -60,25 +67,34 @@ export function OfflineStatusPill({ shopId, lang = 'bn', onOpenSettings }: Offli
     };
   }, [refreshAndAutoSync]);
 
-  const label = syncing
-    ? bn
-      ? 'সিঙ্ক হচ্ছে…'
-      : 'Syncing…'
-    : !online
+  const label =
+    lockedReason === 'SUBSCRIPTION_EXPIRED'
       ? bn
-        ? `অফলাইন${pendingCount > 0 ? ` · ${pendingCount}` : ''}`
-        : `Offline${pendingCount > 0 ? ` · ${pendingCount}` : ''}`
-      : pendingCount > 0
+        ? 'সাবস্ক্রিপশন বন্ধ'
+        : 'Subscription Expired'
+      : lockedReason === 'DEVICE_REVOKED'
         ? bn
-          ? `পেন্ডিং সিঙ্ক: ${pendingCount}`
-          : `Pending Sync: ${pendingCount}`
-        : bn
-          ? 'অনলাইন'
-          : 'Online';
+          ? 'ডিভাইস ব্লকড'
+          : 'Device Revoked'
+        : syncing
+          ? bn
+            ? 'সিঙ্ক হচ্ছে…'
+            : 'Syncing…'
+          : !online
+            ? bn
+              ? `অফলাইন${pendingCount > 0 ? ` · ${pendingCount}` : ''}`
+              : `Offline${pendingCount > 0 ? ` · ${pendingCount}` : ''}`
+            : pendingCount > 0
+              ? bn
+                ? `পেন্ডিং সিঙ্ক: ${pendingCount}`
+                : `Pending Sync: ${pendingCount}`
+              : bn
+                ? 'অনলাইন'
+                : 'Online';
 
-  const bg = !online ? '#fef3c7' : pendingCount > 0 ? '#e0f2fe' : '#dcfce7';
-  const color = !online ? '#92400e' : pendingCount > 0 ? '#075985' : '#166534';
-  const dot = !online ? '#d97706' : pendingCount > 0 ? '#0284c7' : '#16a34a';
+  const bg = lockedReason ? '#fee2e2' : !online ? '#fef3c7' : pendingCount > 0 ? '#e0f2fe' : '#dcfce7';
+  const color = lockedReason ? '#991b1b' : !online ? '#92400e' : pendingCount > 0 ? '#075985' : '#166534';
+  const dot = lockedReason ? '#dc2626' : !online ? '#d97706' : pendingCount > 0 ? '#0284c7' : '#16a34a';
 
   return (
     <button

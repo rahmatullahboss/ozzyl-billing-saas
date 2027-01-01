@@ -189,3 +189,78 @@ test('OFF-01 ESC/POS thermal receipt builder formats exact minor units and marks
   assert.equal(Buffer.from(b64, 'base64').length, bytes.length);
 });
 
+test('OFF-01 online subscription expiry (403 SUBSCRIPTION_EXPIRED) immediately locks local offline billing', async () => {
+  const storage = new MemoryOfflineStorageAdapter();
+  const nowMs = Date.parse('2027-01-01T10:00:00.000Z');
+  const expiresAt = new Date(nowMs + 7 * 24 * 3600_000).toISOString();
+
+  let expired = false;
+  const mockFetch: FetchLike = async url => {
+    if (url.endsWith('/devices/register')) {
+      return jsonResponse({
+        lease: {
+          payload: {
+            leaseVersion: 1,
+            shopId: SHOP_ID,
+            deviceId: DEVICE_ID,
+            actorId: '33333333-3333-4333-8333-333333333333',
+            role: 'OWNER',
+            platform: 'WINDOWS_TAURI',
+            sequencePrefix: 'OFF-D2',
+            allowedModes: ['CASH_SALE', 'DUE_SALE', 'HOLD_CART'],
+            issuedAt: new Date(nowMs).toISOString(),
+            expiresAt,
+            serverTimeMs: nowMs,
+          },
+          signature: 'sig',
+        },
+      });
+    }
+    if (url.includes('/offline-sync/pull')) {
+      if (expired) {
+        return jsonResponse({ code: 'SUBSCRIPTION_EXPIRED', message: 'দোকানের সাবস্ক্রিপশন শেষ হয়েছে' }, 403);
+      }
+      return jsonResponse({ nextCursor: '2027-01-01T10:00:00.000Z', products: [], customers: [] });
+    }
+    return jsonResponse({}, 404);
+  };
+
+  const engine = new OfflineSyncEngine(SHOP_ID, storage, mockFetch);
+  await engine.init();
+  await engine.registerDevice('Counter PC 2');
+
+  // Active subscription: lease is valid
+  assert.equal((await engine.checkLeaseHealth(nowMs + 1000)).valid, true);
+
+  // Shop subscription expires on server -> next online pull locks local lease immediately
+  expired = true;
+  await assert.rejects(() => engine.pullDelta(), /সাবস্ক্রিপশন/);
+
+  const lockedHealth = await engine.checkLeaseHealth(nowMs + 2000);
+  assert.equal(lockedHealth.valid, false);
+  assert.equal(lockedHealth.reason, 'SUBSCRIPTION_EXPIRED');
+
+  // Offline billing is now strictly blocked even though 7-day TTL has not elapsed
+  await assert.rejects(
+    () =>
+      engine.enqueueOfflineSale(
+        {
+          commandType: 'CASH_SALE',
+          lines: [{ productId: PROD_ID, description: 'Tea', quantity: 1, unitPriceMinor: 1000, lineTotalMinor: 1000 }],
+          subtotalMinor: 1000,
+          totalMinor: 1000,
+          paidMinor: 1000,
+          dueMinor: 0,
+        },
+        nowMs + 3000,
+      ),
+    /OFFLINE_LEASE_INVALID:SUBSCRIPTION_EXPIRED/,
+  );
+
+  // Once subscription is renewed and online check succeeds, lock clears automatically
+  expired = false;
+  await engine.pullDelta();
+  assert.equal((await engine.checkLeaseHealth(nowMs + 4000)).valid, true);
+});
+
+
