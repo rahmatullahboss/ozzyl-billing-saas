@@ -4,9 +4,9 @@
   "version": "0.1.0",
   "identifier": "com.ozzyl.billing.pos",
   "build": {
-    "beforeDevCommand": "npm --prefix ../.. run dev:web",
+    "beforeDevCommand": "npm --prefix .. run dev:web",
     "devUrl": "http://127.0.0.1:5175",
-    "beforeBuildCommand": "npm --prefix ../.. run build:web",
+    "beforeBuildCommand": "npm --prefix .. run build:web",
     "frontendDist": "../../dist/web"
   },
   "app": {
@@ -29,6 +29,11 @@
   "bundle": {
     "active": true,
     "targets": ["nsis"],
+    "icon": [
+      "icons/32x32.png",
+      "icons/128x128.png",
+      "icons/icon.ico"
+    ],
     "windows": {
       "webviewInstallMode": {
         "type": "embedBootstrapper"
