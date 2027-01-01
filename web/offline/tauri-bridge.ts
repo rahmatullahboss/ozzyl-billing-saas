@@ -63,9 +63,32 @@ export interface DesktopApiResponse {
   headers: Record<string, string>;
 }
 
+export interface DesktopUpdateStatus {
+  available: boolean;
+  currentVersion: string;
+  version?: string | null;
+  notes?: string | null;
+  pubDate?: string | null;
+}
+
+export interface DesktopUpdateProgress {
+  downloadedBytes: number;
+  totalBytes?: number | null;
+  percent?: number | null;
+}
+
+export interface DesktopUpdateInstallResult {
+  installed: boolean;
+  version: string;
+  backupPath?: string | null;
+}
+
 export const desktopBridge = {
   apiRequest: (req: DesktopApiRequest) =>
     tauriInvoke<DesktopApiResponse>('off01_api_request', { request: req }),
+  getAppVersion: () => tauriInvoke<string>('off01_get_app_version'),
+  checkForUpdate: () => tauriInvoke<DesktopUpdateStatus>('off01_check_update'),
+  installUpdate: () => tauriInvoke<DesktopUpdateInstallResult>('off01_install_update'),
   getDeviceFingerprint: () => tauriInvoke<string>('off01_get_device_fingerprint'),
   sqliteExec: (sql: string, params: unknown[] = []) =>
     tauriInvoke<{ rowsAffected: number }>('off01_sqlite_exec', { sql, params }),

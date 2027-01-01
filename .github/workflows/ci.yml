@@ -31,7 +31,7 @@ jobs:
         run: npm run typecheck
 
       - name: Run unit, E2E & offline sync tests
-        run: node --import tsx --test tests/money.test.ts tests/offline-sync-engine.test.ts tests/offline-sync-client.test.ts tests/offline-sync-e2e.test.ts tests/offline-queue-contract.test.ts tests/offline-queue-contract-hardening.test.ts
+        run: node --import tsx --test tests/money.test.ts tests/offline-sync-engine.test.ts tests/offline-sync-client.test.ts tests/offline-sync-e2e.test.ts tests/desktop-updater-e2e.test.ts tests/offline-queue-contract.test.ts tests/offline-queue-contract-hardening.test.ts
 
       - name: Build web frontend & API bundle
         run: npm run build

@@ -22,6 +22,7 @@ import {SecureAuth} from './SecureAuth.js';
 import type {SecurityUser} from './AccountSecurity.js';
 import {AccountSettings} from './AccountSettings.js';
 import {OfflineStatusPill} from './offline/OfflineStatusPill.js';
+import {DesktopUpdateButton} from './offline/DesktopUpdateButton.js';
 import {LandingPage} from './LandingPage.js';
 import type {ShopProduct,PrintPaper,ReceiptTemplate} from './StoreTools.js';
 import type {ReorderPurchasePrefill} from '../shared/reorder-purchase-handoff.js';
@@ -1441,7 +1442,7 @@ function App(){
         shopName={shop.name} userName={session.user.name}
         onNavigate={next=>{if(next==='emi')setEmiFocus(null);setView(next);window.scrollTo({top:0,behavior:'instant'});}}
         onLogout={()=>{void post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message));}}/>
-      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{t(owner?'app.backDashboard':'app.backToday')}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><OfflineStatusPill key={'pill-'+shop.id} shopId={shop.id} lang={language==='en'?'en':'bn'} onOpenSettings={()=>setView('settings')}/><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
+      <header className="topbar"><div className="location">{view==='billing'&&<button type="button" className="billing-back-button" onClick={()=>setView(owner?'dashboard':'today')}>{t(owner?'app.backDashboard':'app.backToday')}</button>}{t('common.shop')} <ChevronRight size={14}/> {t(viewLabels[view])}</div><DesktopUpdateButton lang={language==='en'?'en':'bn'} /><OfflineStatusPill key={'pill-'+shop.id} shopId={shop.id} lang={language==='en'?'en':'bn'} onOpenSettings={()=>setView('settings')}/><ThemeToggle compact/><LanguageSwitcher compact/>{view==='billing'&&<button type="button" className="billing-logout-button" onClick={()=>post('/auth/logout',{}).then(()=>{window.history.replaceState(null,'','/login');setSession(null);setReceipt(null);}).catch(e=>setError((e as Error).message))}><LogOut size={15}/>{t('common.logout')}</button>}<div className="profile"><span className="avatar">{session.user.name.slice(0,1)}</span><div><strong>{session.user.name}</strong><small>{t(owner?'common.owner':'common.cashier')}</small></div></div></header>
       <div className="page">
         <RouteLoadingIndicator loading={busy||scanBusy||reportLoading} label={t('app.validating')}/>
         {view==='billing'&&restaurantSource&&restaurantSource.shopId===shop.id&&<div className="panel" role="status" style={{marginBottom:12}}>

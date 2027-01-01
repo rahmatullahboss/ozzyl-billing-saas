@@ -14,7 +14,12 @@ use std::{
     sync::Mutex,
     time::Duration,
 };
-use tauri::{Manager, State};
+use tauri::{
+    menu::{Menu, MenuItem},
+    tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
+    AppHandle, Emitter, Manager, State, Wry,
+};
+use tauri_plugin_updater::UpdaterExt;
 
 /// Standard ESC/POS cash drawer kick pulse (Pin 2, 50ms on, 500ms off).
 const CASH_DRAWER_KICK_BYTES: [u8; 5] = [0x1B, 0x70, 0x00, 0x19, 0xFA];
@@ -27,6 +32,36 @@ struct DbState {
 
 struct HttpState {
     client: reqwest::Client,
+}
+
+struct TrayMenuState {
+    install_item: MenuItem<Wry>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct DesktopUpdateStatus {
+    available: bool,
+    current_version: String,
+    version: Option<String>,
+    notes: Option<String>,
+    pub_date: Option<String>,
+}
+
+#[derive(Debug, Serialize, Clone)]
+#[serde(rename_all = "camelCase")]
+struct DesktopUpdateProgress {
+    downloaded_bytes: u64,
+    total_bytes: Option<u64>,
+    percent: Option<u8>,
+}
+
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct DesktopUpdateInstallResult {
+    installed: bool,
+    version: String,
+    backup_path: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -559,6 +594,158 @@ async fn off01_api_request(
     })
 }
 
+fn backup_sqlite_db_inner(db: &DbState) -> Result<BackupResult, String> {
+    let backups_dir = db.app_data_dir.join("backups");
+    fs::create_dir_all(&backups_dir)
+        .map_err(|e| format!("Failed to create backups directory: {e}"))?;
+
+    let stamp = Utc::now().format("%Y%m%dT%H%M%SZ");
+    let backup_file = backups_dir.join(format!("ozzyl_pos_offline_{stamp}.db"));
+    let backup_str = backup_file.to_string_lossy().replace('\'', "''");
+
+    {
+        let conn = db
+            .conn
+            .lock()
+            .map_err(|_| "SQLite connection lock poisoned".to_string())?;
+        conn.execute_batch(&format!("VACUUM INTO '{backup_str}';"))
+            .map_err(|e| format!("SQLite backup failed: {e}"))?;
+    }
+
+    let bytes = fs::metadata(&backup_file).map(|m| m.len()).unwrap_or(0);
+    Ok(BackupResult {
+        backup_path: backup_file.to_string_lossy().into_owned(),
+        bytes,
+    })
+}
+
+fn focus_main_window(app: &AppHandle) {
+    if let Some(window) = app.get_webview_window("main") {
+        let _ = window.unminimize();
+        let _ = window.show();
+        let _ = window.set_focus();
+    }
+}
+
+async fn perform_update_check(app: &AppHandle) -> Result<DesktopUpdateStatus, String> {
+    let current_version = env!("CARGO_PKG_VERSION").to_string();
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater initialization failed: {e}"))?;
+    match updater.check().await {
+        Ok(Some(update)) => {
+            let status = DesktopUpdateStatus {
+                available: true,
+                current_version,
+                version: Some(update.version.clone()),
+                notes: update.body.clone(),
+                pub_date: update.date.map(|d| d.to_string()),
+            };
+            if let Some(tray_state) = app.try_state::<TrayMenuState>() {
+                let _ = tray_state
+                    .install_item
+                    .set_text(format!("আপডেট ইনস্টল করুন (v{})", update.version));
+                let _ = tray_state.install_item.set_enabled(true);
+            }
+            if let Some(tray) = app.tray_by_id("ozzyl-pos-tray") {
+                let _ = tray.set_tooltip(Some(format!(
+                    "Ozzyl Billing POS — নতুন আপডেট পাওয়া গেছে (v{})",
+                    update.version
+                )));
+            }
+            let _ = app.emit("off01://update-status", &status);
+            Ok(status)
+        }
+        Ok(None) => {
+            let status = DesktopUpdateStatus {
+                available: false,
+                current_version,
+                version: None,
+                notes: None,
+                pub_date: None,
+            };
+            if let Some(tray_state) = app.try_state::<TrayMenuState>() {
+                let _ = tray_state.install_item.set_text("সফটওয়্যার আপ-টু-ডেট আছে");
+                let _ = tray_state.install_item.set_enabled(false);
+            }
+            let _ = app.emit("off01://update-status", &status);
+            Ok(status)
+        }
+        Err(e) => Err(format!("Update check failed: {e}")),
+    }
+}
+
+async fn perform_update_install(app: &AppHandle) -> Result<DesktopUpdateInstallResult, String> {
+    let backup_path = app
+        .try_state::<DbState>()
+        .and_then(|db| backup_sqlite_db_inner(&db).ok())
+        .map(|b| b.backup_path);
+
+    let updater = app
+        .updater()
+        .map_err(|e| format!("Updater initialization failed: {e}"))?;
+    let update = updater
+        .check()
+        .await
+        .map_err(|e| format!("Update check failed: {e}"))?
+        .ok_or_else(|| "No update available".to_string())?;
+
+    let target_version = update.version.clone();
+    let app_for_progress = app.clone();
+    let mut downloaded: u64 = 0;
+
+    update
+        .download_and_install(
+            move |chunk_length, content_length| {
+                downloaded = downloaded.saturating_add(chunk_length as u64);
+                let percent = content_length
+                    .filter(|&total| total > 0)
+                    .map(|total| ((downloaded.saturating_mul(100)) / total).min(100) as u8);
+                let _ = app_for_progress.emit(
+                    "off01://update-progress",
+                    DesktopUpdateProgress {
+                        downloaded_bytes: downloaded,
+                        total_bytes: content_length,
+                        percent,
+                    },
+                );
+            },
+            || {},
+        )
+        .await
+        .map_err(|e| format!("Update install failed: {e}"))?;
+
+    let result = DesktopUpdateInstallResult {
+        installed: true,
+        version: target_version,
+        backup_path,
+    };
+
+    // Trigger clean restart so the newly installed version launches immediately.
+    let app_for_restart = app.clone();
+    tauri::async_runtime::spawn(async move {
+        std::thread::sleep(Duration::from_millis(400));
+        app_for_restart.restart();
+    });
+
+    Ok(result)
+}
+
+#[tauri::command]
+fn off01_get_app_version() -> String {
+    env!("CARGO_PKG_VERSION").to_string()
+}
+
+#[tauri::command]
+async fn off01_check_update(app: AppHandle) -> Result<DesktopUpdateStatus, String> {
+    perform_update_check(&app).await
+}
+
+#[tauri::command]
+async fn off01_install_update(app: AppHandle) -> Result<DesktopUpdateInstallResult, String> {
+    perform_update_install(&app).await
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     let http_client = reqwest::Client::builder()
@@ -569,6 +756,8 @@ pub fn run() {
         .expect("failed to initialize desktop HTTPS client");
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_updater::Builder::new().build())
+        .plugin(tauri_plugin_process::init())
         .manage(HttpState {
             client: http_client,
         })
@@ -584,10 +773,78 @@ pub fn run() {
                 db_path,
                 app_data_dir,
             });
+
+            // Build native Windows System Tray with 1-click Update Check & Install
+            let open_item = MenuItem::with_id(app, "open", "Ozzyl POS খুলুন", true, None::<&str>)?;
+            let check_item =
+                MenuItem::with_id(app, "check_update", "আপডেট চেক করুন", true, None::<&str>)?;
+            let install_item = MenuItem::with_id(
+                app,
+                "install_update",
+                "সফটওয়্যার আপ-টু-ডেট আছে",
+                false,
+                None::<&str>,
+            )?;
+            let quit_item =
+                MenuItem::with_id(app, "quit", "সফটওয়্যার বন্ধ করুন", true, None::<&str>)?;
+
+            let menu = Menu::with_items(app, &[&open_item, &check_item, &install_item, &quit_item])?;
+            app.manage(TrayMenuState { install_item });
+
+            let mut tray_builder = TrayIconBuilder::with_id("ozzyl-pos-tray")
+                .menu(&menu)
+                .tooltip(format!("Ozzyl Billing POS v{}", env!("CARGO_PKG_VERSION")))
+                .show_menu_on_left_click(false)
+                .on_tray_icon_event(|tray, event| {
+                    if let TrayIconEvent::Click {
+                        button: MouseButton::Left,
+                        button_state: MouseButtonState::Up,
+                        ..
+                    } = event
+                    {
+                        focus_main_window(tray.app_handle());
+                    }
+                })
+                .on_menu_event(|app_handle, event| match event.id.as_ref() {
+                    "open" => focus_main_window(app_handle),
+                    "check_update" => {
+                        let handle = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = perform_update_check(&handle).await;
+                        });
+                    }
+                    "install_update" => {
+                        focus_main_window(app_handle);
+                        let handle = app_handle.clone();
+                        tauri::async_runtime::spawn(async move {
+                            let _ = perform_update_install(&handle).await;
+                        });
+                    }
+                    "quit" => {
+                        app_handle.exit(0);
+                    }
+                    _ => {}
+                });
+
+            if let Some(icon) = app.default_window_icon().cloned() {
+                tray_builder = tray_builder.icon(icon);
+            }
+            tray_builder.build(app)?;
+
+            // Silent background update check 5 seconds after launch
+            let startup_handle = app.handle().clone();
+            tauri::async_runtime::spawn(async move {
+                std::thread::sleep(Duration::from_secs(5));
+                let _ = perform_update_check(&startup_handle).await;
+            });
+
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
             off01_api_request,
+            off01_get_app_version,
+            off01_check_update,
+            off01_install_update,
             off01_get_device_fingerprint,
             off01_sqlite_exec,
             off01_sqlite_query,

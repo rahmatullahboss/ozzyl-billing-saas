@@ -22,22 +22,34 @@ export function OfflineStatusPill({ shopId, lang = 'bn', onOpenSettings }: Offli
         await engine.init();
         const currentPending = await engine.getPendingOutboxCount();
         setPendingCount(currentPending);
+        const getLockLabel = (reason?: string) =>
+          reason === 'SUBSCRIPTION_EXPIRED' ||
+          reason === 'DEVICE_REVOKED' ||
+          reason === 'LEASE_EXPIRED' ||
+          reason === 'CLOCK_ROLLBACK_DETECTED'
+            ? reason
+            : null;
+
         let lease = await engine.checkLeaseHealth();
-        setLockedReason(lease.reason === 'SUBSCRIPTION_EXPIRED' || lease.reason === 'DEVICE_REVOKED' ? lease.reason : null);
+        setLockedReason(getLockLabel(lease.reason));
 
         if (verifyOnline && typeof navigator !== 'undefined' && navigator.onLine && lease.registered) {
           setSyncing(true);
           try {
-            if (currentPending > 0 && lease.valid) {
+            // If 7-day lease expired while offline, auto-renew first when reconnected (requires active subscription).
+            if (lease.reason === 'LEASE_EXPIRED') {
+              await engine.registerDevice('Ozzyl POS Terminal');
+            }
+            if (currentPending > 0) {
               await engine.syncPendingOutbox();
             }
             // Always verify live subscription & device status with the server when online.
             await engine.pullDelta();
           } catch {
-            // Pull/push failure may have locked local lease on 403 SUBSCRIPTION_EXPIRED
+            // Pull/push/register failure may have locked local lease on 403 SUBSCRIPTION_EXPIRED
           } finally {
             lease = await engine.checkLeaseHealth();
-            setLockedReason(lease.reason === 'SUBSCRIPTION_EXPIRED' || lease.reason === 'DEVICE_REVOKED' ? lease.reason : null);
+            setLockedReason(getLockLabel(lease.reason));
             setPendingCount(await engine.getPendingOutboxCount());
             setSyncing(false);
           }
@@ -76,7 +88,15 @@ export function OfflineStatusPill({ shopId, lang = 'bn', onOpenSettings }: Offli
         ? bn
           ? 'ডিভাইস ব্লকড'
           : 'Device Revoked'
-        : syncing
+        : lockedReason === 'LEASE_EXPIRED'
+          ? bn
+            ? 'লিজ মেয়াদোত্তীর্ণ'
+            : 'Lease Expired'
+          : lockedReason === 'CLOCK_ROLLBACK_DETECTED'
+            ? bn
+              ? 'ঘড়ি ত্রুটি'
+              : 'Clock Error'
+            : syncing
           ? bn
             ? 'সিঙ্ক হচ্ছে…'
             : 'Syncing…'

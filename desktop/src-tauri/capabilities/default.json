@@ -3,5 +3,10 @@
   "identifier": "default",
   "description": "Default least-privilege capability for the Ozzyl Billing POS desktop window",
   "windows": ["main"],
-  "permissions": ["core:default"]
+  "permissions": [
+    "core:default",
+    "core:event:default",
+    "updater:default",
+    "process:default"
+  ]
 }
