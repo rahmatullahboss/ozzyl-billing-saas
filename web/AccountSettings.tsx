@@ -6,6 +6,7 @@ import {SubscriptionNotice,type SubscribedShop} from './SubscriptionNotice.js';
 import {MerchantPlanSelection} from './MerchantPlanSelection.js';
 import {SubscriptionLifecycleCard} from './SubscriptionLifecycleCard.js';
 import {G15OfflineOwnerSettings} from './G15OfflineOwnerSettings.js';
+import {OfflineSyncPanel} from './offline/OfflineSyncPanel.js';
 import {HrEmployeePanel} from './HrEmployeePanel.js';
 import {HrLeavePanel} from './HrLeavePanel.js';
 import {HrRosterPanel} from './HrRosterPanel.js';
@@ -77,6 +78,9 @@ export function AccountSettings({shop,user,owner,walkInAllowed,walkInPolicyBusy,
       {owner&&<CommerceCapabilitiesSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<InventoryOwnerModuleSettings key={shop.id} shopId={shop.id}/>}
       {owner&&<G15OfflineOwnerSettings key={shop.id} shopId={shop.id}/> }
+      <section id="settings-offline-sync" className="panel account-settings-section" aria-label="Offline POS Sync">
+        <OfflineSyncPanel key={'off01-'+shop.id} shopId={shop.id} isOwner={owner}/>
+      </section>
       {owner&&<HrEmployeePanel key={'hr-'+shop.id} shopId={shop.id} shopName={shop.name}/> }
       {owner&&<HrLeavePanel key={'hr-leave-'+shop.id} shopId={shop.id}/> }
       {owner&&<HrRosterPanel key={'hr-roster-'+shop.id} shopId={shop.id}/> }

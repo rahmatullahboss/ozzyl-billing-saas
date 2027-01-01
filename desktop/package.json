@@ -1,0 +1,9 @@
+{
+  "name": "ozzyl-billing-desktop-shell",
+  "version": "0.1.0",
+  "private": true,
+  "scripts": {
+    "tauri:dev": "cargo tauri dev",
+    "tauri:build": "cargo tauri build"
+  }
+}

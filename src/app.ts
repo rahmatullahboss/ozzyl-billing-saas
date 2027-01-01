@@ -52,6 +52,7 @@ import {registerCrmLeadActivityRoutes} from './crm/lead-activity-routes.js';
 import {registerBudgetRoutes} from './budget/budget-routes.js';
 import { config } from './config.js';
 import {registerDocumentAIRoutes} from './document-ai-routes.js';
+import {registerOfflineSyncRoutes} from './offline/offline-sync-routes.js';
 import { passwordHash, passwordMatches, createSession, actorFromRequest, shopActor, activeSubscription, sessionTokenHash, cookieName, type ShopActor } from './auth.js';
 import { calculateLines, type BillLine } from './money.js';
 import {resolveSellingUnitCheckoutLinesTx,resolveSellingUnitBarcodeTx} from './selling-unit-checkout.js';
@@ -2460,6 +2461,7 @@ export async function buildApp(options?:{googleVerifier?:(assertion:string,audie
   registerStorefrontDomainRoutes(app,{requireShop,requireActive});
   registerExpenseRoutes(app,{requireShop,requireActive});
   registerDocumentAIRoutes(app,{requireShop,requireActive});
+  registerOfflineSyncRoutes(app,{requireShop,requireActive});
   // In a shop pilot the compiled React app and API share one HTTPS origin.
   if(config.production || process.env.SERVE_WEB==='true'){
     await app.register(fastifyStatic,{root:resolve(process.cwd(),'dist/web'),prefix:'/'});
